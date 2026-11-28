@@ -83,5 +83,8 @@ final class BootstrapTests: XCTestCase {
         XCTAssertEqual(mesh.vertices.count, 14)
         XCTAssertEqual(mesh.indices.count, 18)
         XCTAssertEqual(mesh.linearColor, [0.055, 0.29, 0.32])
+        XCTAssertEqual(mesh.baseColor?.width, 32)
+        XCTAssertEqual(mesh.baseColor?.rgba.count, 4096)
+        XCTAssertNil(try DistrictDecoration.roomAwning(textured: false).baseColor)
     }
 }

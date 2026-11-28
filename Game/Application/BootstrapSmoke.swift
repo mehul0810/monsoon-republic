@@ -1,14 +1,17 @@
 import AegisCore
+import MonsoonAssets
 import MonsoonWorld
 import AegisMetal
 import Metal
 
 enum BootstrapSmoke {
-    enum Failure: Error { case resources, encoding, emptyFrame, doorway, absentDecoration }
+    enum Failure: Error { case resources, encoding, emptyFrame, doorway, absentDecoration, absentTexture }
 
     static func draw(layout: StreetLayout, decoration: SceneMesh) throws {
         let renderer = try StreetRenderer(color: .bgra8Unorm_srgb, layout: layout, decoration: decoration)
         let control = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb, layout: layout)
+        let flat = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb, layout: layout,
+                                      decoration: DistrictDecoration.roomAwning(textured: false))
         let width = 256, height = 144
         let colorDescriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm_srgb, width: width, height: height, mipmapped: false
@@ -56,12 +59,16 @@ enum BootstrapSmoke {
         guard zip(outside, outsideWithoutMesh).lazy.filter({ $0 != $1 }).prefix(12).count == 12 else {
             throw Failure.absentDecoration
         }
+        let outsideFlat = try frame(simulation.snapshot, with: flat)
+        guard zip(outside, outsideFlat).lazy.filter({ $0 != $1 }).prefix(12).count == 12 else {
+            throw Failure.absentTexture
+        }
         for _ in 0..<240 { simulation.advance(elapsed: StreetSimulation.fixedStep, controls: Controls(throttle: 1)) }
         guard room.bounds.contains(simulation.snapshot.player.position, margin: -0.4) else { throw Failure.doorway }
         let inside = try frame(simulation.snapshot, with: renderer)
         guard zip(outside, inside).lazy.filter({ $0 != $1 }).prefix(100).count == 100 else {
             throw Failure.emptyFrame
         }
-        print("Monsoon Republic: AEGIS rendered distinct frames with the authored awning and both sides of the doorway on \(renderer.device.name).")
+        print("Monsoon Republic: AEGIS rendered distinct frames with empty, tint-only and textured controls and both sides of the doorway on \(renderer.device.name).")
     }
 }
