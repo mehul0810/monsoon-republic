@@ -5,13 +5,17 @@ import AegisMetal
 import Metal
 
 enum BootstrapSmoke {
-    enum Failure: Error { case resources, encoding, emptyFrame, doorway, absentDecoration, absentTexture }
+    enum Failure: Error { case resources, encoding, emptyFrame, doorway, absentDecoration, absentTexture, absentLighting, distantStreetChanged }
 
-    static func draw(layout: StreetLayout, decoration: SceneMesh) throws {
-        let renderer = try StreetRenderer(color: .bgra8Unorm_srgb, layout: layout, decoration: decoration)
-        let control = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb, layout: layout)
+    static func draw(layout: StreetLayout, decoration: SceneMesh, pointLight: ScenePointLight?) throws {
+        guard let pointLight else { throw Failure.absentLighting }
+        let renderer = try StreetRenderer(color: .bgra8Unorm_srgb, layout: layout, decoration: decoration,
+                                          pointLight: pointLight)
+        let unlit = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb,
+                                       layout: layout, decoration: decoration)
+        let control = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb, layout: layout, pointLight: pointLight)
         let flat = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb, layout: layout,
-                                      decoration: DistrictDecoration.roomAwning(textured: false))
+                                      decoration: DistrictDecoration.roomAwning(textured: false), pointLight: pointLight)
         let width = 256, height = 144
         let colorDescriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm_srgb, width: width, height: height, mipmapped: false
@@ -53,6 +57,9 @@ enum BootstrapSmoke {
 
         guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else { throw Failure.doorway }
         var simulation = StreetSimulation(layout: layout)
+        let street = try frame(simulation.snapshot, with: renderer)
+        let streetUnlit = try frame(simulation.snapshot, with: unlit)
+        guard street == streetUnlit else { throw Failure.distantStreetChanged }
         for _ in 0..<45 { simulation.advance(elapsed: StreetSimulation.fixedStep, controls: Controls(steer: 1)) }
         let outside = try frame(simulation.snapshot, with: renderer)
         let outsideWithoutMesh = try frame(simulation.snapshot, with: control)
@@ -66,9 +73,25 @@ enum BootstrapSmoke {
         for _ in 0..<240 { simulation.advance(elapsed: StreetSimulation.fixedStep, controls: Controls(throttle: 1)) }
         guard room.bounds.contains(simulation.snapshot.player.position, margin: -0.4) else { throw Failure.doorway }
         let inside = try frame(simulation.snapshot, with: renderer)
+        let insideUnlit = try frame(simulation.snapshot, with: unlit)
+        var warmPixelCount = 0
+        var maxRedIncrease = 0
+        var changedInteriorPixels = 0
+        for (lit, control) in zip(inside, insideUnlit) {
+            let red = Int((lit >> 16) & 255) - Int((control >> 16) & 255)
+            let blue = Int(lit & 255) - Int(control & 255)
+            maxRedIncrease = max(maxRedIncrease, red)
+            if lit != control { changedInteriorPixels += 1 }
+            if red >= 8 && red - blue >= 4 { warmPixelCount += 1 }
+            if warmPixelCount == 100 { break }
+        }
+        guard warmPixelCount == 100 else {
+            print("Lighting comparison failed: \(changedInteriorPixels) changed pixels, \(warmPixelCount) warm pixels, red max \(maxRedIncrease).")
+            throw Failure.absentLighting
+        }
         guard zip(outside, inside).lazy.filter({ $0 != $1 }).prefix(100).count == 100 else {
             throw Failure.emptyFrame
         }
-        print("Monsoon Republic: AEGIS rendered distinct frames with empty, tint-only and textured controls and both sides of the doorway on \(renderer.device.name).")
+        print("Monsoon Republic: AEGIS rendered distinct frames with empty, tint-only and textured controls and verified warm light stays in the room on \(renderer.device.name).")
     }
 }

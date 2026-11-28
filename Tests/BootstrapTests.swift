@@ -87,4 +87,12 @@ final class BootstrapTests: XCTestCase {
         XCTAssertEqual(mesh.baseColor?.rgba.count, 4096)
         XCTAssertNil(try DistrictDecoration.roomAwning(textured: false).baseColor)
     }
+    func testRoomLightIsGameOwnedAndConfined() throws {
+        let layout = try DistrictLayout.loadBootstrap()
+        let room = try XCTUnwrap(layout.interiors[DistrictLayout.bootstrapRoomIndex])
+        let light = try XCTUnwrap(DistrictLayout.bootstrapPointLight(in: layout))
+        XCTAssertEqual(light.region, room.bounds)
+        XCTAssertFalse(light.region.contains(layout.playerStart))
+        XCTAssertGreaterThan(light.linearColor.x, light.linearColor.z)
+    }
 }

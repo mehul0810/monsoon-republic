@@ -5,10 +5,16 @@ import MonsoonMissions
 import MonsoonAssets
 
 let layout = try DistrictLayout.loadBootstrap()
+let pointLight = DistrictLayout.bootstrapPointLight(in: layout)
 let awning = try DistrictDecoration.roomAwning()
 switch CommandLine.arguments.dropFirst().first {
 case "--smoke":
-    try BootstrapSmoke.draw(layout: layout, decoration: awning)
+    do {
+        try BootstrapSmoke.draw(layout: layout, decoration: awning, pointLight: pointLight)
+    } catch {
+        print("Monsoon Republic smoke failed: \(error)")
+        exit(1)
+    }
 case nil:
     guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else {
         print("The bootstrap district is missing its objective room.")
@@ -19,7 +25,7 @@ case nil:
         objective.advance(scene)
         return objective.instruction
     }, reset: { objective.reset() })
-    NativeStreetApp.run(layout: layout, title: "Monsoon Republic · Development Build", presentation: presentation, decoration: awning)
+    NativeStreetApp.run(layout: layout, title: "Monsoon Republic · Development Build", presentation: presentation, decoration: awning, pointLight: pointLight)
 default:
     print("Usage: monsoon-republic [--smoke]")
     exit(2)

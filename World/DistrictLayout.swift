@@ -5,6 +5,12 @@ import Foundation
 public enum DistrictLayout {
     public static let bootstrapRoomIndex = 4
 
+    public static func bootstrapPointLight(in layout: StreetLayout) -> ScenePointLight? {
+        guard let room = layout.interiors[bootstrapRoomIndex] else { return nil }
+        return ScenePointLight(position: [16.25, 1.85, 7], linearColor: [1, 0.53, 0.22],
+                               range: 10, intensity: 8, region: room.bounds)
+    }
+
     public static func loadBootstrap() throws -> StreetLayout {
         guard let url = Bundle.module.url(forResource: "bootstrap-v2", withExtension: "json",
                                           subdirectory: "Districts")
