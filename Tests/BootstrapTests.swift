@@ -1,4 +1,5 @@
 import AegisCore
+import MonsoonMissions
 import MonsoonWorld
 import XCTest
 
@@ -17,5 +18,63 @@ final class BootstrapTests: XCTestCase {
             sim.advance(elapsed: StreetSimulation.fixedStep, controls: Controls(throttle: 1))
         }
         XCTAssertTrue(sim.snapshot.goalReached)
+    }
+    func testIndependentDistrictDoorAndAdjacentWall() throws {
+        let district = try DistrictLayout.loadBootstrap()
+        let room = try XCTUnwrap(district.interiors[DistrictLayout.bootstrapRoomIndex])
+        func move(_ scene: inout StreetSimulation, _ ticks: Int, _ controls: Controls) {
+            for _ in 0..<ticks { scene.advance(elapsed: StreetSimulation.fixedStep, controls: controls) }
+        }
+        var walk = StreetSimulation(layout: district)
+        move(&walk, 45, Controls(steer: 1))
+        move(&walk, 235, Controls(throttle: 1))
+        XCTAssertTrue(room.bounds.contains(walk.snapshot.player.position, margin: -0.4))
+        move(&walk, 110, Controls(throttle: -1))
+        XCTAssertFalse(room.bounds.contains(walk.snapshot.player.position))
+        move(&walk, 110, Controls(throttle: 1))
+        XCTAssertTrue(room.bounds.contains(walk.snapshot.player.position, margin: -0.4))
+
+        var blocked = StreetSimulation(layout: StreetLayout(footprint: district.footprint,
+            buildings: district.buildings, playerStart: [-1, 10], carStart: district.carStart,
+            goal: district.goal, interiors: district.interiors))
+        move(&blocked, 45, Controls(steer: 1))
+        move(&blocked, 235, Controls(throttle: 1))
+        XCTAssertEqual(blocked.snapshot.player.position.x, room.bounds.lower.x - 0.35, accuracy: 0.06)
+    }
+    func testMonsoonObjectiveRespectsOrderAndCanReplay() throws {
+        let layout = try DistrictLayout.loadBootstrap()
+        let room = try XCTUnwrap(layout.interiors[DistrictLayout.bootstrapRoomIndex])
+        var objective = StreetRouteObjective(room: room, marker: layout.goal)
+        var sim = StreetSimulation(layout: layout)
+        func step(_ frames: Int, _ control: Controls) {
+            for _ in 0..<frames {
+                sim.advance(elapsed: StreetSimulation.fixedStep, controls: control)
+                objective.advance(sim.snapshot)
+            }
+        }
+        func takeCarToDestination() {
+            step(45, Controls(throttle: 1))
+            step(1, Controls(interact: true))
+            step(320, Controls(throttle: 1))
+        }
+
+        takeCarToDestination()
+        XCTAssertTrue(sim.snapshot.goalReached)
+        XCTAssertEqual(objective.stage, .visitRoom, "Driving to the marker early cannot complete this objective.")
+        sim = StreetSimulation(layout: layout)
+
+        for _ in 0..<2 {
+            step(45, Controls(steer: 1))
+            step(235, Controls(throttle: 1))
+            XCTAssertEqual(objective.stage, .driveToMarker)
+            step(235, Controls(throttle: -1))
+            step(45, Controls(steer: -1))
+            takeCarToDestination()
+            XCTAssertTrue(sim.snapshot.goalReached)
+            XCTAssertEqual(objective.stage, .complete)
+            objective.reset()
+            sim = StreetSimulation(layout: layout)
+            XCTAssertEqual(objective.stage, .visitRoom)
+        }
     }
 }

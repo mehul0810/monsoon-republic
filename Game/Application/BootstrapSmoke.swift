@@ -1,9 +1,10 @@
 import AegisCore
+import MonsoonWorld
 import AegisMetal
 import Metal
 
 enum BootstrapSmoke {
-    enum Failure: Error { case resources, encoding, emptyFrame }
+    enum Failure: Error { case resources, encoding, emptyFrame, doorway }
 
     static func draw(layout: StreetLayout) throws {
         let renderer = try StreetRenderer(color: .bgra8Unorm_srgb, layout: layout)
@@ -19,8 +20,7 @@ enum BootstrapSmoke {
         depthDescriptor.usage = .renderTarget
         depthDescriptor.storageMode = .private
         guard let color = renderer.device.makeTexture(descriptor: colorDescriptor),
-              let depth = renderer.device.makeTexture(descriptor: depthDescriptor),
-              let command = renderer.queue.makeCommandBuffer() else { throw Failure.resources }
+              let depth = renderer.device.makeTexture(descriptor: depthDescriptor) else { throw Failure.resources }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = color
         pass.colorAttachments[0].loadAction = .clear
@@ -29,20 +29,34 @@ enum BootstrapSmoke {
         pass.depthAttachment.texture = depth
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.clearDepth = 1
-        guard renderer.encode(scene: StreetSimulation(layout: layout).snapshot,
-                              aspect: Float(width) / Float(height), pass: pass, command: command)
-        else { throw Failure.encoding }
-        command.commit()
-        command.waitUntilCompleted()
-        guard command.status == .completed else {
-            throw RenderError.badCommand(command.error?.localizedDescription ?? "Incomplete smoke frame")
+        func frame(_ snapshot: SceneSnapshot) throws -> [UInt32] {
+            guard let command = renderer.queue.makeCommandBuffer(),
+                  renderer.encode(scene: snapshot, aspect: Float(width) / Float(height),
+                                  pass: pass, command: command) else { throw Failure.encoding }
+            command.commit()
+            command.waitUntilCompleted()
+            guard command.status == .completed else {
+                throw RenderError.badCommand(command.error?.localizedDescription ?? "Incomplete smoke frame")
+            }
+            var pixels = [UInt32](repeating: 0, count: width * height)
+            pixels.withUnsafeMutableBytes {
+                color.getBytes($0.baseAddress!, bytesPerRow: width * 4,
+                               from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+            }
+            guard let first = pixels.first, pixels.contains(where: { $0 != first }) else { throw Failure.emptyFrame }
+            return pixels
         }
-        var pixels = [UInt32](repeating: 0, count: width * height)
-        pixels.withUnsafeMutableBytes {
-            color.getBytes($0.baseAddress!, bytesPerRow: width * 4,
-                           from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+
+        guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else { throw Failure.doorway }
+        var simulation = StreetSimulation(layout: layout)
+        for _ in 0..<45 { simulation.advance(elapsed: StreetSimulation.fixedStep, controls: Controls(steer: 1)) }
+        let outside = try frame(simulation.snapshot)
+        for _ in 0..<240 { simulation.advance(elapsed: StreetSimulation.fixedStep, controls: Controls(throttle: 1)) }
+        guard room.bounds.contains(simulation.snapshot.player.position, margin: -0.4) else { throw Failure.doorway }
+        let inside = try frame(simulation.snapshot)
+        guard zip(outside, inside).lazy.filter({ $0 != $1 }).prefix(100).count == 100 else {
+            throw Failure.emptyFrame
         }
-        guard let first = pixels.first, pixels.contains(where: { $0 != first }) else { throw Failure.emptyFrame }
-        print("Monsoon Republic: game-owned district loaded; AEGIS produced a nonuniform Metal frame on \(renderer.device.name).")
+        print("Monsoon Republic: AEGIS rendered distinct frames outside and inside the game-owned doorway on \(renderer.device.name).")
     }
 }

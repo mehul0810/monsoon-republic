@@ -3,8 +3,10 @@ import AegisCore
 import Foundation
 
 public enum DistrictLayout {
+    public static let bootstrapRoomIndex = 4
+
     public static func loadBootstrap() throws -> StreetLayout {
-        guard let url = Bundle.module.url(forResource: "bootstrap-v1", withExtension: "json",
+        guard let url = Bundle.module.url(forResource: "bootstrap-v2", withExtension: "json",
                                           subdirectory: "Districts")
         else { throw ScenePackError.resourceMissing }
         let input = try FileHandle(forReadingFrom: url)
