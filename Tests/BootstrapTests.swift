@@ -1,4 +1,5 @@
 import AegisCore
+import MonsoonAssets
 import MonsoonMissions
 import MonsoonWorld
 import XCTest
@@ -76,5 +77,11 @@ final class BootstrapTests: XCTestCase {
             sim = StreetSimulation(layout: layout)
             XCTAssertEqual(objective.stage, .visitRoom)
         }
+    }
+    func testAuthoredAwningIsBundledAndDecoded() throws {
+        let mesh = try DistrictDecoration.roomAwning()
+        XCTAssertEqual(mesh.vertices.count, 14)
+        XCTAssertEqual(mesh.indices.count, 18)
+        XCTAssertEqual(mesh.linearColor, [0.055, 0.29, 0.32])
     }
 }

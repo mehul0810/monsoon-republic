@@ -4,10 +4,11 @@ import AegisMetal
 import Metal
 
 enum BootstrapSmoke {
-    enum Failure: Error { case resources, encoding, emptyFrame, doorway }
+    enum Failure: Error { case resources, encoding, emptyFrame, doorway, absentDecoration }
 
-    static func draw(layout: StreetLayout) throws {
-        let renderer = try StreetRenderer(color: .bgra8Unorm_srgb, layout: layout)
+    static func draw(layout: StreetLayout, decoration: SceneMesh) throws {
+        let renderer = try StreetRenderer(color: .bgra8Unorm_srgb, layout: layout, decoration: decoration)
+        let control = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb, layout: layout)
         let width = 256, height = 144
         let colorDescriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm_srgb, width: width, height: height, mipmapped: false
@@ -29,7 +30,7 @@ enum BootstrapSmoke {
         pass.depthAttachment.texture = depth
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.clearDepth = 1
-        func frame(_ snapshot: SceneSnapshot) throws -> [UInt32] {
+        func frame(_ snapshot: SceneSnapshot, with renderer: StreetRenderer) throws -> [UInt32] {
             guard let command = renderer.queue.makeCommandBuffer(),
                   renderer.encode(scene: snapshot, aspect: Float(width) / Float(height),
                                   pass: pass, command: command) else { throw Failure.encoding }
@@ -50,13 +51,17 @@ enum BootstrapSmoke {
         guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else { throw Failure.doorway }
         var simulation = StreetSimulation(layout: layout)
         for _ in 0..<45 { simulation.advance(elapsed: StreetSimulation.fixedStep, controls: Controls(steer: 1)) }
-        let outside = try frame(simulation.snapshot)
+        let outside = try frame(simulation.snapshot, with: renderer)
+        let outsideWithoutMesh = try frame(simulation.snapshot, with: control)
+        guard zip(outside, outsideWithoutMesh).lazy.filter({ $0 != $1 }).prefix(12).count == 12 else {
+            throw Failure.absentDecoration
+        }
         for _ in 0..<240 { simulation.advance(elapsed: StreetSimulation.fixedStep, controls: Controls(throttle: 1)) }
         guard room.bounds.contains(simulation.snapshot.player.position, margin: -0.4) else { throw Failure.doorway }
-        let inside = try frame(simulation.snapshot)
+        let inside = try frame(simulation.snapshot, with: renderer)
         guard zip(outside, inside).lazy.filter({ $0 != $1 }).prefix(100).count == 100 else {
             throw Failure.emptyFrame
         }
-        print("Monsoon Republic: AEGIS rendered distinct frames outside and inside the game-owned doorway on \(renderer.device.name).")
+        print("Monsoon Republic: AEGIS rendered distinct frames with the authored awning and both sides of the doorway on \(renderer.device.name).")
     }
 }
