@@ -9,6 +9,20 @@ The final directory must not already exist and its parent must exist. The comman
 A failed run can leave the newly created directory or partial output behind. Normal `--smoke` writes no files.
 These views are not a substitute for the native route acceptance check.
 
+## Doorway camera diagnostic
+
+Run `swift run -c release monsoon-republic --doorway-qa` on the M1 Max to render the existing
+entry and exit route offscreen, one frame per fixed 1/60-second simulation step. It reports the maximum
+normalized mean absolute RGB difference between adjacent frames for each walking phase. A value above
+0.10 is marked `INVESTIGATE`; this is a review heuristic, not a camera-distance measurement or a pass/fail
+gate. A no-flag result does not prove the camera is smooth or the player is visible. The script exercises
+and excludes a deliberate vehicle transition and reset from the comparisons.
+
+To inspect the worst pairs, append `--output-dir /private/path/to/new-directory`. The parent must exist
+and the final directory must not exist; the four PNGs stay local. Compare the entry and exit pairs, and
+keep the commit, engine pin and console output with any private review. Scene or lighting changes can also
+raise the score. The diagnostic does not replace an interactive camera and player-visibility check.
+
 ## Scripted offscreen benchmark
 
 Run `swift run -c release monsoon-republic --benchmark-offscreen 3840 2160` for a bounded,

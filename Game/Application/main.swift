@@ -16,6 +16,15 @@ do {
     exit(2)
 }
 switch arguments {
+case .doorwayQA(let outputDirectory):
+    do {
+        let export = try outputDirectory.map { try SmokeFrameExport(path: $0) }
+        try DoorwayQA.run(layout: layout, decoration: awning, pointLight: pointLight,
+                          cameraOccluders: cameraOccluders, export: export)
+    } catch {
+        FileHandle.standardError.write(Data("Doorway QA failed: \(error)\n".utf8))
+        exit(1)
+    }
 case .benchmark(let width, let height):
     do {
         try DistrictBenchmark.run(layout: layout, decoration: awning, pointLight: pointLight,
