@@ -38,6 +38,28 @@ the parent must exist and the output directory must be new. The original `--door
 centered baseline. Both paths drive simulation controls, not native keyboard events. The renderer does
 not expose eye positions through its public API; verify camera motion and framing in a hands-on playtest.
 
+### Renderer comparison views
+
+For a private before/after comparison, run the same matrix command on each exact game/engine revision,
+using a different fresh output directory each time. Use these fixed route steps (world coordinates are metres;
+eye and target below are the recorded baseline at AEGIS `6e96a1b1a6e224283094fe14ccb9e518cd60a4eb`):
+
+| Image | View | Baseline eye `(x, y, z)` | Baseline target `(x, y, z)` |
+| --- | --- | --- | --- |
+| `turnExit-reset-0.png` | Exterior street | `(-1, 2.75, 11.7)` | `(-1, 1.53, 1)` |
+| `turnExit-entry-200.png` | Doorway and lit room | `(5.299929, 1.50645, 7.026497)` | `(15.999834, 1.53, 7.071474)` |
+| `turnExit-pivot-90.png` | Interior pivot | `(6.425035, 1.50645, 8.47141)` | `(7.879345, 1.238809, 6.093426)` |
+| `turnExit-vehicle-1.png` | Car and street materials | `(-1, 3.7, 9)` | `(-1, 1.45, -4)` |
+
+All four use 512 × 288 BGRA sRGB, the same district, awning, point light and fixed-step camera route.
+The current path renders directly to the sRGB target; it has no user exposure control. Keep dimensions,
+lighting and exposure/tone-map settings matched where available, and record any changes. The screenshots
+are scripted poses, not a locked camera API: a camera implementation change may alter eye or target even
+at the same route step, so verify camera equivalence before attributing differences to materials or lighting.
+Compare awning texture, surface detail, highlights, shadows, interior light and color clipping; keep images
+and logs private. This small target is a regression reference, not a photorealism or display-cadence test.
+For comparable timing context, run `--benchmark-offscreen 512 288` at both revisions using the protocol below.
+
 ## Scripted offscreen benchmark
 
 Run `swift run -c release monsoon-republic --benchmark-offscreen 3840 2160` for a bounded,
