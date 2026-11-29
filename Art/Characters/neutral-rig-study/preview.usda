@@ -1,0 +1,27 @@
+#usda 1.0
+(
+    defaultPrim = "Scene"
+    metersPerUnit = 1
+    upAxis = "Y"
+    startTimeCode = 0
+    endTimeCode = 60
+    timeCodesPerSecond = 30
+)
+def Xform "Scene" {
+    def SkelRoot "Person" ( prepend references = @./neutral-rig-study.usda@ ) {}
+    def Camera "Preview" {
+        float focalLength = 28
+        double3 xformOp:translate = (0, 0.91, 4.5)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Camera "Side" {
+        float focalLength = 28
+        double3 xformOp:translate = (4.5, 0.91, 0)
+        float xformOp:rotateY = 90
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY"]
+    }
+    def DistantLight "Key" {
+        float inputs:intensity = 2000
+        color3f inputs:color = (1, 1, 1)
+    }
+}

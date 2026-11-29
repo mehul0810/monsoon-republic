@@ -30,6 +30,8 @@ not something encoded by the current prototype boxes. The first usable version n
 at least idle, walk, reverse, turn, enter-car and exit-car transitions, with camera clearance and collision
 matching the moving body. Author or obtain assets with rights suitable for the private game and record
 provenance. Do not use a static decorative person as a substitute for a playable character.
+The [neutral rig study](../Art/Characters/neutral-rig-study/README.md) is an untextured source
+calibration for proportions and poses; it is not the playable human.
 
 ## Engine handoff and milestones
 
