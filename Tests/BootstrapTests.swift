@@ -78,6 +78,35 @@ final class BootstrapTests: XCTestCase {
             XCTAssertEqual(objective.stage, .visitRoom)
         }
     }
+    func testRoomObjectiveAdvancesOnlyAfterWalkingInside() throws {
+        let layout = try DistrictLayout.loadBootstrap()
+        let room = try XCTUnwrap(layout.interiors[DistrictLayout.bootstrapRoomIndex])
+        var objective = StreetRouteObjective(room: room, marker: layout.goal)
+        var sim = StreetSimulation(layout: layout)
+        func step(_ controls: Controls) {
+            sim.advance(elapsed: StreetSimulation.fixedStep, controls: controls)
+            objective.advance(sim.snapshot)
+        }
+
+        for _ in 0..<45 { step(Controls(steer: 1)) }
+        XCTAssertEqual(objective.stage, .visitRoom)
+        var crossedDoorway = false
+        var reachedInterior = false
+        for _ in 0..<235 {
+            step(Controls(throttle: 1))
+            XCTAssertFalse(sim.snapshot.driving)
+            let position = sim.snapshot.player.position
+            if room.bounds.contains(position, margin: -0.6) {
+                XCTAssertEqual(objective.stage, .driveToMarker)
+                reachedInterior = true
+                break
+            }
+            if room.bounds.contains(position) { crossedDoorway = true }
+            XCTAssertEqual(objective.stage, .visitRoom, "The objective must not advance at the doorway.")
+        }
+        XCTAssertTrue(crossedDoorway, "The walk must pass through the doorway before reaching the interior.")
+        XCTAssertTrue(reachedInterior, "The bounded walk must reach the interior objective.")
+    }
     func testCannotExitMovingCarButCanExitAfterStopping() throws {
         let layout = try DistrictLayout.loadBootstrap()
         var sim = StreetSimulation(layout: layout)
