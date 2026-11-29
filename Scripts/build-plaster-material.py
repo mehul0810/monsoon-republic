@@ -50,7 +50,8 @@ def sample(x, y):
     wear = max(0, -mottle - 45) // 4
     chip = 13 if grain < -121 and fleck < 5 else 0
     hairline = max(0, 13 - abs(fissure) * 6) if fissure_mask > 8 else 0
-    tone = macro // 14 + mottle // 15 + fleck // 18 + grain // 28 - wear - chip - hairline
+    # Keep broad marks quiet when the tile repeats; retain small flecks and hairlines.
+    tone = macro // 42 + mottle // 30 + fleck // 18 + grain // 28 - wear // 3 - chip - hairline
     base = (max(0, min(255, 194 + tone)), max(0, min(255, 181 + tone)),
             max(0, min(255, 159 + tone)), 255)
     roughness = max(184, min(247, 225 + mottle // 12 + fleck // 14 + grain // 48 + wear))

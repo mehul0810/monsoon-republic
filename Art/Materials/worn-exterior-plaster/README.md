@@ -5,7 +5,8 @@ entirely by `Scripts/build-plaster-material.py` from a fixed integer seed; they 
 scanned or third-party imagery. They are a private source asset, not installed on the game wall.
 
 - Both maps are periodic 256 × 256, tightly packed RGBA8 PNGs with opaque alpha. A 2 m repeat is a
-  starting scale for authoring, not a setting in the current district.
+  starting scale for authoring, not a setting in the current district. Broad color variation is restrained
+  to reduce obvious dark repeats while retaining small flecks and hairlines.
 - `base-color-srgb.png` contains warm plaster base color. It has an sRGB PNG tag; sample it as sRGB
   so it is decoded to linear before lighting. Its variation describes material color, not baked shadows.
 - `metallic-roughness-linear.png` is linear data with a PNG gamma of 1.0. Green is roughness (the current

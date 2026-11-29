@@ -2,6 +2,7 @@
 """Validate the original private plaster maps without external dependencies."""
 import importlib.util
 import struct
+import statistics
 import unittest
 import zlib
 from pathlib import Path
@@ -58,6 +59,18 @@ class PlasterMaterialTests(unittest.TestCase):
                                     for y in range(255) for x in range(256)) / (256 * 255)
             self.assertLessEqual(horizontal_seam, horizontal_interior * 1.5)
             self.assertLessEqual(vertical_seam, vertical_interior * 1.5)
+
+    def test_broad_mottle_is_subtle_but_fine_grain_remains(self):
+        # A prominent tile-sized mark repeats across a frontage. Compare 32px block
+        # averages separately from neighboring texels, which carry the fine grain.
+        red = self.base[::4]
+        blocks = [sum(red[y * 256 + x] for y in range(by, by + 32)
+                      for x in range(bx, bx + 32)) / 1024
+                  for by in range(0, 256, 32) for bx in range(0, 256, 32)]
+        neighbor_delta = sum(abs(red[y * 256 + x] - red[y * 256 + x + 1])
+                             for y in range(256) for x in range(255)) / (256 * 255)
+        self.assertLess(statistics.pstdev(blocks), 3.5)
+        self.assertGreater(neighbor_delta, 2.5)
 
     def test_color_and_linear_material_channels(self):
         self.assertEqual(set(self.base[3::4]), {255})
