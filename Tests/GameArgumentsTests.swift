@@ -1,0 +1,37 @@
+import Foundation
+@testable import MonsoonApplication
+import XCTest
+
+final class GameArgumentsTests: XCTestCase {
+    func testDefaultsAndMalformedArguments() throws {
+        XCTAssertEqual(try GameArguments.parse([]), .play(intervalsURL: nil))
+        XCTAssertEqual(try GameArguments.parse(["--smoke"]), .smoke(outputDirectory: nil))
+        XCTAssertEqual(try GameArguments.parse(["--window-smoke"]), .windowSmoke(intervalsURL: nil))
+        XCTAssertEqual(try GameArguments.parse(["--smoke", "--output-dir", "frames"]), .smoke(outputDirectory: "frames"))
+        for args in [["--record-presentation"], ["--record-presentation", ""],
+                     ["--smoke", "--record-presentation", "capture.txt"],
+                     ["--window-smoke", "--record-presentation", "capture.txt", "extra"]] {
+            XCTAssertThrowsError(try GameArguments.parse(args))
+        }
+    }
+
+    func testRecordingDestinationMustBeNewAndParentExist() throws {
+        let fm = FileManager.default
+        let parent = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: parent, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: parent) }
+        let output = parent.appendingPathComponent("capture.txt")
+        XCTAssertEqual(try GameArguments.parse(["--record-presentation", output.path]), .play(intervalsURL: output))
+        XCTAssertEqual(try GameArguments.parse(["--window-smoke", "--record-presentation", output.path]),
+                       .windowSmoke(intervalsURL: output))
+        XCTAssertFalse(fm.fileExists(atPath: output.path))
+        XCTAssertThrowsError(try PresentationOutput.validate(parent.appendingPathComponent("missing/capture").path))
+        XCTAssertThrowsError(try PresentationOutput.validate(parent.path + "/"))
+        try Data("keep".utf8).write(to: output)
+        XCTAssertThrowsError(try PresentationOutput.validate(output.path))
+        let link = parent.appendingPathComponent("dangling")
+        try fm.createSymbolicLink(atPath: link.path, withDestinationPath: parent.appendingPathComponent("absent").path)
+        XCTAssertThrowsError(try PresentationOutput.validate(link.path))
+        XCTAssertEqual(try Data(contentsOf: output), Data("keep".utf8))
+    }
+}

@@ -1,0 +1,58 @@
+import Darwin
+import Foundation
+
+enum GameArguments: Equatable {
+    case play(intervalsURL: URL?)
+    case windowSmoke(intervalsURL: URL?)
+    case smoke(outputDirectory: String?)
+
+    static let usage = "Usage: monsoon-republic [--record-presentation NEW_FILE | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY]]"
+
+    static func parse(_ args: [String]) throws -> GameArguments {
+        switch args {
+        case []: return .play(intervalsURL: nil)
+        case ["--window-smoke"]: return .windowSmoke(intervalsURL: nil)
+        case ["--smoke"]: return .smoke(outputDirectory: nil)
+        case let a where a.count == 3 && a[0] == "--smoke" && a[1] == "--output-dir" && !a[2].isEmpty:
+            return .smoke(outputDirectory: a[2])
+        case let a where a.count == 2 && a[0] == "--record-presentation":
+            return .play(intervalsURL: try PresentationOutput.validate(a[1]))
+        case let a where a.count == 3 && a[0] == "--window-smoke" && a[1] == "--record-presentation":
+            return .windowSmoke(intervalsURL: try PresentationOutput.validate(a[2]))
+        default: throw ArgumentError.usage
+        }
+    }
+}
+
+enum ArgumentError: LocalizedError {
+    case usage
+    case invalidOutput(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .usage: GameArguments.usage
+        case .invalidOutput(let reason): "Invalid presentation output: \(reason)"
+        }
+    }
+}
+
+enum PresentationOutput {
+    static func validate(_ path: String) throws -> URL {
+        guard !path.isEmpty, !path.hasSuffix("/") else {
+            throw ArgumentError.invalidOutput("provide a new file path")
+        }
+        let url = URL(fileURLWithPath: path)
+        var isDirectory: ObjCBool = false
+        let parent = url.deletingLastPathComponent().path
+        guard FileManager.default.fileExists(atPath: parent, isDirectory: &isDirectory), isDirectory.boolValue,
+              FileManager.default.isWritableFile(atPath: parent) else {
+            throw ArgumentError.invalidOutput("the parent directory must exist and be writable")
+        }
+        var info = stat()
+        let result = url.withUnsafeFileSystemRepresentation { lstat($0!, &info) }
+        guard result != 0, errno == ENOENT else {
+            throw ArgumentError.invalidOutput("the output path must not already exist")
+        }
+        return url
+    }
+}

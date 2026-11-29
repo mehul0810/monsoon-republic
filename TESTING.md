@@ -9,6 +9,26 @@ The final directory must not already exist and its parent must exist. The comman
 A failed run can leave the newly created directory or partial output behind. Normal `--smoke` writes no files.
 These views are not a substitute for the native route acceptance check.
 
+## Presentation interval capture
+
+On an unlocked Mac, use a new private file in an existing writable directory, for example:
+
+`swift run -c release monsoon-republic --record-presentation /private/path/route-intervals.txt`
+
+Play the native route below, then close the window normally with Esc to save. The file contains one
+presentation interval in milliseconds per line. The recorder captures at most 10,000 submitted drawables;
+keep its console summary, including missing callbacks, invalid timestamps or pairs, and excluded submissions,
+with the game and engine commits, Mac model, display resolution, and route notes. A forced exit can lose the
+capture. The destination must not already exist; if it appears during the run, the engine refuses to overwrite it
+and reports the save failure. An empty or incomplete capture is not a valid uninterrupted run.
+
+To summarize a nonempty capture with the pinned engine checkout, run
+`python3 .build/checkouts/aegis-engine/Scripts/analyze-frame-intervals.py /private/path/route-intervals.txt`.
+The results describe presentation intervals, not GPU execution time or a verified performance result; recording
+itself may affect cadence. Keep the raw output private. A non-foreground integration check is available with
+`--window-smoke --record-presentation /private/path/probe-intervals.txt`, but its brief stationary capture is
+not a gameplay measurement.
+
 ## Native route acceptance check
 
 Use an unlocked Mac desktop; allow the release build to finish before starting the check.

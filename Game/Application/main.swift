@@ -7,27 +7,32 @@ import MonsoonAssets
 let layout = try DistrictLayout.loadBootstrap()
 let pointLight = DistrictLayout.bootstrapPointLight(in: layout)
 let awning = try DistrictDecoration.roomAwning()
-let arguments = Array(CommandLine.arguments.dropFirst())
+let arguments: GameArguments
+do {
+    arguments = try GameArguments.parse(Array(CommandLine.arguments.dropFirst()))
+} catch {
+    FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+    exit(2)
+}
 switch arguments {
-case let args where args == ["--smoke"] ||
-    (args.count == 3 && args[0] == "--smoke" && args[1] == "--output-dir"):
+case .smoke(let outputDirectory):
     do {
-        let export = try arguments.count == 3 ? SmokeFrameExport(path: arguments[2]) : nil
+        let export = try outputDirectory.map { try SmokeFrameExport(path: $0) }
         try BootstrapSmoke.draw(layout: layout, decoration: awning, pointLight: pointLight, export: export)
     } catch {
         print("Monsoon Republic smoke failed: \(error)")
         exit(1)
     }
-case ["--window-smoke"]:
+case .windowSmoke(let intervalsURL):
     do {
         let count = try NativeStreetApp.probeWindow(layout: layout, title: "Monsoon Republic · Presentation Check",
-                                                    decoration: awning, pointLight: pointLight)
+                                                    decoration: awning, pointLight: pointLight, intervalsURL: intervalsURL)
         print("Monsoon Republic window presented \(count) Metal drawables.")
     } catch {
         print("Monsoon Republic window smoke failed: \(error). Use an unlocked Mac desktop session.")
         exit(1)
     }
-case []:
+case .play(let intervalsURL):
     guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else {
         print("The bootstrap district is missing its objective room.")
         exit(1)
@@ -37,8 +42,6 @@ case []:
         objective.advance(scene)
         return objective.instruction
     }, reset: { objective.reset() })
-    NativeStreetApp.run(layout: layout, title: "Monsoon Republic · Development Build", presentation: presentation, decoration: awning, pointLight: pointLight)
-default:
-    print("Usage: monsoon-republic [--smoke [--output-dir NEW_DIRECTORY] | --window-smoke]")
-    exit(2)
+    NativeStreetApp.run(layout: layout, title: "Monsoon Republic · Development Build", presentation: presentation,
+                        decoration: awning, pointLight: pointLight, intervalsURL: intervalsURL)
 }
