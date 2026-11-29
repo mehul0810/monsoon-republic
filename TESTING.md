@@ -60,6 +60,13 @@ Compare awning texture, surface detail, highlights, shadows, interior light and 
 and logs private. This small target is a regression reference, not a photorealism or display-cadence test.
 For comparable timing context, run `--benchmark-offscreen 512 288` at both revisions using the protocol below.
 
+### Private plaster asset
+
+The original worn-plaster source maps, channel conventions and repeatable tile preview are documented in
+`Art/Materials/worn-exterior-plaster/README.md`. Run `python3 Scripts/test-plaster-material.py` and
+`python3 Scripts/build-plaster-material.py --check` to verify their channels, PNG metadata and generation.
+The current pinned renderer does not apply the material to the playable wall.
+
 ### Close material reference shots
 
 For a closer private comparison, run from the repository root with a new output directory:
