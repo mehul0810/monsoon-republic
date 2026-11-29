@@ -1,4 +1,5 @@
 import AegisPlatform
+import AegisMetal
 import Foundation
 import MonsoonWorld
 import MonsoonMissions
@@ -8,6 +9,10 @@ let layout = try DistrictLayout.loadBootstrap()
 let pointLight = DistrictLayout.bootstrapPointLight(in: layout)
 let awning = try DistrictDecoration.roomAwning()
 let cameraOccluders = try DistrictDecoration.roomAwningCameraOccluders(for: awning)
+let cameraContinuity = try MonsoonCamera.continuity()
+let cameraStatusChanged: @MainActor (StreetCameraStatus) -> Void = { status in
+    print("Camera status: \(status)")
+}
 let arguments: GameArguments
 do {
     arguments = try GameArguments.parse(Array(CommandLine.arguments.dropFirst()))
@@ -20,7 +25,7 @@ case .doorwayQA(let outputDirectory):
     do {
         let export = try outputDirectory.map { try SmokeFrameExport(path: $0) }
         try DoorwayQA.run(layout: layout, decoration: awning, pointLight: pointLight,
-                          cameraOccluders: cameraOccluders, export: export)
+                          cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, export: export)
     } catch {
         FileHandle.standardError.write(Data("Doorway QA failed: \(error)\n".utf8))
         exit(1)
@@ -28,7 +33,7 @@ case .doorwayQA(let outputDirectory):
 case .benchmark(let width, let height):
     do {
         try DistrictBenchmark.run(layout: layout, decoration: awning, pointLight: pointLight,
-                                  cameraOccluders: cameraOccluders, width: width, height: height)
+                                  cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, width: width, height: height)
     } catch {
         FileHandle.standardError.write(Data("Offscreen benchmark failed: \(error)\n".utf8))
         exit(1)
@@ -36,7 +41,7 @@ case .benchmark(let width, let height):
 case .smoke(let outputDirectory):
     do {
         let export = try outputDirectory.map { try SmokeFrameExport(path: $0) }
-        try BootstrapSmoke.draw(layout: layout, decoration: awning, pointLight: pointLight, cameraOccluders: cameraOccluders, export: export)
+        try BootstrapSmoke.draw(layout: layout, decoration: awning, pointLight: pointLight, cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, export: export)
     } catch {
         print("Monsoon Republic smoke failed: \(error)")
         exit(1)
@@ -45,7 +50,8 @@ case .windowSmoke(let intervalsURL):
     do {
         let count = try NativeStreetApp.probeWindow(layout: layout, title: "Monsoon Republic · Presentation Check",
                                                     decoration: awning, pointLight: pointLight, intervalsURL: intervalsURL,
-                                                    frameRate: .sixty, cameraOccluders: cameraOccluders)
+                                                    frameRate: .sixty, cameraOccluders: cameraOccluders,
+                                                    cameraContinuity: cameraContinuity, cameraStatusChanged: cameraStatusChanged)
         print("Monsoon Republic window presented \(count) Metal drawables.")
     } catch {
         print("Monsoon Republic window smoke failed: \(error). Use an unlocked Mac desktop session.")
@@ -63,5 +69,6 @@ case .play(let intervalsURL):
     }, reset: { objective.reset() })
     NativeStreetApp.run(layout: layout, title: "Monsoon Republic · Development Build", presentation: presentation,
                         decoration: awning, pointLight: pointLight, intervalsURL: intervalsURL, frameRate: .sixty,
-                        cameraOccluders: cameraOccluders)
+                        cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity,
+                        cameraStatusChanged: cameraStatusChanged)
 }

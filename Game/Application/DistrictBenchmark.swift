@@ -6,21 +6,22 @@ import MonsoonMissions
 import MonsoonWorld
 
 enum DistrictBenchmark {
-    enum Failure: Error { case missingRoom, missingLight, route, allocation, render, readback, timing }
+    enum Failure: Error {
+        case missingRoom, missingLight, route, allocation, render, readback, timing
+        case camera(StreetCameraStatus)
+    }
 
-    /// The existing acceptance route, sampled every two fixed simulation steps (30 samples per simulated second).
+    /// The existing acceptance route, with one snapshot for every fixed simulation step.
     static func route(layout: StreetLayout) throws -> [SceneSnapshot] {
         guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else { throw Failure.missingRoom }
         var objective = StreetRouteObjective(room: room, marker: layout.goal)
         var simulation = StreetSimulation(layout: layout)
         var snapshots: [SceneSnapshot] = []
-        var tick = 0
         func advance(_ count: Int, _ controls: Controls) {
             for _ in 0..<count {
                 simulation.advance(elapsed: StreetSimulation.fixedStep, controls: controls)
                 objective.advance(simulation.snapshot)
-                tick += 1
-                if tick.isMultiple(of: 2) { snapshots.append(simulation.snapshot) }
+                snapshots.append(simulation.snapshot)
             }
         }
         advance(45, Controls(steer: 1))
@@ -37,11 +38,13 @@ enum DistrictBenchmark {
     }
 
     static func run(layout: StreetLayout, decoration: SceneMesh, pointLight: ScenePointLight?,
-                    cameraOccluders: CameraOccluders, width: Int, height: Int) throws {
+                    cameraOccluders: CameraOccluders, cameraContinuity: StreetCameraContinuityOptions,
+                    width: Int, height: Int) throws {
         guard let pointLight else { throw Failure.missingLight }
         let snapshots = try route(layout: layout)
         let renderer = try StreetRenderer(color: .bgra8Unorm_srgb, layout: layout, decoration: decoration,
-                                          pointLight: pointLight, cameraOccluders: cameraOccluders)
+                                          pointLight: pointLight, cameraOccluders: cameraOccluders,
+                                          cameraContinuity: cameraContinuity)
         let device = renderer.device
         let profile = RenderDeviceProfile(device: device)
         let budget = 128 * 1024 * 1024
@@ -70,13 +73,18 @@ enum DistrictBenchmark {
         pass.depthAttachment.storeAction = .dontCare
         pass.depthAttachment.clearDepth = 1
 
-        func render(_ snapshot: SceneSnapshot, readPixels: Bool) throws -> (Double, Double, Double) {
+        func render(_ snapshot: SceneSnapshot, readPixels: Bool) throws -> (Double, Double, Double, StreetCameraStatus) {
             let start = ProcessInfo.processInfo.systemUptime
-            guard let command = renderer.queue.makeCommandBuffer(),
-                  renderer.encode(scene: snapshot, aspect: Float(width) / Float(height), pass: pass, command: command)
-            else { throw Failure.render }
+            guard let command = renderer.queue.makeCommandBuffer() else { throw Failure.render }
+            guard renderer.encode(scene: snapshot, aspect: Float(width) / Float(height), pass: pass, command: command,
+                                  elapsed: Float(StreetSimulation.fixedStep)) else { throw Failure.camera(renderer.cameraStatus) }
+            let status = renderer.cameraStatus
             if readPixels {
-                guard let blit = command.makeBlitCommandEncoder() else { throw Failure.render }
+                guard let blit = command.makeBlitCommandEncoder() else {
+                    command.commit()
+                    command.waitUntilCompleted()
+                    throw Failure.render
+                }
                 blit.copy(from: color, sourceSlice: 0, sourceLevel: 0, sourceOrigin: .init(x: 0, y: 0, z: 0),
                           sourceSize: .init(width: width, height: height, depth: 1), to: readback,
                           destinationOffset: 0, destinationBytesPerRow: plan.readbackStride,
@@ -88,9 +96,13 @@ enum DistrictBenchmark {
             command.waitUntilCompleted()
             let finished = ProcessInfo.processInfo.systemUptime
             guard command.status == .completed else { throw Failure.render }
+            switch status {
+            case .tracking, .driving, .blocked: break
+            default: throw Failure.camera(status)
+            }
             let gpu = (command.gpuEndTime - command.gpuStartTime) * 1000
             guard gpu.isFinite, gpu > 0 else { throw Failure.timing }
-            return ((submitted - start) * 1000, gpu, (finished - start) * 1000)
+            return ((submitted - start) * 1000, gpu, (finished - start) * 1000, status)
         }
         func sampledPixels() -> [UInt32] {
             let pixels = readback.contents().assumingMemoryBound(to: UInt32.self)
@@ -99,18 +111,31 @@ enum DistrictBenchmark {
                                              + (2 * x + 1) * width / 60] }
             }
         }
-        _ = try render(snapshots[0], readPixels: true)
+        renderer.resetCamera()
+        _ = try render(snapshots[1], readPixels: true)
         let first = sampledPixels()
+        renderer.resetCamera()
         _ = try render(snapshots[snapshots.count - 1], readPixels: true)
         let last = sampledPixels()
         guard Set(first).count > 24, Set(last).count > 24,
               zip(first, last).filter({ $0 != $1 }).count > 100 else { throw Failure.readback }
+        renderer.resetCamera()
         for frame in snapshots.prefix(10) { _ = try render(frame, readPixels: false) }
+        renderer.resetCamera()
+        var previousDriving: Bool?
+        var blockedVisible = 0, blockedHidden = 0
         var cpu: [Double] = [], gpu: [Double] = [], wall: [Double] = []
-        cpu.reserveCapacity(snapshots.count); gpu.reserveCapacity(snapshots.count); wall.reserveCapacity(snapshots.count)
-        for frame in snapshots {
+        cpu.reserveCapacity(snapshots.count / 2); gpu.reserveCapacity(snapshots.count / 2); wall.reserveCapacity(snapshots.count / 2)
+        for (index, frame) in snapshots.enumerated() {
+            if let previousDriving, previousDriving != frame.driving { renderer.resetCamera() }
+            previousDriving = frame.driving
             let sample = try render(frame, readPixels: false)
-            cpu.append(sample.0); gpu.append(sample.1); wall.append(sample.2)
+            if case .blocked(let visible) = sample.3 {
+                if visible { blockedVisible += 1 } else { blockedHidden += 1 }
+            }
+            if (index + 1).isMultiple(of: 2) {
+                cpu.append(sample.0); gpu.append(sample.1); wall.append(sample.2)
+            }
         }
         func report(_ label: String, _ values: [Double]) throws {
             guard let stats = FrameStatistics(milliseconds: values, budget: 1000.0 / 60.0) else { throw Failure.timing }
@@ -119,9 +144,10 @@ enum DistrictBenchmark {
                          stats.maxMilliseconds, stats.overBudget, stats.count))
         }
         print("Monsoon serial offscreen benchmark | \(device.name) | render target \(color.width)×\(color.height)")
-        print("Route: room → car → marker; \(snapshots.count) frames, 30 samples per simulated second; 10 warmup frames.")
+        print("Route: room → car → marker; \(cpu.count) timed frames, 30 samples per simulated second; camera updated at 60 Hz; 10 warmup frames.")
         print("Estimated target and readback allocation: \(plan.estimatedTotalBytes) bytes (cap \(budget)).")
         print("First and last frame readback: nonempty and distinct.")
+        print("Camera continuity enabled; blocked: \(blockedVisible) frames with proxy samples visible, \(blockedHidden) hidden.")
         try report("CPU encode + submit", cpu)
         try report("GPU command time", gpu)
         try report("CPU encode + submit + GPU wait", wall)

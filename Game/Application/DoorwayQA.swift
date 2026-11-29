@@ -29,7 +29,10 @@ enum DoorwayFrameComparison {
 }
 
 enum DoorwayQA {
-    enum Failure: Error { case missingRoom, missingLight, resources, render, route, comparison }
+    enum Failure: Error {
+        case missingRoom, missingLight, resources, render, route, comparison
+        case camera(StreetCameraStatus)
+    }
     private struct Frame {
         let scene: SceneSnapshot
         let pixels: [UInt32]
@@ -42,11 +45,13 @@ enum DoorwayQA {
     }
 
     static func run(layout: StreetLayout, decoration: SceneMesh, pointLight: ScenePointLight?,
-                    cameraOccluders: CameraOccluders, export: SmokeFrameExport?) throws {
+                    cameraOccluders: CameraOccluders, cameraContinuity: StreetCameraContinuityOptions,
+                    export: SmokeFrameExport?) throws {
         guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else { throw Failure.missingRoom }
         guard let pointLight else { throw Failure.missingLight }
         let renderer = try StreetRenderer(color: .bgra8Unorm_srgb, layout: layout, decoration: decoration,
-                                          pointLight: pointLight, cameraOccluders: cameraOccluders)
+                                          pointLight: pointLight, cameraOccluders: cameraOccluders,
+                                          cameraContinuity: cameraContinuity)
         let width = 256, height = 144
         let colorDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb,
                                                                   width: width, height: height, mipmapped: false)
@@ -67,13 +72,22 @@ enum DoorwayQA {
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.clearDepth = 1
 
+        var blockedVisible = 0, blockedHidden = 0
         func render(_ scene: SceneSnapshot) throws -> Frame {
-            guard let command = renderer.queue.makeCommandBuffer(),
-                  renderer.encode(scene: scene, aspect: Float(width) / Float(height), pass: pass, command: command)
-            else { throw Failure.render }
+            guard let command = renderer.queue.makeCommandBuffer() else { throw Failure.render }
+            guard renderer.encode(scene: scene, aspect: Float(width) / Float(height), pass: pass, command: command,
+                                  elapsed: Float(StreetSimulation.fixedStep))
+            else { throw Failure.camera(renderer.cameraStatus) }
+            let status = renderer.cameraStatus
             command.commit()
             command.waitUntilCompleted()
             guard command.status == .completed else { throw Failure.render }
+            switch status {
+            case .tracking, .driving: break
+            case .blocked(let visible):
+                if visible { blockedVisible += 1 } else { blockedHidden += 1 }
+            default: throw Failure.camera(status)
+            }
             var pixels = [UInt32](repeating: 0, count: width * height)
             pixels.withUnsafeMutableBytes {
                 color.getBytes($0.baseAddress!, bytesPerRow: width * 4,
@@ -88,9 +102,11 @@ enum DoorwayQA {
         var entryPeak: Peak?, exitPeak: Peak?
         var entryCount = 0, exitCount = 0, resets = 0, vehicleTransitions = 0
         func observe(_ scene: SceneSnapshot, phase: String, step: Int, reset: Bool = false) throws {
+            let event = DoorwayFrameComparison.event(previousDriving: previous.scene.driving,
+                                                     driving: scene.driving, reset: reset)
+            if event != .continuous { renderer.resetCamera() }
             let current = try render(scene)
-            switch DoorwayFrameComparison.event(previousDriving: previous.scene.driving,
-                                                driving: current.scene.driving, reset: reset) {
+            switch event {
             case .reset: resets += 1
             case .vehicleTransition: vehicleTransitions += 1
             case .continuous:
@@ -144,6 +160,7 @@ enum DoorwayQA {
         try report("entry", entryPeak, entryCount)
         try report("exit", exitPeak, exitCount)
         print("Excluded deliberate cuts: \(vehicleTransitions) vehicle transition, \(resets) reset.")
+        print("Camera blocked: \(blockedVisible) frames with proxy samples visible; \(blockedHidden) with samples hidden.")
         if let export { print("Worst frame pairs saved to \(export.directory.path).") }
         print("Diagnostic only: image changes can have other causes; inspect frames and playtest in motion.")
     }

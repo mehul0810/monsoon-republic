@@ -16,7 +16,8 @@ entry and exit route offscreen, one frame per fixed 1/60-second simulation step.
 normalized mean absolute RGB difference between adjacent frames for each walking phase. A value above
 0.10 is marked `INVESTIGATE`; this is a review heuristic, not a camera-distance measurement or a pass/fail
 gate. A no-flag result does not prove the camera is smooth or the player is visible. The script exercises
-and excludes a deliberate vehicle transition and reset from the comparisons.
+and excludes a deliberate vehicle transition and reset from the comparisons. It uses the same camera
+continuity settings as the native game, reports blocked frames and fails on rejected camera views.
 
 To inspect the worst pairs, append `--output-dir /private/path/to/new-directory`. The parent must exist
 and the final directory must not exist; the four PNGs stay local. Compare the entry and exit pairs, and
@@ -28,8 +29,9 @@ raise the score. The diagnostic does not replace an interactive camera and playe
 Run `swift run -c release monsoon-republic --benchmark-offscreen 3840 2160` for a bounded,
 serial Metal render of the current room → car → marker route. Width must be 320–3840 pixels and
 height 200–2160 pixels; a checked 128 MiB logical target/readback allocation cap also applies.
-It samples 463 frames from 30 positions per simulated second, after ten warmup renders, and checks
-that the first and last readbacks are nonempty and distinct. Results go to the console; no files or
+It advances the camera and renders every 1/60-second simulation step, sampling timings for 463 frames
+at 30 positions per simulated second after ten warmup renders. It checks that the first and last readbacks
+are nonempty and distinct. Results go to the console; no files or
 window are created. Record the game and engine commits, Mac and toolchain, target dimensions,
 thermal and background-load conditions when retaining a private result. For a repeatability check, run
 one separate full benchmark as warm-up, then five consecutive runs at the same dimensions. Each invocation
@@ -38,6 +40,8 @@ separate; do not combine per-run percentiles or discard maximum outliers. Note u
 and thermal conditions, and keep any machine-specific logs private.
 
 The report separates CPU encode and submission, GPU command duration, and CPU encode plus GPU wait.
+The benchmark uses the continuity camera at 1/60-second steps and reports blocked camera states. Treat runs
+before and after enabling continuity as different workloads.
 Frames are serialized and no display presentation occurs; the 16.67 ms count is a reference threshold,
 not evidence of a sustained 60 FPS displayed game or a 4K interactive result. Compare the same route,
 dimensions, settings and hardware, and use the native acceptance route for displayed-frame pacing.

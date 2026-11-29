@@ -179,7 +179,8 @@ final class BootstrapTests: XCTestCase {
     }
     func testOffscreenBenchmarkFollowsBoundedDistrictRoute() throws {
         let frames = try DistrictBenchmark.route(layout: DistrictLayout.loadBootstrap())
-        XCTAssertEqual(frames.count, 463)
+        XCTAssertEqual(frames.count, 926)
+        XCTAssertEqual(frames.count / 2, 463)
         XCTAssertTrue(frames.contains { $0.driving })
         XCTAssertEqual(frames.last?.goalReached, true)
     }

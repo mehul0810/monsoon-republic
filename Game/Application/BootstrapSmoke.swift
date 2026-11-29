@@ -5,19 +5,23 @@ import AegisMetal
 import Metal
 
 enum BootstrapSmoke {
-    enum Failure: Error { case resources, encoding, emptyFrame, doorway, absentDecoration, absentTexture, absentLighting, distantStreetChanged }
+    enum Failure: Error {
+        case resources, encoding, emptyFrame, doorway, absentDecoration, absentTexture, absentLighting, distantStreetChanged
+        case camera(StreetCameraStatus)
+    }
 
     static func draw(layout: StreetLayout, decoration: SceneMesh, pointLight: ScenePointLight?,
-                     cameraOccluders: CameraOccluders, export: SmokeFrameExport? = nil) throws {
+                     cameraOccluders: CameraOccluders, cameraContinuity: StreetCameraContinuityOptions,
+                     export: SmokeFrameExport? = nil) throws {
         guard let pointLight else { throw Failure.absentLighting }
         let renderer = try StreetRenderer(color: .bgra8Unorm_srgb, layout: layout, decoration: decoration,
-                                          pointLight: pointLight, cameraOccluders: cameraOccluders)
+                                          pointLight: pointLight, cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity)
         let unlit = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb,
-                                       layout: layout, decoration: decoration, cameraOccluders: cameraOccluders)
-        let control = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb, layout: layout, pointLight: pointLight, cameraOccluders: cameraOccluders)
+                                       layout: layout, decoration: decoration, cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity)
+        let control = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb, layout: layout, pointLight: pointLight, cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity)
         let flat = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb, layout: layout,
                                       decoration: DistrictDecoration.roomAwning(textured: false), pointLight: pointLight,
-                                      cameraOccluders: cameraOccluders)
+                                      cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity)
         let width = 256, height = 144
         let colorDescriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm_srgb, width: width, height: height, mipmapped: false
@@ -40,14 +44,17 @@ enum BootstrapSmoke {
         pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.clearDepth = 1
         func frame(_ snapshot: SceneSnapshot, with renderer: StreetRenderer) throws -> [UInt32] {
-            guard let command = renderer.queue.makeCommandBuffer(),
-                  renderer.encode(scene: snapshot, aspect: Float(width) / Float(height),
-                                  pass: pass, command: command) else { throw Failure.encoding }
+            guard let command = renderer.queue.makeCommandBuffer() else { throw Failure.encoding }
+            guard renderer.encode(scene: snapshot, aspect: Float(width) / Float(height),
+                                  pass: pass, command: command, elapsed: Float(StreetSimulation.fixedStep))
+            else { throw Failure.camera(renderer.cameraStatus) }
+            let status = renderer.cameraStatus
             command.commit()
             command.waitUntilCompleted()
             guard command.status == .completed else {
                 throw RenderError.badCommand(command.error?.localizedDescription ?? "Incomplete smoke frame")
             }
+            guard status == .tracking else { throw Failure.camera(status) }
             var pixels = [UInt32](repeating: 0, count: width * height)
             pixels.withUnsafeMutableBytes {
                 color.getBytes($0.baseAddress!, bytesPerRow: width * 4,
@@ -59,23 +66,31 @@ enum BootstrapSmoke {
 
         guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else { throw Failure.doorway }
         var simulation = StreetSimulation(layout: layout)
-        let street = try frame(simulation.snapshot, with: renderer)
-        let streetUnlit = try frame(simulation.snapshot, with: unlit)
-        guard street == streetUnlit else { throw Failure.distantStreetChanged }
-        for _ in 0..<45 { simulation.advance(elapsed: StreetSimulation.fixedStep, controls: Controls(steer: 1)) }
-        let outside = try frame(simulation.snapshot, with: renderer)
-        let outsideWithoutMesh = try frame(simulation.snapshot, with: control)
-        guard zip(outside, outsideWithoutMesh).lazy.filter({ $0 != $1 }).prefix(12).count == 12 else {
+        func frames(_ scene: SceneSnapshot) throws -> [[UInt32]] {
+            try [frame(scene, with: renderer), frame(scene, with: unlit),
+                 frame(scene, with: control), frame(scene, with: flat)]
+        }
+        var views = try frames(simulation.snapshot)
+        let street = views[0]
+        guard street == views[1] else { throw Failure.distantStreetChanged }
+        for _ in 0..<45 {
+            simulation.advance(elapsed: StreetSimulation.fixedStep, controls: Controls(steer: 1))
+            views = try frames(simulation.snapshot)
+        }
+        let outside = views[0]
+        guard zip(outside, views[2]).lazy.filter({ $0 != $1 }).prefix(12).count == 12 else {
             throw Failure.absentDecoration
         }
-        let outsideFlat = try frame(simulation.snapshot, with: flat)
-        guard zip(outside, outsideFlat).lazy.filter({ $0 != $1 }).prefix(12).count == 12 else {
+        guard zip(outside, views[3]).lazy.filter({ $0 != $1 }).prefix(12).count == 12 else {
             throw Failure.absentTexture
         }
-        for _ in 0..<240 { simulation.advance(elapsed: StreetSimulation.fixedStep, controls: Controls(throttle: 1)) }
+        for _ in 0..<240 {
+            simulation.advance(elapsed: StreetSimulation.fixedStep, controls: Controls(throttle: 1))
+            views = try frames(simulation.snapshot)
+        }
         guard room.bounds.contains(simulation.snapshot.player.position, margin: -0.4) else { throw Failure.doorway }
-        let inside = try frame(simulation.snapshot, with: renderer)
-        let insideUnlit = try frame(simulation.snapshot, with: unlit)
+        let inside = views[0]
+        let insideUnlit = views[1]
         var warmPixelCount = 0
         var maxRedIncrease = 0
         var changedInteriorPixels = 0

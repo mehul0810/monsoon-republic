@@ -1,7 +1,67 @@
+import AegisCore
+import MonsoonAssets
+import MonsoonWorld
 @testable import MonsoonApplication
+import simd
 import XCTest
 
 final class DoorwayQATests: XCTestCase {
+    func testContinuityUsesFullRotatingPlayerBounds() throws {
+        let options = try MonsoonCamera.continuity()
+        let proxy = options.proxy
+        XCTAssertEqual(proxy.lower, SIMD3<Float>(-0.325, 0, -0.325))
+        XCTAssertEqual(proxy.upper, SIMD3<Float>(0.325, 1.815, 0.325))
+        XCTAssertGreaterThan(proxy.upper.x * proxy.upper.x, 0.275 * 0.275 + 0.17 * 0.17)
+        XCTAssertEqual(options.anticipation, 6.5)
+        XCTAssertEqual(options.speed, 6)
+    }
+
+    func testFullProxyTracksDistrictDoorwayWithoutEyeJumps() throws {
+        let layout = try DistrictLayout.loadBootstrap()
+        let awning = try DistrictDecoration.roomAwning()
+        let occluders = try DistrictDecoration.roomAwningCameraOccluders(for: awning)
+        let options = try MonsoonCamera.continuity()
+        var solver = try XCTUnwrap(CameraContinuity(proxy: options.proxy, walls: layout.pedestrianObstacles,
+                                                     occluders: occluders, anticipation: options.anticipation,
+                                                     speed: options.speed))
+        var simulation = StreetSimulation(layout: layout)
+        func cameraInputs() -> (SIMD3<Float>, SIMD3<Float>, SIMD3<Float>) {
+            let pose = simulation.snapshot.player
+            let forward = pose.forward
+            let wanted = pose.position - forward * 4.7
+            let arm = FollowCamera.clearDistance(from: pose.position, toward: wanted, blockers: layout.pedestrianObstacles)
+            let position = pose.position - forward * arm
+            return (SIMD3(pose.position.x, 0, pose.position.y),
+                    SIMD3(pose.position.x + forward.x * 6, 1.53, pose.position.y + forward.y * 6),
+                    SIMD3(position.x, 2.75, position.y))
+        }
+        let (anchor, target, initialEye) = cameraInputs()
+        let seedEye = FollowCamera.clearEye(anchor: simulation.snapshot.player.position, target: target, eye: initialEye,
+                                            blockers: layout.pedestrianObstacles, occluders: occluders)
+        guard case .tracking(let seeded) = solver.seed(eye: seedEye, anchor: anchor, target: target, aspect: 16 / 9)
+        else { return XCTFail("The initial camera seed must be visible.") }
+        var previous = seeded
+        for (count, controls) in [(45, Controls(steer: 1)), (235, Controls(throttle: 1)),
+                                  (235, Controls(throttle: -1))] {
+            for _ in 0..<count {
+                simulation.advance(elapsed: StreetSimulation.fixedStep, controls: controls)
+                let (anchor, target, wanted) = cameraInputs()
+                let outcome = solver.update(anchor: anchor, target: target, preferredEye: wanted,
+                                            aspect: 16 / 9, elapsed: Float(StreetSimulation.fixedStep))
+                guard case .tracking(let eye) = outcome else { return XCTFail("Unexpected camera state: \(outcome)") }
+                XCTAssertLessThanOrEqual(simd_distance(previous, eye), 0.1001)
+                previous = eye
+            }
+        }
+        solver.reset()
+        simulation = StreetSimulation(layout: layout)
+        let (resetAnchor, resetTarget, resetEye) = cameraInputs()
+        guard case .tracking(let afterReset) = solver.seed(eye: resetEye, anchor: resetAnchor,
+                                                           target: resetTarget, aspect: 16 / 9)
+        else { return XCTFail("The reset camera must reseed successfully.") }
+        XCTAssertEqual(afterReset, seeded)
+    }
+
     func testDifferenceAndDeliberateCuts() throws {
         XCTAssertEqual(try XCTUnwrap(DoorwayFrameComparison.difference([0xff000000], [0xffffffff])), 1, accuracy: 0.000001)
         XCTAssertEqual(try XCTUnwrap(DoorwayFrameComparison.difference([0xff112233], [0x00112233])), 0, accuracy: 0.000001)
