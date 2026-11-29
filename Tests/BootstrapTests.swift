@@ -60,23 +60,34 @@ final class BootstrapTests: XCTestCase {
             step(320, Controls(throttle: 1))
         }
 
+        XCTAssertEqual(objective.instruction, "Cross east and walk through the open doorway")
         takeCarToDestination()
         XCTAssertTrue(sim.snapshot.goalReached)
         XCTAssertEqual(objective.stage, .visitRoom, "Driving to the marker early cannot complete this objective.")
+        XCTAssertEqual(objective.instruction, "Cross east and walk through the open doorway")
         sim = StreetSimulation(layout: layout)
 
         for _ in 0..<2 {
             step(45, Controls(steer: 1))
             step(235, Controls(throttle: 1))
             XCTAssertEqual(objective.stage, .driveToMarker)
+            XCTAssertEqual(objective.instruction, "Find the car · Press E when close · Drive to the road markers")
             step(235, Controls(throttle: -1))
             step(45, Controls(steer: -1))
-            takeCarToDestination()
+            step(45, Controls(throttle: 1))
+            XCTAssertFalse(sim.snapshot.driving)
+            XCTAssertEqual(objective.instruction, "Find the car · Press E when close · Drive to the road markers")
+            step(1, Controls(interact: true))
+            XCTAssertTrue(sim.snapshot.driving)
+            XCTAssertEqual(objective.instruction, "Find the car · Press E when close · Drive to the road markers")
+            step(320, Controls(throttle: 1))
             XCTAssertTrue(sim.snapshot.goalReached)
             XCTAssertEqual(objective.stage, .complete)
+            XCTAssertEqual(objective.instruction, "Route complete · R to replay")
             objective.reset()
             sim = StreetSimulation(layout: layout)
             XCTAssertEqual(objective.stage, .visitRoom)
+            XCTAssertEqual(objective.instruction, "Cross east and walk through the open doorway")
         }
     }
     func testRoomObjectiveAdvancesOnlyAfterWalkingInside() throws {

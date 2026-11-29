@@ -36,7 +36,7 @@ public struct StreetRouteObjective {
     public var instruction: String {
         switch stage {
         case .visitRoom: "Cross east and walk through the open doorway"
-        case .driveToMarker: "Return to the car and drive to the green markers"
+        case .driveToMarker: "Find the car · Press E when close · Drive to the road markers"
         case .complete: "Route complete · R to replay"
         }
     }
