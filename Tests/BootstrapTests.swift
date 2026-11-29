@@ -72,6 +72,13 @@ final class BootstrapTests: XCTestCase {
             step(235, Controls(throttle: 1))
             XCTAssertEqual(objective.stage, .driveToMarker)
             XCTAssertEqual(objective.instruction, "Find the car · Press E when close")
+            let positionInRoom = sim.snapshot.player.position
+            step(1, Controls(interact: true))
+            XCTAssertFalse(sim.snapshot.driving, "Interacting from inside the room must not enter the distant car.")
+            XCTAssertEqual(sim.snapshot.player.position, positionInRoom)
+            XCTAssertEqual(objective.stage, .driveToMarker)
+            XCTAssertEqual(objective.instruction, "Find the car · Press E when close")
+            step(1, Controls()) // Release the one-shot interaction before approaching the car.
             step(235, Controls(throttle: -1))
             step(45, Controls(steer: -1))
             step(45, Controls(throttle: 1))
