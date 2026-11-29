@@ -10,6 +10,7 @@ public struct StreetRouteObjective {
     private let room: StreetInterior
     private let marker: SIMD2<Float>
     public private(set) var stage: Stage = .visitRoom
+    private var playerIsDriving = false
 
     public init(room: StreetInterior, marker: SIMD2<Float>) {
         self.room = room
@@ -17,6 +18,7 @@ public struct StreetRouteObjective {
     }
 
     public mutating func advance(_ scene: SceneSnapshot) {
+        playerIsDriving = scene.driving
         switch stage {
         case .visitRoom:
             if !scene.driving, room.bounds.contains(scene.player.position, margin: -0.6) {
@@ -31,12 +33,18 @@ public struct StreetRouteObjective {
         }
     }
 
-    public mutating func reset() { stage = .visitRoom }
+    public mutating func reset() {
+        stage = .visitRoom
+        playerIsDriving = false
+    }
 
     public var instruction: String {
         switch stage {
-        case .visitRoom: "Cross east and walk through the open doorway"
-        case .driveToMarker: "Find the car · Press E when close · Drive to the road markers"
+        case .visitRoom:
+            playerIsDriving ? "Stop the car · Press E to exit · Walk through the doorway"
+                            : "Cross east and walk through the open doorway"
+        case .driveToMarker:
+            playerIsDriving ? "Drive toward the road markers" : "Find the car · Press E when close"
         case .complete: "Route complete · R to replay"
         }
     }
