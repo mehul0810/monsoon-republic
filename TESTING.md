@@ -2,6 +2,13 @@
 
 Run `swift test` for the bundled district, walk-to-drive route, doorway collisions, and objective order and replay. Run `swift run -c release monsoon-republic --smoke` to render it offscreen on physical Apple Silicon. Run `swift run -c release monsoon-republic` to exercise the visible native window, movement, vehicle entry and exit, goal feedback, and restart.
 
+To save the same three offscreen smoke views for review, run
+`swift run -c release monsoon-republic --smoke --output-dir /absolute/path/to/new-directory`.
+The final directory must not already exist and its parent must exist. The command creates it and writes
+`street.png`, `doorway.png`, and `room.png` at 256 × 144; it refuses existing directories and files.
+A failed run can leave the newly created directory or partial output behind. Normal `--smoke` writes no files.
+These views are not a substitute for the native route acceptance check.
+
 ## Native route acceptance check
 
 Use an unlocked Mac desktop; allow the release build to finish before starting the check.

@@ -7,15 +7,18 @@ import MonsoonAssets
 let layout = try DistrictLayout.loadBootstrap()
 let pointLight = DistrictLayout.bootstrapPointLight(in: layout)
 let awning = try DistrictDecoration.roomAwning()
-switch CommandLine.arguments.dropFirst().first {
-case "--smoke":
+let arguments = Array(CommandLine.arguments.dropFirst())
+switch arguments {
+case let args where args == ["--smoke"] ||
+    (args.count == 3 && args[0] == "--smoke" && args[1] == "--output-dir"):
     do {
-        try BootstrapSmoke.draw(layout: layout, decoration: awning, pointLight: pointLight)
+        let export = try arguments.count == 3 ? SmokeFrameExport(path: arguments[2]) : nil
+        try BootstrapSmoke.draw(layout: layout, decoration: awning, pointLight: pointLight, export: export)
     } catch {
         print("Monsoon Republic smoke failed: \(error)")
         exit(1)
     }
-case "--window-smoke":
+case ["--window-smoke"]:
     do {
         let count = try NativeStreetApp.probeWindow(layout: layout, title: "Monsoon Republic · Presentation Check",
                                                     decoration: awning, pointLight: pointLight)
@@ -24,7 +27,7 @@ case "--window-smoke":
         print("Monsoon Republic window smoke failed: \(error). Use an unlocked Mac desktop session.")
         exit(1)
     }
-case nil:
+case []:
     guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else {
         print("The bootstrap district is missing its objective room.")
         exit(1)
@@ -36,6 +39,6 @@ case nil:
     }, reset: { objective.reset() })
     NativeStreetApp.run(layout: layout, title: "Monsoon Republic · Development Build", presentation: presentation, decoration: awning, pointLight: pointLight)
 default:
-    print("Usage: monsoon-republic [--smoke | --window-smoke]")
+    print("Usage: monsoon-republic [--smoke [--output-dir NEW_DIRECTORY] | --window-smoke]")
     exit(2)
 }

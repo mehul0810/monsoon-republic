@@ -28,7 +28,7 @@ let package = Package(
             .product(name: "AegisMetal", package: "aegis-engine"),
         ], path: "Game/Application"),
         .testTarget(name: "MonsoonTests", dependencies: [
-            "MonsoonWorld", "MonsoonMissions", "MonsoonAssets",
+            "MonsoonWorld", "MonsoonMissions", "MonsoonAssets", "MonsoonApplication",
             .product(name: "AegisCore", package: "aegis-engine"),
         ], path: "Tests"),
     ]

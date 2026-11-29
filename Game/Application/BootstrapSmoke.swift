@@ -7,7 +7,8 @@ import Metal
 enum BootstrapSmoke {
     enum Failure: Error { case resources, encoding, emptyFrame, doorway, absentDecoration, absentTexture, absentLighting, distantStreetChanged }
 
-    static func draw(layout: StreetLayout, decoration: SceneMesh, pointLight: ScenePointLight?) throws {
+    static func draw(layout: StreetLayout, decoration: SceneMesh, pointLight: ScenePointLight?,
+                     export: SmokeFrameExport? = nil) throws {
         guard let pointLight else { throw Failure.absentLighting }
         let renderer = try StreetRenderer(color: .bgra8Unorm_srgb, layout: layout, decoration: decoration,
                                           pointLight: pointLight)
@@ -91,6 +92,12 @@ enum BootstrapSmoke {
         }
         guard zip(outside, inside).lazy.filter({ $0 != $1 }).prefix(100).count == 100 else {
             throw Failure.emptyFrame
+        }
+        if let export {
+            try export.write(street, width: width, height: height, name: "street.png")
+            try export.write(outside, width: width, height: height, name: "doorway.png")
+            try export.write(inside, width: width, height: height, name: "room.png")
+            print("Smoke frames saved to \(export.directory.path).")
         }
         print("Monsoon Republic: AEGIS rendered distinct frames with empty, tint-only and textured controls and verified warm light stays in the room on \(renderer.device.name).")
     }
