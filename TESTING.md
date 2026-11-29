@@ -83,6 +83,34 @@ facade/windows, the upper-right sky, and the lower edge road. Check those corner
 before interpreting material differences. Keep captures private; these images do not establish realism,
 interactive camera behavior or presentation cadence.
 
+### Shadow image comparison
+
+After collecting both captures with the same camera, materials, exposure, lighting and resolution, compare
+the unshadowed and shadowed `car-highlight.png` and `turnExit-entry-200.png` images. Run once for the
+hard-shadow baseline and again for the filtered candidate, then compare the reports:
+
+```sh
+swift Scripts/compare-shadow-qa.swift /private/off/car-highlight.png /private/on/car-highlight.png /private/off/turnExit-entry-200.png /private/on/turnExit-entry-200.png
+```
+
+Coordinates use a top-left origin and half-open ranges. The tool requires the existing 1024 × 576 car
+and 512 × 288 doorway images. It reports weighted sRGB-encoded brightness (0–255, not physical luminance):
+
+- Tire-adjacent road: `x=300..<360, y=470..<495`; compare darkening to check whether contact-region shadow remains.
+- Door wall: lit `x=100..<115, y=125..<160` and shadow `x=155..<175, y=125..<160`;
+  contrast is `(lit − shadow) / lit`. Compare both brightness and contrast to catch washout.
+- Left cast edge: `x=110..<184, y=85..<190`; for each row, the tool compares against the unshadowed
+  reference and requires an inside-to-outside darkening difference of at least 8/255. It reports detected
+  rows, mean 10–90% transition width, maximum one-row horizontal step, and longest vertical plateau.
+
+An absent or displaced shadow can yield zero detected rows; it is not a smoothness improvement. Partial
+coverage, wall texture, moving geometry, exposure changes or a different camera can also invalidate the
+edge proxy. Width and step values are pixel-space heuristics, not pass/fail thresholds or proof of physical
+contact. Compare the images and check that the shadow remains visible before calling an edge smoother.
+For each lighting or material configuration use its own matching unshadowed reference. Run
+`swift Scripts/compare-shadow-qa.swift --self-test` to check the absent, hard and softened synthetic edges.
+Keep inputs and results private; this check does not measure motion or presentation cadence.
+
 ## Scripted offscreen benchmark
 
 Run `swift run -c release monsoon-republic --benchmark-offscreen 3840 2160` for a bounded,
