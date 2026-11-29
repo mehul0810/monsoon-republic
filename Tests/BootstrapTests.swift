@@ -78,6 +78,28 @@ final class BootstrapTests: XCTestCase {
             XCTAssertEqual(objective.stage, .visitRoom)
         }
     }
+    func testCannotExitMovingCarButCanExitAfterStopping() throws {
+        let layout = try DistrictLayout.loadBootstrap()
+        var sim = StreetSimulation(layout: layout)
+        func step(_ frames: Int, _ controls: Controls) {
+            for _ in 0..<frames {
+                sim.advance(elapsed: StreetSimulation.fixedStep, controls: controls)
+            }
+        }
+
+        step(45, Controls(throttle: 1))
+        step(1, Controls(interact: true))
+        XCTAssertTrue(sim.snapshot.driving)
+        step(60, Controls(throttle: 1))
+        XCTAssertGreaterThan(sim.snapshot.speed, 0.7)
+        step(1, Controls(throttle: 1, interact: true))
+        XCTAssertTrue(sim.snapshot.driving, "A moving car must reject an exit request.")
+
+        step(150, Controls())
+        XCTAssertEqual(sim.snapshot.speed, 0, accuracy: 0.001)
+        step(1, Controls(interact: true))
+        XCTAssertFalse(sim.snapshot.driving, "A stopped car with a clear side must allow exit.")
+    }
     func testAuthoredAwningIsBundledAndDecoded() throws {
         let mesh = try DistrictDecoration.roomAwning()
         XCTAssertEqual(mesh.vertices.count, 14)
