@@ -162,7 +162,7 @@ final class BootstrapTests: XCTestCase {
         XCTAssertEqual(mesh.vertices.map(\.normal), untextured.vertices.map(\.normal))
         XCTAssertEqual(mesh.indices, untextured.indices)
     }
-    func testRouteDecorationPreservesAwningAndKeepsPlanterClear() throws {
+    func testRouteDecorationPreservesAwningAndKeepsRouteClear() throws {
         let awning = try DistrictDecoration.roomAwning()
         let combined = try DistrictDecoration.routeDecoration()
         let untextured = try DistrictDecoration.routeDecoration(textured: false)
@@ -188,7 +188,8 @@ final class BootstrapTests: XCTestCase {
             XCTAssertTrue(atlas.rgba[dst..<(dst + original.width * 4)]
                 .elementsEqual(original.rgba[src..<(src + original.width * 4)]))
         }
-        let prop = combined.vertices.dropFirst(awning.vertices.count)
+        let added = combined.vertices.dropFirst(awning.vertices.count)
+        let prop = added.filter { $0.position.x < 9.4 }
         let xMin = try XCTUnwrap(prop.map { $0.position.x }.min())
         let xMax = try XCTUnwrap(prop.map { $0.position.x }.max())
         let zMin = try XCTUnwrap(prop.map { $0.position.z }.min())
@@ -198,6 +199,22 @@ final class BootstrapTests: XCTestCase {
         XCTAssertGreaterThan(xMin, 7.55)
         XCTAssertLessThan(xMax, 9.45)
         XCTAssertGreaterThan(zMin, 9.2)
+        // Every generated trim triangle lies beside, above, or below the
+        // traversable opening, including its interior wall face.
+        let trim = added.filter { $0.position.x >= 9.4 }
+        XCTAssertEqual(trim.count, 144)
+        let layout = try DistrictLayout.loadBootstrap()
+        let room = try XCTUnwrap(layout.interiors[DistrictLayout.bootstrapRoomIndex])
+        for start in stride(from: 0, to: trim.count, by: 3) {
+            let triangle = trim[start..<(start + 3)].map(\.position)
+            let zMin = try XCTUnwrap(triangle.map(\.z).min())
+            let zMax = try XCTUnwrap(triangle.map(\.z).max())
+            let yMin = try XCTUnwrap(triangle.map(\.y).min())
+            let yMax = try XCTUnwrap(triangle.map(\.y).max())
+            XCTAssertTrue(zMax <= room.doorway.lower.y || zMin >= room.doorway.upper.y ||
+                          yMax <= 0.05 || yMin >= 2.85)
+            XCTAssertLessThan(try XCTUnwrap(triangle.map(\.x).max()), room.doorway.upper.x)
+        }
         let volume = try DistrictDecoration.roomAwningCameraVolume(for: awning)
         XCTAssertEqual(volume.lower, SIMD3<Float>(7.98, 2.04, 5.5))
         XCTAssertEqual(volume.upper, SIMD3<Float>(9.48, 2.8, 8.5))

@@ -124,7 +124,8 @@ def build(source_dir):
     palette_y = height // 2
     colors = {"pot": (255, 126, 120, 255), "rim": (255, 151, 145, 255),
               "soil": (90, 55, 40, 255), "leaf": (130, 195, 82, 255),
-              "leaf_light": (165, 225, 105, 255)}
+              "leaf_light": (165, 225, 105, 255),
+              "frame": (255, 100, 87, 255), "sill": (255, 145, 135, 255)}
     swatches = {}
     for i, (name, color) in enumerate(colors.items()):
         x = width + 3 + i * 4
@@ -200,6 +201,26 @@ def build(source_dir):
         face(base, ridge, right, "leaf_light")
         face(left, tip, ridge, "leaf")
         face(ridge, tip, right, "leaf_light")
+
+    # Narrow, solid painted jambs and a lintel outside the room opening. The
+    # shallow sill is below foot level. These are art, not collision volumes.
+    def box(x0, x1, y0, y1, z0, z1, material):
+        sides = (
+            ((x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)),
+            ((x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1)),
+            ((x0, y1, z0), (x0, y1, z1), (x1, y1, z1), (x1, y1, z0)),
+            ((x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)),
+            ((x0, y0, z0), (x0, y1, z0), (x1, y1, z0), (x1, y0, z0)),
+            ((x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)),
+        )
+        for a, b, c, d in sides:
+            face(a, b, c, material)
+            face(a, c, d, material)
+
+    box(9.43, 9.72, 0.025, 2.85, 5.68, 5.79, "frame")
+    box(9.43, 9.72, 0.025, 2.85, 8.21, 8.32, "frame")
+    box(9.43, 9.72, 2.86, 2.96, 5.68, 8.32, "frame")
+    box(9.47, 9.72, 0.025, 0.045, 5.80, 8.20, "sill")
 
     offset = len(awning["vertices"])
     if offset + len(vertices) > VERTEX_LIMIT or len(awning["indices"]) + len(indices) > INDEX_LIMIT:

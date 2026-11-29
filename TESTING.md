@@ -16,8 +16,10 @@ and camera matrix after changes. The district remains an art and gameplay protot
 
 The original route decoration is built offline with `python3 Scripts/build-route-decoration.py`.
 Run it with `--check`, and run `python3 Scripts/test-build-route-decoration.py`, to verify its generated
-textured and untextured meshes and its rejection of unsupported source channels. The planter is
-decorative, with no walking or driving collider. The separate awning remains the camera-only occluder.
+textured and untextured meshes and its rejection of unsupported source channels. The planter and
+doorway trim are decorative, with no walking or driving collider. The jambs and header sit outside
+the opening and the thin sill is below foot level. The separate awning remains the camera-only
+occluder; inspect the threshold from both sides after changing the trim.
 
 ## Doorway camera diagnostic
 
