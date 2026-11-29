@@ -151,17 +151,21 @@ final class BootstrapTests: XCTestCase {
     }
     func testAuthoredAwningIsBundledAndDecoded() throws {
         let mesh = try DistrictDecoration.roomAwning()
-        XCTAssertEqual(mesh.vertices.count, 14)
-        XCTAssertEqual(mesh.indices.count, 18)
+        XCTAssertEqual(mesh.vertices.count, 628)
+        XCTAssertEqual(mesh.indices.count, 3036)
         XCTAssertEqual(mesh.linearColor, [0.055, 0.29, 0.32])
-        XCTAssertEqual(mesh.baseColor?.width, 32)
-        XCTAssertEqual(mesh.baseColor?.rgba.count, 4096)
-        XCTAssertNil(try DistrictDecoration.roomAwning(textured: false).baseColor)
+        XCTAssertEqual(mesh.baseColor?.width, 64)
+        XCTAssertEqual(mesh.baseColor?.rgba.count, 16384)
+        let untextured = try DistrictDecoration.roomAwning(textured: false)
+        XCTAssertNil(untextured.baseColor)
+        XCTAssertEqual(mesh.vertices.map(\.position), untextured.vertices.map(\.position))
+        XCTAssertEqual(mesh.vertices.map(\.normal), untextured.vertices.map(\.normal))
+        XCTAssertEqual(mesh.indices, untextured.indices)
     }
     func testAwningCameraVolumeIsTightAndDoesNotAffectStreetCamera() throws {
         let mesh = try DistrictDecoration.roomAwning()
         let volume = try DistrictDecoration.roomAwningCameraVolume(for: mesh)
-        XCTAssertEqual(volume.lower, SIMD3<Float>(7.98, 2.34, 5.5))
+        XCTAssertEqual(volume.lower, SIMD3<Float>(7.98, 2.04, 5.5))
         XCTAssertEqual(volume.upper, SIMD3<Float>(9.48, 2.8, 8.5))
         let occluders = try DistrictDecoration.roomAwningCameraOccluders(for: mesh)
         let layout = try DistrictLayout.loadBootstrap()

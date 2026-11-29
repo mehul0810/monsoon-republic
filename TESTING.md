@@ -9,6 +9,11 @@ The final directory must not already exist and its parent must exist. The comman
 A failed run can leave the newly created directory or partial output behind. Normal `--smoke` writes no files.
 These views are not a substitute for the native route acceptance check.
 
+The original awning mesh and its texture are generated together. Run
+`python3 Scripts/build-awning-texture.py --check` to verify both files. Its front rail and wall braces
+extend the camera-only bounds down to 2.04 m; they are not walking colliders. Recheck the doorway
+and camera matrix after changes. The district remains an art and gameplay prototype.
+
 ## Doorway camera diagnostic
 
 Run `swift run -c release monsoon-republic --doorway-qa` on the M1 Max to render the existing
