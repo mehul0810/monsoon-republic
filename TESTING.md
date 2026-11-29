@@ -60,6 +60,29 @@ Compare awning texture, surface detail, highlights, shadows, interior light and 
 and logs private. This small target is a regression reference, not a photorealism or display-cadence test.
 For comparable timing context, run `--benchmark-offscreen 512 288` at both revisions using the protocol below.
 
+### Close material reference shots
+
+For a closer private comparison, run from the repository root with a new output directory:
+
+```sh
+swift run --force-resolved-versions -c release monsoon-republic --material-qa --output-dir /private/path/new-material-shots
+```
+
+The parent must exist; the final directory must be new. The two 1024 × 576 sRGB PNGs use the same
+existing district, geometry, awning, sun and room light. `car-highlight.png` places a parked car and
+player in fixed diagnostic poses to show the legacy sun highlight across the body; `wall-grain.png` looks
+closely at a street-facing wall. These are synthetic stationary snapshots, not the playable route. They
+use the legacy follow view without continuity, reset separately for each shot. There is no arbitrary locked
+camera API: check that geometry, camera framing and exposure/tone mapping match before comparing revisions.
+Keep the original 512 × 288 matrix views as additional controls.
+
+Inspect the car body for highlight shape, rolloff and clipped channels, and the wall for retained grain,
+contrast and clipping. In the current pinned baseline the car hood has a visible light-to-dark gradient;
+its upper-left corner is sky and upper-right contains a building. In the wall shot, the upper-left shows
+facade/windows, the upper-right sky, and the lower edge road. Check those corners for framing changes
+before interpreting material differences. Keep captures private; these images do not establish realism,
+interactive camera behavior or presentation cadence.
+
 ## Scripted offscreen benchmark
 
 Run `swift run -c release monsoon-republic --benchmark-offscreen 3840 2160` for a bounded,

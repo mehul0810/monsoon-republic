@@ -21,6 +21,15 @@ do {
     exit(2)
 }
 switch arguments {
+case .materialQA(let outputDirectory):
+    do {
+        let export = try SmokeFrameExport(path: outputDirectory)
+        try MaterialQA.run(layout: layout, decoration: awning, pointLight: pointLight,
+                           cameraOccluders: cameraOccluders, export: export)
+    } catch {
+        FileHandle.standardError.write(Data("Material QA failed: \(error)\n".utf8))
+        exit(1)
+    }
 case .cameraMatrix(let outputDirectory):
     do {
         let export = try outputDirectory.map { try SmokeFrameExport(path: $0) }
