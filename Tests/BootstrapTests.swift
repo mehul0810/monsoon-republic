@@ -162,6 +162,52 @@ final class BootstrapTests: XCTestCase {
         XCTAssertEqual(mesh.vertices.map(\.normal), untextured.vertices.map(\.normal))
         XCTAssertEqual(mesh.indices, untextured.indices)
     }
+    func testRouteDecorationPreservesAwningAndKeepsPlanterClear() throws {
+        let awning = try DistrictDecoration.roomAwning()
+        let combined = try DistrictDecoration.routeDecoration()
+        let untextured = try DistrictDecoration.routeDecoration(textured: false)
+        XCTAssertGreaterThan(combined.vertices.count, awning.vertices.count)
+        XCTAssertEqual(combined.vertices.map(\.position), untextured.vertices.map(\.position))
+        XCTAssertEqual(combined.vertices.map(\.normal), untextured.vertices.map(\.normal))
+        XCTAssertEqual(combined.indices, untextured.indices)
+        XCTAssertNil(untextured.baseColor)
+        XCTAssertEqual(Array(combined.indices.prefix(awning.indices.count)), awning.indices)
+        for (original, copied) in zip(awning.vertices, combined.vertices) {
+            XCTAssertEqual(original.position, copied.position)
+            XCTAssertEqual(original.normal, copied.normal)
+            XCTAssertEqual(copied.uv.x, original.uv.x * 0.5, accuracy: 0.000001)
+            XCTAssertEqual(copied.uv.y, original.uv.y, accuracy: 0.000001)
+        }
+        let original = try XCTUnwrap(awning.baseColor)
+        let atlas = try XCTUnwrap(combined.baseColor)
+        XCTAssertEqual(atlas.width, original.width * 2)
+        XCTAssertEqual(atlas.height, original.height)
+        for y in 0..<original.height {
+            let src = y * original.width * 4
+            let dst = y * atlas.width * 4
+            XCTAssertTrue(atlas.rgba[dst..<(dst + original.width * 4)]
+                .elementsEqual(original.rgba[src..<(src + original.width * 4)]))
+        }
+        let prop = combined.vertices.dropFirst(awning.vertices.count)
+        let xMin = try XCTUnwrap(prop.map { $0.position.x }.min())
+        let xMax = try XCTUnwrap(prop.map { $0.position.x }.max())
+        let zMin = try XCTUnwrap(prop.map { $0.position.z }.min())
+        let zMax = try XCTUnwrap(prop.map { $0.position.z }.max())
+        let yMin = try XCTUnwrap(prop.map { $0.position.y }.min())
+        XCTAssertEqual(yMin, 0.345, accuracy: 0.0001)
+        XCTAssertGreaterThan(xMin, 7.55)
+        XCTAssertLessThan(xMax, 9.45)
+        XCTAssertGreaterThan(zMin, 9.2)
+        let volume = try DistrictDecoration.roomAwningCameraVolume(for: awning)
+        XCTAssertEqual(volume.lower, SIMD3<Float>(7.98, 2.04, 5.5))
+        XCTAssertEqual(volume.upper, SIMD3<Float>(9.48, 2.8, 8.5))
+        for frame in try DistrictBenchmark.route(layout: DistrictLayout.loadBootstrap()) {
+            let p = frame.driving ? frame.car.position : frame.player.position
+            XCTAssertTrue(p.x < xMin - 0.35 || p.x > xMax + 0.35 ||
+                          p.y < zMin - 0.35 || p.y > zMax + 0.35)
+        }
+    }
+
     func testAwningCameraVolumeIsTightAndDoesNotAffectStreetCamera() throws {
         let mesh = try DistrictDecoration.roomAwning()
         let volume = try DistrictDecoration.roomAwningCameraVolume(for: mesh)

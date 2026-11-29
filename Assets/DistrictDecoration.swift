@@ -13,6 +13,14 @@ public enum DistrictDecoration {
         return try StaticMeshPack.read(from: url)
     }
 
+    /// Offline-built route art shares one draw; the awning remains the camera occluder.
+    public static func routeDecoration(textured: Bool = true) throws -> SceneMesh {
+        let resource = textured ? "route-decoration.mesh" : "route-decoration-untextured.mesh"
+        guard let url = Bundle.module.url(forResource: resource, withExtension: "json",
+                                          subdirectory: "Environment") else { throw ScenePackError.resourceMissing }
+        return try StaticMeshPack.read(from: url)
+    }
+
     /// The awning's own world-space bounds affect the camera only, never movement collision.
     public static func roomAwningCameraVolume(for mesh: SceneMesh) throws -> CameraOccluders.Volume {
         guard let first = mesh.vertices.first else { throw CameraBoundsError.invalidAwning }

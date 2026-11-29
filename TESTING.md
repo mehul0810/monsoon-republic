@@ -14,6 +14,11 @@ The original awning mesh and its texture are generated together. Run
 extend the camera-only bounds down to 2.04 m; they are not walking colliders. Recheck the doorway
 and camera matrix after changes. The district remains an art and gameplay prototype.
 
+The original route decoration is built offline with `python3 Scripts/build-route-decoration.py`.
+Run it with `--check`, and run `python3 Scripts/test-build-route-decoration.py`, to verify its generated
+textured and untextured meshes and its rejection of unsupported source channels. The planter is
+decorative, with no walking or driving collider. The separate awning remains the camera-only occluder.
+
 ## Doorway camera diagnostic
 
 Run `swift run -c release monsoon-republic --doorway-qa` on the M1 Max to render the existing

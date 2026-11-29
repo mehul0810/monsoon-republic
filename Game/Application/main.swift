@@ -9,6 +9,7 @@ let layout = try DistrictLayout.loadBootstrap()
 let pointLight = DistrictLayout.bootstrapPointLight(in: layout)
 let awning = try DistrictDecoration.roomAwning()
 let cameraOccluders = try DistrictDecoration.roomAwningCameraOccluders(for: awning)
+let decoration = try DistrictDecoration.routeDecoration()
 let cameraContinuity = try MonsoonCamera.continuity()
 let cameraStatusChanged: @MainActor (StreetCameraStatus) -> Void = { status in
     print("Camera status: \(status)")
@@ -24,7 +25,7 @@ switch arguments {
 case .materialQA(let outputDirectory):
     do {
         let export = try SmokeFrameExport(path: outputDirectory)
-        try MaterialQA.run(layout: layout, decoration: awning, pointLight: pointLight,
+        try MaterialQA.run(layout: layout, decoration: decoration, pointLight: pointLight,
                            cameraOccluders: cameraOccluders, export: export)
     } catch {
         FileHandle.standardError.write(Data("Material QA failed: \(error)\n".utf8))
@@ -33,7 +34,7 @@ case .materialQA(let outputDirectory):
 case .cameraMatrix(let outputDirectory):
     do {
         let export = try outputDirectory.map { try SmokeFrameExport(path: $0) }
-        try CameraMatrixQA.run(layout: layout, decoration: awning, pointLight: pointLight,
+        try CameraMatrixQA.run(layout: layout, decoration: decoration, pointLight: pointLight,
                                cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, export: export)
     } catch {
         FileHandle.standardError.write(Data("Camera matrix failed: \(error)\n".utf8))
@@ -42,7 +43,7 @@ case .cameraMatrix(let outputDirectory):
 case .doorwayQA(let outputDirectory):
     do {
         let export = try outputDirectory.map { try SmokeFrameExport(path: $0) }
-        try DoorwayQA.run(layout: layout, decoration: awning, pointLight: pointLight,
+        try DoorwayQA.run(layout: layout, decoration: decoration, pointLight: pointLight,
                           cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, export: export)
     } catch {
         FileHandle.standardError.write(Data("Doorway QA failed: \(error)\n".utf8))
@@ -50,7 +51,7 @@ case .doorwayQA(let outputDirectory):
     }
 case .benchmark(let width, let height):
     do {
-        try DistrictBenchmark.run(layout: layout, decoration: awning, pointLight: pointLight,
+        try DistrictBenchmark.run(layout: layout, decoration: decoration, pointLight: pointLight,
                                   cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, width: width, height: height)
     } catch {
         FileHandle.standardError.write(Data("Offscreen benchmark failed: \(error)\n".utf8))
@@ -59,7 +60,7 @@ case .benchmark(let width, let height):
 case .smoke(let outputDirectory):
     do {
         let export = try outputDirectory.map { try SmokeFrameExport(path: $0) }
-        try BootstrapSmoke.draw(layout: layout, decoration: awning, pointLight: pointLight, cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, export: export)
+        try BootstrapSmoke.draw(layout: layout, decoration: decoration, pointLight: pointLight, cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, export: export)
     } catch {
         print("Monsoon Republic smoke failed: \(error)")
         exit(1)
@@ -67,7 +68,7 @@ case .smoke(let outputDirectory):
 case .windowSmoke(let intervalsURL):
     do {
         let count = try NativeStreetApp.probeWindow(layout: layout, title: "Monsoon Republic · Presentation Check",
-                                                    decoration: awning, pointLight: pointLight, intervalsURL: intervalsURL,
+                                                    decoration: decoration, pointLight: pointLight, intervalsURL: intervalsURL,
                                                     frameRate: .sixty, cameraOccluders: cameraOccluders,
                                                     cameraContinuity: cameraContinuity, cameraStatusChanged: cameraStatusChanged)
         print("Monsoon Republic window presented \(count) Metal drawables.")
@@ -86,7 +87,7 @@ case .play(let intervalsURL):
         return objective.instruction
     }, reset: { objective.reset() })
     NativeStreetApp.run(layout: layout, title: "Monsoon Republic · Development Build", presentation: presentation,
-                        decoration: awning, pointLight: pointLight, intervalsURL: intervalsURL, frameRate: .sixty,
+                        decoration: decoration, pointLight: pointLight, intervalsURL: intervalsURL, frameRate: .sixty,
                         cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity,
                         cameraStatusChanged: cameraStatusChanged)
 }

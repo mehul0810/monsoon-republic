@@ -20,7 +20,7 @@ enum BootstrapSmoke {
                                        layout: layout, decoration: decoration, cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity)
         let control = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb, layout: layout, pointLight: pointLight, cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity)
         let flat = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb, layout: layout,
-                                      decoration: DistrictDecoration.roomAwning(textured: false), pointLight: pointLight,
+                                      decoration: DistrictDecoration.routeDecoration(textured: false), pointLight: pointLight,
                                       cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity)
         let width = 256, height = 144
         let colorDescriptor = MTLTextureDescriptor.texture2DDescriptor(
