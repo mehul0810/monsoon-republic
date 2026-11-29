@@ -7,6 +7,7 @@ import MonsoonAssets
 let layout = try DistrictLayout.loadBootstrap()
 let pointLight = DistrictLayout.bootstrapPointLight(in: layout)
 let awning = try DistrictDecoration.roomAwning()
+let cameraOccluders = try DistrictDecoration.roomAwningCameraOccluders(for: awning)
 let arguments: GameArguments
 do {
     arguments = try GameArguments.parse(Array(CommandLine.arguments.dropFirst()))
@@ -18,7 +19,7 @@ switch arguments {
 case .smoke(let outputDirectory):
     do {
         let export = try outputDirectory.map { try SmokeFrameExport(path: $0) }
-        try BootstrapSmoke.draw(layout: layout, decoration: awning, pointLight: pointLight, export: export)
+        try BootstrapSmoke.draw(layout: layout, decoration: awning, pointLight: pointLight, cameraOccluders: cameraOccluders, export: export)
     } catch {
         print("Monsoon Republic smoke failed: \(error)")
         exit(1)
@@ -27,7 +28,7 @@ case .windowSmoke(let intervalsURL):
     do {
         let count = try NativeStreetApp.probeWindow(layout: layout, title: "Monsoon Republic · Presentation Check",
                                                     decoration: awning, pointLight: pointLight, intervalsURL: intervalsURL,
-                                                    frameRate: .sixty)
+                                                    frameRate: .sixty, cameraOccluders: cameraOccluders)
         print("Monsoon Republic window presented \(count) Metal drawables.")
     } catch {
         print("Monsoon Republic window smoke failed: \(error). Use an unlocked Mac desktop session.")
@@ -44,5 +45,6 @@ case .play(let intervalsURL):
         return objective.instruction
     }, reset: { objective.reset() })
     NativeStreetApp.run(layout: layout, title: "Monsoon Republic · Development Build", presentation: presentation,
-                        decoration: awning, pointLight: pointLight, intervalsURL: intervalsURL, frameRate: .sixty)
+                        decoration: awning, pointLight: pointLight, intervalsURL: intervalsURL, frameRate: .sixty,
+                        cameraOccluders: cameraOccluders)
 }

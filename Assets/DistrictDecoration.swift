@@ -3,6 +3,8 @@ import AegisCore
 import Foundation
 
 public enum DistrictDecoration {
+    public enum CameraBoundsError: Error { case invalidAwning }
+
     public static func roomAwning(textured: Bool = true) throws -> SceneMesh {
         let resource = textured ? "room-awning-textured.mesh" : "room-awning.mesh"
         guard let url = Bundle.module.url(forResource: resource, withExtension: "json",
@@ -10,4 +12,29 @@ public enum DistrictDecoration {
         else { throw ScenePackError.resourceMissing }
         return try StaticMeshPack.read(from: url)
     }
+
+    /// The awning's own world-space bounds affect the camera only, never movement collision.
+    public static func roomAwningCameraVolume(for mesh: SceneMesh) throws -> CameraOccluders.Volume {
+        guard let first = mesh.vertices.first else { throw CameraBoundsError.invalidAwning }
+        var lower = first.position
+        var upper = first.position
+        for vertex in mesh.vertices.dropFirst() {
+            for axis in 0..<3 {
+                lower[axis] = min(lower[axis], vertex.position[axis])
+                upper[axis] = max(upper[axis], vertex.position[axis])
+            }
+        }
+        guard let volume = CameraOccluders.Volume(lower: lower, upper: upper) else {
+            throw CameraBoundsError.invalidAwning
+        }
+        return volume
+    }
+
+    public static func roomAwningCameraOccluders(for mesh: SceneMesh) throws -> CameraOccluders {
+        guard let occluders = CameraOccluders([try roomAwningCameraVolume(for: mesh)]) else {
+            throw CameraBoundsError.invalidAwning
+        }
+        return occluders
+    }
+
 }

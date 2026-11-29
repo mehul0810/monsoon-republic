@@ -8,15 +8,16 @@ enum BootstrapSmoke {
     enum Failure: Error { case resources, encoding, emptyFrame, doorway, absentDecoration, absentTexture, absentLighting, distantStreetChanged }
 
     static func draw(layout: StreetLayout, decoration: SceneMesh, pointLight: ScenePointLight?,
-                     export: SmokeFrameExport? = nil) throws {
+                     cameraOccluders: CameraOccluders, export: SmokeFrameExport? = nil) throws {
         guard let pointLight else { throw Failure.absentLighting }
         let renderer = try StreetRenderer(color: .bgra8Unorm_srgb, layout: layout, decoration: decoration,
-                                          pointLight: pointLight)
+                                          pointLight: pointLight, cameraOccluders: cameraOccluders)
         let unlit = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb,
-                                       layout: layout, decoration: decoration)
-        let control = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb, layout: layout, pointLight: pointLight)
+                                       layout: layout, decoration: decoration, cameraOccluders: cameraOccluders)
+        let control = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb, layout: layout, pointLight: pointLight, cameraOccluders: cameraOccluders)
         let flat = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb, layout: layout,
-                                      decoration: DistrictDecoration.roomAwning(textured: false), pointLight: pointLight)
+                                      decoration: DistrictDecoration.roomAwning(textured: false), pointLight: pointLight,
+                                      cameraOccluders: cameraOccluders)
         let width = 256, height = 144
         let colorDescriptor = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .bgra8Unorm_srgb, width: width, height: height, mipmapped: false

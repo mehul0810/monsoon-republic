@@ -138,6 +138,33 @@ final class BootstrapTests: XCTestCase {
         XCTAssertEqual(mesh.baseColor?.rgba.count, 4096)
         XCTAssertNil(try DistrictDecoration.roomAwning(textured: false).baseColor)
     }
+    func testAwningCameraVolumeIsTightAndDoesNotAffectStreetCamera() throws {
+        let mesh = try DistrictDecoration.roomAwning()
+        let volume = try DistrictDecoration.roomAwningCameraVolume(for: mesh)
+        XCTAssertEqual(volume.lower, SIMD3<Float>(7.98, 2.34, 5.5))
+        XCTAssertEqual(volume.upper, SIMD3<Float>(9.48, 2.8, 8.5))
+        let occluders = try DistrictDecoration.roomAwningCameraOccluders(for: mesh)
+        let layout = try DistrictLayout.loadBootstrap()
+        var sim = StreetSimulation(layout: layout)
+        let pose = sim.snapshot.player
+        let forward = pose.forward
+        let target = SIMD3<Float>(pose.position.x + forward.x * 6, 1.53, pose.position.y + forward.y * 6)
+        let eye = SIMD3<Float>(pose.position.x - forward.x * 4.7, 2.75, pose.position.y - forward.y * 4.7)
+        XCTAssertEqual(FollowCamera.clearEye(anchor: pose.position, target: target, eye: eye,
+                                             blockers: layout.pedestrianObstacles, occluders: occluders), eye)
+
+        for _ in 0..<45 { sim.advance(elapsed: StreetSimulation.fixedStep, controls: Controls(steer: 1)) }
+        for _ in 0..<240 { sim.advance(elapsed: StreetSimulation.fixedStep, controls: Controls(throttle: 1)) }
+        let inside = sim.snapshot.player
+        XCTAssertEqual(inside.position.x, 12.199862, accuracy: 0.001)
+        XCTAssertEqual(inside.position.y, 7.055504, accuracy: 0.001)
+        let facing = inside.forward
+        let roomTarget = SIMD3<Float>(inside.position.x + facing.x * 6, 1.53, inside.position.y + facing.y * 6)
+        let roomEye = SIMD3<Float>(inside.position.x - facing.x * 4.7, 2.75, inside.position.y - facing.y * 4.7)
+        let adjusted = FollowCamera.clearEye(anchor: inside.position, target: roomTarget, eye: roomEye,
+                                             blockers: layout.pedestrianObstacles, occluders: occluders)
+        XCTAssertGreaterThan(adjusted.x, roomEye.x, "The camera must move past the awning at the seeded pose.")
+    }
     func testRoomLightIsGameOwnedAndConfined() throws {
         let layout = try DistrictLayout.loadBootstrap()
         let room = try XCTUnwrap(layout.interiors[DistrictLayout.bootstrapRoomIndex])
