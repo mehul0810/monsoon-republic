@@ -26,7 +26,8 @@ case .smoke(let outputDirectory):
 case .windowSmoke(let intervalsURL):
     do {
         let count = try NativeStreetApp.probeWindow(layout: layout, title: "Monsoon Republic · Presentation Check",
-                                                    decoration: awning, pointLight: pointLight, intervalsURL: intervalsURL)
+                                                    decoration: awning, pointLight: pointLight, intervalsURL: intervalsURL,
+                                                    frameRate: .sixty)
         print("Monsoon Republic window presented \(count) Metal drawables.")
     } catch {
         print("Monsoon Republic window smoke failed: \(error). Use an unlocked Mac desktop session.")
@@ -43,5 +44,5 @@ case .play(let intervalsURL):
         return objective.instruction
     }, reset: { objective.reset() })
     NativeStreetApp.run(layout: layout, title: "Monsoon Republic · Development Build", presentation: presentation,
-                        decoration: awning, pointLight: pointLight, intervalsURL: intervalsURL)
+                        decoration: awning, pointLight: pointLight, intervalsURL: intervalsURL, frameRate: .sixty)
 }

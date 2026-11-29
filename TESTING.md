@@ -18,14 +18,15 @@ On an unlocked Mac, use a new private file in an existing writable directory, fo
 Play the native route below, then close the window normally with Esc to save. The file contains one
 presentation interval in milliseconds per line. The recorder captures at most 10,000 submitted drawables;
 keep its console summary, including missing callbacks, invalid timestamps or pairs, and excluded submissions,
-with the game and engine commits, Mac model, display resolution, and route notes. A forced exit can lose the
+with the game and engine commits, Mac model, display resolution, actual drawable dimensions in pixels, and route notes. A forced exit can lose the
 capture. The destination must not already exist; if it appears during the run, the engine refuses to overwrite it
 and reports the save failure. An empty or incomplete capture is not a valid uninterrupted run.
 
 To summarize a nonempty capture with the pinned engine checkout, run
 `python3 .build/checkouts/aegis-engine/Scripts/analyze-frame-intervals.py /private/path/route-intervals.txt`.
-The results describe presentation intervals, not GPU execution time or a verified performance result; recording
-itself may affect cadence. Keep the raw output private. A non-foreground integration check is available with
+The analyzer reports intervals strictly over 1000/60 ms (approximately 16.67 ms), the budget for the
+60 FPS target. The game requests 60 FPS, but the request is not a measurement; results describe presentation
+intervals, not GPU execution time or a verified performance result. Recording itself may affect cadence. Keep the raw output private. A non-foreground integration check is available with
 `--window-smoke --record-presentation /private/path/probe-intervals.txt`, but its brief stationary capture is
 not a gameplay measurement.
 
@@ -38,4 +39,4 @@ Use an unlocked Mac desktop; allow the release build to finish before starting t
 3. Leave via the same doorway. Return to the street and walk toward the car, which starts five metres ahead of the original spawn. Press E near it. Drive straight toward the green marker; the route should complete. Release the throttle and let the car come to a stop before pressing E to exit, leaving room on at least one side.
 4. Press R to restart and confirm the original position and objective are restored. Try reaching the marker before visiting the room: it must not complete the route. Switch to another app while holding a movement key; on return the game should not retain that input. Esc closes the window.
 
-Record the exact game commit and engine pin, Mac model, display resolution, and any visible camera, control, collision or lighting issue. The offscreen smoke check validates rendered pixels; it is not a substitute for this player-facing check or a frame-pacing measurement.
+Record the exact game commit and engine pin, Mac model, display resolution, actual drawable width and height in pixels, and any visible camera, control, collision or lighting issue. The resizable window does not guarantee 4K output, and the game does not currently report drawable dimensions: measure them with an external graphics tool, or mark them unverified. Record native and upscaled resolutions separately. The offscreen smoke check validates rendered pixels; it is not a substitute for this player-facing check or a frame-pacing measurement.
