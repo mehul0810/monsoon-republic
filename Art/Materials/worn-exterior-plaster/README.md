@@ -2,7 +2,7 @@
 
 Original procedurally authored material study for the Monsoon doorway frontage. The maps are generated
 entirely by `Scripts/build-plaster-material.py` from a fixed integer seed; they contain no downloaded,
-scanned or third-party imagery. They are a private source asset, not installed on the game wall.
+scanned or third-party imagery. They are private source assets, applied to the game wall only with the explicit launch option.
 
 - Both maps are periodic 256 × 256, tightly packed RGBA8 PNGs with opaque alpha. A 2 m repeat is a
   starting scale for authoring, not a setting in the current district. Broad color variation is restrained
@@ -16,10 +16,9 @@ scanned or third-party imagery. They are a private source asset, not installed o
 - No normal, height, occlusion or emissive map is supplied. The procedural texture is a starting material
   study, not a measured plaster scan or a claim of photorealism.
 
-The pinned engine can sample the base color on one decorative mesh but cannot consume the packed
-roughness map or apply a material to the existing instanced wall. A future integration needs a reviewed
-engine path for linear material maps on the frontage geometry, appropriate UVs and repeat sampling. Do not
-replace the production wall or infer that this asset is active from the diagnostic preview.
+The opt-in native launch path applies these maps to the existing bootstrap room's street-facing exterior.
+The default game uses the legacy wall. See `TESTING.md` for the explicit option and comparison procedure;
+the diagnostic tile preview does not itself enable or test the material.
 
 From the repository root:
 

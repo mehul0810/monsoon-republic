@@ -75,7 +75,21 @@ case .windowSmoke(let intervalsURL):
         print("Monsoon Republic window smoke failed: \(error). Use an unlocked Mac desktop session.")
         exit(1)
     }
-case .play(let intervalsURL):
+case .checkPlaster:
+    do {
+        let material = try PlasterFrontage.load()
+        print("Plaster frontage ready: building \(material.buildingIndex), \(material.baseColor.width)×\(material.baseColor.height), \(material.metersPerTile) m per tile.")
+    } catch {
+        FileHandle.standardError.write(Data("Plaster frontage unavailable: \(error.localizedDescription)\n".utf8))
+        exit(1)
+    }
+case .play(let intervalsURL, let plaster):
+    let frontage: StreetFrontageMaterial?
+    do { frontage = try plaster ? PlasterFrontage.load() : nil }
+    catch {
+        FileHandle.standardError.write(Data("Plaster frontage unavailable: \(error.localizedDescription)\n".utf8))
+        exit(1)
+    }
     guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else {
         print("The bootstrap district is missing its objective room.")
         exit(1)
@@ -88,5 +102,5 @@ case .play(let intervalsURL):
     NativeStreetApp.run(layout: layout, title: "Monsoon Republic · Development Build", presentation: presentation,
                         decoration: awning, pointLight: pointLight, intervalsURL: intervalsURL, frameRate: .sixty,
                         cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity,
-                        cameraStatusChanged: cameraStatusChanged)
+                        frontageMaterial: frontage, cameraStatusChanged: cameraStatusChanged)
 }

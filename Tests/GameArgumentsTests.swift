@@ -4,7 +4,9 @@ import XCTest
 
 final class GameArgumentsTests: XCTestCase {
     func testDefaultsAndMalformedArguments() throws {
-        XCTAssertEqual(try GameArguments.parse([]), .play(intervalsURL: nil))
+        XCTAssertEqual(try GameArguments.parse([]), .play(intervalsURL: nil, plaster: false))
+        XCTAssertEqual(try GameArguments.parse(["--plaster-frontage"]), .play(intervalsURL: nil, plaster: true))
+        XCTAssertEqual(try GameArguments.parse(["--check-plaster-frontage"]), .checkPlaster)
         XCTAssertEqual(try GameArguments.parse(["--smoke"]), .smoke(outputDirectory: nil))
         XCTAssertEqual(try GameArguments.parse(["--doorway-qa"]), .doorwayQA(outputDirectory: nil))
         XCTAssertEqual(try GameArguments.parse(["--camera-matrix"]), .cameraMatrix(outputDirectory: nil))
@@ -28,7 +30,8 @@ final class GameArgumentsTests: XCTestCase {
         try fm.createDirectory(at: parent, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: parent) }
         let output = parent.appendingPathComponent("capture.txt")
-        XCTAssertEqual(try GameArguments.parse(["--record-presentation", output.path]), .play(intervalsURL: output))
+        XCTAssertEqual(try GameArguments.parse(["--record-presentation", output.path]), .play(intervalsURL: output, plaster: false))
+        XCTAssertEqual(try GameArguments.parse(["--plaster-frontage", "--record-presentation", output.path]), .play(intervalsURL: output, plaster: true))
         XCTAssertEqual(try GameArguments.parse(["--window-smoke", "--record-presentation", output.path]),
                        .windowSmoke(intervalsURL: output))
         XCTAssertFalse(fm.fileExists(atPath: output.path))

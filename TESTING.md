@@ -65,7 +65,21 @@ For comparable timing context, run `--benchmark-offscreen 512 288` at both revis
 The original worn-plaster source maps, channel conventions and repeatable tile preview are documented in
 `Art/Materials/worn-exterior-plaster/README.md`. Run `python3 Scripts/test-plaster-material.py` and
 `python3 Scripts/build-plaster-material.py --check` to verify their channels, PNG metadata and generation.
-The current pinned renderer does not apply the material to the playable wall.
+The default native game keeps its legacy wall. For a deliberate hands-on comparison on the same build,
+first run `swift run --force-resolved-versions -c release monsoon-republic --check-plaster-frontage`
+to validate the private bundled maps without opening a window. Then, when ready to use the desktop, run:
+
+```sh
+swift run --force-resolved-versions -c release monsoon-republic
+swift run --force-resolved-versions -c release monsoon-republic --plaster-frontage
+```
+
+Exit the first game before launching the second. Both use the same scene and camera; the second applies
+plaster only to the bootstrap room's street-facing exterior at 2 m per tile. Examine it from across the
+street, at the doorway, from inside and while exiting. Look for repetition, shimmer and changes to the
+opening or its reveals. To record displayed intervals, append `--record-presentation /private/path/new-file`
+to either command (for the plaster run, after `--plaster-frontage`). The file must not exist. These are
+interactive tests; the check and offscreen captures do not prove player feel or displayed frame pacing.
 
 ### Close material reference shots
 

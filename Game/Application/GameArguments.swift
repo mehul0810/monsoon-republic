@@ -2,7 +2,8 @@ import Darwin
 import Foundation
 
 enum GameArguments: Equatable {
-    case play(intervalsURL: URL?)
+    case play(intervalsURL: URL?, plaster: Bool)
+    case checkPlaster
     case windowSmoke(intervalsURL: URL?)
     case smoke(outputDirectory: String?)
     case benchmark(width: Int, height: Int)
@@ -10,11 +11,15 @@ enum GameArguments: Equatable {
     case cameraMatrix(outputDirectory: String?)
     case materialQA(outputDirectory: String)
 
-    static let usage = "Usage: monsoon-republic [--record-presentation NEW_FILE | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--output-dir NEW_DIRECTORY] | --material-qa --output-dir NEW_DIRECTORY]"
+    static let usage = "Usage: monsoon-republic [--plaster-frontage [--record-presentation NEW_FILE] | --check-plaster-frontage | --record-presentation NEW_FILE | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--output-dir NEW_DIRECTORY] | --material-qa --output-dir NEW_DIRECTORY]"
 
     static func parse(_ args: [String]) throws -> GameArguments {
         switch args {
-        case []: return .play(intervalsURL: nil)
+        case []: return .play(intervalsURL: nil, plaster: false)
+        case ["--plaster-frontage"]: return .play(intervalsURL: nil, plaster: true)
+        case ["--check-plaster-frontage"]: return .checkPlaster
+        case let a where a.count == 3 && a[0] == "--plaster-frontage" && a[1] == "--record-presentation":
+            return .play(intervalsURL: try PresentationOutput.validate(a[2]), plaster: true)
         case ["--window-smoke"]: return .windowSmoke(intervalsURL: nil)
         case ["--smoke"]: return .smoke(outputDirectory: nil)
         case ["--doorway-qa"]: return .doorwayQA(outputDirectory: nil)
@@ -32,7 +37,7 @@ enum GameArguments: Equatable {
         case let a where a.count == 3 && a[0] == "--smoke" && a[1] == "--output-dir" && !a[2].isEmpty:
             return .smoke(outputDirectory: a[2])
         case let a where a.count == 2 && a[0] == "--record-presentation":
-            return .play(intervalsURL: try PresentationOutput.validate(a[1]))
+            return .play(intervalsURL: try PresentationOutput.validate(a[1]), plaster: false)
         case let a where a.count == 3 && a[0] == "--window-smoke" && a[1] == "--record-presentation":
             return .windowSmoke(intervalsURL: try PresentationOutput.validate(a[2]))
         default: throw ArgumentError.usage
