@@ -5,14 +5,19 @@ enum GameArguments: Equatable {
     case play(intervalsURL: URL?)
     case windowSmoke(intervalsURL: URL?)
     case smoke(outputDirectory: String?)
+    case benchmark(width: Int, height: Int)
 
-    static let usage = "Usage: monsoon-republic [--record-presentation NEW_FILE | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY]]"
+    static let usage = "Usage: monsoon-republic [--record-presentation NEW_FILE | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT]"
 
     static func parse(_ args: [String]) throws -> GameArguments {
         switch args {
         case []: return .play(intervalsURL: nil)
         case ["--window-smoke"]: return .windowSmoke(intervalsURL: nil)
         case ["--smoke"]: return .smoke(outputDirectory: nil)
+        case let a where a.count == 3 && a[0] == "--benchmark-offscreen":
+            guard let width = Int(a[1]), let height = Int(a[2]),
+                  (320...3840).contains(width), (200...2160).contains(height) else { throw ArgumentError.usage }
+            return .benchmark(width: width, height: height)
         case let a where a.count == 3 && a[0] == "--smoke" && a[1] == "--output-dir" && !a[2].isEmpty:
             return .smoke(outputDirectory: a[2])
         case let a where a.count == 2 && a[0] == "--record-presentation":

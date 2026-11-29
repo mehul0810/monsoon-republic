@@ -6,9 +6,10 @@ final class GameArgumentsTests: XCTestCase {
     func testDefaultsAndMalformedArguments() throws {
         XCTAssertEqual(try GameArguments.parse([]), .play(intervalsURL: nil))
         XCTAssertEqual(try GameArguments.parse(["--smoke"]), .smoke(outputDirectory: nil))
+        XCTAssertEqual(try GameArguments.parse(["--benchmark-offscreen", "3840", "2160"]), .benchmark(width: 3840, height: 2160))
         XCTAssertEqual(try GameArguments.parse(["--window-smoke"]), .windowSmoke(intervalsURL: nil))
         XCTAssertEqual(try GameArguments.parse(["--smoke", "--output-dir", "frames"]), .smoke(outputDirectory: "frames"))
-        for args in [["--record-presentation"], ["--record-presentation", ""],
+        for args in [["--benchmark-offscreen", "3841", "2160"], ["--benchmark-offscreen", "320", "nope"], ["--record-presentation"], ["--record-presentation", ""],
                      ["--smoke", "--record-presentation", "capture.txt"],
                      ["--window-smoke", "--record-presentation", "capture.txt", "extra"]] {
             XCTAssertThrowsError(try GameArguments.parse(args))

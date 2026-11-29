@@ -2,6 +2,7 @@ import AegisCore
 import MonsoonAssets
 import MonsoonMissions
 import MonsoonWorld
+@testable import MonsoonApplication
 import XCTest
 
 final class BootstrapTests: XCTestCase {
@@ -164,6 +165,12 @@ final class BootstrapTests: XCTestCase {
         let adjusted = FollowCamera.clearEye(anchor: inside.position, target: roomTarget, eye: roomEye,
                                              blockers: layout.pedestrianObstacles, occluders: occluders)
         XCTAssertGreaterThan(adjusted.x, roomEye.x, "The camera must move past the awning at the seeded pose.")
+    }
+    func testOffscreenBenchmarkFollowsBoundedDistrictRoute() throws {
+        let frames = try DistrictBenchmark.route(layout: DistrictLayout.loadBootstrap())
+        XCTAssertEqual(frames.count, 463)
+        XCTAssertTrue(frames.contains { $0.driving })
+        XCTAssertEqual(frames.last?.goalReached, true)
     }
     func testRoomLightIsGameOwnedAndConfined() throws {
         let layout = try DistrictLayout.loadBootstrap()

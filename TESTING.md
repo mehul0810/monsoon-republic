@@ -9,6 +9,21 @@ The final directory must not already exist and its parent must exist. The comman
 A failed run can leave the newly created directory or partial output behind. Normal `--smoke` writes no files.
 These views are not a substitute for the native route acceptance check.
 
+## Scripted offscreen benchmark
+
+Run `swift run -c release monsoon-republic --benchmark-offscreen 3840 2160` for a bounded,
+serial Metal render of the current room → car → marker route. Width must be 320–3840 pixels and
+height 200–2160 pixels; a checked 128 MiB logical target/readback allocation cap also applies.
+It samples 463 frames from 30 positions per simulated second, after ten warmup renders, and checks
+that the first and last readbacks are nonempty and distinct. Results go to the console; no files or
+window are created. Record the game and engine commits, Mac and toolchain, target dimensions,
+thermal and background-load conditions when retaining a private result.
+
+The report separates CPU encode and submission, GPU command duration, and CPU encode plus GPU wait.
+Frames are serialized and no display presentation occurs; the 16.67 ms count is a reference threshold,
+not evidence of a sustained 60 FPS displayed game or a 4K interactive result. Compare the same route,
+dimensions, settings and hardware, and use the native acceptance route for displayed-frame pacing.
+
 ## Presentation interval capture
 
 On an unlocked Mac, use a new private file in an existing writable directory, for example:

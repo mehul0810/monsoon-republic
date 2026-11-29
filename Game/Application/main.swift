@@ -16,6 +16,14 @@ do {
     exit(2)
 }
 switch arguments {
+case .benchmark(let width, let height):
+    do {
+        try DistrictBenchmark.run(layout: layout, decoration: awning, pointLight: pointLight,
+                                  cameraOccluders: cameraOccluders, width: width, height: height)
+    } catch {
+        FileHandle.standardError.write(Data("Offscreen benchmark failed: \(error)\n".utf8))
+        exit(1)
+    }
 case .smoke(let outputDirectory):
     do {
         let export = try outputDirectory.map { try SmokeFrameExport(path: $0) }
