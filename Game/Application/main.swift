@@ -15,6 +15,15 @@ case "--smoke":
         print("Monsoon Republic smoke failed: \(error)")
         exit(1)
     }
+case "--window-smoke":
+    do {
+        let count = try NativeStreetApp.probeWindow(layout: layout, title: "Monsoon Republic · Presentation Check",
+                                                    decoration: awning, pointLight: pointLight)
+        print("Monsoon Republic window presented \(count) Metal drawables.")
+    } catch {
+        print("Monsoon Republic window smoke failed: \(error). Use an unlocked Mac desktop session.")
+        exit(1)
+    }
 case nil:
     guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else {
         print("The bootstrap district is missing its objective room.")
@@ -27,6 +36,6 @@ case nil:
     }, reset: { objective.reset() })
     NativeStreetApp.run(layout: layout, title: "Monsoon Republic · Development Build", presentation: presentation, decoration: awning, pointLight: pointLight)
 default:
-    print("Usage: monsoon-republic [--smoke]")
+    print("Usage: monsoon-republic [--smoke | --window-smoke]")
     exit(2)
 }
