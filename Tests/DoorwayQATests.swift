@@ -1,5 +1,6 @@
 import AegisCore
 import MonsoonAssets
+import MonsoonMissions
 import MonsoonWorld
 @testable import MonsoonApplication
 import simd
@@ -64,16 +65,55 @@ final class DoorwayQATests: XCTestCase {
 
     func testCameraMatrixRoutesReachCarAndReset() throws {
         let layout = try DistrictLayout.loadBootstrap()
-        XCTAssertEqual(CameraMatrixQA.Route.allCases.count, 4)
+        XCTAssertEqual(CameraMatrixQA.Route.allCases.count, 5)
         for route in CameraMatrixQA.Route.allCases {
             var sawVehicle = false, sawReset = false
-            try CameraMatrixQA.traverse(route, layout: layout) { scene, phase, _, reset in
+            try CameraMatrixQA.traverse(route, layout: layout) { scene, _, phase, _, reset in
                 if phase == "vehicle" { sawVehicle = scene.driving }
                 if phase == "reset" { sawReset = reset && !scene.driving && scene.player.position == layout.playerStart }
             }
             XCTAssertTrue(sawVehicle, "\(route) must reach and enter the car")
             XCTAssertTrue(sawReset, "\(route) must restore the starting state")
         }
+    }
+
+    func testDeepPivotRouteAdvancesObjectiveBeforeTurningAndResets() throws {
+        let layout = try DistrictLayout.loadBootstrap()
+        var sawShallowEntry = false, sawAdvance = false, sawPivot = false
+        var sawExit = false, sawVehicle = false, sawReset = false
+        try CameraMatrixQA.traverse(.turnExitObjective, layout: layout) { scene, stage, phase, step, reset in
+            if phase == "entry" && step == 200 {
+                XCTAssertEqual(stage, .visitRoom)
+                sawShallowEntry = true
+            }
+            if phase == "entry" && step == 205 {
+                XCTAssertFalse(scene.driving)
+                XCTAssertEqual(stage, .driveToMarker)
+                sawAdvance = true
+            }
+            if phase == "pivot" {
+                XCTAssertEqual(stage, .driveToMarker)
+                sawPivot = true
+            }
+            if phase == "exit" && step == 205 {
+                XCTAssertEqual(stage, .driveToMarker)
+                sawExit = true
+            }
+            if phase == "vehicle" {
+                XCTAssertTrue(scene.driving)
+                XCTAssertEqual(stage, .driveToMarker)
+                sawVehicle = true
+            }
+            if phase == "drive" { XCTAssertEqual(stage, .driveToMarker) }
+            if phase == "reset" {
+                XCTAssertTrue(reset)
+                XCTAssertFalse(scene.driving)
+                XCTAssertEqual(stage, .visitRoom)
+                XCTAssertEqual(scene.player.position, layout.playerStart)
+                sawReset = true
+            }
+        }
+        XCTAssertTrue(sawShallowEntry && sawAdvance && sawPivot && sawExit && sawVehicle && sawReset)
     }
 
     func testDifferenceAndDeliberateCuts() throws {

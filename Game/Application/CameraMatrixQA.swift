@@ -3,22 +3,25 @@ import AegisMetal
 import Foundation
 import Metal
 import MonsoonWorld
+import MonsoonMissions
 
-/// Non-gating offscreen scenarios; the original centered doorway diagnostic remains independent.
+/// Offscreen camera scenarios; the original centered doorway diagnostic remains independent.
 enum CameraMatrixQA {
-    enum Route: String, CaseIterable { case offsetLow, offsetHigh, pauseReverse, turnExit }
-    enum Failure: Error { case missingRoom, missingLight, route(Route), resources, render }
+    enum Route: String, CaseIterable { case offsetLow, offsetHigh, pauseReverse, turnExit, turnExitObjective }
+    enum Failure: Error { case missingRoom, missingLight, route(Route), visibility(Route), resources, render }
 
     /// Drives the public simulation controls; it does not synthesize native keyboard events.
     static func traverse(_ route: Route, layout: StreetLayout,
-                         observe: (SceneSnapshot, String, Int, Bool) throws -> Void) throws {
+                         observe: (SceneSnapshot, StreetRouteObjective.Stage, String, Int, Bool) throws -> Void) throws {
         guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else { throw Failure.missingRoom }
         var simulation = StreetSimulation(layout: layout)
-        try observe(simulation.snapshot, "initial", 0, true)
+        var objective = StreetRouteObjective(room: room, marker: layout.goal)
+        try observe(simulation.snapshot, objective.stage, "initial", 0, true)
         func move(_ phase: String, _ count: Int, _ controls: Controls) throws {
             for step in 1...count {
                 simulation.advance(elapsed: StreetSimulation.fixedStep, controls: controls)
-                try observe(simulation.snapshot, phase, step, false)
+                objective.advance(simulation.snapshot)
+                try observe(simulation.snapshot, objective.stage, phase, step, false)
             }
         }
         if route == .offsetLow { try move("offset", 10, Controls(throttle: 1)) }
@@ -33,11 +36,15 @@ enum CameraMatrixQA {
             guard room.bounds.contains(simulation.snapshot.player.position, margin: -0.4) else { throw Failure.route(route) }
             try move("exit", 235, Controls(throttle: -1))
             try move("turnBack", 45, Controls(steer: -1))
-        case .turnExit:
-            try move("entry", 200, Controls(throttle: 1))
-            guard room.bounds.contains(simulation.snapshot.player.position, margin: -0.4) else { throw Failure.route(route) }
+        case .turnExit, .turnExitObjective:
+            // Keep the original shallow pivot as its own baseline. The new route
+            // crosses the actual mission threshold before turning around.
+            let entrySteps = route == .turnExit ? 200 : 205
+            try move("entry", entrySteps, Controls(throttle: 1))
+            guard room.bounds.contains(simulation.snapshot.player.position, margin: -0.4),
+                  route != .turnExitObjective || objective.stage == .driveToMarker else { throw Failure.route(route) }
             try move("pivot", 90, Controls(steer: -1))
-            try move("exit", 200, Controls(throttle: 1))
+            try move("exit", entrySteps, Controls(throttle: 1))
             try move("turnBack", 45, Controls(steer: 1))
         case .offsetLow, .offsetHigh:
             try move("entry", 235, Controls(throttle: 1))
@@ -50,8 +57,10 @@ enum CameraMatrixQA {
         try move("vehicle", 1, Controls(interact: true))
         guard simulation.snapshot.driving else { throw Failure.route(route) }
         try move("drive", 30, Controls(throttle: 1))
+        guard route != .turnExitObjective || objective.stage == .driveToMarker else { throw Failure.route(route) }
         simulation = StreetSimulation(layout: layout)
-        try observe(simulation.snapshot, "reset", 0, true)
+        objective.reset()
+        try observe(simulation.snapshot, objective.stage, "reset", 0, true)
     }
 
     static func run(layout: StreetLayout, decoration: SceneMesh, pointLight: ScenePointLight?,
@@ -84,7 +93,11 @@ enum CameraMatrixQA {
             var firstHidden: String?
             var maxDifference = 0.0, peakPhase = "", peakStep = 0
             var savedHidden = false
-            try traverse(route, layout: layout) { scene, phase, step, reset in
+            try traverse(route, layout: layout) { scene, objectiveStage, phase, step, reset in
+                if route == .turnExitObjective && ((phase == "pivot" && step == 1) ||
+                    phase == "vehicle" || phase == "reset") {
+                    print("\(route.rawValue): \(phase) step \(step), objective \(objectiveStage)")
+                }
                 let modeChanged = previousDriving != nil && previousDriving != scene.driving
                 if reset || modeChanged { renderer.resetCamera(); previousPixels = nil }
                 if reset && phase == "reset" { resets += 1 }
@@ -122,9 +135,9 @@ enum CameraMatrixQA {
                     maxDifference = difference; peakPhase = phase; peakStep = step
                 }
                 if let export {
-                    let selected = (phase == "entry" && [194, 200, 235].contains(step)) ||
+                    let selected = (phase == "entry" && [194, 200, 205, 235].contains(step)) ||
                         (phase == "entryFirst" && step == 194) || (phase == "entryAgain" && step == 101) ||
-                        (phase == "pivot" && [45, 75, 90].contains(step)) ||
+                        (phase == "pivot" && [28, 29, 30, 31, 32, 33, 45, 75, 90].contains(step)) ||
                         (phase == "exit" && [20, 80].contains(step)) || phase == "vehicle" || phase == "reset"
                     if selected || (isHidden && !savedHidden) {
                         let name = "\(route.rawValue)-\(phase)-\(step).png"
@@ -139,6 +152,11 @@ enum CameraMatrixQA {
                          route.rawValue, maxDifference, peakPhase, peakStep, visibleBlocked, hiddenBlocked, noFrame,
                          vehicleTransitions, resets))
             if let firstHidden { print("\(route.rawValue): first hidden proxy samples at \(firstHidden)") }
+            // Only the new regression gates on rejected frames and sampled visibility;
+            // blocked-but-visible states and image differences still require review.
+            if route == .turnExitObjective && (hiddenBlocked != 0 || noFrame != 0) {
+                throw Failure.visibility(route)
+            }
         }
         if let export { print("Selected frames saved to \(export.directory.path).") }
         print("Offscreen simulation diagnostic only; eye positions and native keyboard behavior require separate verification.")

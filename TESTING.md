@@ -38,12 +38,14 @@ raise the score. The diagnostic does not replace an interactive camera and playe
 
 ## Camera movement matrix
 
-Run `swift run -c release monsoon-republic --camera-matrix` for four non-gating offscreen routes:
-off-center entry at each side, a pause and reversal in the doorway, and a turn in place followed by
-walking out facing the street. Each scenario continues to car entry, driving and reset. The report counts
-blocked states with visible or hidden player-proxy samples and rejected frames, and gives the largest
-adjacent-frame RGB difference outside deliberate cuts. Any hidden or rejected frame needs investigation;
-a low image-difference score alone does not establish smooth camera motion or player visibility.
+Run `swift run -c release monsoon-republic --camera-matrix` for five offscreen routes: off-center
+entry at each side, a pause and reversal in the doorway, and two turn-and-exit routes. The original
+`turnExit` preserves its shallow pivot as a comparison; `turnExitObjective` walks farther inside and
+requires the actual objective to advance before turning. Each scenario continues to car entry, driving
+and reset. The new route reports the objective stage at the pivot, vehicle and reset and fails on a
+rejected frame or hidden proxy samples; the original four remain non-gating. The report counts blocked
+states and gives the largest adjacent-frame RGB difference outside deliberate cuts. A blocked-but-visible
+result and a low image-difference score do not establish smooth motion or full silhouette visibility.
 
 Append `--output-dir /private/path/to/new-directory` to save selected and first hidden frames locally;
 the parent must exist and the output directory must be new. The original `--doorway-qa` remains the
