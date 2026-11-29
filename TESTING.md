@@ -62,11 +62,20 @@ dimensions, settings and hardware, and use the native acceptance route for displ
 
 ## Presentation interval capture
 
+For a hands-on capture, first record the game commit and exact engine pin from the repository root:
+
+```sh
+git rev-parse HEAD
+python3 -c 'import json; print(json.load(open("Package.resolved"))["pins"][0]["state"]["revision"])'
+```
+
 On an unlocked Mac, use a new private file in an existing writable directory, for example:
 
-`swift run -c release monsoon-republic --record-presentation /private/path/route-intervals.txt`
+```sh
+swift run --force-resolved-versions -c release monsoon-republic --record-presentation ~/monsoon-route-intervals.txt
+```
 
-Play the native route below, then close the window normally with Esc to save. The file contains one
+Choose a different filename if that file exists. Play the native route below, then close the window normally with Esc to save. The file contains one
 presentation interval in milliseconds per line. The recorder captures at most 10,000 submitted drawables;
 keep its console summary, including requested cadence, screen advertised maximum, presented drawable dimensions
 and their fixed, mixed, incomplete or unavailable status, missing callbacks, invalid timestamps or dimensions,
@@ -77,20 +86,20 @@ and reports the save failure. An empty, incomplete or mixed-resolution capture i
 uninterrupted run. The reported screen maximum is an advertised capability, not achieved cadence or proof of 4K at that refresh rate.
 
 To summarize a nonempty capture with the pinned engine checkout, run
-`python3 .build/checkouts/aegis-engine/Scripts/analyze-frame-intervals.py /private/path/route-intervals.txt`.
+`python3 .build/checkouts/aegis-engine/Scripts/analyze-frame-intervals.py --fps 60 ~/monsoon-route-intervals.txt`.
 The analyzer reports intervals strictly over 1000/60 ms (approximately 16.67 ms), the budget for the
 60 FPS target. The game requests 60 FPS, but the request is not a measurement; results describe presentation
-intervals, not GPU execution time or a verified performance result. Recording itself may affect cadence. Keep the raw output private. A non-foreground integration check is available with
-`--window-smoke --record-presentation /private/path/probe-intervals.txt`, but its brief stationary capture is
-not a gameplay measurement.
+intervals, not GPU execution time or a verified performance result. Recording itself may affect cadence. Keep the raw output private. A hidden window can complete GPU work
+and callbacks without producing presentation timestamps, so a non-foreground probe is not evidence of displayed
+cadence. Do not substitute it for the hands-on capture.
 
 ## Native route acceptance check
 
 Use an unlocked Mac desktop; allow the release build to finish before starting the check.
 
 1. Launch the game. Confirm the district appears and the first objective is in the window title. W/S or Up/Down move forward/backward; A/D or Left/Right turn rather than strafe. Confirm both sets work.
-2. The player starts facing along the street, with the room directly to the right. Turn right in place roughly 90°, then walk through the opening and a step into the room. The title should change only after entering on foot. Try the wall next to the doorway: it should block the player, and the follow camera should not pass through it.
+2. The player starts facing along the street, with the room directly to the right. Turn right in place roughly 90°, then walk through the opening and a step into the room. The title should change only after entering on foot. Try the wall next to the doorway: it should block the player, and the follow camera should not pass through it. Pause and reverse at the threshold, turn in place inside, then walk out; note any jump, loss of the player's head or feet, or uncomfortable camera hold near the wall.
 3. Leave via the same doorway. Return to the street and walk toward the car, which starts five metres ahead of the original spawn. Press E near it. Drive straight toward the green marker; the route should complete. Release the throttle and let the car come to a stop before pressing E to exit, leaving room on at least one side.
 4. Press R to restart and confirm the original position and objective are restored. Try reaching the marker before visiting the room: it must not complete the route. Switch to another app while holding a movement key; on return the game should not retain that input. Esc closes the window.
 
-Record the exact game commit and engine pin, Mac model, display resolution, actual drawable width and height in pixels, and any visible camera, control, collision or lighting issue. The resizable window does not guarantee 4K output. Use the opt-in capture summary for dimensions of presented drawables; if its status is incomplete, mixed or unavailable, do not claim a fixed 4K capture. Record native and upscaled resolutions separately. The offscreen smoke check validates rendered pixels; it is not a substitute for this player-facing check or a frame-pacing measurement.
+Record the exact game commit and engine pin, Mac model, display resolution, actual drawable width and height in pixels, and any visible camera, control, collision or lighting issue. The last observed built-in Retina screen is 3456 × 2234 physical pixels, less than 3840 pixels wide; verify the connected display for each run. Screen resolution is not the window's drawable resolution. The resizable window does not guarantee 4K output. Use the opt-in capture summary for dimensions of presented drawables; if its status is incomplete, mixed or unavailable, do not claim a fixed 4K capture. Record native and upscaled resolutions separately. The offscreen smoke check validates rendered pixels; it is not a substitute for this player-facing check or a frame-pacing measurement.
