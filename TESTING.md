@@ -17,7 +17,11 @@ height 200–2160 pixels; a checked 128 MiB logical target/readback allocation c
 It samples 463 frames from 30 positions per simulated second, after ten warmup renders, and checks
 that the first and last readbacks are nonempty and distinct. Results go to the console; no files or
 window are created. Record the game and engine commits, Mac and toolchain, target dimensions,
-thermal and background-load conditions when retaining a private result.
+thermal and background-load conditions when retaining a private result. For a repeatability check, run
+one separate full benchmark as warm-up, then five consecutive runs at the same dimensions. Each invocation
+also performs its own ten-frame warm-up. Keep each run's p50, p95, p99 and maximum for GPU and CPU-plus-wait
+separate; do not combine per-run percentiles or discard maximum outliers. Note uncontrolled background activity
+and thermal conditions, and keep any machine-specific logs private.
 
 The report separates CPU encode and submission, GPU command duration, and CPU encode plus GPU wait.
 Frames are serialized and no display presentation occurs; the 16.67 ms count is a reference threshold,
