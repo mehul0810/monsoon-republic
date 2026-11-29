@@ -21,6 +21,15 @@ do {
     exit(2)
 }
 switch arguments {
+case .cameraMatrix(let outputDirectory):
+    do {
+        let export = try outputDirectory.map { try SmokeFrameExport(path: $0) }
+        try CameraMatrixQA.run(layout: layout, decoration: awning, pointLight: pointLight,
+                               cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, export: export)
+    } catch {
+        FileHandle.standardError.write(Data("Camera matrix failed: \(error)\n".utf8))
+        exit(1)
+    }
 case .doorwayQA(let outputDirectory):
     do {
         let export = try outputDirectory.map { try SmokeFrameExport(path: $0) }

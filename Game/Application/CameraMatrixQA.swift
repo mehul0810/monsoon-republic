@@ -1,0 +1,146 @@
+import AegisCore
+import AegisMetal
+import Foundation
+import Metal
+import MonsoonWorld
+
+/// Non-gating offscreen scenarios; the original centered doorway diagnostic remains independent.
+enum CameraMatrixQA {
+    enum Route: String, CaseIterable { case offsetLow, offsetHigh, pauseReverse, turnExit }
+    enum Failure: Error { case missingRoom, missingLight, route(Route), resources, render }
+
+    /// Drives the public simulation controls; it does not synthesize native keyboard events.
+    static func traverse(_ route: Route, layout: StreetLayout,
+                         observe: (SceneSnapshot, String, Int, Bool) throws -> Void) throws {
+        guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else { throw Failure.missingRoom }
+        var simulation = StreetSimulation(layout: layout)
+        try observe(simulation.snapshot, "initial", 0, true)
+        func move(_ phase: String, _ count: Int, _ controls: Controls) throws {
+            for step in 1...count {
+                simulation.advance(elapsed: StreetSimulation.fixedStep, controls: controls)
+                try observe(simulation.snapshot, phase, step, false)
+            }
+        }
+        if route == .offsetLow { try move("offset", 10, Controls(throttle: 1)) }
+        if route == .offsetHigh { try move("offset", 10, Controls(throttle: -1)) }
+        try move("turn", 45, Controls(steer: 1))
+        switch route {
+        case .pauseReverse:
+            try move("entryFirst", 194, Controls(throttle: 1))
+            try move("pause", 60, Controls())
+            try move("reverse", 60, Controls(throttle: -1))
+            try move("entryAgain", 101, Controls(throttle: 1))
+            guard room.bounds.contains(simulation.snapshot.player.position, margin: -0.4) else { throw Failure.route(route) }
+            try move("exit", 235, Controls(throttle: -1))
+            try move("turnBack", 45, Controls(steer: -1))
+        case .turnExit:
+            try move("entry", 200, Controls(throttle: 1))
+            guard room.bounds.contains(simulation.snapshot.player.position, margin: -0.4) else { throw Failure.route(route) }
+            try move("pivot", 90, Controls(steer: -1))
+            try move("exit", 200, Controls(throttle: 1))
+            try move("turnBack", 45, Controls(steer: 1))
+        case .offsetLow, .offsetHigh:
+            try move("entry", 235, Controls(throttle: 1))
+            guard room.bounds.contains(simulation.snapshot.player.position, margin: -0.4) else { throw Failure.route(route) }
+            try move("exit", 235, Controls(throttle: -1))
+            try move("turnBack", 45, Controls(steer: -1))
+        }
+        guard !room.bounds.contains(simulation.snapshot.player.position) else { throw Failure.route(route) }
+        try move("approach", 65, Controls(throttle: 1))
+        try move("vehicle", 1, Controls(interact: true))
+        guard simulation.snapshot.driving else { throw Failure.route(route) }
+        try move("drive", 30, Controls(throttle: 1))
+        simulation = StreetSimulation(layout: layout)
+        try observe(simulation.snapshot, "reset", 0, true)
+    }
+
+    static func run(layout: StreetLayout, decoration: SceneMesh, pointLight: ScenePointLight?,
+                    cameraOccluders: CameraOccluders, cameraContinuity: StreetCameraContinuityOptions,
+                    export: SmokeFrameExport?) throws {
+        guard let pointLight else { throw Failure.missingLight }
+        let width = 512, height = 288
+        let renderer = try StreetRenderer(color: .bgra8Unorm_srgb, layout: layout, decoration: decoration,
+                                          pointLight: pointLight, cameraOccluders: cameraOccluders,
+                                          cameraContinuity: cameraContinuity)
+        let colorDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb,
+                                                                  width: width, height: height, mipmapped: false)
+        colorDesc.usage = .renderTarget; colorDesc.storageMode = .shared
+        let depthDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: StreetRenderer.depthFormat,
+                                                                  width: width, height: height, mipmapped: false)
+        depthDesc.usage = .renderTarget; depthDesc.storageMode = .private
+        guard let color = renderer.device.makeTexture(descriptor: colorDesc),
+              let depth = renderer.device.makeTexture(descriptor: depthDesc) else { throw Failure.resources }
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = color
+        pass.colorAttachments[0].loadAction = .clear; pass.colorAttachments[0].storeAction = .store
+        pass.colorAttachments[0].clearColor = StreetRenderer.sky
+        pass.depthAttachment.texture = depth; pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth = 1
+
+        for route in Route.allCases {
+            var previousPixels: [UInt32]?, previousDriving: Bool?
+            var visibleBlocked = 0, hiddenBlocked = 0, noFrame = 0, frames = 0
+            var resets = 0, vehicleTransitions = 0
+            var firstHidden: String?
+            var maxDifference = 0.0, peakPhase = "", peakStep = 0
+            var savedHidden = false
+            try traverse(route, layout: layout) { scene, phase, step, reset in
+                let modeChanged = previousDriving != nil && previousDriving != scene.driving
+                if reset || modeChanged { renderer.resetCamera(); previousPixels = nil }
+                if reset && phase == "reset" { resets += 1 }
+                else if !reset && modeChanged { vehicleTransitions += 1 }
+                previousDriving = scene.driving
+                guard let command = renderer.queue.makeCommandBuffer() else { throw Failure.resources }
+                let encoded = renderer.encode(scene: scene, aspect: Float(width) / Float(height), pass: pass,
+                                              command: command, elapsed: Float(StreetSimulation.fixedStep))
+                let status = renderer.cameraStatus
+                guard encoded else {
+                    noFrame += 1
+                    if noFrame == 1 { print("\(route.rawValue): no frame at \(phase) step \(step): \(status)") }
+                    previousPixels = nil
+                    return
+                }
+                command.commit(); command.waitUntilCompleted()
+                guard command.status == .completed else { throw Failure.render }
+                frames += 1
+                var isHidden = false
+                if case .blocked(let visible) = status {
+                    if visible { visibleBlocked += 1 } else {
+                        hiddenBlocked += 1; isHidden = true
+                        if firstHidden == nil {
+                            firstHidden = "\(phase) step \(step), player \(scene.player.position), heading \(scene.player.heading)"
+                        }
+                    }
+                }
+                var pixels = [UInt32](repeating: 0, count: width * height)
+                pixels.withUnsafeMutableBytes {
+                    color.getBytes($0.baseAddress!, bytesPerRow: width * 4,
+                                   from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+                }
+                if let previousPixels, !scene.driving,
+                   let difference = DoorwayFrameComparison.difference(previousPixels, pixels), difference > maxDifference {
+                    maxDifference = difference; peakPhase = phase; peakStep = step
+                }
+                if let export {
+                    let selected = (phase == "entry" && [194, 200, 235].contains(step)) ||
+                        (phase == "entryFirst" && step == 194) || (phase == "entryAgain" && step == 101) ||
+                        (phase == "pivot" && [45, 75, 90].contains(step)) ||
+                        (phase == "exit" && [20, 80].contains(step)) || phase == "vehicle" || phase == "reset"
+                    if selected || (isHidden && !savedHidden) {
+                        let name = "\(route.rawValue)-\(phase)-\(step).png"
+                        try export.write(pixels, width: width, height: height, name: name)
+                        if isHidden { savedHidden = true }
+                    }
+                }
+                previousPixels = pixels
+            }
+            guard frames > 0 else { throw Failure.render }
+            print(String(format: "%@: max adjacent RGB difference %.6f at %@ step %d; blocked visible %d, hidden %d; no-frame %d; excluded %d vehicle transitions and %d resets",
+                         route.rawValue, maxDifference, peakPhase, peakStep, visibleBlocked, hiddenBlocked, noFrame,
+                         vehicleTransitions, resets))
+            if let firstHidden { print("\(route.rawValue): first hidden proxy samples at \(firstHidden)") }
+        }
+        if let export { print("Selected frames saved to \(export.directory.path).") }
+        print("Offscreen simulation diagnostic only; eye positions and native keyboard behavior require separate verification.")
+    }
+}

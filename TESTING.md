@@ -24,6 +24,20 @@ and the final directory must not exist; the four PNGs stay local. Compare the en
 keep the commit, engine pin and console output with any private review. Scene or lighting changes can also
 raise the score. The diagnostic does not replace an interactive camera and player-visibility check.
 
+## Camera movement matrix
+
+Run `swift run -c release monsoon-republic --camera-matrix` for four non-gating offscreen routes:
+off-center entry at each side, a pause and reversal in the doorway, and a turn in place followed by
+walking out facing the street. Each scenario continues to car entry, driving and reset. The report counts
+blocked states with visible or hidden player-proxy samples and rejected frames, and gives the largest
+adjacent-frame RGB difference outside deliberate cuts. Any hidden or rejected frame needs investigation;
+a low image-difference score alone does not establish smooth camera motion or player visibility.
+
+Append `--output-dir /private/path/to/new-directory` to save selected and first hidden frames locally;
+the parent must exist and the output directory must be new. The original `--doorway-qa` remains the
+centered baseline. Both paths drive simulation controls, not native keyboard events. The renderer does
+not expose eye positions through its public API; verify camera motion and framing in a hands-on playtest.
+
 ## Scripted offscreen benchmark
 
 Run `swift run -c release monsoon-republic --benchmark-offscreen 3840 2160` for a bounded,

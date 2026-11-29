@@ -7,8 +7,9 @@ enum GameArguments: Equatable {
     case smoke(outputDirectory: String?)
     case benchmark(width: Int, height: Int)
     case doorwayQA(outputDirectory: String?)
+    case cameraMatrix(outputDirectory: String?)
 
-    static let usage = "Usage: monsoon-republic [--record-presentation NEW_FILE | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT | --doorway-qa [--output-dir NEW_DIRECTORY]]"
+    static let usage = "Usage: monsoon-republic [--record-presentation NEW_FILE | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--output-dir NEW_DIRECTORY]]"
 
     static func parse(_ args: [String]) throws -> GameArguments {
         switch args {
@@ -16,6 +17,9 @@ enum GameArguments: Equatable {
         case ["--window-smoke"]: return .windowSmoke(intervalsURL: nil)
         case ["--smoke"]: return .smoke(outputDirectory: nil)
         case ["--doorway-qa"]: return .doorwayQA(outputDirectory: nil)
+        case ["--camera-matrix"]: return .cameraMatrix(outputDirectory: nil)
+        case let a where a.count == 3 && a[0] == "--camera-matrix" && a[1] == "--output-dir" && !a[2].isEmpty:
+            return .cameraMatrix(outputDirectory: a[2])
         case let a where a.count == 3 && a[0] == "--doorway-qa" && a[1] == "--output-dir" && !a[2].isEmpty:
             return .doorwayQA(outputDirectory: a[2])
         case let a where a.count == 3 && a[0] == "--benchmark-offscreen":

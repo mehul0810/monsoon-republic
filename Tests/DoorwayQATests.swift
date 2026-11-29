@@ -62,6 +62,20 @@ final class DoorwayQATests: XCTestCase {
         XCTAssertEqual(afterReset, seeded)
     }
 
+    func testCameraMatrixRoutesReachCarAndReset() throws {
+        let layout = try DistrictLayout.loadBootstrap()
+        XCTAssertEqual(CameraMatrixQA.Route.allCases.count, 4)
+        for route in CameraMatrixQA.Route.allCases {
+            var sawVehicle = false, sawReset = false
+            try CameraMatrixQA.traverse(route, layout: layout) { scene, phase, _, reset in
+                if phase == "vehicle" { sawVehicle = scene.driving }
+                if phase == "reset" { sawReset = reset && !scene.driving && scene.player.position == layout.playerStart }
+            }
+            XCTAssertTrue(sawVehicle, "\(route) must reach and enter the car")
+            XCTAssertTrue(sawReset, "\(route) must restore the starting state")
+        }
+    }
+
     func testDifferenceAndDeliberateCuts() throws {
         XCTAssertEqual(try XCTUnwrap(DoorwayFrameComparison.difference([0xff000000], [0xffffffff])), 1, accuracy: 0.000001)
         XCTAssertEqual(try XCTUnwrap(DoorwayFrameComparison.difference([0xff112233], [0x00112233])), 0, accuracy: 0.000001)
