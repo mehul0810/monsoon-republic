@@ -6,6 +6,7 @@ struct QuarterInput {
   private var held = Set<UInt16>()
   private var suppressed = Set<UInt16>()
   var interact = false
+  var changeView = false
   var reset = false
   var shift = false
   var control = false
@@ -15,6 +16,7 @@ struct QuarterInput {
       held.remove(code)
       suppressed.remove(code)
     } else if !repeated, !suppressed.contains(code), held.insert(code).inserted {
+      if code == 9 { changeView = true }
       if code == 14 { interact = true }
       if code == 15 { reset = true }
     }
@@ -23,6 +25,7 @@ struct QuarterInput {
     suppressed.formUnion(held)
     held.removeAll()
     interact = false
+    changeView = false
     reset = false
     shift = false
     control = false
@@ -47,6 +50,7 @@ struct QuarterSession {
   var scene: SceneSnapshot
   var input = QuarterInput()
   var yaw: Float = .pi / 2
+  var shoulderView = true
   var zoomScale: Float = 1
   mutating func zoom(_ delta: Float) {
     guard delta.isFinite else { return }
@@ -204,12 +208,18 @@ struct QuarterSession {
     if input.reset {
       var keys = input
       keys.clear()
+      let view = shoulderView
       let next = restartCount + 1
       self = QuarterSession(layout)
+      shoulderView = view
       restartCount = next
       input = keys
       message("Route restarted")
       return
+    }
+    if input.changeView {
+      input.changeView = false
+      if !scene.driving && transfer == nil { shoulderView.toggle() }
     }
     time += dt
     eventTime = max(0, eventTime - dt)

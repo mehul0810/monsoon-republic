@@ -21,7 +21,7 @@ the right-hand door to step out. The lower-left guide tracks the objective.
 |---|---|
 | Walk forward, backward or sideways relative to the camera | WASD or arrow keys |
 | Look around | Click the scene, then move the mouse or trackpad. Q/X also rotate the view. |
-| Adjust camera distance | Scroll |
+| Walking camera | V switches between shoulder and centered wide views. Scroll adjusts distance. |
 | Sprint / crouch | Hold Shift / hold C or Control |
 | Enter or leave the car | E, close to the car or nearly stopped |
 | Drive | W accelerates, S brakes then reverses, A/D steer |
@@ -29,7 +29,7 @@ the right-hand door to step out. The lower-left guide tracks the objective.
 | Release mouse / close | Escape releases captured input. A second Escape closes the window. |
 
 Kavya uses baked V14 vertex poses for standing, walking, running, crouching and sitting.
-The two other V14 residents hold standing poses. The car has an articulated right-hand
+A separate original canvas overshirt, twill trousers and shoes follow the same baked motion. The two other V14 residents hold standing poses. The car has an articulated right-hand
 door, curved shell, laminated glazing, wrapped lamps, steered front wheels and a fitted driver seat.
 The unbranded body, rims and fictional VQ 204 plates are authored locally with
 `python3 Scripts/build-quarter-car.py`. Varsha Tea has two divided display cabinets and

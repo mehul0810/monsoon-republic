@@ -188,7 +188,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     let help =
       s.scene.driving
       ? "W accelerate · S brake / reverse · A D steer · E exit when stopped"
-      : "WASD move · Shift sprint · C / Ctrl crouch · E use car"
+      : "WASD move · Shift sprint · C / Ctrl crouch · E use car · V view"
     let text = (s.eventTime > 0 ? s.event + "   ·   " : "") + title
     if summary.stringValue != text { summary.stringValue = text }
     let controls =

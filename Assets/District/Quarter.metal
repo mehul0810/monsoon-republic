@@ -115,6 +115,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rough=mix(.54,.89,joint);
     } else if(kind==9) {
         rough=.36+.10*noise2(i.uv*3.);
+    } else if(kind==13) {
+        base*=albedo.sample(tile,i.uv*14.).rgb;
     } else if(kind==0) {
         base*=albedo.sample(tile,i.uv).rgb;
     }

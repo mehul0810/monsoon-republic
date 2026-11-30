@@ -36,6 +36,49 @@ private struct PlayDraw {
   var texture: (any MTLTexture)?
 }
 
+struct QuarterViewpoint {
+  let eye: V3, target: V3
+  static func follow(_ s: QuarterSession, occluders: CameraOccluders) -> Self {
+    let layout = s.layout
+    let car = s.scene.car.position
+    var drive: Float = s.scene.driving ? 1 : 0
+    var anchor = s.scene.controlledPose.position
+    if let transfer = s.transfer {
+      let t = transfer.entering ? transfer.progress : 1 - transfer.progress
+      drive = t * t * (3 - 2 * t)
+      anchor = transfer.outside + (car - transfer.outside) * drive
+    }
+    let near: Float = s.shoulderView ? 1 - drive : 0
+    let ground = QuarterSession.floor(at: anchor)
+    let f = Pose(position: .zero, heading: s.yaw).forward
+    let right = SIMD2(-f.y, f.x)
+    let offset: Float = near * 0.225
+    let lateral = min(
+      offset,
+      FollowCamera.clearDistance(
+        from: anchor, toward: anchor + right * offset, blockers: layout.pedestrianObstacles,
+        padding: 0.15))
+    let aim = anchor + right * lateral
+    let onFoot = 1.23 - 0.14 * near - 0.37 * s.crouch
+    let target = V3(aim.x, ground + onFoot * (1 - drive) + drive, aim.y)
+    let distance = ((3.45 - 0.71 * near) * (1 - drive) + 6.6 * drive) * s.zoomScale
+    let direction = V3(-f.x * cos(s.pitch), sin(s.pitch), -f.y * cos(s.pitch))
+    let arm = FollowCamera.clearDistance(
+      from: aim, toward: aim - f * distance * cos(s.pitch),
+      blockers: drive == 1 ? layout.buildings : layout.pedestrianObstacles, padding: 0.13)
+    var eye = target + direction * max(0.12, arm / max(0.35, cos(s.pitch)))
+    eye = FollowCamera.clearEye(
+      anchor: aim, target: target, eye: eye, blockers: layout.pedestrianObstacles,
+      occluders: occluders)
+    eye.y = max(ground + 0.20, eye.y)
+    if layout.interiors.values.contains(where: { $0.bounds.contains([eye.x, eye.z]) }) {
+      eye.y = min(3.21, eye.y)
+    }
+    if simd_distance(eye, target) < 0.035 { eye = target + direction * 0.035 }
+    return Self(eye: eye, target: target)
+  }
+}
+
 enum QuarterDrawError: Error { case unavailable, resource, invalidPose, command, allocation }
 
 /// Varsha's play pass shares the actor pose, opaque shadows and world depth before AEGIS's HDR resolve.
@@ -50,6 +93,9 @@ final class QuarterPlayRenderer {
   private let readDepth: any MTLDepthStencilState
   private let resolve: ToneMapPass
   private let shadow: any MTLTexture
+  private let outfitPoses: any MTLBuffer
+  private let outfitCount: Int
+  private var outfit: [PlayDraw] = []
   private let poseBuffer: any MTLBuffer
   private let poseCount: Int
   private let white: any MTLTexture
@@ -145,7 +191,7 @@ final class QuarterPlayRenderer {
     sd.storageMode = .private
     guard let sm = dev.makeTexture(descriptor: sd) else { throw QuarterDrawError.allocation }
     shadow = sm
-    func draws(_ mesh: SceneMesh, car: Bool = false) throws -> [PlayDraw] {
+    func draws(_ mesh: SceneMesh, car: Bool = false, clothing: Bool = false) throws -> [PlayDraw] {
       let vertices = mesh.vertices.map { QuarterVertex($0.position, $0.normal, $0.uv, [1, 1, 1]) }
       guard
         let vb = dev.makeBuffer(
@@ -162,7 +208,7 @@ final class QuarterPlayRenderer {
         let f = m.metallicRoughness
         // The authored car uses slot zero for clear-coated paint and slot two for laminated glass.
         let alpha: Float = car && sub.material.rawValue == 2 ? 0.52 : 1
-        let finish: Float = car && sub.material.rawValue == 0 ? 10 : 0
+        let finish: Float = clothing && tex != nil ? 13 : car && sub.material.rawValue == 0 ? 10 : 0
         return PlayDraw(
           vertices: vb, indices: ib, offset: sub.indexRange.lowerBound * 2,
           count: sub.indexRange.count, color: tint,
@@ -171,18 +217,25 @@ final class QuarterPlayRenderer {
     }
     let player = try DistrictDecoration.authoredMesh("kavya")
     poseCount = player.vertices.count
-    let url = try DistrictDecoration.quarterResource("kavya", extension: "poses")
-    let data = try Data(contentsOf: url, options: .mappedIfSafe)
-    let header = data.prefix(16)
-    guard data.count == 16 + poseCount * 6 * 12 * 12, header.prefix(4) == Data("KVP1".utf8),
-      header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) }) == poseCount,
-      header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self) }) == 6,
-      header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 12, as: UInt32.self) }) == 12,
-      let buf = data.withUnsafeBytes({
-        dev.makeBuffer(bytes: $0.baseAddress!.advanced(by: 16), length: data.count - 16)
-      })
-    else { throw QuarterDrawError.invalidPose }
-    poseBuffer = buf
+    func readPoses(_ name: String, count: Int) throws -> any MTLBuffer {
+      let url = try DistrictDecoration.quarterResource(name, extension: "poses")
+      let data = try Data(contentsOf: url, options: .mappedIfSafe)
+      let header = data.prefix(16)
+      guard data.count == 16 + count * 6 * 12 * 12, header.prefix(4) == Data("KVP1".utf8),
+        header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) }) == count,
+        header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self) }) == 6,
+        header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 12, as: UInt32.self) }) == 12,
+        let buf = data.withUnsafeBytes({
+          dev.makeBuffer(bytes: $0.baseAddress!.advanced(by: 16), length: data.count - 16)
+        })
+      else { throw QuarterDrawError.invalidPose }
+      return buf
+    }
+    poseBuffer = try readPoses("kavya", count: poseCount)
+    let clothes = try DistrictDecoration.authoredMesh("kavya-outfit")
+    outfitCount = clothes.vertices.count
+    outfitPoses = try readPoses("kavya-outfit", count: outfitCount)
+    outfit = try draws(clothes, clothing: true)
     avatar = try draws(player)
     body = try draws(DistrictDecoration.authoredMesh("quarter-hatch"), car: true)
     door = try draws(DistrictDecoration.authoredMesh("quarter-door"), car: true)
@@ -223,26 +276,9 @@ final class QuarterPlayRenderer {
       depth = device.makeTexture(descriptor: d)
     }
     guard let hdr, let depth else { throw QuarterDrawError.allocation }
-    let pose = s.scene.controlledPose
-    let ground = QuarterSession.floor(at: pose.position)
-    let target = V3(
-      pose.position.x, ground + (s.scene.driving ? 1.0 : 1.23 - 0.37 * s.crouch), pose.position.y)
-    let f = Pose(position: .zero, heading: s.yaw).forward
-    let distance: Float = (s.scene.driving ? 6.6 : 3.45) * s.zoomScale
-    let direction = V3(-f.x * cos(s.pitch), sin(s.pitch), -f.y * cos(s.pitch))
-    let back = distance * cos(s.pitch)
-    let arm = FollowCamera.clearDistance(
-      from: pose.position, toward: pose.position - f * back,
-      blockers: s.scene.driving ? layout.buildings : layout.pedestrianObstacles, padding: 0.13)
-    var eye = target + direction * max(0.12, arm / max(0.35, cos(s.pitch)))
-    eye = FollowCamera.clearEye(
-      anchor: pose.position, target: target, eye: eye, blockers: layout.pedestrianObstacles,
-      occluders: occluders)
-    eye.y = max(ground + 0.20, eye.y)
-    if layout.interiors.values.contains(where: { $0.bounds.contains([eye.x, eye.z]) }) {
-      eye.y = min(3.21, eye.y)
-    }
-    if simd_distance(eye, target) < 0.035 { eye = target + direction * 0.035 }
+    let view = QuarterViewpoint.follow(s, occluders: occluders)
+    let target = view.target
+    let eye = view.eye
     var u = PlayUniform()
     let aspect = Float(w) / Float(h)
     let sy: Float = 1 / tan(0.50)
@@ -313,11 +349,11 @@ final class QuarterPlayRenderer {
     let modelDoor = modelCar * translate(hinge) * rotate(doorAngle, [0, 1, 0]) * translate(-hinge)
     func draw(
       _ enc: any MTLRenderCommandEncoder, _ items: [PlayDraw], _ model: simd_float4x4,
-      _ player: Bool, _ depthOnly: Bool, _ transparent: Bool = false
+      _ animatedCount: Int, _ depthOnly: Bool, _ transparent: Bool = false
     ) {
       var material = u
       material.model = model
-      material.phase.z = player ? Float(poseCount) : 0
+      material.phase.z = Float(animatedCount)
       material.phase.w = Float(reflectedFacades.count)
       for item in items where (item.surface.w < 1) == transparent {
         material.color = V4(item.color, 1)
@@ -340,24 +376,26 @@ final class QuarterPlayRenderer {
     func scene(_ enc: any MTLRenderCommandEncoder, _ shadowing: Bool) {
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 2)
       enc.setDepthStencilState(depthState)
-      draw(enc, district, identity, false, shadowing)
-      draw(enc, avatar, modelPlayer, true, shadowing)
-      draw(enc, body, modelCar, false, shadowing)
-      draw(enc, door, modelDoor, false, shadowing)
+      draw(enc, district, identity, 0, shadowing)
+      draw(enc, avatar, modelPlayer, poseCount, shadowing)
+      enc.setVertexBuffer(outfitPoses, offset: 0, index: 2)
+      draw(enc, outfit, modelPlayer, outfitCount, shadowing)
+      draw(enc, body, modelCar, 0, shadowing)
+      draw(enc, door, modelDoor, 0, shadowing)
       for z: Float in [-1.26, 1.26] {
         let steering: Float = z < 0 ? -s.steerAngle : 0
         for side: Float in [-1, 1] {
           let model =
             flatCar * translate([side * 0.793, contact(side * 0.793, z) + QuarterSession.tire, z])
             * attitude * rotate(steering, [0, 1, 0]) * rotate(-s.wheelAngle, [1, 0, 0])
-          draw(enc, wheels, model, false, shadowing)
+          draw(enc, wheels, model, 0, shadowing)
         }
       }
       if !shadowing {
         enc.setRenderPipelineState(glass)
         enc.setDepthStencilState(readDepth)
-        draw(enc, body, modelCar, false, false, true)
-        draw(enc, door, modelDoor, false, false, true)
+        draw(enc, body, modelCar, 0, false, true)
+        draw(enc, door, modelDoor, 0, false, true)
       }
     }
     let sp = MTLRenderPassDescriptor()

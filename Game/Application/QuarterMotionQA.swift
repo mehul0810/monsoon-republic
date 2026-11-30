@@ -29,6 +29,10 @@ enum QuarterMotionQA {
       s.input.key(key, pressed: false)
     }
     try steps(1, "idle")
+    var wide = s
+    wide.input.key(9, pressed: true)
+    wide.advance(StreetSimulation.fixedStep)
+    try sample(wide, "idle-wide")
     s.look(dx: Float.pi / 0.0028, dy: -18)
     try steps(1, "idle-front")
     s.zoom(20)
@@ -58,6 +62,10 @@ enum QuarterMotionQA {
     try hold(13, 70, "car-approach")
     try hold(14, 1)
     try steps(27, "enter")
+    var beside = s
+    beside.look(dx: -1.38 / 0.0028, dy: -79)
+    beside.zoom(4)
+    try sample(beside, "door-side-study")
     try steps(25, "seated")
     guard s.scene.driving else { throw Failure.route }
     var parked = s

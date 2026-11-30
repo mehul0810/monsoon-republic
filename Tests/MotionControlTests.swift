@@ -8,6 +8,66 @@ import simd
 @testable import MonsoonApplication
 
 final class MotionControlTests: XCTestCase {
+  func testWalkFramingAndShopClearance() throws {
+    let layout = try DistrictLayout.loadQuarter()
+    let occluders = try DistrictDecoration.roomAwningCameraOccluders(
+      for: DistrictDecoration.roomAwning())
+    var samples = [String: Float]()
+    try QuarterMotionQA.replay(layout: layout) { s, label in
+      guard let label else { return }
+      let v = QuarterViewpoint.follow(s, occluders: occluders)
+      XCTAssertTrue(v.eye.x.isFinite && v.eye.y.isFinite && v.eye.z.isFinite)
+      XCTAssertFalse(
+        layout.pedestrianObstacles.contains(where: { $0.contains([v.eye.x, v.eye.z]) }), label)
+      if label == "idle" || label == "idle-wide" {
+        let axis = simd_normalize(v.target - v.eye)
+        let right = simd_normalize(simd_cross(axis, V3(0, 1, 0)))
+        let up = simd_cross(right, axis)
+        let p = s.scene.player.position
+        func screenY(_ h: Float) -> Float {
+          let d = V3(p.x, QuarterSession.floor(at: p) + h, p.y) - v.eye
+          return simd_dot(d, up) / (2 * tan(0.50) * simd_dot(d, axis))
+        }
+        samples[label] = screenY(1.659) - screenY(0)
+      }
+      if label == "seated" {
+        var wide = s
+        wide.shoulderView = false
+        XCTAssertEqual(QuarterViewpoint.follow(wide, occluders: occluders).eye, v.eye)
+      }
+    }
+    XCTAssertTrue((0.50...0.56).contains(try XCTUnwrap(samples["idle"])))
+    XCTAssertTrue((0.39...0.46).contains(try XCTUnwrap(samples["idle-wide"])))
+  }
+
+  func testOutfitMotionAndSeatedEnvelope() throws {
+    let mesh = try DistrictDecoration.authoredMesh("kavya-outfit")
+    let data = try Data(
+      contentsOf: DistrictDecoration.quarterResource("kavya-outfit", extension: "poses"))
+    let count = mesh.vertices.count
+    XCTAssertEqual(mesh.materials.count, 7)
+    XCTAssertEqual(data.count, 16 + 72 * count * 12)
+    guard data.count == 16 + 72 * count * 12 else { return }
+    func heightRange(_ frame: Int) -> ClosedRange<Int> {
+      let heights = (0..<count).map { i in
+        Int(
+          data.withUnsafeBytes {
+            $0.loadUnaligned(fromByteOffset: 16 + 12 * (frame * count + i) + 2, as: Int16.self)
+          })
+      }
+      return heights.min()!...heights.max()!
+    }
+    for frame in 0..<60 {
+      let h = heightRange(frame)
+      XCTAssertEqual(h.lowerBound, 0)
+      XCTAssertLessThan(h.upperBound, 1420)
+    }
+    for frame in 60..<72 {
+      let h = heightRange(frame)
+      XCTAssertGreaterThan(h.lowerBound + 560, 213)
+      XCTAssertLessThan(h.upperBound + 560, 1480)
+    }
+  }
   func testBundledWheelsFitThePaintedArches() throws {
     let shell = try DistrictDecoration.authoredMesh("quarter-hatch")
     let wheel = try DistrictDecoration.authoredMesh("quarter-wheel")
