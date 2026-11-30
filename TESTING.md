@@ -73,6 +73,19 @@ not expose eye positions through its public API; verify camera motion and framin
 The report also groups blocked samples by phase with first/last steps and player positions; those endpoints
 are not necessarily a continuous span. AEGIS does not expose which candidate or obstacle caused a hold.
 
+For the ordinary matrix (without `--trace` or `--coverage`), an output directory contains
+`route-frames.json` alongside the selected PNGs. The sidecar includes the layout's player start, vehicle
+start, doorway center and goal. Each entry names its PNG and records route, phase and step, sequence index,
+objective stage, player and vehicle positions and headings, driving state, vehicle speed, goal state,
+and whether the sample is a reset or vehicle transition. Coordinates are world x/z in metres and headings
+are radians (zero faces −z); use the vehicle pose while driving. The index starts at zero for each route
+and counts observed scripted snapshots, including the initial state and reset,
+so it is **not** a presentation timestamp. The 1/60-second step value describes the scripted simulation,
+not a measured frame interval. Trace and coverage exports retain their existing output without a sidecar.
+The sidecar and PNGs are written only into the newly created private output directory and are never overwritten; a failed run may leave
+partial output. These markers help compare the scripted route with playtest notes, but do not synchronize
+the separate native presentation capture or prove interactive behavior.
+
 At game `5951d8a` / AEGIS `8d21604` on M1 Max, `turnExitObjective` reported 213 blocked-visible samples:
 61 at pivot steps 30–90, 96 during exit (first/last steps 1/205), 45 at turnBack steps 1–45 and 11
 at approach steps 1–11. In private temporary counterfactuals, replaying the same simulation snapshots

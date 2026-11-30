@@ -128,6 +128,7 @@ enum CameraMatrixQA {
                 print("TRACE|wall|\(index)|\(wall.lower)|\(wall.upper)")
             }
         }
+        var exportedFrames: [RouteFrameManifest.Frame] = []
         for route in (coverage ? [Route.turnExitObjective] : Route.allCases) {
             var previousPixels: [UInt32]?, previousDriving: Bool?
             var visibleBlocked = 0, hiddenBlocked = 0, noFrame = 0, frames = 0
@@ -136,13 +137,22 @@ enum CameraMatrixQA {
             var maxDifference = 0.0, peakPhase = "", peakStep = 0
             var savedHidden = false
             var lastHeldPixels: [UInt32]?
+            var sequenceIndex = 0
             var phaseBlocks = BlockedPhases()
             try traverse(route, layout: layout) { scene, objectiveStage, phase, step, reset in
+                let currentIndex = sequenceIndex
+                sequenceIndex += 1
                 if route == .turnExitObjective && ((phase == "pivot" && step == 1) ||
                     phase == "vehicle" || phase == "reset") {
                     print("\(route.rawValue): \(phase) step \(step), objective \(objectiveStage)")
                 }
                 let modeChanged = previousDriving != nil && previousDriving != scene.driving
+                let event = RouteFrameManifest.event(phase: phase, reset: reset, modeChanged: modeChanged)
+                func frameMetadata(file: String) -> RouteFrameManifest.Frame {
+                    RouteFrameManifest.Frame(file: file, route: route.rawValue, phase: phase, phaseStep: step,
+                                             sequenceIndex: currentIndex, event: event, objective: objectiveStage,
+                                             scene: scene)
+                }
                 if reset || modeChanged { renderer.resetCamera(); previousPixels = nil }
                 if reset && phase == "reset" { resets += 1 }
                 else if !reset && modeChanged { vehicleTransitions += 1 }
@@ -210,6 +220,7 @@ enum CameraMatrixQA {
                     if selected || (coverage && coverageSample(phase: phase, step: step)) || (isHidden && !savedHidden) {
                         let name = "\(route.rawValue)-\(phase)-\(step).png"
                         try export.write(pixels, width: width, height: height, name: name)
+                        if !trace && !coverage { exportedFrames.append(frameMetadata(file: name)) }
                         if isHidden { savedHidden = true }
                     }
                 }
@@ -233,7 +244,14 @@ enum CameraMatrixQA {
                 throw Failure.visibility(route)
             }
         }
-        if let export { print("Selected frames saved to \(export.directory.path).") }
+        if let export {
+            if !trace && !coverage {
+                try RouteFrameManifest(layout: layout, frames: exportedFrames).write(to: export.directory)
+                print("Selected frames and route-frames.json saved to \(export.directory.path).")
+            } else {
+                print("Selected frames saved to \(export.directory.path).")
+            }
+        }
         print("Offscreen simulation diagnostic only; eye positions and native keyboard behavior require separate verification.")
     }
 }
