@@ -31,6 +31,18 @@ enum CameraMatrixQA {
         }
     }
 
+    /// Fixed samples include both held and tracking views; they do not select by outcome.
+    static func coverageSample(phase: String, step: Int) -> Bool {
+        switch phase {
+        case "entry": return [180, 205].contains(step)
+        case "pivot": return [1, 29, 30, 60, 90].contains(step)
+        case "exit": return [20, 80, 150, 205].contains(step)
+        case "turnBack": return [1, 45].contains(step)
+        case "approach": return [1, 11, 12, 30].contains(step)
+        default: return false
+        }
+    }
+
     /// Drives the public simulation controls; it does not synthesize native keyboard events.
     static func traverse(_ route: Route, layout: StreetLayout,
                          observe: (SceneSnapshot, StreetRouteObjective.Stage, String, Int, Bool) throws -> Void) throws {
@@ -86,7 +98,7 @@ enum CameraMatrixQA {
 
     static func run(layout: StreetLayout, decoration: SceneMesh, pointLight: ScenePointLight?,
                     cameraOccluders: CameraOccluders, cameraContinuity: StreetCameraContinuityOptions,
-                    export: SmokeFrameExport?, trace: Bool = false) throws {
+                    export: SmokeFrameExport?, trace: Bool = false, coverage: Bool = false) throws {
         guard let pointLight else { throw Failure.missingLight }
         let width = 512, height = 288
         let options = StreetCameraContinuityOptions(proxy: cameraContinuity.proxy,
@@ -94,7 +106,8 @@ enum CameraMatrixQA {
                                                     speed: cameraContinuity.speed, diagnosticsEnabled: trace)
         let renderer = try StreetRenderer(color: .bgra8Unorm_srgb, layout: layout, decoration: decoration,
                                           pointLight: pointLight, cameraOccluders: cameraOccluders,
-                                          cameraContinuity: options)
+                                          cameraContinuity: options, enableMotionDiagnostics: coverage)
+        let motion: StreetMotionDiagnostic? = coverage ? try renderer.makeMotionDiagnostic(width: width, height: height) : nil
         let colorDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb,
                                                                   width: width, height: height, mipmapped: false)
         colorDesc.usage = .renderTarget; colorDesc.storageMode = .shared
@@ -115,7 +128,7 @@ enum CameraMatrixQA {
                 print("TRACE|wall|\(index)|\(wall.lower)|\(wall.upper)")
             }
         }
-        for route in Route.allCases {
+        for route in (coverage ? [Route.turnExitObjective] : Route.allCases) {
             var previousPixels: [UInt32]?, previousDriving: Bool?
             var visibleBlocked = 0, hiddenBlocked = 0, noFrame = 0, frames = 0
             var resets = 0, vehicleTransitions = 0
@@ -136,7 +149,8 @@ enum CameraMatrixQA {
                 previousDriving = scene.driving
                 guard let command = renderer.queue.makeCommandBuffer() else { throw Failure.resources }
                 let encoded = renderer.encode(scene: scene, aspect: Float(width) / Float(height), pass: pass,
-                                              command: command, elapsed: Float(StreetSimulation.fixedStep))
+                                              command: command, elapsed: Float(StreetSimulation.fixedStep),
+                                              motionDiagnostic: motion)
                 let status = renderer.cameraStatus
                 guard encoded else {
                     noFrame += 1
@@ -146,6 +160,19 @@ enum CameraMatrixQA {
                 }
                 command.commit(); command.waitUntilCompleted()
                 guard command.status == .completed else { throw Failure.render }
+                if let motion, !motion.finishPending() { throw Failure.render }
+                if coverage && coverageSample(phase: phase, step: step) {
+                    guard let matrix = motion?.completedFrame?.currentViewProjection else { throw Failure.render }
+                    let anchor = SIMD3(scene.player.position.x, 0, scene.player.position.y)
+                    if let box = ProxyCoverage.project(matrix: matrix, anchor: anchor, proxy: cameraContinuity.proxy,
+                                                       width: width, height: height) {
+                        print(String(format: "COVERAGE|%@|%d|%@|rect=%.2f,%.2f,%.2f,%.2f|proxyHeight=%.2f|proxyRectArea=%.4f%%|proxyMargin=%.4f%%",
+                                     phase, step, String(describing: status), box.left, box.top, box.right, box.bottom,
+                                     box.bottom - box.top, box.visibleRectangleFraction * 100, box.borderMarginFraction * 100))
+                    } else {
+                        print("COVERAGE|\(phase)|\(step)|\(status)|projection unavailable (near/far or invalid)")
+                    }
+                }
                 frames += 1
                 var isHidden = false
                 if case .blocked(let visible) = status {
@@ -180,7 +207,7 @@ enum CameraMatrixQA {
                         (phase == "entryFirst" && step == 194) || (phase == "entryAgain" && step == 101) ||
                         (phase == "pivot" && [28, 29, 30, 31, 32, 33, 45, 75, 90].contains(step)) ||
                         (phase == "exit" && [20, 80].contains(step)) || phase == "vehicle" || phase == "reset"
-                    if selected || (isHidden && !savedHidden) {
+                    if selected || (coverage && coverageSample(phase: phase, step: step)) || (isHidden && !savedHidden) {
                         let name = "\(route.rawValue)-\(phase)-\(step).png"
                         try export.write(pixels, width: width, height: height, name: name)
                         if isHidden { savedHidden = true }

@@ -111,6 +111,39 @@ was approach step 11, with eye approximately `(-4.290, 1.506, 8.320)` and target
 its sampled proxy was visible. A trace-on/off comparison matched all 53 selected PNGs byte for byte.
 These scripted checks do not establish full silhouette visibility, camera feel or native input behavior.
 
+### Objective-route proxy coverage
+
+For a small fixed held/tracking sample matrix on the deeper objective route, choose a new private output
+directory and run:
+
+```sh
+swift run --force-resolved-versions -c release monsoon-republic \
+  --camera-matrix --coverage --output-dir /private/new-coverage-frames
+```
+
+The parent must exist; the final directory must be new. This opt-in runs only `turnExitObjective` and
+uses the renderer's completed, unjittered view-projection matrix from its motion diagnostic. It reports
+17 fixed samples, their camera status, the screen-space rectangle of the eight full-body proxy corners,
+projected height in pixels, the clipped rectangle as a percentage of the frame, and the minimum border
+margin normalized to the corresponding frame dimension. A negative margin means the rectangle crosses
+an edge. A corner outside the near/far depth range or invalid coordinates yields an unavailable projection.
+It also saves the sampled frames, alongside the existing selected route frames.
+
+The rectangle is a conservative framing proxy: its area includes background and potentially occluded
+pixels. It is **not** a silhouette mask, a measurement of visible player pixels, or a contrast test. Inspect
+the matching PNGs and verify controls and camera feel in a native playtest. The diagnostic adds a GPU
+motion pass, so do not use it for frame-pacing claims. Keep images and output private.
+
+On game `7c14c5c` with this diagnostic and AEGIS `a9dc828` at 512 × 288 on M1 Max, the 17 samples
+included tracking and blocked-visible views. The proxy's smallest sampled margin was 0.0276% of width
+(about 0.14 pixels) at tracking exit step 150; blocked pivot step 90 was 0.1965% (about 1.01 pixels),
+and blocked turnBack step 1 was 0.1187% (about 0.61 pixels). At blocked approach step 11 the bottom
+margin was 1.0379% of height (about 2.99 pixels). These are framing risks for the conservative proxy,
+not observed pixel clipping. In the inspected pivot 29/90, exit 80/150, turnBack 1 and approach 11
+frames the prototype player's head and feet were visible, though the pivot's player blends into the
+similarly colored room. The motion diagnostic and ordinary camera control produced byte-identical
+pixels for 16 shared selected frames; the ordinary smoke's three PNGs also matched the baseline.
+
 ### Renderer comparison views
 
 For a private before/after comparison, run the same matrix command on each exact game/engine revision,
