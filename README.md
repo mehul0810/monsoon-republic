@@ -24,7 +24,7 @@ the right-hand door to step out. The lower-left guide tracks the objective.
 | Walking camera | V switches between shoulder and centered wide views. Scroll adjusts distance. |
 | Sprint / crouch | Hold Shift / hold C or Control |
 | Enter or leave the car | E, close to the car or nearly stopped |
-| Drive | W accelerates, S brakes then reverses, A/D steer |
+| Drive | W accelerates, S brakes to a short standstill then reverses, A/D steer about the rear axle |
 | Restart | R |
 | Release mouse / close | Escape releases captured input. A second Escape closes the window. |
 

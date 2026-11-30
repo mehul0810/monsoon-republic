@@ -161,6 +161,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rgb*=.71;rgb+=base*float3(1.,.63,.36)*max(dot(n,normalize(d)),.05)*4./(1.+dot(d,d));
     }
     if(kind==12) rgb+=base*1.65;
+    if(kind==14 && u.color.w>.5) rgb+=float3(1.68,.035,.013);
+    if(kind==15 && u.color.w>.5) rgb+=float3(1.22,1.17,.97);
     float fog=1.-exp(-length(i.world-u.eye.xyz)*.0033);
     return half4(half3(mix(rgb,float3(.53,.59,.60),fog)),half(alpha));
 }

@@ -187,7 +187,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       ? "Enter Varsha Tea under the teal awning" : objective.instruction
     let help =
       s.scene.driving
-      ? "W accelerate · S brake / reverse · A D steer · E exit when stopped"
+      ? "\(s.scene.speed < -0.03 ? "R · " : "")\(Int((abs(s.scene.speed)*3.6).rounded())) km/h · W accelerate · S brake / reverse · A D steer · E exit stopped"
       : "WASD move · Shift sprint · C / Ctrl crouch · E use car · V view"
     let text = (s.eventTime > 0 ? s.event + "   ·   " : "") + title
     if summary.stringValue != text { summary.stringValue = text }

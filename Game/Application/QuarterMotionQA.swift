@@ -89,7 +89,15 @@ enum QuarterMotionQA {
     s.input.key(2, pressed: true)
     try hold(13, 12, "turn")
     s.input.key(2, pressed: false)
-    try steps(200)
+    try steps(12, "coast")
+    s.input.key(1, pressed: true)
+    try steps(8, "brake")
+    for _ in 0..<180 where s.scene.speed > 0 { try steps(1) }
+    guard s.scene.speed == 0 else { throw Failure.route }
+    try steps(45, "reverse")
+    guard s.scene.speed < 0 else { throw Failure.route }
+    s.input.key(1, pressed: false)
+    for _ in 0..<180 where s.scene.speed != 0 { try steps(1) }
     s.look(dx: 1.40 / 0.0028, dy: 0)
     try steps(1, "car-side")
     try hold(14, 1)

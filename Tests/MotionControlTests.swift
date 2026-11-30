@@ -8,6 +8,35 @@ import simd
 @testable import MonsoonApplication
 
 final class MotionControlTests: XCTestCase {
+  func testBrakingHoldsZeroAndSteeringPivotsAboutRearAxle() throws {
+    var s = QuarterSession(try DistrictLayout.loadQuarter())
+    s.scene.driving = true
+    s.input.key(13, pressed: true)
+    for _ in 0..<50 { s.advance(1 / 60) }
+    s.input.key(2, pressed: true)
+    let before = s.scene.car
+    s.advance(1 / 60)
+    let moved = s.scene.car
+    let oldRear = before.position - before.forward * QuarterSession.axle / 2
+    let newRear = moved.position - moved.forward * QuarterSession.axle / 2
+    XCTAssertGreaterThan(moved.heading, before.heading)
+    XCTAssertGreaterThan(moved.position.x - before.position.x, newRear.x - oldRear.x)
+    s.input.key(13, pressed: false)
+    s.input.key(2, pressed: false)
+    s.input.key(1, pressed: true)
+    for _ in 0..<90 where s.scene.speed > 0 {
+      s.advance(1 / 60)
+      XCTAssertTrue(s.brakeLights)
+    }
+    XCTAssertEqual(s.scene.speed, 0)
+    for _ in 0..<12 {
+      s.advance(1 / 60)
+      XCTAssertEqual(s.scene.speed, 0)
+    }
+    for _ in 0..<60 { s.advance(1 / 60) }
+    XCTAssertLessThan(s.scene.speed, -0.5)
+    XCTAssertFalse(s.brakeLights)
+  }
   func testWalkFramingAndShopClearance() throws {
     let layout = try DistrictLayout.loadQuarter()
     let occluders = try DistrictDecoration.roomAwningCameraOccluders(
@@ -149,7 +178,7 @@ final class MotionControlTests: XCTestCase {
     XCTAssertTrue(s.scene.goalReached)
     hold(14, 1)
     XCTAssertTrue(s.scene.driving)
-    for _ in 0..<200 { s.advance(1 / 60) }
+    for _ in 0..<600 where s.scene.speed != 0 { s.advance(1 / 60) }
     XCTAssertEqual(s.scene.speed, 0)
     hold(14, 1)
     XCTAssertFalse(s.scene.driving)

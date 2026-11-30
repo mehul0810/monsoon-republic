@@ -5,11 +5,11 @@ import math
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]/"Assets/District"
-PAINT, TRIM, GLASS, LAMP, RED, ALLOY, SEAT, LINER, PLATE = range(9)
+PAINT, TRIM, GLASS, LAMP, RED, ALLOY, SEAT, LINER, PLATE, REVERSE = range(10)
 palette=[([.028,.155,.166],.38,.22),([.020,.024,.025],.06,.68),
          ([.095,.19,.21],.05,.12),([.80,.83,.73],.25,.17),
          ([.44,.022,.014],.16,.19),([.40,.43,.42],.82,.29),
-         ([.105,.09,.071],0,.89),([.04,.047,.049],0,.83),([1,1,1],0,.48)]
+         ([.105,.09,.071],0,.89),([.04,.047,.049],0,.83),([1,1,1],0,.48),([.38,.39,.36],.12,.29)]
 
 def plate_texture():
     # Original fictional fleet mark stamped on an off-white reflective plate.
@@ -186,6 +186,8 @@ def body():
             for lo,hi,mat in [(.11,.49,RED if sign==1 else ALLOY),
                               (.55,.75,RED if sign==1 else LAMP),(.79,.89,RED if sign==1 else ALLOY)]:
                 panel(car,[[lens(u,v,.005) for u in us] for v in [lo,hi]],mat)
+            if sign==1:
+                panel(car,[[lens(u,v,.010) for u in [.16,.26,.36]] for v in [.12,.42]],REVERSE)
         if sign==1:
             panel(car,[[fascia(t*.875,y,.009) for t in ts] for y in [.48,.495]],TRIM)
             car.box(0,.65,2.152,.185,.037,.025,TRIM)

@@ -65,6 +65,10 @@ struct QuarterSession {
   var time: Float = 0
   var transfer: DriverTransfer?
   var wheelAngle: Float = 0
+  var pitchLoad: Float = 0
+  var rollLoad: Float = 0
+  var brakeLights = false
+  private var directionDelay: Float = 0
   var steerAngle: Float = 0
   var restartCount = 0
   var event = ""
@@ -168,6 +172,10 @@ struct QuarterSession {
         facing = car.heading
         yaw = car.heading
         input.clear()
+        brakeLights = false
+        directionDelay = 0
+        pitchLoad = 0
+        rollLoad = 0
         message("On foot")
         return
       }
@@ -270,24 +278,45 @@ struct QuarterSession {
   private mutating func drive(_ dt: Float) {
     let axes = input.axes
     let current = scene.speed
-    let target: Float = axes.y >= 0 ? axes.y * 17 : axes.y * 4.2
-    let braking = current * axes.y < 0
-    let rate: Float = axes.y == 0 ? 6.5 : braking ? 10.5 : axes.y < 0 ? 2.9 : 4.6
-    var speed = current + max(-rate * dt, min(rate * dt, target - current))
-    if braking && current * speed < 0 { speed = 0 }
-    let desired = axes.x * (0.55 / (1 + abs(speed) * 0.045))
-    steerAngle += max(-2.6 * dt, min(2.6 * dt, desired - steerAngle))
-    var car = scene.car
-    let turn = speed * tan(steerAngle) / Self.axle * dt
-    car.heading += turn
-    car.position += car.forward * speed * dt
+    let brake = current * axes.y < 0
+    brakeLights = brake || (axes.y < 0 && current == 0 && directionDelay > 0)
+    var speed = current
+    if brake || axes.y == 0 {
+      let loss: Float = brake ? 9.0 : 1.6 + 0.24 * abs(speed) + 0.009 * speed * speed
+      speed = copysign(max(0, abs(speed) - loss * dt), speed)
+      if brake && speed == 0 { directionDelay = 0.22 }
+      if axes.y == 0 { directionDelay = 0 }
+    } else if directionDelay > 0 {
+      directionDelay = max(0, directionDelay - dt)
+    } else {
+      let cap: Float = axes.y > 0 ? 17 : 4.2
+      let thrust: Float = axes.y > 0 ? 4.8 : 3.1
+      speed = axes.y * min(cap, abs(speed) + dt * thrust * (1 - 0.54 * abs(speed) / cap))
+    }
+    // A rear-axle bicycle model makes the nose describe a wider arc in either direction.
+    // At road speed the steering lock tapers to bound lateral acceleration.
+    let lock: Float = min(0.57, atan(6.8 * Self.axle / max(1, speed * speed)))
+    let requested = axes.x * lock
+    let steeringRate: Float = axes.x == 0 ? 2.5 : 1.85
+    steerAngle += max(-steeringRate * dt, min(steeringRate * dt, requested - steerAngle))
+    let old = scene.car
+    let rear = old.position - old.forward * Self.axle / 2
+    let travel = 0.5 * (current + speed) * dt
+    let turn = travel * tan(steerAngle) / Self.axle
+    let mid = Pose(position: .zero, heading: old.heading + turn / 2).forward
+    var car = Pose(position: rear + mid * travel, heading: old.heading + turn)
+    car.position += car.forward * Self.axle / 2
     if clearCar(car) {
       scene.car = car
-      wheelAngle = (wheelAngle + speed * dt / Self.tire).remainder(dividingBy: 2 * .pi)
+      wheelAngle = (wheelAngle + travel / Self.tire).remainder(dividingBy: 2 * .pi)
       yaw += turn
     } else {
       speed = 0
     }
+    let acceleration = max(-9, min(4.8, (speed - current) / dt))
+    pitchLoad += (acceleration * 0.0029 - pitchLoad) * min(1, dt * 7)
+    let lateral = speed * speed * tan(steerAngle) / Self.axle
+    rollLoad += (max(-0.031, min(0.031, lateral * 0.004)) - rollLoad) * min(1, dt * 8)
     scene.speed = speed
     if simd_distance(scene.car.position, layout.goal) < 3 { scene.goalReached = true }
   }

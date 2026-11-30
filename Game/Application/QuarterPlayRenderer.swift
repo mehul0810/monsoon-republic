@@ -208,7 +208,9 @@ final class QuarterPlayRenderer {
         let f = m.metallicRoughness
         // The authored car uses slot zero for clear-coated paint and slot two for laminated glass.
         let alpha: Float = car && sub.material.rawValue == 2 ? 0.52 : 1
-        let finish: Float = clothing && tex != nil ? 13 : car && sub.material.rawValue == 0 ? 10 : 0
+        var finish: Float = clothing && tex != nil ? 13 : car && sub.material.rawValue == 0 ? 10 : 0
+        if car && sub.material.rawValue == 4 { finish = 14 }
+        if car && sub.material.rawValue == 9 { finish = 15 }
         return PlayDraw(
           vertices: vb, indices: ib, offset: sub.indexRange.lowerBound * 2,
           count: sub.indexRange.count, color: tint,
@@ -311,7 +313,9 @@ final class QuarterPlayRenderer {
     let roll = atan2(rightFront + rightRear - leftFront - leftRear, 3.172)
     let incline = atan2(leftFront + rightFront - leftRear - rightRear, 5.04)
     let attitude = rotate(roll, [0, 0, 1]) * rotate(incline, [1, 0, 0])
-    let modelCar = flatCar * translate([0, rise, 0]) * attitude
+    let modelCar =
+      flatCar * translate([0, rise, 0]) * attitude * rotate(s.rollLoad, [0, 0, 1])
+      * rotate(s.pitchLoad, [1, 0, 0])
     var seatBlend: Float = s.scene.driving ? 1 : 0
     let driverAnchor = V3(0.365, 0.56, 0.20)
     var modelPlayer =
@@ -356,7 +360,9 @@ final class QuarterPlayRenderer {
       material.phase.z = Float(animatedCount)
       material.phase.w = Float(reflectedFacades.count)
       for item in items where (item.surface.w < 1) == transparent {
-        material.color = V4(item.color, 1)
+        let energized =
+          (item.surface.z == 14 && s.brakeLights) || (item.surface.z == 15 && s.scene.speed < -0.03)
+        material.color = V4(item.color, energized ? 1 : 0)
         material.surface = item.surface
         enc.setVertexBuffer(item.vertices, offset: 0, index: 0)
         enc.setVertexBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
