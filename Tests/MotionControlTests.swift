@@ -8,6 +8,36 @@ import simd
 @testable import MonsoonApplication
 
 final class MotionControlTests: XCTestCase {
+  func testTeaRequiresAStationaryReachAndResets() throws {
+    var s = QuarterSession(try DistrictLayout.loadQuarter())
+    s.input.key(3, pressed: true)
+    for _ in 0..<120 { s.advance(1 / 60) }
+    XCTAssertEqual(s.teaFill, 0)
+    s.scene.player.position = QuarterSession.servingStance
+    s.input.key(8, pressed: true)
+    for _ in 0..<30 { s.advance(1 / 60) }
+    XCTAssertEqual(s.teaFill, 0)
+    s.input.key(8, pressed: false)
+    for _ in 0..<65 { s.advance(1 / 60) }
+    XCTAssertGreaterThan(s.teaFill, 0)
+    XCTAssertLessThan(s.teaFill, 1)
+    s.focusLost()
+    let partial = s.teaFill
+    for _ in 0..<30 { s.advance(1 / 60) }
+    XCTAssertEqual(s.teaFill, partial)
+    XCTAssertFalse(s.dispensing)
+    s.input.key(3, pressed: true)
+    for _ in 0..<150 { s.advance(1 / 60) }
+    XCTAssertEqual(s.teaFill, 1)
+    s.input.key(5, pressed: true)
+    XCTAssertTrue(s.observingTea)
+    s.input.key(5, pressed: false)
+    XCTAssertFalse(s.observingTea)
+    s.input.key(15, pressed: true)
+    s.advance(1 / 60)
+    XCTAssertEqual(s.teaFill, 0)
+    XCTAssertFalse(s.observingTea)
+  }
   func testBrakingHoldsZeroAndSteeringPivotsAboutRearAxle() throws {
     var s = QuarterSession(try DistrictLayout.loadQuarter())
     s.scene.driving = true
@@ -75,8 +105,8 @@ final class MotionControlTests: XCTestCase {
       contentsOf: DistrictDecoration.quarterResource("kavya-outfit", extension: "poses"))
     let count = mesh.vertices.count
     XCTAssertEqual(mesh.materials.count, 7)
-    XCTAssertEqual(data.count, 16 + 72 * count * 12)
-    guard data.count == 16 + 72 * count * 12 else { return }
+    XCTAssertEqual(data.count, 16 + 84 * count * 12)
+    guard data.count == 16 + 84 * count * 12 else { return }
     func heightRange(_ frame: Int) -> ClosedRange<Int> {
       let heights = (0..<count).map { i in
         Int(
@@ -95,6 +125,49 @@ final class MotionControlTests: XCTestCase {
       let h = heightRange(frame)
       XCTAssertGreaterThan(h.lowerBound + 560, 213)
       XCTAssertLessThan(h.upperBound + 560, 1480)
+    }
+  }
+  func testPourKeepsFabricAndSkinTogetherWithHandOnLever() throws {
+    for name in ["kavya", "kavya-outfit"] {
+      let mesh = try DistrictDecoration.authoredMesh(name)
+      let data = try Data(contentsOf: DistrictDecoration.quarterResource(name, extension: "poses"))
+      let count = mesh.vertices.count
+      XCTAssertEqual(data.count, 16 + 84 * count * 12)
+      guard data.count == 16 + 84 * count * 12 else { continue }
+      let pose = data.withUnsafeBytes { bytes in
+        (0..<count).map { i -> SIMD3<Float> in
+          let start = 16 + (72 * count + i) * 12
+          func axis(_ j: Int) -> Float {
+            Float(bytes.loadUnaligned(fromByteOffset: start + j * 2, as: Int16.self)) / 1000
+          }
+          return SIMD3(axis(0), axis(1), axis(2))
+        }
+      }
+      // A misbound hip vertex previously stretched over half a metre when the arm lifted.
+      var extensionMax: Float = 0
+      for index in stride(from: 0, to: mesh.indices.count, by: 3) {
+        for corner in 0..<3 {
+          let a = Int(mesh.indices[index + corner])
+          let b = Int(mesh.indices[index + (corner + 1) % 3])
+          let bind = simd_distance(mesh.vertices[a].position, mesh.vertices[b].position)
+          extensionMax = max(extensionMax, simd_distance(pose[a], pose[b]) - bind)
+        }
+      }
+      XCTAssertLessThan(extensionMax, 0.055, name)
+      if name == "kavya" {
+        let stance = QuarterSession.servingStance
+        let handle = SIMD3(QuarterSession.tap.x + 0.005, 1.285, QuarterSession.tap.y)
+        let gap = mesh.vertices.indices.compactMap { i -> Float? in
+          let v = mesh.vertices[i].position
+          guard v.x < -0.14, (0.70...0.95).contains(v.y) else { return nil }
+          let p = pose[i]
+          return simd_distance(
+            SIMD3(
+              stance.x + p.z, QuarterSession.floor(at: stance) + p.y,
+              stance.y - p.x), handle)
+        }.min()
+        XCTAssertLessThan(try XCTUnwrap(gap), 0.015)
+      }
     }
   }
   func testBundledWheelsFitThePaintedArches() throws {
@@ -137,7 +210,7 @@ final class MotionControlTests: XCTestCase {
     XCTAssertTrue(
       named.isSuperset(of: [
         "idle-front", "sprint", "crouch-walk", "enter", "seated", "drive", "turn", "on-foot-again",
-        "restart",
+        "restart", "counter-approach", "counter-study", "pour", "chai-ready",
       ]))
   }
   func testLegacySteerAndNewStrafe() throws {
@@ -280,8 +353,8 @@ final class MotionControlTests: XCTestCase {
     let data = try Data(contentsOf: DistrictDecoration.quarterResource("kavya", extension: "poses"))
     let count = mesh.vertices.count
     XCTAssertEqual(data.prefix(4), Data("KVP1".utf8))
-    XCTAssertEqual(data.count, 16 + count * 12 * 72)
-    guard data.count == 16 + count * 12 * 72 else { return }
+    XCTAssertEqual(data.count, 16 + count * 12 * 84)
+    guard data.count == 16 + count * 12 * 84 else { return }
     func position(_ clip: Int, _ frame: Int, _ v: Int, _ axis: Int) -> Int {
       let offset = 16 + ((clip * 12 + frame) * count + v) * 12 + axis * 2
       return Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: Int16.self) })

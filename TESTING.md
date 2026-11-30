@@ -243,7 +243,7 @@ Keep inputs and results private; this check does not measure motion or presentat
 ## Varsha Quarter acceptance
 
 The packaged executable is `Monsoon Republic.app/Contents/MacOS/monsoon-republic`. Run
-`--district-frames --output-dir NEW_DIRECTORY` for 28 PNGs at 1024 × 576. The scripted
+`--district-frames --output-dir NEW_DIRECTORY` for 32 PNGs at 1024 × 576. The scripted
 keys and mouse deltas flow through the playable simulation. The native window and image
 export use the same actor deformation, shadows, materials, camera and HDR resolve.
 The native objective and controls panel is an AppKit overlay and appears only in the window.
@@ -268,6 +268,10 @@ scene and sampling schedule.
 2. Cross to the teal awning and walk through the Varsha Tea opening. Read the objective before
    and after the threshold. Approach the tall workbench along its centre while crouched. Release
    crouch underneath it, then walk clear and check standing clearance.
+   At the brass urn, stand facing the counter and hold F. Release midway and verify the stream stops
+   while the glass keeps its level. Hold F again to finish. Hold and release G for the optional
+   waist-up view. Compare the normal pour, counter-study and chai-ready captures for hand contact,
+   garment stretch and a level glass. The driving objective also accepts a visit without pouring.
 3. Return to the hatch, try E from too far away, then approach the rear or right-hand door and
    press E. Check the door travel and seat alignment. Re-press W to pull away, steer in each
    direction, release to coast, and hold S to brake through zero into reverse. E at speed should

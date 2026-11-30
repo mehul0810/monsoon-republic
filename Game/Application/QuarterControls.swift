@@ -34,6 +34,8 @@ struct QuarterInput {
   mutating func loseFocus() { self = QuarterInput() }
   private func down(_ keys: UInt16...) -> Float { keys.contains(where: held.contains) ? 1 : 0 }
   var axes: SIMD2<Float> { [down(2, 124) - down(0, 123), down(13, 126) - down(1, 125)] }
+  var serveTea: Bool { held.contains(3) }  // F
+  var counterView: Bool { held.contains(5) }  // G
   var turn: Float { down(7) - down(12) }
   var crouch: Bool { control || held.contains(8) }
 }
@@ -77,6 +79,44 @@ struct QuarterSession {
   static let shelf = Bounds([15.1, 2.1], [17.1, 3.3])
   static let shelfHeight: Float = 1.38
   static let residents: [SIMD2<Float>] = [[8.28, 5.48], [-8.56, -23.8]]
+  // The service handle faces the shop aisle. Interactions require a reachable,
+  // stationary standing pose on that side of the counter.
+  static let tap = SIMD2<Float>(19.61, 4.25)
+  static let servingStance = SIMD2<Float>(19.30, 4.046)
+  var teaFill: Float = 0
+  var teaReach: Float = 0
+  var dispensing = false
+  var canServeTea: Bool {
+    let p = scene.player.position
+    let handSide = Self.tap.y - 0.18
+    return !scene.driving && transfer == nil && crouch < 0.05 && !input.crouch
+      && input.axes == .zero
+      && p.x >= Self.tap.x - 0.90 && p.x <= Self.tap.x - 0.19
+      && abs(p.y - handSide) < 0.55
+  }
+  var observingTea: Bool { canServeTea && input.counterView && stride < 0.1 }
+  private mutating func updateTea(_ dt: Float) {
+    let serving = canServeTea && input.serveTea && teaFill < 1
+    if serving {
+      let desired = Float.pi / 2
+      let delta = atan2(sin(desired - facing), cos(desired - facing))
+      facing += max(-dt * 6, min(dt * 6, delta))
+      scene.player.heading = facing
+    }
+    let ready =
+      serving && simd_distance(scene.player.position, Self.servingStance) < 0.012
+      && abs(sin(facing - Float.pi / 2)) < 0.15 && cos(facing - Float.pi / 2) > 0
+    teaReach += max(-dt * 4, min(dt * 3.4, (ready ? 1 : 0) - teaReach))
+    dispensing = ready && teaReach > 0.85
+    if dispensing {
+      teaFill = min(1, teaFill + dt * 0.67)
+      if teaFill == 1 {
+        dispensing = false
+        message("Cutting chai is ready")
+      }
+    }
+  }
+
   static let serviceCounter = Bounds([19.65, 2.55], [20.37, 8.5])
   static let benchLegs: [Bounds] = [Float(15.16), 17.04].flatMap { x in
     [Float(2.16), 3.24].map { z in Bounds([x - 0.033, z - 0.033], [x + 0.033, z + 0.033]) }
@@ -99,6 +139,8 @@ struct QuarterSession {
   }
   mutating func focusLost() {
     input.loseFocus()
+    dispensing = false
+    teaReach = 0
     clock = FixedStepClock()
   }
   static func floor(at p: SIMD2<Float>) -> Float {
@@ -242,6 +284,7 @@ struct QuarterSession {
       interact()
     }
     yaw += input.turn * dt * 2
+    updateTea(dt)
     if scene.driving {
       drive(dt)
       return
@@ -252,8 +295,13 @@ struct QuarterSession {
     crouch += min(dt * 5, max(-dt * 5, target - crouch))
     let speed: Float = crouch > 0.05 ? 1.30 : (input.shift ? 5.5 : 2.25)
     let forward = Pose(position: .zero, heading: yaw).forward
-    let wish =
+    var wish =
       (forward * axes.y + SIMD2(-forward.y, forward.x) * axes.x) / max(1, simd_length(axes))
+    if canServeTea && input.serveTea && teaFill < 1 {
+      let delta = Self.servingStance - scene.player.position
+      // An explicit pour takes a short step to the handle via normal collision and gait.
+      wish = delta / max(speed * dt, simd_length(delta) * speed / 0.84)
+    }
     let start = scene.player.position
     var p = start
     let height = 1.66 - 0.295 * crouch

@@ -56,8 +56,27 @@ enum QuarterMotionQA {
     try hold(13, 28, "crouch-walk")
     s.input.key(8, pressed: false)
     try steps(38)
+    // Follow the shop aisle to the counter, pause a partial pour, then return through the real doorway.
+    for _ in 0..<240 where s.scene.player.position.x < 19.16 { try hold(13, 1) }
+    for _ in 0..<110 where s.scene.player.position.y > 4.12 { try hold(0, 1) }
+    try steps(16, "counter-approach")
+    guard s.canServeTea else { throw Failure.route }
+    s.input.key(3, pressed: true)
+    for _ in 0..<140 where s.teaFill < 0.28 { try steps(1) }
+    guard s.dispensing && s.teaFill < 0.75 else { throw Failure.route }
+    try sample(s, "pour")
+    s.input.key(5, pressed: true)
+    try steps(1, "counter-study")
+    s.input.key(5, pressed: false)
+    s.input.key(3, pressed: false)
+    let partial = s.teaFill
+    try steps(16)
+    guard s.teaFill == partial else { throw Failure.route }
+    try hold(3, 125, "chai-ready")
+    guard s.teaFill == 1 else { throw Failure.route }
+    for _ in 0..<110 where s.scene.player.position.y < 6.99 { try hold(2, 1) }
     // Return to the original road, then approach the car using camera-relative W.
-    for _ in 0..<440 where s.scene.player.position.x > -0.98 { try hold(1, 1) }
+    for _ in 0..<600 where s.scene.player.position.x > -0.98 { try hold(1, 1) }
     s.look(dx: -Float.pi / 2 / 0.0028, dy: 0)
     try hold(13, 70, "car-approach")
     try hold(14, 1)
@@ -149,6 +168,8 @@ enum QuarterMotionQA {
           renderer.device.name, width, height, stats.count, stats.medianMilliseconds,
           stats.p95Milliseconds, stats.maxMilliseconds))
     }
-    print("Shop, car, marker, exit and reset completed through the playable input mapper.")
+    print(
+      "Shop, cutting chai, car, marker, exit and reset completed through the playable input mapper."
+    )
   }
 }

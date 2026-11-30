@@ -24,6 +24,8 @@ struct QuarterStreetscape {
     case asphalt, cement, window, painted, metal, wood, marking, glazedTile
     case shopFloor = 11
     case lampDiffuser
+    case cupGlass = 16
+    case tea, stream, tapLever
   }
   // Only the near street-facing planes contribute to the hatch's local reflection.
   // Bounds, height, bay spacing and pigment come from the same visible facade.
@@ -250,6 +252,32 @@ struct QuarterStreetscape {
         cylinder([20, 1.495, 4.25], 0.239, 0.039, .metal, [0.33, 0.28, 0.17])
         cylinder([20, 1.534, 4.25], 0.047, 0.057, .wood, [0.14, 0.08, 0.048])
         box([19.72, 1.12, 4.25], [0.16, 0.04, 0.043], .metal, iron)
+        let spout = QuarterSession.tap
+        let cupX: Float = 19.676
+        let cupZ = spout.y
+        // A tapered, fluted cutting-chai tumbler sits below the working tap.
+        cylinder([cupX, 1.005, cupZ], 0.069, 0.008, .metal, [0.27, 0.23, 0.18])
+        for i in 0..<24 {
+          let a = Float(i) * (.pi / 12)
+          let b = Float(i + 1) * (.pi / 12)
+          func ring(_ t: Float, _ r: Float, _ y: Float) -> V3 {
+            [cupX + r * cos(t), y, cupZ + r * sin(t)]
+          }
+          let pear: Float = i.isMultiple(of: 2) ? 0.0015 : 0
+          let next: Float = i.isMultiple(of: 2) ? 0 : 0.0015
+          quad(
+            ring(a, 0.031 + pear, 1.014), ring(b, 0.031 + next, 1.014),
+            ring(b, 0.046, 1.103), ring(a, 0.046, 1.103), .cupGlass, [0.74, 0.84, 0.78])
+          quad(
+            ring(a, 0.046, 1.103), ring(b, 0.046, 1.103),
+            ring(b, 0.0425, 1.103), ring(a, 0.0425, 1.103), .cupGlass, [0.8, 0.87, 0.83])
+        }
+        cylinder([cupX, 1.018, cupZ], 0.038, 0.076, .tea, [0.37, 0.148, 0.057])
+        cylinder([cupX, 1.018, cupZ], 0.004, 0.103, .stream, [0.43, 0.187, 0.067])
+        box([19.706, 1.219, cupZ], [0.031, 0.165, 0.032], .tapLever, [0.25, 0.178, 0.072])
+        box([19.674, 1.30, cupZ], [0.092, 0.026, 0.033], .tapLever, [0.25, 0.178, 0.072])
+        box(
+          [spout.x + 0.043, 1.306, cupZ], [0.044, 0.046, 0.082], .tapLever, [0.126, 0.065, 0.032])
         for i in 0..<4 {
           cylinder(
             [20, 1.005 + 0.022 * Float(i), 5.0], 0.142, 0.017, .painted, [0.72, 0.68, 0.56])

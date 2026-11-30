@@ -2,6 +2,7 @@ import AegisCore
 import AppKit
 import MetalKit
 import MonsoonMissions
+import MonsoonWorld
 import QuartzCore
 
 extension QuarterInput {
@@ -130,6 +131,8 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     summary.textColor = .white
     hint.font = .systemFont(ofSize: 12)
     hint.textColor = .white
+    hint.lineBreakMode = .byWordWrapping
+    hint.maximumNumberOfLines = 2
     let stack = NSStackView(views: [summary, hint])
     stack.orientation = .vertical
     stack.alignment = .leading
@@ -138,6 +141,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     panel.addSubview(stack)
     NSLayoutConstraint.activate([
       panel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
+      panel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
       panel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: 16),
       stack.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 12),
       stack.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -12),
@@ -189,7 +193,22 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       s.scene.driving
       ? "\(s.scene.speed < -0.03 ? "R · " : "")\(Int((abs(s.scene.speed)*3.6).rounded())) km/h · W accelerate · S brake / reverse · A D steer · E exit stopped"
       : "WASD move · Shift sprint · C / Ctrl crouch · E use car · V view"
-    let text = (s.eventTime > 0 ? s.event + "   ·   " : "") + title
+    let visitingCounter =
+      !s.scene.driving && objective.stage == .driveToMarker
+      && s.layout.interiors[DistrictLayout.bootstrapRoomIndex]?.bounds.contains(
+        s.scene.player.position, margin: -0.3) == true
+    let service =
+      s.canServeTea
+      ? (s.teaFill >= 1
+        ? "Cutting chai ready · Hold G for counter view"
+        : s.dispensing
+          ? "Pouring chai · Hold F to fill · G counter view"
+          : "Hold F to pour cutting chai · Hold G for counter view") : nil
+    let text =
+      service
+      ?? ((s.eventTime > 0 ? s.event + "   ·   " : "")
+        + (visitingCounter && s.teaFill < 1
+          ? "Try the brass tea urn, or return to the car" : title))
     if summary.stringValue != text { summary.stringValue = text }
     let controls =
       help + (view.captured ? " · Esc release" : " · Click street to look") + " · R reset"

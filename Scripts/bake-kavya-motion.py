@@ -6,16 +6,43 @@ import bpy
 from mathutils import Matrix, Vector, kdtree
 
 
+def body_weights(scene, body, vertices):
+    # Read the actual reduced surface's interpolated groups. In the bind pose
+    # a fingertip can be closer to the thigh than to its pre-decimation vertex.
+    graph = bpy.context.evaluated_depsgraph_get()
+    mesh = bpy.data.meshes.new_from_object(body.evaluated_get(graph), depsgraph=graph,
+                                         preserve_all_data_layers=True)
+    lod = bpy.data.objects.new("Kavya binding LOD", mesh)
+    scene.collection.objects.link(lod)
+    try:
+        mesh.calc_loop_triangles()
+        dec = lod.modifiers.new("Street LOD", "DECIMATE")
+        dec.ratio = min(1, 3000 / len(mesh.loop_triangles))
+        dec.use_collapse_triangulate = True
+        graph.update()
+        reduced = lod.evaluated_get(graph).data
+        floor = min(round((body.matrix_world @ v.co).z, 5) for v in reduced.vertices)
+        tree = kdtree.KDTree(len(reduced.vertices))
+        for v in reduced.vertices:
+            p = body.matrix_world @ v.co
+            tree.insert((p.x, p.z-floor, -p.y), v.index)
+        tree.balance()
+        result = []
+        for v in vertices:
+            _, index, distance = tree.find(v[:3])
+            if distance > .000025:
+                raise ValueError("Binding LOD differs from the exported body")
+            result.append([(lod.vertex_groups[g.group].name, g.weight)
+                           for g in reduced.vertices[index].groups if g.weight > .001])
+        return result
+    finally:
+        bpy.data.objects.remove(lod, do_unlink=True)
+        bpy.data.meshes.remove(mesh)
+
+
 def bake(scene, body, vertices, body_count, floor, destination):
     rig = body.parent
-    graph = bpy.context.evaluated_depsgraph_get()
-    source = body.evaluated_get(graph)
-    # Frame 1 is the delivered neutral standing pose. Read real deform groups from
-    # the closest pre-decimation surface vertex. Accessories follow the head.
-    tree = kdtree.KDTree(len(source.data.vertices))
-    for v in source.data.vertices:
-        tree.insert(source.matrix_world @ v.co, v.index)
-    tree.balance()
+    skin = body_weights(scene, body, vertices[:body_count])
     bones = list(rig.pose.bones)
     names = [b.name for b in bones]
     parents = [names.index(b.parent.name) if b.parent else -1 for b in bones]
@@ -28,9 +55,7 @@ def bake(scene, body, vertices, body_count, floor, destination):
         if i >= body_count:
             weights.append([(names.index('head'),1.)])
             continue
-        _, idx, _ = tree.find(conv.inverted() @ v)
-        w = [(names.index(body.vertex_groups[g.group].name),g.weight) for g in source.data.vertices[idx].groups
-             if body.vertex_groups[g.group].name in names and g.weight > .001]
+        w = [(names.index(name), weight) for name,weight in skin[i] if name in names]
         w = sorted(w,key=lambda x:-x[1])[:4]
         if not w:
             raise ValueError("Unweighted body vertex")
@@ -58,7 +83,7 @@ def bake(scene, body, vertices, body_count, floor, destination):
         if mode == 'seat':
             return seated
         bend = mode in ('low','creep')
-        amp = {'idle':0,'walk':.55,'run':.92,'low':0,'creep':.32}[mode]
+        amp = {'idle':0,'walk':.55,'run':.92,'low':0,'creep':.32,'pour':0}[mode]
         a = math.sin(phase)
         angles = {'lumbar':(.30 if bend else (.13 if mode=='run' else .025))+.013*math.cos(phase),
                   'chest':-.07 if bend else .012*math.sin(phase),
@@ -70,6 +95,10 @@ def bake(scene, body, vertices, body_count, floor, destination):
             angles['foot'+suffix]=-(angles['thigh'+suffix]+angles['shin'+suffix])*.82
             angles['upper_arm'+suffix]=(-.28 if bend else 0)+amp*.77*swing
             angles['forearm'+suffix]=-.28-(.75 if mode=='run' else .08)-amp*.11*swing
+        if mode == 'pour':
+            # Right hand reaches to Varsha Tea's low service lever while both feet stay planted.
+            angles.update({'lumbar':-.065, 'chest':-.045, 'upper_arm.R':-.92,
+                           'forearm.R':-.79, 'hand.R':.14, 'neck':.18, 'head':.085})
         palette=[]
         for i,b in enumerate(bones):
             pivot=bind[i].translation
@@ -78,7 +107,7 @@ def bake(scene, body, vertices, body_count, floor, destination):
         return palette
     # Absolute positions in millimetres and unit normals in signed 16-bit storage.
     # Cyclic phase samples are blended in the playable render path.
-    modes=['idle','walk','run','low','creep','seat']
+    modes=['idle','walk','run','low','creep','seat','pour']
     samples=12
     with destination.open('wb') as out:
         out.write(struct.pack('<4sIII',b'KVP1',len(vertices),len(modes),samples))

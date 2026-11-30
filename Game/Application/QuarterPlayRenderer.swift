@@ -24,7 +24,8 @@ private func look(_ eye: V3, _ target: V3) -> simd_float4x4 {
 }
 private struct PlayUniform {
   var vp = identity, light = identity, model = identity, inverseVP = identity
-  var eye = V4.zero, color = V4(repeating: 1), surface = V4.zero, motion = V4.zero, phase = V4.zero
+  var eye = V4.zero, color = V4(repeating: 1), surface = V4.zero, motion = V4.zero, phase = V4.zero,
+    interaction = V4.zero
 }
 private struct PlayDraw {
   let vertices: any MTLBuffer
@@ -40,6 +41,15 @@ struct QuarterViewpoint {
   let eye: V3, target: V3
   static func follow(_ s: QuarterSession, occluders: CameraOccluders) -> Self {
     let layout = s.layout
+    if s.observingTea {
+      let p = s.scene.player.position
+      let target = V3((p.x + QuarterSession.tap.x) / 2, 1.16, (p.y + QuarterSession.tap.y) / 2)
+      let intended = V3(p.x - 0.56, 1.42, p.y + 1.34)
+      let eye = FollowCamera.clearEye(
+        anchor: p, target: target, eye: intended,
+        blockers: layout.pedestrianObstacles, occluders: occluders)
+      return Self(eye: eye, target: target)
+    }
     let car = s.scene.car.position
     var drive: Float = s.scene.driving ? 1 : 0
     var anchor = s.scene.controlledPose.position
@@ -223,9 +233,9 @@ final class QuarterPlayRenderer {
       let url = try DistrictDecoration.quarterResource(name, extension: "poses")
       let data = try Data(contentsOf: url, options: .mappedIfSafe)
       let header = data.prefix(16)
-      guard data.count == 16 + count * 6 * 12 * 12, header.prefix(4) == Data("KVP1".utf8),
+      guard data.count == 16 + count * 7 * 12 * 12, header.prefix(4) == Data("KVP1".utf8),
         header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) }) == count,
-        header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self) }) == 6,
+        header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self) }) == 7,
         header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 12, as: UInt32.self) }) == 12,
         let buf = data.withUnsafeBytes({
           dev.makeBuffer(bytes: $0.baseAddress!.advanced(by: 16), length: data.count - 16)
@@ -256,7 +266,7 @@ final class QuarterPlayRenderer {
       district.append(
         PlayDraw(
           vertices: vb, count: verts.count, color: [1, 1, 1],
-          surface: [rough, metal, Float(finish.rawValue), 1],
+          surface: [rough, metal, Float(finish.rawValue), finish == .cupGlass ? 0.27 : 1],
           texture: finish == .plaster ? plaster : nil))
     }
   }
@@ -297,6 +307,7 @@ final class QuarterPlayRenderer {
     let lightTarget = V3(round(target.x * 16) / 16, 2, round(target.z * 16) / 16)
     let lightView = look(lightTarget + simd_normalize(V3(-0.54, 0.80, -0.28)) * 46, lightTarget)
     u.light = simd_float4x4(diagonal: [1 / 26, 1 / 26, -1 / 92, 1]) * lightView
+    u.interaction = [s.teaReach, s.teaFill, s.dispensing ? 1 : 0, 0]
     u.motion = [s.crouch, s.stride, s.sprint, s.scene.driving ? 1 : 0]
     u.phase = [s.time / 3.4, s.gait / (2 * Float.pi), 0, 0]
     let car = s.scene.car
@@ -400,6 +411,7 @@ final class QuarterPlayRenderer {
       if !shadowing {
         enc.setRenderPipelineState(glass)
         enc.setDepthStencilState(readDepth)
+        draw(enc, district, identity, 0, false, true)
         draw(enc, body, modelCar, 0, false, true)
         draw(enc, door, modelDoor, 0, false, true)
       }

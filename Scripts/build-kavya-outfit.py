@@ -9,7 +9,7 @@ from pathlib import Path
 import struct
 
 import bpy
-from mathutils import kdtree
+import runpy
 import numpy as np
 
 DISTRICT = Path(__file__).resolve().parents[1] / "Assets/District"
@@ -24,26 +24,18 @@ body = bpy.data.objects["NPC V14 | Kavya | Skin"]
 for modifier in body.modifiers:
     if modifier.type == "SUBSURF":
         modifier.show_viewport = False
-source = body.evaluated_get(bpy.context.evaluated_depsgraph_get())
-points = [source.matrix_world @ v.co for v in source.data.vertices]
-floor = min(v.z for v in points)
-tree = kdtree.KDTree(len(points))
-for index, p in enumerate(points):
-    tree.insert((p.x,p.z-floor,-p.y),index)
-tree.balance()
-
 base = json.loads((DISTRICT / "kavya.mesh.json").read_text())
 vertices = np.array(base["vertices"], dtype=float)
 skin = base["submeshes"][0]
 tris = np.array(base["indices"][skin["indexStart"]:skin["indexStart"]+skin["indexCount"]]).reshape(-1,3)
-arm = []
-for v in vertices:
-    _, nearest, _ = tree.find(v[:3])
-    arm.append(sum(g.weight for g in source.data.vertices[nearest].groups
-                   if body.vertex_groups[g.group].name.startswith(("upper_arm","forearm","hand"))))
+body_weights = runpy.run_path(str(Path(__file__).with_name("bake-kavya-motion.py")))["body_weights"]
+body_count = int(tris.max()) + 1
+bindings = body_weights(scene, body, vertices[:body_count])
+arm = [sum(w for name,w in groups if name.startswith(("upper_arm", "forearm", "hand")))
+       for groups in bindings] + [0.] * (len(vertices)-body_count)
 
 # Cut the panels on the actual triangulated bind surface. Each cut point retains its
-# barycentric coordinates so the same fabric follows all 72 shipped deformation samples.
+# barycentric coordinates so the same fabric follows all 84 shipped deformation samples.
 x,y,z,nx,ny,nz = vertices[:,:6].T
 arm = np.asarray(arm)
 hem = .816 + .152*arm + .016*(np.abs(x)/.23)**2

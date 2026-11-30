@@ -25,10 +25,11 @@ the right-hand door to step out. The lower-left guide tracks the objective.
 | Sprint / crouch | Hold Shift / hold C or Control |
 | Enter or leave the car | E, close to the car or nearly stopped |
 | Drive | W accelerates, S brakes to a short standstill then reverses, A/D steer about the rear axle |
+| Pour cutting chai at Varsha Tea | Stand near the counter tap and hold F. Hold G for the optional counter view. |
 | Restart | R |
 | Release mouse / close | Escape releases captured input. A second Escape closes the window. |
 
-Kavya uses baked V14 vertex poses for standing, walking, running, crouching and sitting.
+Kavya uses baked V14 vertex poses for standing, walking, running, crouching, sitting and working the tea tap.
 A separate original canvas overshirt, twill trousers and shoes follow the same baked motion. The two other V14 residents hold standing poses. The car has an articulated right-hand
 door, curved shell, laminated glazing, wrapped lamps, steered front wheels and a fitted driver seat.
 The unbranded body, rims and fictional VQ 204 plates are authored locally with

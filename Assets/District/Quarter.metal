@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct VertexOut { float4 position [[position]]; float3 world, normal; float2 uv; float3 color; float4 light; };
 
@@ -36,8 +36,23 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         float3x2 low=poseSample(poses,id,count,3,u.phase.x), creep=poseSample(poses,id,count,4,u.phase.y);
         float3x2 upright=idle+(walk+(run-walk)*u.motion.z-idle)*u.motion.y;
         float3x2 result=upright+(low+(creep-low)*u.motion.y-upright)*u.motion.x;
+        if(u.interaction.x>0) result+=(poseSample(poses,id,count,6,u.phase.x)-result)*u.interaction.x;
         if(u.motion.w>0) result+=(poseSample(poses,id,count,5,0)-result)*u.motion.w;
         p=float3(result[0].x,result[1].x,result[2].x);n=float3(result[0].y,result[1].y,result[2].y);
+    }
+    int finish=int(u.surface.z);
+    if(finish==17) {
+        float fill=u.interaction.y;
+        p.y=1.018+(p.y-1.018)*fill;
+        p.xz=float2(19.676,4.25)+(p.xz-float2(19.676,4.25))*(.77+.23*fill);
+        if(fill<=0.)p=float3(19.676,1.018,4.25);
+    } else if(finish==18) {
+        p.y+=u.interaction.y*.076*(1.-clamp((p.y-1.018)/.103,0.,1.));
+        if(u.interaction.z==0.)p=float3(19.676,1.121,4.25);
+    } else if(finish==19) {
+        float angle=.28*u.interaction.x;
+        float2 d=p.xy-float2(19.71,1.16);
+        p.xy=float2(19.71,1.16)+float2(d.x*cos(angle)-d.y*sin(angle),d.x*sin(angle)+d.y*cos(angle));
     }
     VertexOut o;
     o.world=(u.model*float4(p,1)).xyz;
@@ -160,6 +175,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float3 d=float3(16.25,2.8,7.)-i.world;
         rgb*=.71;rgb+=base*float3(1.,.63,.36)*max(dot(n,normalize(d)),.05)*4./(1.+dot(d,d));
     }
+    if(kind==16) {rgb=mix(float3(.48,.55,.51),env,.55);alpha=.19+.49*pow(1.-ndv,3.);}
     if(kind==12) rgb+=base*1.65;
     if(kind==14 && u.color.w>.5) rgb+=float3(1.68,.035,.013);
     if(kind==15 && u.color.w>.5) rgb+=float3(1.22,1.17,.97);
