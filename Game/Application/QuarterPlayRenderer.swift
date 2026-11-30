@@ -103,6 +103,9 @@ final class QuarterPlayRenderer {
   private let readDepth: any MTLDepthStencilState
   private let resolve: ToneMapPass
   private let shadow: any MTLTexture
+  private let devPoses: any MTLBuffer
+  private let devCount: Int
+  private let resident: [PlayDraw]
   private let outfitPoses: any MTLBuffer
   private let outfitCount: Int
   private var outfit: [PlayDraw] = []
@@ -229,13 +232,13 @@ final class QuarterPlayRenderer {
     }
     let player = try DistrictDecoration.authoredMesh("kavya")
     poseCount = player.vertices.count
-    func readPoses(_ name: String, count: Int) throws -> any MTLBuffer {
+    func readPoses(_ name: String, count: Int, clips: Int = 7) throws -> any MTLBuffer {
       let url = try DistrictDecoration.quarterResource(name, extension: "poses")
       let data = try Data(contentsOf: url, options: .mappedIfSafe)
       let header = data.prefix(16)
-      guard data.count == 16 + count * 7 * 12 * 12, header.prefix(4) == Data("KVP1".utf8),
+      guard data.count == 16 + count * clips * 12 * 12, header.prefix(4) == Data("KVP1".utf8),
         header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) }) == count,
-        header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self) }) == 7,
+        header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self) }) == clips,
         header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 12, as: UInt32.self) }) == 12,
         let buf = data.withUnsafeBytes({
           dev.makeBuffer(bytes: $0.baseAddress!.advanced(by: 16), length: data.count - 16)
@@ -243,6 +246,10 @@ final class QuarterPlayRenderer {
       else { throw QuarterDrawError.invalidPose }
       return buf
     }
+    let shopkeeper = try DistrictDecoration.authoredMesh("dev")
+    devCount = shopkeeper.vertices.count
+    resident = try draws(shopkeeper)
+    devPoses = try readPoses("dev", count: devCount, clips: 4)
     poseBuffer = try readPoses("kavya", count: poseCount)
     let clothes = try DistrictDecoration.authoredMesh("kavya-outfit")
     outfitCount = clothes.vertices.count
@@ -364,9 +371,15 @@ final class QuarterPlayRenderer {
     let modelDoor = modelCar * translate(hinge) * rotate(doorAngle, [0, 1, 0]) * translate(-hinge)
     func draw(
       _ enc: any MTLRenderCommandEncoder, _ items: [PlayDraw], _ model: simd_float4x4,
-      _ animatedCount: Int, _ depthOnly: Bool, _ transparent: Bool = false
+      _ animatedCount: Int, _ depthOnly: Bool, _ transparent: Bool = false,
+      residentPose: Bool = false
     ) {
       var material = u
+      if residentPose {
+        material.interaction = [0, 0, 0, 1]
+        material.motion = [0, s.dev.stride, s.dev.gesture, s.dev.seated]
+        material.phase.y = s.dev.cycle
+      }
       material.model = model
       material.phase.z = Float(animatedCount)
       material.phase.w = Float(reflectedFacades.count)
@@ -397,6 +410,12 @@ final class QuarterPlayRenderer {
       draw(enc, avatar, modelPlayer, poseCount, shadowing)
       enc.setVertexBuffer(outfitPoses, offset: 0, index: 2)
       draw(enc, outfit, modelPlayer, outfitCount, shadowing)
+      enc.setVertexBuffer(devPoses, offset: 0, index: 2)
+      let pos = s.dev.position
+      let residentModel =
+        translate([pos.x, QuarterSession.floor(at: pos), pos.y])
+        * rotate(.pi - s.dev.heading, [0, 1, 0])
+      draw(enc, resident, residentModel, devCount, shadowing, residentPose: true)
       draw(enc, body, modelCar, 0, shadowing)
       draw(enc, door, modelDoor, 0, shadowing)
       for z: Float in [-1.26, 1.26] {

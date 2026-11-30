@@ -243,7 +243,7 @@ Keep inputs and results private; this check does not measure motion or presentat
 ## Varsha Quarter acceptance
 
 The packaged executable is `Monsoon Republic.app/Contents/MacOS/monsoon-republic`. Run
-`--district-frames --output-dir NEW_DIRECTORY` for 32 PNGs at 1024 × 576. The scripted
+`--district-frames --output-dir NEW_DIRECTORY` for 38 PNGs at 1024 × 576. The scripted
 keys and mouse deltas flow through the playable simulation. The native window and image
 export use the same actor deformation, shadows, materials, camera and HDR resolve.
 The native objective and controls panel is an AppKit overlay and appears only in the window.
@@ -254,7 +254,7 @@ side view. Check end walls and street openings at the intersection. The straight
 sample branches from the completed drive before the parking turn.
 
 `--benchmark-offscreen 1280 720` and `--benchmark-offscreen 3840 2160` serialize Metal
-commands at named checkpoints and every twelfth fixed step of the main route. The output
+commands on the V14-06 through-route without stopping to greet Dev. They sample at named checkpoints and every twelfth fixed step of the main route. The output
 gives GPU median, p95 and maximum for sampled commands including the first render. Compare
 the same build, dimensions and route. Older 463-frame bootstrap benchmarks use a different
 scene and sampling schedule.
@@ -266,7 +266,9 @@ scene and sampling schedule.
    should cover the same distance per second as W. Arrows mirror WASD. Test Shift sprint and
    C or Control crouch. Check feet, turning and the change of pace at ordinary camera distance.
 2. Cross to the teal awning and walk through the Varsha Tea opening. Read the objective before
-   and after the threshold. Approach the tall workbench along its centre while crouched. Release
+   and after the threshold. Watch Dev rise and walk from his stool. Press E when the greeting
+   appears, pass him, and check that he returns and sits. Inspect dev-seated, dev-rising, both
+   dev-walk frames, dev-welcome and dev-sitting from the ordinary follow camera. Approach the tall workbench along its centre while crouched. Release
    crouch underneath it, then walk clear and check standing clearance.
    At the brass urn, stand facing the counter and hold F. Release midway and verify the stream stops
    while the glass keeps its level. Hold F again to finish. Hold and release G for the optional

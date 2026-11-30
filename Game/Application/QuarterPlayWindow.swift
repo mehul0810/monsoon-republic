@@ -204,8 +204,9 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         : s.dispensing
           ? "Pouring chai · Hold F to fill · G counter view"
           : "Hold F to pour cutting chai · Hold G for counter view") : nil
+    let greeting = s.canGreetDev ? "E · Greet Dev" : nil
     let text =
-      service
+      service ?? greeting
       ?? ((s.eventTime > 0 ? s.event + "   ·   " : "")
         + (visitingCounter && s.teaFill < 1
           ? "Try the brass tea urn, or return to the car" : title))

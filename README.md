@@ -26,11 +26,12 @@ the right-hand door to step out. The lower-left guide tracks the objective.
 | Enter or leave the car | E, close to the car or nearly stopped |
 | Drive | W accelerates, S brakes to a short standstill then reverses, A/D steer about the rear axle |
 | Pour cutting chai at Varsha Tea | Stand near the counter tap and hold F. Hold G for the optional counter view. |
+| Greet Dev at the tea-shop doorway | Press E when the greeting prompt appears. He turns toward you and raises a hand in welcome. |
 | Restart | R |
 | Release mouse / close | Escape releases captured input. A second Escape closes the window. |
 
 Kavya uses baked V14 vertex poses for standing, walking, running, crouching, sitting and working the tea tap.
-A separate original canvas overshirt, twill trousers and shoes follow the same baked motion. The two other V14 residents hold standing poses. The car has an articulated right-hand
+A separate original canvas overshirt, twill trousers and shoes follow the same baked motion. Dev gets up from his stool to meet an arriving visitor, yields in the doorway and returns to his seat. Ritu holds her original standing pose across the district. The car has an articulated right-hand
 door, curved shell, laminated glazing, wrapped lamps, steered front wheels and a fitted driver seat.
 The unbranded body, rims and fictional VQ 204 plates are authored locally with
 `python3 Scripts/build-quarter-car.py`. Varsha Tea has two divided display cabinets and

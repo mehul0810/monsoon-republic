@@ -5,8 +5,10 @@ import MonsoonMissions
 
 enum QuarterMotionQA {
   enum Failure: Error { case route, image, gpu }
-  static func replay(layout: StreetLayout, sample: (QuarterSession, String?) throws -> Void) throws
-  {
+  static func replay(
+    layout: StreetLayout, visitResident: Bool = true,
+    sample: (QuarterSession, String?) throws -> Void
+  ) throws {
     var s = QuarterSession(layout)
     guard let room = layout.interiors[4] else { throw Failure.route }
     var objective = StreetRouteObjective(room: room, marker: layout.goal)
@@ -44,11 +46,30 @@ enum QuarterMotionQA {
     s.input.shift = true
     try hold(2, 48, "sprint")
     s.input.shift = false
-    try hold(2, 116, "shop-approach")
+    if visitResident {
+      try hold(2, 84)
+      guard s.dev.phase == .seated else { throw Failure.route }
+      var observer = s
+      observer.look(dx: Float.pi / 2 / 0.0028, dy: 0)
+      try sample(observer, "dev-seated")
+      try hold(2, 32, "shop-approach")
+    } else {
+      try hold(2, 116, "shop-approach")
+    }
     var frontage = s
     frontage.look(dx: 0.91 / 0.0028, dy: 0)
     try sample(frontage, "shop-oblique")
     s.look(dx: Float.pi / 2 / 0.0028, dy: 0)
+    if visitResident {
+      try steps(8, "dev-rising")
+      for _ in 0..<160 where s.dev.stride < 0.72 { try steps(1) }
+      try sample(s, "dev-walk-a")
+      try steps(27, "dev-walk-b")
+      guard s.canGreetDev else { throw Failure.route }
+      try hold(14, 1)
+      try steps(43, "dev-welcome")
+      guard s.dev.acknowledged && s.dev.gesture > 0.9 else { throw Failure.route }
+    }
     try hold(13, 68, "threshold")
     guard objective.stage == .driveToMarker else { throw Failure.route }
     s.input.key(8, pressed: true)
@@ -56,6 +77,15 @@ enum QuarterMotionQA {
     try hold(13, 28, "crouch-walk")
     s.input.key(8, pressed: false)
     try steps(38)
+    if visitResident {
+      for _ in 0..<350 where s.dev.phase != .sitting { try steps(1) }
+      guard s.dev.phase == .sitting else { throw Failure.route }
+      try steps(28)
+      var observer = s
+      let delta = s.dev.position - s.scene.player.position
+      observer.look(dx: (atan2(delta.x, -delta.y) - s.yaw + 0.72) / 0.0028, dy: 0)
+      try sample(observer, "dev-sitting")
+    }
     // Follow the shop aisle to the counter, pause a partial pour, then return through the real doorway.
     for _ in 0..<240 where s.scene.player.position.x < 19.16 { try hold(13, 1) }
     for _ in 0..<110 where s.scene.player.position.y > 4.12 { try hold(0, 1) }
@@ -140,7 +170,7 @@ enum QuarterMotionQA {
       throw QuarterDrawError.allocation
     }
     var timings = [Double]()
-    try replay(layout: layout) { state, name in
+    try replay(layout: layout, visitResident: export != nil) { state, name in
       guard export == nil || name != nil else { return }
       guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
       try renderer.encode(state, into: image, command: cmd)

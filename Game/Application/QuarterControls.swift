@@ -78,7 +78,15 @@ struct QuarterSession {
   private var clock = FixedStepClock()
   static let shelf = Bounds([15.1, 2.1], [17.1, 3.3])
   static let shelfHeight: Float = 1.38
-  static let residents: [SIMD2<Float>] = [[8.28, 5.48], [-8.56, -23.8]]
+  var dev = TeaResident()
+  static let ritu = SIMD2<Float>(-8.56, -23.8)
+  var canGreetDev: Bool {
+    !scene.driving && transfer == nil && dev.canGreet(scene.player.position)
+      && FollowCamera.clearDistance(
+        from: scene.player.position, toward: dev.position,
+        blockers: layout.pedestrianObstacles, padding: 0.05) >= simd_distance(
+          scene.player.position, dev.position) - 0.01
+  }
   // The service handle faces the shop aisle. Interactions require a reachable,
   // stationary standing pose on that side of the counter.
   static let tap = SIMD2<Float>(19.61, 4.25)
@@ -154,7 +162,9 @@ struct QuarterSession {
     let radius: Float = 0.28
     guard layout.footprint.contains(p, margin: -radius),
       !layout.pedestrianObstacles.contains(where: { $0.contains(p, margin: radius) }),
-      !Self.residents.contains(where: { simd_distance_squared(p, $0) < 0.48 * 0.48 }),
+      simd_distance_squared(p, dev.position) >= 0.59 * 0.59,
+      simd_distance_squared(p, Self.ritu) >= 0.48 * 0.48,
+      !TeaResident.stool.contains(p, margin: radius),
       !Self.serviceCounter.contains(p, margin: radius),
       !Self.benchLegs.contains(where: { $0.contains(p, margin: radius) }),
       !(height > Self.shelfHeight && Self.shelf.contains(p, margin: radius))
@@ -183,7 +193,7 @@ struct QuarterSession {
         return false
       }
     }
-    for resident in Self.residents {
+    for resident in [dev.position, Self.ritu] {
       let d = resident - pose.position
       if abs(simd_dot(d, f)) < 2.43 && abs(simd_dot(d, side)) < 1.15 { return false }
     }
@@ -194,6 +204,11 @@ struct QuarterSession {
     eventTime = 1.6
   }
   private mutating func interact() {
+    if canGreetDev {
+      dev.greet()
+      message("Dev raises a hand in welcome")
+      return
+    }
     let car = scene.car
     let side = SIMD2(-car.forward.y, car.forward.x)
     if scene.driving {
@@ -271,6 +286,7 @@ struct QuarterSession {
       input.changeView = false
       if !scene.driving && transfer == nil { shoulderView.toggle() }
     }
+    dev.advance(dt, player: scene.player.position, onFoot: !scene.driving && transfer == nil)
     time += dt
     eventTime = max(0, eventTime - dt)
     if var active = transfer {

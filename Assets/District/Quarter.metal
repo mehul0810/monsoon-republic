@@ -29,7 +29,14 @@ float3x2 poseSample(device const PackedPose *poses,uint id,int count,int clip,fl
 }
 VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const PackedPose *poses) {
     Vtx a=v[id];float3 p=a.p.xyz,n=a.n.xyz;
-    if(u.phase.z>0) {
+    if(u.interaction.w>0) {
+        int count=int(u.phase.z);
+        float3x2 pose=poseSample(poses,id,count,0,u.phase.x);
+        pose+=(poseSample(poses,id,count,1,u.phase.y)-pose)*u.motion.y;
+        pose+=(poseSample(poses,id,count,2,0)-pose)*u.motion.w;
+        pose+=(poseSample(poses,id,count,3,u.phase.x)-pose)*u.motion.z;
+        p=float3(pose[0].x,pose[1].x,pose[2].x);n=float3(pose[0].y,pose[1].y,pose[2].y);
+    } else if(u.phase.z>0) {
         int count=int(u.phase.z);
         float3x2 idle=poseSample(poses,id,count,0,u.phase.x);
         float3x2 walk=poseSample(poses,id,count,1,u.phase.y), run=poseSample(poses,id,count,2,u.phase.y);

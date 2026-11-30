@@ -1,4 +1,4 @@
-"""Assemble the two baked V14 residents and the Varsha Quarter lanes in AEGIS v5."""
+"""Assemble the stationary V14 resident and the Varsha Quarter lanes in AEGIS v5."""
 import base64
 import json
 import math

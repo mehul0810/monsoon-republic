@@ -6,7 +6,7 @@ import bpy
 from mathutils import Matrix, Vector, kdtree
 
 
-def body_weights(scene, body, vertices):
+def body_weights(scene, body, vertices, triangle_budget=3000):
     # Read the actual reduced surface's interpolated groups. In the bind pose
     # a fingertip can be closer to the thigh than to its pre-decimation vertex.
     graph = bpy.context.evaluated_depsgraph_get()
@@ -17,7 +17,7 @@ def body_weights(scene, body, vertices):
     try:
         mesh.calc_loop_triangles()
         dec = lod.modifiers.new("Street LOD", "DECIMATE")
-        dec.ratio = min(1, 3000 / len(mesh.loop_triangles))
+        dec.ratio = min(1, triangle_budget / len(mesh.loop_triangles))
         dec.use_collapse_triangulate = True
         graph.update()
         reduced = lod.evaluated_get(graph).data
@@ -40,9 +40,9 @@ def body_weights(scene, body, vertices):
         bpy.data.meshes.remove(mesh)
 
 
-def bake(scene, body, vertices, body_count, floor, destination):
+def bake(scene, body, vertices, body_count, floor, destination, shop_resident=False):
     rig = body.parent
-    skin = body_weights(scene, body, vertices[:body_count])
+    skin = body_weights(scene, body, vertices[:body_count], 2450 if shop_resident else 3000)
     bones = list(rig.pose.bones)
     names = [b.name for b in bones]
     parents = [names.index(b.parent.name) if b.parent else -1 for b in bones]
@@ -67,7 +67,7 @@ def bake(scene, body, vertices, body_count, floor, destination):
     seated = actual(81)
     # The workbench bench pose has vertical shins. Extend its lower legs into
     # the car footwell around the actual posed knees, retaining level shoes.
-    for suffix in ('.L','.R'):
+    for suffix in (() if shop_resident else ('.L','.R')):
         shin=names.index('shin'+suffix)
         ankle=names.index('foot'+suffix)
         knee=seated[shin] @ bind[shin].translation
@@ -83,7 +83,7 @@ def bake(scene, body, vertices, body_count, floor, destination):
         if mode == 'seat':
             return seated
         bend = mode in ('low','creep')
-        amp = {'idle':0,'walk':.55,'run':.92,'low':0,'creep':.32,'pour':0}[mode]
+        amp = {'idle':0,'walk':.55,'run':.92,'low':0,'creep':.32,'pour':0,'welcome':0}[mode]
         a = math.sin(phase)
         angles = {'lumbar':(.30 if bend else (.13 if mode=='run' else .025))+.013*math.cos(phase),
                   'chest':-.07 if bend else .012*math.sin(phase),
@@ -95,6 +95,8 @@ def bake(scene, body, vertices, body_count, floor, destination):
             angles['foot'+suffix]=-(angles['thigh'+suffix]+angles['shin'+suffix])*.82
             angles['upper_arm'+suffix]=(-.28 if bend else 0)+amp*.77*swing
             angles['forearm'+suffix]=-.28-(.75 if mode=='run' else .08)-amp*.11*swing
+        if mode == 'welcome':
+            angles.update({'upper_arm.R':-.52,'forearm.R':-.91,'neck':.16,'head':.11})
         if mode == 'pour':
             # Right hand reaches to Varsha Tea's low service lever while both feet stay planted.
             angles.update({'lumbar':-.065, 'chest':-.045, 'upper_arm.R':-.92,
@@ -108,6 +110,8 @@ def bake(scene, body, vertices, body_count, floor, destination):
     # Absolute positions in millimetres and unit normals in signed 16-bit storage.
     # Cyclic phase samples are blended in the playable render path.
     modes=['idle','walk','run','low','creep','seat','pour']
+    if shop_resident:
+        modes=['idle','walk','seat','welcome']
     samples=12
     with destination.open('wb') as out:
         out.write(struct.pack('<4sIII',b'KVP1',len(vertices),len(modes),samples))
@@ -125,7 +129,11 @@ def bake(scene, body, vertices, body_count, floor, destination):
                     pp.append(vp);nn.append(vn.normalized())
                 low=min(v.y for v in pp)
                 offset=Vector((0,low,0))
-                if mode=='seat':
+                if mode=='seat' and shop_resident:
+                    # Keep both shoe soles under their standing positions during the rise.
+                    feet=[i for i,v in enumerate(pos) if v.y < .055]
+                    offset.z=sum(pp[i].z-pos[i].z for i in feet)/len(feet)
+                elif mode=='seat':
                     j=names.index('pelvis')
                     offset=mats[j] @ bind[j].translation
                 packed=array.array('h')

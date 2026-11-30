@@ -222,6 +222,15 @@ struct QuarterStreetscape {
         wall(
           QuarterSession.shelf, QuarterSession.shelfHeight + 0.038,
           QuarterSession.shelfHeight + 0.114, .wood, [0.31, 0.175, 0.075])
+        let stool = TeaResident.stool
+        let floor = QuarterSession.floor(at: TeaResident.home)
+        let seat = floor + TeaResident.seatHeight
+        wall(stool, seat - 0.04, seat, .wood, [0.32, 0.164, 0.072])
+        for x in [stool.lower.x + 0.045, stool.upper.x - 0.045] {
+          for z in [stool.lower.y + 0.045, stool.upper.y - 0.045] {
+            box([x, (seat + floor) / 2, z], [0.042, seat - floor - 0.03, 0.042], .metal, iron)
+          }
+        }
         for leg in QuarterSession.benchLegs {
           wall(leg, 0.038, QuarterSession.shelfHeight + 0.04, .metal, iron)
         }
