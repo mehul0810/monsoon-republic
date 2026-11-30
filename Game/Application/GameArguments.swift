@@ -7,10 +7,10 @@ enum GameArguments: Equatable {
     case smoke(outputDirectory: String?)
     case benchmark(width: Int, height: Int)
     case doorwayQA(outputDirectory: String?)
-    case cameraMatrix(outputDirectory: String?)
+    case cameraMatrix(outputDirectory: String?, trace: Bool)
     case materialQA(outputDirectory: String)
 
-    static let usage = "Usage: monsoon-republic [--record-presentation NEW_FILE | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--output-dir NEW_DIRECTORY] | --material-qa --output-dir NEW_DIRECTORY]"
+    static let usage = "Usage: monsoon-republic [--record-presentation NEW_FILE | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--trace] [--output-dir NEW_DIRECTORY] | --material-qa --output-dir NEW_DIRECTORY]"
 
     static func parse(_ args: [String]) throws -> GameArguments {
         switch args {
@@ -18,11 +18,14 @@ enum GameArguments: Equatable {
         case ["--window-smoke"]: return .windowSmoke(intervalsURL: nil)
         case ["--smoke"]: return .smoke(outputDirectory: nil)
         case ["--doorway-qa"]: return .doorwayQA(outputDirectory: nil)
-        case ["--camera-matrix"]: return .cameraMatrix(outputDirectory: nil)
+        case ["--camera-matrix"]: return .cameraMatrix(outputDirectory: nil, trace: false)
+        case ["--camera-matrix", "--trace"]: return .cameraMatrix(outputDirectory: nil, trace: true)
         case let a where a.count == 3 && a[0] == "--material-qa" && a[1] == "--output-dir" && !a[2].isEmpty:
             return .materialQA(outputDirectory: a[2])
         case let a where a.count == 3 && a[0] == "--camera-matrix" && a[1] == "--output-dir" && !a[2].isEmpty:
-            return .cameraMatrix(outputDirectory: a[2])
+            return .cameraMatrix(outputDirectory: a[2], trace: false)
+        case let a where a.count == 4 && a[0] == "--camera-matrix" && a[1] == "--trace" && a[2] == "--output-dir" && !a[3].isEmpty:
+            return .cameraMatrix(outputDirectory: a[3], trace: true)
         case let a where a.count == 3 && a[0] == "--doorway-qa" && a[1] == "--output-dir" && !a[2].isEmpty:
             return .doorwayQA(outputDirectory: a[2])
         case let a where a.count == 3 && a[0] == "--benchmark-offscreen":

@@ -31,11 +31,11 @@ case .materialQA(let outputDirectory):
         FileHandle.standardError.write(Data("Material QA failed: \(error)\n".utf8))
         exit(1)
     }
-case .cameraMatrix(let outputDirectory):
+case .cameraMatrix(let outputDirectory, let trace):
     do {
         let export = try outputDirectory.map { try SmokeFrameExport(path: $0) }
         try CameraMatrixQA.run(layout: layout, decoration: decoration, pointLight: pointLight,
-                               cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, export: export)
+                               cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, export: export, trace: trace)
     } catch {
         FileHandle.standardError.write(Data("Camera matrix failed: \(error)\n".utf8))
         exit(1)

@@ -29,6 +29,7 @@ final class DoorwayQATests: XCTestCase {
         XCTAssertGreaterThan(proxy.upper.x * proxy.upper.x, 0.275 * 0.275 + 0.17 * 0.17)
         XCTAssertEqual(options.anticipation, 6.5)
         XCTAssertEqual(options.speed, 6)
+        XCTAssertFalse(options.diagnosticsEnabled)
     }
 
     func testFullProxyTracksDistrictDoorwayWithoutEyeJumps() throws {

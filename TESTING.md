@@ -84,6 +84,33 @@ was 241. These results implicate the room-wall constraint set, but cannot identi
 rejected candidate or framing constraint; they do not establish that holding is wrong. Keep the approved
 layout and awning volume, and judge the actual held view and movement in the native route playtest.
 
+For the bounded engine rejection trace on the unchanged objective route, choose a new private log path
+and a new private output directory, then run from the repository root:
+
+```sh
+( set -C; swift run --force-resolved-versions -c release monsoon-republic \
+  --camera-matrix --trace --output-dir /private/new-frames > /private/new-trace.log )
+```
+
+The parents must already exist; the directory and log must not. `--trace` is opt-in and does not change
+the normal game or default matrix settings. The report lists the ordered wall bounds, each held eye and
+final target, visible-proxy status, and up to 16 rejections per solve with any omissions. It
+saves the last held image as `turnExitObjective-last-held.png`. Rejections belong to attempted candidates;
+several can occur in the same held frame, and a reported obstacle is not necessarily the sole cause.
+Wall indices are positions in this particular ordered layout, not persistent asset identifiers. Keep
+logs and images private.
+
+On game `7f8da03` with this diagnostic and AEGIS `a9dc82802b89e5e7755787c25b64666c18fe1132`, the objective route
+reported 213 visible holds and no omitted rejections. All 213 had at least one candidate rejected for
+an outside-frustum proxy sample; 70 had an anchor-line rejection, 60 an eye-clearance rejection and 41
+a proxy-line rejection. These counts overlap. The first recorded rejection was outside-frustum in 177
+holds and eye-clearance in 36; ordering is solver order, not a ranking of root causes. Rejections mentioned
+wall 4 (the lower-z street-facing doorway segment) in 33 holds, wall 5 (upper-z segment) in 66, wall 8
+(the high-z end wall) in 45, and camera-only awning volume 0 in 51, again with overlaps. The last hold
+was approach step 11, with eye approximately `(-4.290, 1.506, 8.320)` and target `(-0.712, 1.436, 0.617)`;
+its sampled proxy was visible. A trace-on/off comparison matched all 53 selected PNGs byte for byte.
+These scripted checks do not establish full silhouette visibility, camera feel or native input behavior.
+
 ### Renderer comparison views
 
 For a private before/after comparison, run the same matrix command on each exact game/engine revision,

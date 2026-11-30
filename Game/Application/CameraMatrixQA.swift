@@ -8,7 +8,7 @@ import MonsoonMissions
 /// Offscreen camera scenarios; the original centered doorway diagnostic remains independent.
 enum CameraMatrixQA {
     enum Route: String, CaseIterable { case offsetLow, offsetHigh, pauseReverse, turnExit, turnExitObjective }
-    enum Failure: Error { case missingRoom, missingLight, route(Route), visibility(Route), resources, render }
+    enum Failure: Error { case missingRoom, missingLight, route(Route), visibility(Route), trace(Route), resources, render }
 
     /// First and last blocked samples are endpoints, not a claim of a contiguous span.
     struct BlockedPhases {
@@ -86,12 +86,15 @@ enum CameraMatrixQA {
 
     static func run(layout: StreetLayout, decoration: SceneMesh, pointLight: ScenePointLight?,
                     cameraOccluders: CameraOccluders, cameraContinuity: StreetCameraContinuityOptions,
-                    export: SmokeFrameExport?) throws {
+                    export: SmokeFrameExport?, trace: Bool = false) throws {
         guard let pointLight else { throw Failure.missingLight }
         let width = 512, height = 288
+        let options = StreetCameraContinuityOptions(proxy: cameraContinuity.proxy,
+                                                    anticipation: cameraContinuity.anticipation,
+                                                    speed: cameraContinuity.speed, diagnosticsEnabled: trace)
         let renderer = try StreetRenderer(color: .bgra8Unorm_srgb, layout: layout, decoration: decoration,
                                           pointLight: pointLight, cameraOccluders: cameraOccluders,
-                                          cameraContinuity: cameraContinuity)
+                                          cameraContinuity: options)
         let colorDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb,
                                                                   width: width, height: height, mipmapped: false)
         colorDesc.usage = .renderTarget; colorDesc.storageMode = .shared
@@ -107,6 +110,11 @@ enum CameraMatrixQA {
         pass.depthAttachment.texture = depth; pass.depthAttachment.loadAction = .clear
         pass.depthAttachment.clearDepth = 1
 
+        if trace {
+            for (index, wall) in layout.pedestrianObstacles.enumerated() {
+                print("TRACE|wall|\(index)|\(wall.lower)|\(wall.upper)")
+            }
+        }
         for route in Route.allCases {
             var previousPixels: [UInt32]?, previousDriving: Bool?
             var visibleBlocked = 0, hiddenBlocked = 0, noFrame = 0, frames = 0
@@ -114,6 +122,7 @@ enum CameraMatrixQA {
             var firstHidden: String?
             var maxDifference = 0.0, peakPhase = "", peakStep = 0
             var savedHidden = false
+            var lastHeldPixels: [UInt32]?
             var phaseBlocks = BlockedPhases()
             try traverse(route, layout: layout) { scene, objectiveStage, phase, step, reset in
                 if route == .turnExitObjective && ((phase == "pivot" && step == 1) ||
@@ -140,6 +149,14 @@ enum CameraMatrixQA {
                 frames += 1
                 var isHidden = false
                 if case .blocked(let visible) = status {
+                    if trace && route == .turnExitObjective {
+                        guard let diagnostic = renderer.cameraDiagnostic, let hold = diagnostic.hold,
+                              hold.proxySamplesVisible == visible else { throw Failure.trace(route) }
+                        print("TRACE|\(phase)|\(step)|hold|\(hold.eye)|\(hold.target)|\(visible)|omitted=\(diagnostic.omittedRejections)")
+                        for rejection in diagnostic.rejections {
+                            print("TRACE|\(phase)|\(step)|reject|\(rejection.stage)|\(rejection.reason)|\(rejection.eye)|\(rejection.target)")
+                        }
+                    }
                     phaseBlocks.record(phase: phase, step: step, position: scene.player.position)
                     if visible { visibleBlocked += 1 } else {
                         hiddenBlocked += 1; isHidden = true
@@ -153,6 +170,7 @@ enum CameraMatrixQA {
                     color.getBytes($0.baseAddress!, bytesPerRow: width * 4,
                                    from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
                 }
+                if trace && route == .turnExitObjective, case .blocked = status { lastHeldPixels = pixels }
                 if let previousPixels, !scene.driving,
                    let difference = DoorwayFrameComparison.difference(previousPixels, pixels), difference > maxDifference {
                     maxDifference = difference; peakPhase = phase; peakStep = step
@@ -179,6 +197,9 @@ enum CameraMatrixQA {
                 print("\(route.rawValue): blocked \(phase): \(samples.count) samples, first/last steps \(samples.first)/\(samples.last), player \(samples.start)/\(samples.end)")
             }
             if let firstHidden { print("\(route.rawValue): first hidden proxy samples at \(firstHidden)") }
+            if trace, let export, let lastHeldPixels {
+                try export.write(lastHeldPixels, width: width, height: height, name: "\(route.rawValue)-last-held.png")
+            }
             // Only the new regression gates on rejected frames and sampled visibility;
             // blocked-but-visible states and image differences still require review.
             if route == .turnExitObjective && (hiddenBlocked != 0 || noFrame != 0) {
