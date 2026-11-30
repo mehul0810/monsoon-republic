@@ -9,6 +9,14 @@ The final directory must not already exist and its parent must exist. The comman
 A failed run can leave the newly created directory or partial output behind. Normal `--smoke` writes no files.
 These views are not a substitute for the native route acceptance check.
 
+For the AEGIS `8d216048853ccdd297a8070e0a325c8c10375a82` pin review, the existing
+street, doorway and room PNGs matched the `6e96a1b1a6e224283094fe14ccb9e518cd60a4eb`
+baseline byte for byte on the same M1 Max at 256 × 144. The candidate also passed the
+existing doorway and camera-matrix diagnostics; the deeper objective route reported
+213 blocked-but-visible samples and no hidden or missing frames. These are fixed
+scripted views and proxy samples, not proof of native control, camera feel, complete
+silhouette visibility, or driver animation.
+
 The original awning mesh and its texture are generated together. Run
 `python3 Scripts/build-awning-texture.py --check` to verify both files. Its front rail and wall braces
 extend the camera-only bounds down to 2.04 m; they are not walking colliders. Recheck the doorway

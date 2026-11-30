@@ -12,7 +12,8 @@ the steering reference is centred at `(-0.38, 0.91, -0.28)`. The drawn cyan box 
 to the current exterior body, cabin box and roof bounds; they are not the actual exterior rendering.
 
 The reference dimensions were taken from the car at AEGIS pin
-`6e96a1b1a6e224283094fe14ccb9e518cd60a4eb`. Its car has closed opaque body/cabin boxes, **no hollow
+`6e96a1b1a6e224283094fe14ccb9e518cd60a4eb` and revalidated unchanged at
+`8d216048853ccdd297a8070e0a325c8c10375a82`. Its car has closed opaque body/cabin boxes, **no hollow
 interior or seat**, and the player is hidden while driving. This study replaces those volumes with a
 proposed calibration interior inside their overall footprint for measurement. It does not fit into, or
 change, the live opaque boxes. There are no authored pedals, doors, glass, collision shapes or transition
