@@ -61,3 +61,7 @@ usdrecord --camera /Cabin/Front --imageWidth 1024 \
 Keep captures private and outside the repository. A future real car needs authored, visible interior
 geometry and a driver interface, then vehicle-specific seat/footwell and animation checks and an
 interactive native playtest before this can inform gameplay.
+
+The separate [driver anchor study](../transition-calibration/README.md) explores a
+proposed opening and reversible proxy path; it does not change this static pose or
+prove a usable entry animation.
