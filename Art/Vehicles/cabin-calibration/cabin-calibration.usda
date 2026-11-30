@@ -1,0 +1,103 @@
+#usda 1.0
+(
+    defaultPrim = "Cabin"
+    metersPerUnit = 1
+    upAxis = "Y"
+)
+def Xform "Cabin" {
+    def Cube "FootwellFloor" {
+        double size = 2
+        color3f[] primvars:displayColor = [(0.22, 0.23, 0.24)] ( interpolation = "constant" )
+        double3 xformOp:translate = (-0.38, 0.3, -0.65)
+        float xformOp:rotateX = 0
+        float3 xformOp:scale = (0.31, 0.01, 0.475)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX", "xformOp:scale"]
+    }
+    def Cube "SeatPan" {
+        double size = 2
+        color3f[] primvars:displayColor = [(0.22, 0.17, 0.14)] ( interpolation = "constant" )
+        double3 xformOp:translate = (-0.38, 0.395, 0.14)
+        float xformOp:rotateX = 0
+        float3 xformOp:scale = (0.28, 0.03, 0.32)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX", "xformOp:scale"]
+    }
+    def Cube "SeatBack" {
+        double size = 2
+        color3f[] primvars:displayColor = [(0.22, 0.17, 0.14)] ( interpolation = "constant" )
+        double3 xformOp:translate = (-0.38, 0.698, 0.44)
+        float xformOp:rotateX = 30
+        float3 xformOp:scale = (0.28, 0.3, 0.03)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateX", "xformOp:scale"]
+    }
+    def BasisCurves "BodyEnvelope" {
+        uniform token type = "linear"
+        uniform token wrap = "nonperiodic"
+        int[] curveVertexCounts = [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]
+        point3f[] points = [(-0.905, 0.29, -2.135), (0.905, 0.29, -2.135), (0.905, 0.29, -2.135), (0.905, 0.87, -2.135), (0.905, 0.87, -2.135), (-0.905, 0.87, -2.135), (-0.905, 0.87, -2.135), (-0.905, 0.29, -2.135), (-0.905, 0.29, 2.135), (0.905, 0.29, 2.135), (0.905, 0.29, 2.135), (0.905, 0.87, 2.135), (0.905, 0.87, 2.135), (-0.905, 0.87, 2.135), (-0.905, 0.87, 2.135), (-0.905, 0.29, 2.135), (-0.905, 0.29, -2.135), (-0.905, 0.29, 2.135), (0.905, 0.29, -2.135), (0.905, 0.29, 2.135), (0.905, 0.87, -2.135), (0.905, 0.87, 2.135), (-0.905, 0.87, -2.135), (-0.905, 0.87, 2.135)]
+        float[] widths = [0.006] ( interpolation = "constant" )
+        color3f[] primvars:displayColor = [(0.2, 0.44, 0.55)] ( interpolation = "constant" )
+    }
+    def BasisCurves "CabinEnvelope" {
+        uniform token type = "linear"
+        uniform token wrap = "nonperiodic"
+        int[] curveVertexCounts = [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]
+        point3f[] points = [(-0.785, 0.785, -0.8), (0.785, 0.785, -0.8), (0.785, 0.785, -0.8), (0.785, 1.315, -0.8), (0.785, 1.315, -0.8), (-0.785, 1.315, -0.8), (-0.785, 1.315, -0.8), (-0.785, 0.785, -0.8), (-0.785, 0.785, 1.36), (0.785, 0.785, 1.36), (0.785, 0.785, 1.36), (0.785, 1.315, 1.36), (0.785, 1.315, 1.36), (-0.785, 1.315, 1.36), (-0.785, 1.315, 1.36), (-0.785, 0.785, 1.36), (-0.785, 0.785, -0.8), (-0.785, 0.785, 1.36), (0.785, 0.785, -0.8), (0.785, 0.785, 1.36), (0.785, 1.315, -0.8), (0.785, 1.315, 1.36), (-0.785, 1.315, -0.8), (-0.785, 1.315, 1.36)]
+        float[] widths = [0.006] ( interpolation = "constant" )
+        color3f[] primvars:displayColor = [(0.2, 0.44, 0.55)] ( interpolation = "constant" )
+    }
+    def BasisCurves "RoofEnvelope" {
+        uniform token type = "linear"
+        uniform token wrap = "nonperiodic"
+        int[] curveVertexCounts = [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2]
+        point3f[] points = [(-0.78, 1.3, -0.56), (0.78, 1.3, -0.56), (0.78, 1.3, -0.56), (0.78, 1.38, -0.56), (0.78, 1.38, -0.56), (-0.78, 1.38, -0.56), (-0.78, 1.38, -0.56), (-0.78, 1.3, -0.56), (-0.78, 1.3, 1.16), (0.78, 1.3, 1.16), (0.78, 1.3, 1.16), (0.78, 1.38, 1.16), (0.78, 1.38, 1.16), (-0.78, 1.38, 1.16), (-0.78, 1.38, 1.16), (-0.78, 1.3, 1.16), (-0.78, 1.3, -0.56), (-0.78, 1.3, 1.16), (0.78, 1.3, -0.56), (0.78, 1.3, 1.16), (0.78, 1.38, -0.56), (0.78, 1.38, 1.16), (-0.78, 1.38, -0.56), (-0.78, 1.38, 1.16)]
+        float[] widths = [0.006] ( interpolation = "constant" )
+        color3f[] primvars:displayColor = [(0.2, 0.44, 0.55)] ( interpolation = "constant" )
+    }
+    def BasisCurves "SteeringWheel" {
+        uniform token type = "linear"
+        uniform token wrap = "periodic"
+        int[] curveVertexCounts = [32]
+        point3f[] points = [(-0.18, 0.91, -0.28), (-0.183843, 0.949018, -0.28), (-0.195224, 0.986537, -0.28), (-0.213706, 1.021114, -0.28), (-0.238579, 1.051421, -0.28), (-0.268886, 1.076294, -0.28), (-0.303463, 1.094776, -0.28), (-0.340982, 1.106157, -0.28), (-0.38, 1.11, -0.28), (-0.419018, 1.106157, -0.28), (-0.456537, 1.094776, -0.28), (-0.491114, 1.076294, -0.28), (-0.521421, 1.051421, -0.28), (-0.546294, 1.021114, -0.28), (-0.564776, 0.986537, -0.28), (-0.576157, 0.949018, -0.28), (-0.58, 0.91, -0.28), (-0.576157, 0.870982, -0.28), (-0.564776, 0.833463, -0.28), (-0.546294, 0.798886, -0.28), (-0.521421, 0.768579, -0.28), (-0.491114, 0.743706, -0.28), (-0.456537, 0.725224, -0.28), (-0.419018, 0.713843, -0.28), (-0.38, 0.71, -0.28), (-0.340982, 0.713843, -0.28), (-0.303463, 0.725224, -0.28), (-0.268886, 0.743706, -0.28), (-0.238579, 0.768579, -0.28), (-0.213706, 0.798886, -0.28), (-0.195224, 0.833463, -0.28), (-0.183843, 0.870982, -0.28)]
+        float[] widths = [0.024] ( interpolation = "constant" )
+        color3f[] primvars:displayColor = [(0.09, 0.09, 0.09)] ( interpolation = "constant" )
+    }
+    def Xform "DriverAnchor" {
+        double3 xformOp:translate = (-0.38, 0.544, 0.15)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def Xform "SteeringPosition" {
+        double3 xformOp:translate = (-0.38, 0.91, -0.28)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+    }
+    def SkelRoot "Driver" (
+        prepend references = @../../Characters/neutral-rig-study/neutral-rig-study.usda@
+    ) {
+        double3 xformOp:translate = (-0.38, 0, 0.15)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        over "Skeleton" {
+            rel skel:animationSource = </Cabin/DriverPose>
+        }
+    }
+    def SkelAnimation "DriverPose" {
+        uniform token[] joints = ["Root", "Root/Pelvis", "Root/Pelvis/Spine", "Root/Pelvis/Spine/Chest", "Root/Pelvis/Spine/Chest/Neck", "Root/Pelvis/Spine/Chest/Neck/Head", "Root/Pelvis/Spine/Chest/LeftUpperArm", "Root/Pelvis/Spine/Chest/LeftUpperArm/LeftForearm", "Root/Pelvis/Spine/Chest/LeftUpperArm/LeftForearm/LeftHand", "Root/Pelvis/Spine/Chest/RightUpperArm", "Root/Pelvis/Spine/Chest/RightUpperArm/RightForearm", "Root/Pelvis/Spine/Chest/RightUpperArm/RightForearm/RightHand", "Root/Pelvis/LeftThigh", "Root/Pelvis/LeftThigh/LeftShin", "Root/Pelvis/LeftThigh/LeftShin/LeftFoot", "Root/Pelvis/RightThigh", "Root/Pelvis/RightThigh/RightShin", "Root/Pelvis/RightThigh/RightShin/RightFoot"]
+        float3[] translations = [(0, 0, 0), (0, 0.544, 0), (0, 0.17, 0), (0, 0.24, 0), (0, 0.18, 0), (0, 0.12, 0), (-0.22, 0.08, 0), (-0.11, -0.28, 0), (-0.06, -0.24, 0), (0.22, 0.08, 0), (0.11, -0.28, 0), (0.06, -0.24, 0), (-0.105, -0.02, 0), (0, -0.41, 0), (0, -0.41, 0), (0.105, -0.02, 0), (0, -0.41, 0), (0, -0.41, 0)]
+        quatf[] rotations = [(1, 0, 0, 0), (1, 0, 0, 0), (0.906308, 0.422618, 0, 0), (1, 0, 0, 0), (0.906308, -0.422618, 0, 0), (1, 0, 0, 0), (0.925417, 0.336824, 0.059391, 0.163176), (1, 0, 0, 0), (1, 0, 0, 0), (0.925417, 0.336824, -0.059391, -0.163176), (1, 0, 0, 0), (1, 0, 0, 0), (0.573576, 0.819152, 0, 0), (0.866025, -0.5, 0, 0), (0.906308, -0.422618, 0, 0), (0.573576, 0.819152, 0, 0), (0.866025, -0.5, 0, 0), (0.906308, -0.422618, 0, 0)]
+        half3[] scales = [(1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1), (1, 1, 1)]
+    }
+    def Camera "Side" {
+        float focalLength = 28
+        double3 xformOp:translate = (5.8, 0.8, 0.15)
+        float xformOp:rotateY = 90
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY"]
+    }
+    def Camera "Front" {
+        float focalLength = 28
+        double3 xformOp:translate = (-0.38, 0.8, -4.8)
+        float xformOp:rotateY = 180
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateY"]
+    }
+    def DistantLight "Key" {
+        float inputs:intensity = 2000
+        color3f inputs:color = (1, 1, 1)
+    }
+}

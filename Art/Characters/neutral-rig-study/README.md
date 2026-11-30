@@ -18,6 +18,8 @@ references, not animation-driven nodes.
 time code 45 lowers the pelvis to that plane and bends the hips and knees while keeping the sole vertices
 at the hypothetical floor. The current car does not provide an authored seat transform: this does not
 prove the person fits in it or that entering or exiting works.
+The separate [cabin calibration](../../Vehicles/cabin-calibration/README.md) explores an authored
+interior within the current exterior envelope; it does not alter the car or this original pose.
 
 The 30 Hz calibration clip has neutral poses at 0, 30 and 60, an arm-raise at 15 and the hypothetical
 seated pose at 45. It is for testing deformation and alignment, not a walk, turn or driving animation.
