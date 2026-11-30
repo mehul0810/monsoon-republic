@@ -1,0 +1,129 @@
+import AegisCore
+import Foundation
+import Metal
+import MonsoonMissions
+
+enum QuarterMotionQA {
+  enum Failure: Error { case route, image, gpu }
+  static func replay(layout: StreetLayout, sample: (QuarterSession, String?) throws -> Void) throws
+  {
+    var s = QuarterSession(layout)
+    guard let room = layout.interiors[4] else { throw Failure.route }
+    var objective = StreetRouteObjective(room: room, marker: layout.goal)
+    var frame = 0
+    func steps(_ count: Int, _ name: String? = nil) throws {
+      for i in 1...count {
+        s.advance(StreetSimulation.fixedStep)
+        objective.advance(s.scene)
+        frame += 1
+        if i == count && name != nil {
+          try sample(s, name)
+        } else if frame.isMultiple(of: 12) {
+          try sample(s, nil)
+        }
+      }
+    }
+    func hold(_ key: UInt16, _ count: Int, _ name: String? = nil) throws {
+      s.input.key(key, pressed: true)
+      try steps(count, name)
+      s.input.key(key, pressed: false)
+    }
+    try steps(1, "idle")
+    s.look(dx: Float.pi / 0.0028, dy: -18)
+    try steps(1, "idle-front")
+    s.zoom(20)
+    try steps(1, "face-close")
+    s.zoomScale = 1
+    s.look(dx: -1.5 * Float.pi / 0.0028, dy: 18)
+    try hold(2, 68, "walk-a")
+    try hold(2, 9, "walk-b")
+    s.input.shift = true
+    try hold(2, 48, "sprint")
+    s.input.shift = false
+    try hold(2, 116, "shop-approach")
+    s.look(dx: Float.pi / 2 / 0.0028, dy: 0)
+    try hold(13, 68, "threshold")
+    guard objective.stage == .driveToMarker else { throw Failure.route }
+    s.input.key(8, pressed: true)
+    try steps(40, "crouch-idle")
+    try hold(13, 28, "crouch-walk")
+    s.input.key(8, pressed: false)
+    try steps(38)
+    // Return to the original road, then approach the car using camera-relative W.
+    for _ in 0..<440 where s.scene.player.position.x > -0.98 { try hold(1, 1) }
+    s.look(dx: -Float.pi / 2 / 0.0028, dy: 0)
+    try hold(13, 70, "car-approach")
+    try hold(14, 1)
+    try steps(27, "enter")
+    try steps(25, "seated")
+    guard s.scene.driving else { throw Failure.route }
+    try hold(13, 245, "drive")
+    for _ in 0..<180 where objective.stage != .complete { try hold(13, 1) }
+    guard objective.stage == .complete else { throw Failure.route }
+    // Continue straight on a replay branch for the cross-street view, keeping the original parking turn.
+    var intersection = s
+    intersection.input.key(13, pressed: true)
+    for _ in 0..<240 where intersection.scene.car.position.y > -61 {
+      intersection.advance(StreetSimulation.fixedStep)
+    }
+    guard intersection.scene.car.position.y <= -61 else { throw Failure.route }
+    intersection.look(dx: 0.62 / 0.0028, dy: 0)
+    try sample(intersection, "intersection")
+    s.input.key(2, pressed: true)
+    try hold(13, 12, "turn")
+    s.input.key(2, pressed: false)
+    try steps(200)
+    s.look(dx: 1.40 / 0.0028, dy: 0)
+    try steps(1, "car-side")
+    try hold(14, 1)
+    try steps(24, "exit")
+    try steps(30, "on-foot-again")
+    guard !s.scene.driving else { throw Failure.route }
+    try hold(15, 1, "restart")
+    guard s.scene.player.position == layout.playerStart, !s.scene.goalReached else {
+      throw Failure.route
+    }
+  }
+  static func run(
+    renderer: QuarterPlayRenderer, layout: StreetLayout, width: Int, height: Int,
+    export: SmokeFrameExport?
+  ) throws {
+    let d = MTLTextureDescriptor.texture2DDescriptor(
+      pixelFormat: .bgra8Unorm_srgb, width: width, height: height, mipmapped: false)
+    d.usage = .renderTarget
+    d.storageMode = export == nil ? .private : .shared
+    guard let image = renderer.device.makeTexture(descriptor: d) else {
+      throw QuarterDrawError.allocation
+    }
+    var timings = [Double]()
+    try replay(layout: layout) { state, name in
+      guard export == nil || name != nil else { return }
+      guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
+      try renderer.encode(state, into: image, command: cmd)
+      cmd.commit()
+      cmd.waitUntilCompleted()
+      guard cmd.status == .completed else { throw Failure.gpu }
+      let ms = (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
+      if ms > 0 && ms.isFinite { timings.append(ms) }
+      if let export, let name {
+        var p = [UInt32](repeating: 0, count: width * height)
+        p.withUnsafeMutableBytes {
+          image.getBytes(
+            $0.baseAddress!, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height),
+            mipmapLevel: 0)
+        }
+        guard Set(p).count > 64 else { throw Failure.image }
+        try export.write(p, width: width, height: height, name: name + ".png")
+      }
+    }
+    if let stats = FrameStatistics(milliseconds: timings, budget: 1000 / 60) {
+      print(
+        String(
+          format:
+            "Quarter play renderer | %@ | %d×%d offscreen | %d sampled commands | GPU p50 %.3f ms, p95 %.3f, max %.3f",
+          renderer.device.name, width, height, stats.count, stats.medianMilliseconds,
+          stats.p95Milliseconds, stats.maxMilliseconds))
+    }
+    print("Shop, car, marker, exit and reset completed through the playable input mapper.")
+  }
+}

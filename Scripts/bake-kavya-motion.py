@@ -1,0 +1,108 @@
+"""Offline, game-specific V14 deformation bake. Called by export-v14-street in Blender."""
+import array
+import math
+import struct
+import bpy
+from mathutils import Matrix, Vector, kdtree
+
+
+def bake(scene, body, vertices, body_count, floor, destination):
+    rig = body.parent
+    graph = bpy.context.evaluated_depsgraph_get()
+    source = body.evaluated_get(graph)
+    # Frame 1 is the delivered neutral standing pose. Read real deform groups from
+    # the closest pre-decimation surface vertex. Accessories follow the head.
+    tree = kdtree.KDTree(len(source.data.vertices))
+    for v in source.data.vertices:
+        tree.insert(source.matrix_world @ v.co, v.index)
+    tree.balance()
+    bones = list(rig.pose.bones)
+    names = [b.name for b in bones]
+    parents = [names.index(b.parent.name) if b.parent else -1 for b in bones]
+    conv = Matrix.Translation((0,-floor,0)) @ Matrix.Rotation(-math.pi/2,4,'X')
+    bind = [conv @ rig.matrix_world @ b.matrix for b in bones]
+    pos = [Vector(v[:3]) for v in vertices]
+    norm = [Vector(v[3:6]) for v in vertices]
+    weights = []
+    for i, v in enumerate(pos):
+        if i >= body_count:
+            weights.append([(names.index('head'),1.)])
+            continue
+        _, idx, _ = tree.find(conv.inverted() @ v)
+        w = [(names.index(body.vertex_groups[g.group].name),g.weight) for g in source.data.vertices[idx].groups
+             if body.vertex_groups[g.group].name in names and g.weight > .001]
+        w = sorted(w,key=lambda x:-x[1])[:4]
+        if not w:
+            raise ValueError("Unweighted body vertex")
+        total=sum(x[1] for x in w)
+        weights.append([(j,k/total) for j,k in w])
+    def actual(frame):
+        scene.frame_set(frame)
+        return [conv @ rig.matrix_world @ b.matrix @ ref.inverted() for b,ref in zip(bones,bind)]
+    seated = actual(81)
+    # The workbench bench pose has vertical shins. Extend its lower legs into
+    # the car footwell around the actual posed knees, retaining level shoes.
+    for suffix in ('.L','.R'):
+        shin=names.index('shin'+suffix)
+        ankle=names.index('foot'+suffix)
+        knee=seated[shin] @ bind[shin].translation
+        extend=Matrix.Translation(knee) @ Matrix.Rotation(-1.15,4,'X') @ Matrix.Translation(-knee)
+        foot=extend @ seated[ankle] @ bind[ankle].translation
+        level=Matrix.Translation(foot) @ Matrix.Rotation(1.01,4,'X') @ Matrix.Translation(-foot)
+        seated[shin]=extend @ seated[shin]
+        for name in ['foot','toe']:
+            j=names.index(name+suffix)
+            seated[j]=level @ extend @ seated[j]
+    scene.frame_set(1)
+    def matrices(mode, phase):
+        if mode == 'seat':
+            return seated
+        bend = mode in ('low','creep')
+        amp = {'idle':0,'walk':.55,'run':.92,'low':0,'creep':.32}[mode]
+        a = math.sin(phase)
+        angles = {'lumbar':(.30 if bend else (.13 if mode=='run' else .025))+.013*math.cos(phase),
+                  'chest':-.07 if bend else .012*math.sin(phase),
+                  'neck':-.19 if bend else -.022,'head':.012*math.cos(phase)}
+        for sign,suffix in [(1,'.L'),(-1,'.R')]:
+            swing=sign*a
+            angles['thigh'+suffix]=(-.92 if bend else -.07)-amp*swing
+            angles['shin'+suffix]=(1.75 if bend else .16)+amp*.72*max(0,-sign*math.cos(phase))
+            angles['foot'+suffix]=-(angles['thigh'+suffix]+angles['shin'+suffix])*.82
+            angles['upper_arm'+suffix]=(-.28 if bend else 0)+amp*.77*swing
+            angles['forearm'+suffix]=-.28-(.75 if mode=='run' else .08)-amp*.11*swing
+        palette=[]
+        for i,b in enumerate(bones):
+            pivot=bind[i].translation
+            local=Matrix.Translation(pivot) @ Matrix.Rotation(angles.get(b.name,0),4,'X') @ Matrix.Translation(-pivot)
+            palette.append(palette[parents[i]] @ local if parents[i]>=0 else local)
+        return palette
+    # Absolute positions in millimetres and unit normals in signed 16-bit storage.
+    # Cyclic phase samples are blended in the playable render path.
+    modes=['idle','walk','run','low','creep','seat']
+    samples=12
+    with destination.open('wb') as out:
+        out.write(struct.pack('<4sIII',b'KVP1',len(vertices),len(modes),samples))
+        for mode in modes:
+            heights=[]
+            for f in range(samples):
+                mats=matrices(mode,2*math.pi*f/samples)
+                normals=[m.to_3x3().inverted().transposed() for m in mats]
+                pp=[]; nn=[]
+                for v,n,w in zip(pos,norm,weights):
+                    vp=Vector((0,0,0)); vn=Vector((0,0,0))
+                    for j,weight in w:
+                        vp+=(mats[j] @ v)*weight
+                        vn+=(normals[j] @ n)*weight
+                    pp.append(vp);nn.append(vn.normalized())
+                low=min(v.y for v in pp)
+                offset=Vector((0,low,0))
+                if mode=='seat':
+                    j=names.index('pelvis')
+                    offset=mats[j] @ bind[j].translation
+                packed=array.array('h')
+                for v,n in zip(pp,nn):
+                    packed.extend(round(x*1000) for x in v-offset)
+                    packed.extend(round(max(-1,min(1,x))*32767) for x in n)
+                out.write(packed.tobytes())
+                heights.append(round(max(v.y for v in pp)-low,3))
+            print(mode,min(heights),max(heights),flush=True)

@@ -31,9 +31,8 @@ switch arguments {
 case .districtFrames(let path):
     do {
         guard let appearance else { throw QuarterAppearance.Failure.invalidMaterial }
-        let renderer = try appearance.renderer(layout: layout, art: decoration, light: pointLight,
-                                               occluders: cameraOccluders, continuity: cameraContinuity)
-        try MaterialQA.captureQuarter(layout: layout, renderer: renderer, export: SmokeFrameExport(path: path))
+        let renderer = try QuarterPlayRenderer(layout: layout, art: decoration, appearance: appearance, occluders: cameraOccluders)
+        try QuarterMotionQA.run(renderer: renderer, layout: layout, width: 1024, height: 576, export: SmokeFrameExport(path: path))
     } catch {
         FileHandle.standardError.write(Data("District capture failed: \(error)\n".utf8))
         exit(1)
@@ -68,8 +67,8 @@ case .doorwayQA(let outputDirectory):
 case .benchmark(let width, let height):
     do {
         guard let appearance else { throw QuarterAppearance.Failure.invalidMaterial }
-        try DistrictBenchmark.run(layout: layout, decoration: decoration, pointLight: pointLight,
-                                  cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, width: width, height: height, appearance: appearance)
+        let renderer = try QuarterPlayRenderer(layout: layout, art: decoration, appearance: appearance, occluders: cameraOccluders)
+        try QuarterMotionQA.run(renderer: renderer, layout: layout, width: width, height: height, export: nil)
     } catch {
         FileHandle.standardError.write(Data("Offscreen benchmark failed: \(error)\n".utf8))
         exit(1)
@@ -100,14 +99,12 @@ case .play(let intervalsURL):
         print("The bootstrap district is missing its objective room.")
         exit(1)
     }
-    var objective = StreetRouteObjective(room: room, marker: layout.goal)
-    let presentation = NativeStreetPresentation(update: { scene in
-        objective.advance(scene)
-        return objective.instruction
-    }, reset: { objective.reset() })
-    NativeStreetApp.run(layout: layout, title: "Monsoon Republic · Varsha Quarter", presentation: presentation,
-                        decoration: decoration, pointLight: pointLight, intervalsURL: intervalsURL, frameRate: .sixty,
-                        cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, instancedMaterials: appearance?.surfaces,
-                        frontageMaterial: appearance?.frontage, directionalShadow: appearance?.shadows,
-                        environment: appearance?.environment, cameraStatusChanged: cameraStatusChanged)
+    do {
+        guard let appearance else { throw QuarterAppearance.Failure.invalidMaterial }
+        let renderer = try QuarterPlayRenderer(layout: layout, art: decoration, appearance: appearance, occluders: cameraOccluders)
+        QuarterPlayWindow.run(renderer: renderer, layout: layout, room: room, output: intervalsURL)
+    } catch {
+        FileHandle.standardError.write(Data("Monsoon Republic could not start: \(error)\n".utf8))
+        exit(1)
+    }
 }

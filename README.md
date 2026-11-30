@@ -8,21 +8,31 @@ On Apple Silicon with macOS 14+ and Xcode/Swift 6:
     swift run -c release monsoon-republic
     swift run -c release monsoon-republic --smoke
 
-Move with WASD or arrows. Cross east from spawn and enter the room through its open doorway, then return to the car, press E to enter, and drive to the green marker. R resets the route and Esc closes the window. The offscreen smoke test checks that Metal renders both sides of the doorway; it does not open the game window.
-
 The engine dependency is pinned to an exact remote revision in Package.swift; no adjacent checkout is necessary. Keep source checkouts adjacent when working on both, and update the checked-in revision and lockfile only after testing the candidate engine. GitHub-hosted CI is not enabled on this private game repository; verify changes locally before pushing.
 
 ## Varsha Quarter on Mac
 
-The native launch opens a fictional 250 × 250 metre district with a tea shop, side lanes,
-a parked car and two residents from the delivered V14 workbench. Walk east under the
-teal awning until the objective changes, return to the car and press E. Drive north to
-the turquoise road markers. Release the throttle to stop, press E to get out, and use
-R to replay. W/S or Up/Down move, A/D or Left/Right turn, and Esc closes the window.
+Play as Kavya in the 250 × 250 metre Varsha Quarter. From spawn, walk toward Varsha Tea
+under the teal awning, enter the shop and return to the hatchback. Approach the driver's
+side or rear, press E and drive north to the turquoise road markings. Stop with room at
+the right-hand door to step out. The lower-left guide tracks the objective.
 
-The two residents have baked standing poses and fitted clothing colors. The controllable
-walker and car use AEGIS's existing prototype geometry. Buildings and the district
-edge constrain movement. Residents and cosmetic fittings have no individual colliders.
+| Action | Control |
+|---|---|
+| Walk forward, backward or sideways relative to the camera | WASD or arrow keys |
+| Look around | Click the scene, then move the mouse or trackpad. Q/X also rotate the view. |
+| Adjust camera distance | Scroll |
+| Sprint / crouch | Hold Shift / hold C or Control |
+| Enter or leave the car | E, close to the car or nearly stopped |
+| Drive | W accelerates, S brakes then reverses, A/D steer |
+| Restart | R |
+| Release mouse / close | Escape releases captured input. A second Escape closes the window. |
+
+Kavya uses baked V14 vertex poses for standing, walking, running, crouching and sitting.
+The two other V14 residents hold standing poses. The car has an articulated right-hand
+door, steered front wheels and a fitted driver seat. The shop, pavements and surrounding
+facades share the game-owned Metal play pass. AEGIS supplies the district data, mesh
+validation, simulation clock, camera intersection helpers and HDR output transform.
 
 For a local arm64 application bundle, build the release product and run
 `Scripts/package-macos.sh "$(swift build -c release --show-bin-path)" NEW_DIRECTORY`.
@@ -30,6 +40,6 @@ The destination must be new. Double-click **Monsoon Republic.app** inside it.
 The bundle includes the game data and Metal shader resources and runs offline.
 
 Run its executable with `--district-frames --output-dir NEW_DIRECTORY` to export the
-actual quarter's scripted shop, resident and driving views without displaying a window.
+playable character, shop, intersection and driving views without displaying a window.
 `--benchmark-offscreen 1280 720` times the same shop-to-car route. The original
 `--smoke`, camera matrix and material checks continue to use the small reference fixture.

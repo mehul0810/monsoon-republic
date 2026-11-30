@@ -12,7 +12,7 @@ SOURCE_SHA = "106009be56edbf8358895d6bada4192a5320a85f97707e45148677f09f1ad633"
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def texture(body):
+def texture(body, size=128):
     # Bake only the delivered final clothed base-color socket; no illumination or raw maps.
     mat = body.material_slots[0].material
     nodes = mat.node_tree.nodes
@@ -22,8 +22,7 @@ def texture(body):
     emit = nodes.new("ShaderNodeEmission")
     links.new(source, emit.inputs["Color"])
     links.new(emit.outputs[0], nodes.get("Material Output").inputs["Surface"])
-    size = 128
-    image = bpy.data.images.new("Street clothing bake", size, size, alpha=False)
+    image = bpy.data.images.new("Street clothing bake", size, size, alpha=False, float_buffer=(size > 128))
     target = nodes.new("ShaderNodeTexImage")
     target.image = image
     nodes.active = target
@@ -56,7 +55,8 @@ def extract(actor):
     for mod in body.modifiers:
         if mod.type == "SUBSURF":
             mod.show_render = mod.show_viewport = False
-    tex = texture(body)
+    hero = actor == "Kavya"
+    tex = texture(body, 256 if hero else 128)
     vertices, indices, materials, submeshes = [], [], [], []
     def part(obj, tri_budget, color, mapped=False):
         graph = bpy.context.evaluated_depsgraph_get()
@@ -94,6 +94,9 @@ def extract(actor):
                     vertices.append(list(key))
                 indices.append(known[key])
         material = dict(linearColor=list(color), metallicRoughness=dict(metallic=0,roughness=.8))
+        if hero:
+            roughness = .65 if mapped else .47 if "eye" in obj.name.lower() else .70
+            material["metallicRoughness"]["roughness"] = roughness
         if mapped:
             material["baseColor"] = tex
         if len(indices) == start:
@@ -104,12 +107,13 @@ def extract(actor):
         evaluated.to_mesh_clear()
         bpy.data.objects.remove(temp, do_unlink=True)
         bpy.data.meshes.remove(mesh)
-    part(body, 880, (1,1,1), True)
+    part(body, 3000 if hero else 880, (1,1,1), True)
     objects = bpy.data.collections[prefix+" | actor"].objects
     scalp = next(o for o in objects if "scalp underlay" in o.name)
     hair = next(o for o in objects if o.type == "CURVE" and "brow" not in o.name)
     hair_color = hair.material_slots[0].material.diffuse_color[:3]
-    part(scalp, 76, hair_color)
+    body_vertices = len(vertices)
+    part(scalp, 110 if hero else 76, hair_color)
     # Merge the actual groom fibers into a coarse continuous shell for street distance.
     hair.data.bevel_depth = .004
     graph = bpy.context.evaluated_depsgraph_get()
@@ -121,21 +125,30 @@ def extract(actor):
     remesh.mode = "VOXEL"
     remesh.voxel_size = .008
     graph.update()
-    part(groom, 160, hair_color)
+    part(groom, 310 if hero else 160, hair_color)
     for obj in objects:
         if "sclera" in obj.name:
             part(obj, 26, (.65,.61,.54))
         elif "Iris" in obj.name:
             part(obj, 22, (.032,.020,.014))
+        elif hero and "brow" in obj.name.lower() and obj.type == "CURVE":
+            # Preserve the actual character's brows at gameplay distance.
+            obj.data.bevel_depth = max(obj.data.bevel_depth, .0014)
+            part(obj, 72, hair_color)
     for number, material in enumerate(materials):
         material["id"] = number
     floor = min(v[1] for v in vertices)
     for v in vertices:
         v[1] = round(v[1] - floor, 5)
     height = max(v[1] for v in vertices)
-    if not 1.5 <= height <= 1.95 or len(indices) > 4050:
+    if not 1.5 <= height <= 1.95 or len(indices) > (12288 if hero else 4050):
         raise ValueError((actor,height,len(indices)))
     out = ROOT/"Art"/"Characters"/"v14-street"/(actor+".mesh.json")
+    if hero:
+        import runpy
+        out = ROOT/"Assets"/"District"/"kavya.mesh.json"
+        bake = runpy.run_path(str(ROOT/"Scripts"/"bake-kavya-motion.py"))["bake"]
+        bake(scene, body, vertices, body_vertices, floor, out.with_name("kavya.poses"))
     out.write_text(json.dumps(dict(version=5,vertices=vertices,indices=indices,
                                    materials=materials,submeshes=submeshes),separators=(",",":"))+"\n")
     print(actor, "height", height, "triangles",len(indices)//3, "vertices",len(vertices),flush=True)
@@ -145,6 +158,6 @@ if hashlib.sha256(Path(bpy.data.filepath).read_bytes()).hexdigest() != SOURCE_SH
     raise ValueError("Expected the delivered V14 workbench")
 requested = sys.argv[sys.argv.index("--")+1:]
 for name in requested:
-    if name not in ("Dev","Ritu"):
+    if name not in ("Dev","Ritu","Kavya"):
         raise ValueError(name)
     extract(name)

@@ -1,5 +1,8 @@
 # Testing
 
+For the Varsha Motion app, use the [playable route and capture checks](#varsha-quarter-acceptance).
+The bootstrap smoke, doorway camera matrix and material fixtures below exercise the historical AEGIS street renderer.
+
 Run `swift test` for the bundled district, walk-to-drive route, doorway collisions, and objective order and replay. Run `swift run -c release monsoon-republic --smoke` to render it offscreen on physical Apple Silicon. Run `swift run -c release monsoon-republic` to exercise the visible native window, movement, vehicle entry and exit, goal feedback, and restart.
 
 To save the same three offscreen smoke views for review, run
@@ -237,83 +240,51 @@ For each lighting or material configuration use its own matching unshadowed refe
 `swift Scripts/compare-shadow-qa.swift --self-test` to check the absent, hard and softened synthetic edges.
 Keep inputs and results private; this check does not measure motion or presentation cadence.
 
-## Scripted offscreen benchmark
-
-Run `swift run -c release monsoon-republic --benchmark-offscreen 3840 2160` for a bounded,
-serial Metal render of the current room → car → marker route. Width must be 320–3840 pixels and
-height 200–2160 pixels; a checked 128 MiB logical target/readback allocation cap also applies.
-It advances the camera and renders every 1/60-second simulation step, sampling timings for 463 frames
-at 30 positions per simulated second after ten warmup renders. It checks that the first and last readbacks
-are nonempty and distinct. Results go to the console; no files or
-window are created. Record the game and engine commits, Mac and toolchain, target dimensions,
-thermal and background-load conditions when retaining a private result. For a repeatability check, run
-one separate full benchmark as warm-up, then five consecutive runs at the same dimensions. Each invocation
-also performs its own ten-frame warm-up. Keep each run's p50, p95, p99 and maximum for GPU and CPU-plus-wait
-separate; do not combine per-run percentiles or discard maximum outliers. Note uncontrolled background activity
-and thermal conditions, and keep any machine-specific logs private.
-
-The report separates CPU encode and submission, GPU command duration, and CPU encode plus GPU wait.
-The benchmark uses the continuity camera at 1/60-second steps and reports blocked camera states. Treat runs
-before and after enabling continuity as different workloads.
-Frames are serialized and no display presentation occurs; the 16.67 ms count is a reference threshold,
-not evidence of a sustained 60 FPS displayed game or a 4K interactive result. Compare the same route,
-dimensions, settings and hardware, and use the native acceptance route for displayed-frame pacing.
-
-## Presentation interval capture
-
-For a hands-on capture, first record the game commit and exact engine pin from the repository root:
-
-```sh
-git rev-parse HEAD
-python3 -c 'import json; print(json.load(open("Package.resolved"))["pins"][0]["state"]["revision"])'
-```
-
-On an unlocked Mac, use a new private file in an existing writable directory, for example:
-
-```sh
-swift run --force-resolved-versions -c release monsoon-republic --record-presentation ~/monsoon-route-intervals.txt
-```
-
-Choose a different filename if that file exists. Play the native route below, then close the window normally with Esc to save. The file contains one
-presentation interval in milliseconds per line. The recorder captures at most 10,000 submitted drawables;
-keep its console summary, including requested cadence, screen advertised maximum, presented drawable dimensions
-and their fixed, mixed, incomplete or unavailable status, missing callbacks, invalid timestamps or dimensions,
-invalid pairs, and excluded submissions. Record it with the game and engine commits, Mac model, display
-resolution, actual drawable dimensions in pixels, and route notes. A forced exit can lose the
-capture. The destination must not already exist; if it appears during the run, the engine refuses to overwrite it
-and reports the save failure. An empty, incomplete or mixed-resolution capture is not a valid fixed-resolution
-uninterrupted run. The reported screen maximum is an advertised capability, not achieved cadence or proof of 4K at that refresh rate.
-
-To summarize a nonempty capture with the pinned engine checkout, run
-`python3 .build/checkouts/aegis-engine/Scripts/analyze-frame-intervals.py --fps 60 ~/monsoon-route-intervals.txt`.
-The analyzer reports intervals strictly over 1000/60 ms (approximately 16.67 ms), the budget for the
-60 FPS target. The game requests 60 FPS, but the request is not a measurement; results describe presentation
-intervals, not GPU execution time or a verified performance result. Recording itself may affect cadence. Keep the raw output private. A hidden window can complete GPU work
-and callbacks without producing presentation timestamps, so a non-foreground probe is not evidence of displayed
-cadence. Do not substitute it for the hands-on capture.
-
-## Native route acceptance check
-
-Use an unlocked Mac desktop; allow the release build to finish before starting the check.
-
-1. Launch the game. Confirm the district appears and the first objective is in the window title. W/S or Up/Down move forward/backward; A/D or Left/Right turn rather than strafe. Confirm both sets work.
-2. The player starts facing along the street, with the room directly to the right. Turn right in place roughly 90°, then walk through the opening and a step into the room. The title should change only after entering on foot. Try the wall next to the doorway: it should block the player, and the follow camera should not pass through it. Pause and reverse at the threshold, turn in place inside, then walk out; note any jump, loss of the player's head or feet, or uncomfortable camera hold near the wall.
-3. Leave via the same doorway. Return to the street and walk toward the car, which starts five metres ahead of the original spawn. Press E near it. Drive straight toward the green marker; the route should complete. Release the throttle and let the car come to a stop before pressing E to exit, leaving room on at least one side.
-4. Press R to restart and confirm the original position and objective are restored. Try reaching the marker before visiting the room: it must not complete the route. Switch to another app while holding a movement key; on return the game should not retain that input. Esc closes the window.
-
-Record the exact game commit and engine pin, Mac model, display resolution, actual drawable width and height in pixels, and any visible camera, control, collision or lighting issue. The last observed built-in Retina screen is 3456 × 2234 physical pixels, less than 3840 pixels wide; verify the connected display for each run. Screen resolution is not the window's drawable resolution. The resizable window does not guarantee 4K output. Use the opt-in capture summary for dimensions of presented drawables; if its status is incomplete, mixed or unavailable, do not claim a fixed 4K capture. Record native and upscaled resolutions separately. The offscreen smoke check validates rendered pixels; it is not a substitute for this player-facing check or a frame-pacing measurement.
-
 ## Varsha Quarter acceptance
 
-Use the release executable inside the app for these commands. The native game, the district
-capture and the benchmark all load the 250 m quarter with identical lighting, materials and
-V14 placements. The historical camera, material and smoke fixtures retain the starter layout.
+The packaged executable is `Monsoon Republic.app/Contents/MacOS/monsoon-republic`. Run
+`--district-frames --output-dir NEW_DIRECTORY` for twenty 1024 × 576 PNGs. The scripted
+keys and mouse deltas flow through the playable simulation. The native window and image
+export use the same actor deformation, shadows, materials, camera and HDR resolve.
+The native objective and controls panel is an AppKit overlay and appears only in the window.
 
-- Run `--district-frames --output-dir NEW_DIRECTORY`. Inspect Dev on the tea-shop approach,
-  the shelf behind the threshold, Ritu on the separate west walk, and the car arriving at the marker.
-  The capture advances the follow camera at each simulation step and writes selected frames.
-- Run `--benchmark-offscreen 1280 720` or `--benchmark-offscreen 3840 2160` for serial GPU
-  timings. Use the existing presentation recorder for displayed-frame intervals during manual play.
-- On a user-opened window, check the shop sign, crossing the threshold, returning to the
-  parked car, entering with E, driving to the markers, stopping, leaving and replaying with R.
-  Check the residents from both sides and follow a side lane to the district edge.
+Inspect the front and close views of Kavya, alternating walking phases, sprint, threshold,
+crouch and car transfer. Compare the front and rear tires with the road in the parked
+side view. Check end walls and street openings at the intersection. The straight intersection
+sample branches from the completed drive before the parking turn.
+
+`--benchmark-offscreen 1280 720` and `--benchmark-offscreen 3840 2160` serialize Metal
+commands at named checkpoints and every twelfth fixed step of the main route. The output
+gives GPU median, p95 and maximum for sampled commands including the first render. Compare
+the same build, dimensions and route. Older 463-frame bootstrap benchmarks use a different
+scene and sampling schedule.
+
+### Hands-on acceptance
+
+1. Open the app and click the street. Move the mouse without dragging, scroll closer and farther,
+   and turn the camera roughly 90°. W/S should follow the new view, A/D should strafe, and W+D
+   should cover the same distance per second as W. Arrows mirror WASD. Test Shift sprint and
+   C or Control crouch. Check feet, turning and the change of pace at ordinary camera distance.
+2. Cross to the teal awning and walk through the Varsha Tea opening. Read the objective before
+   and after the threshold. Approach the tall workbench along its centre while crouched. Release
+   crouch underneath it, then walk clear and check standing clearance.
+3. Return to the hatch, try E from too far away, then approach the rear or right-hand door and
+   press E. Check the door travel and seat alignment. Re-press W to pull away, steer in each
+   direction, release to coast, and hold S to brake through zero into reverse. E at speed should
+   keep the driver seated. Drive north across the marked goal, stop and press E with space on the
+   driver's side. Re-enter, then use R to check spawn, objective and held keys.
+4. Release capture with Escape and click to reacquire. Switch away while holding W, release
+   the key there, and switch back. Check that movement resumes only on fresh input.
+
+To record display intervals, invoke the executable with `--record-presentation NEW_FILE`
+before starting a manual playtest. Close the window normally to save. The console reports
+valid presentation timestamps, submission count and the pixel dimensions observed for those
+callbacks. The recorder retains up to 8,193 submissions, writes positive intervals between
+adjacent submissions with valid callbacks, and skips intervals across focus changes. Missing
+callbacks and a size change limit interpretation. A new file is written only if intervals exist.
+
+Run `python3 .build/checkouts/aegis-engine/Scripts/analyze-frame-intervals.py --fps 60 NEW_FILE`
+to compare the measured intervals against 16.67 ms. The built-in M1 Max display previously
+reported 3456 × 2234 physical pixels. Record the actual drawable size. The legacy
+`--window-smoke` probes AEGIS's stock native window. The active Varsha play host needs a
+hands-on run to verify cursor capture, camera comfort, keyboard feel and displayed pacing.

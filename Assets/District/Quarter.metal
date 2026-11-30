@@ -1,0 +1,113 @@
+#include <metal_stdlib>
+using namespace metal;
+
+struct Vtx { float4 p,n,uv,tint; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase; };
+struct PackedPose { packed_short3 pos; packed_short3 norm; };
+struct VertexOut { float4 position [[position]]; float3 world, normal; float2 uv; float3 color; float4 light; };
+
+float hash2(float2 p) { return fract(sin(dot(p,float2(127.1,311.7)))*4375.5453); }
+float noise2(float2 p) {
+    float2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+    return mix(mix(hash2(i),hash2(i+float2(1,0)),f.x),mix(hash2(i+float2(0,1)),hash2(i+1),f.x),f.y);
+}
+float cloud(float2 p) { return noise2(p)*.54+noise2(p*2.1+19.)*.27+noise2(p*4.3+3.)*.13+noise2(p*8.6)*.06; }
+float3 atmosphere(float3 dir) {
+    float h=max(dir.y,0.);
+    float2 uv=dir.xz/(.16+h)*.72;
+    float c=smoothstep(.32,.76,cloud(uv+float2(2,6)));
+    float3 horizon=float3(.55,.62,.65), upper=mix(float3(.34,.50,.63),float3(.68,.70,.69),c);
+    return mix(horizon,upper, smoothstep(-.03,.46,h))*(.85+.28*smoothstep(.45,.84,cloud(uv*1.63-9.)));
+}
+float3x2 poseSample(device const PackedPose *poses,uint id,int count,int clip,float cycle) {
+    float phase=fract(cycle)*12.;int k=int(phase);
+    PackedPose a=poses[(clip*12+k)*count+id],b=poses[(clip*12+(k+1)%12)*count+id];
+    float f=fract(phase);
+    float3 p=mix(float3(a.pos),float3(b.pos),f)*.001;
+    float3 n=mix(float3(a.norm),float3(b.norm),f)/32767.;
+    return float3x2(float2(p.x,n.x),float2(p.y,n.y),float2(p.z,n.z));
+}
+VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const PackedPose *poses) {
+    Vtx a=v[id];float3 p=a.p.xyz,n=a.n.xyz;
+    if(u.phase.z>0) {
+        int count=int(u.phase.z);
+        float3x2 idle=poseSample(poses,id,count,0,u.phase.x);
+        float3x2 walk=poseSample(poses,id,count,1,u.phase.y), run=poseSample(poses,id,count,2,u.phase.y);
+        float3x2 low=poseSample(poses,id,count,3,u.phase.x), creep=poseSample(poses,id,count,4,u.phase.y);
+        float3x2 upright=idle+(walk+(run-walk)*u.motion.z-idle)*u.motion.y;
+        float3x2 result=upright+(low+(creep-low)*u.motion.y-upright)*u.motion.x;
+        if(u.motion.w>0) result+=(poseSample(poses,id,count,5,0)-result)*u.motion.w;
+        p=float3(result[0].x,result[1].x,result[2].x);n=float3(result[0].y,result[1].y,result[2].y);
+    }
+    VertexOut o;
+    o.world=(u.model*float4(p,1)).xyz;
+    o.position=u.vp*float4(o.world,1);
+    o.light=u.light*float4(o.world,1);
+    o.normal=normalize((u.model*float4(n,0)).xyz);o.uv=a.uv.xy;o.color=a.tint.xyz*u.color.xyz;
+    return o;
+}
+vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]]) {return placed(id,v,u,poses);}
+vertex float4 quarterShadow(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]]) {return placed(id,v,u,poses).light;}
+vertex float4 quarterSky(uint id [[vertex_id]]) {return float4(id==1?3.:-1.,id==2?3.:-1.,.99999,1.);}
+fragment half4 quarterAir(float4 p [[position]],constant Uniforms &u [[buffer(1)]]) {
+    float2 ndc=p.xy/u.phase.zw*2.-1.; ndc.y=-ndc.y;
+    float4 far=u.inverseVP*float4(ndc,1,1);
+    return half4(half3(atmosphere(normalize(far.xyz/far.w-u.eye.xyz))),1);
+}
+fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[buffer(1)]],
+                             texture2d<float> albedo [[texture(0)]], depth2d<float> shadow [[texture(1)]],
+                             texture2d<float> roughMap [[texture(2)]]) {
+    constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
+    constexpr sampler cmp(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
+    float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
+    float3 sun=normalize(float3(-.54,.80,-.28)), h=normalize(sun+v);
+    float3 base=i.color;int kind=int(u.surface.z);
+    float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
+    if(kind==1) {
+        float3 grain=albedo.sample(tile,i.uv).rgb;
+        float weather=noise2(i.world.xz*.54+i.world.y*.03);
+        base*=grain*2.0*(.82+.25*weather);
+        float lower=1.-smoothstep(.10,1.12,i.world.y+.40*noise2(i.world.xz));
+        base*=1.-.17*lower;rough=roughMap.sample(tile,i.uv).g;
+    } else if(kind==2 || kind==3 || kind==7 || kind==8) {
+        float fleck=noise2(i.uv*(kind==7?float2(4,42):float2(94)));
+        float patch=cloud(i.uv*.65);
+        float fade=1.-smoothstep(.018,.08,length(fwidth(i.uv)));
+        base*=.82+.27*patch+.22*(fleck-.5)*fade;
+        if(kind==2){rough=clamp(.32+.56*patch,.2,.93);base*=.81+.22*patch;}
+    } else if(kind==0 || kind==9) {
+        base*=albedo.sample(tile,i.uv).rgb;
+    }
+    if(dot(v,n)<0)n=-n;
+    float3 r=reflect(-v,n);
+    float3 env=mix(float3(.115,.13,.111),atmosphere(r),smoothstep(-.05,.33,r.y));
+    if(kind==4 || alpha<.9) {
+        float skyline=.07+.16*noise2(float2(atan2(r.z,r.x)*15.,2));
+        env*=mix(.27,1.,smoothstep(skyline-.01,skyline+.025,r.y));
+    }
+    float ndl=max(dot(n,sun),0.), ndv=max(dot(n,v),.015),ndh=max(dot(n,h),0.),vdh=max(dot(v,h),0.);
+    float3 f0=mix(float3(.04),base,metal);
+    float3 f=f0+(1.-f0)*pow(1.-vdh,5.);
+    float a=max(.06,rough*rough), a2=a*a;
+    float ggx=a2/(3.14159*pow(1.+(a2-1.)*ndh*ndh,2.));
+    float k=pow(rough+1.,2.)*.125;
+    float vis=1./(4.*(ndl*(1.-k)+k)*(ndv*(1.-k)+k));
+    float3 q=i.light.xyz/i.light.w;float2 uv=q.xy*float2(.5,-.5)+.5;
+    float shade=1.;
+    if(all(uv>0.)&&all(uv<1.)&&q.z>0.&&q.z<1.) {
+        float bias=.00048+.0010*(1.-ndl);
+        shade=0.;
+        for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++)shade+=shadow.sample_compare(cmp,uv+float2(x,y)/float(shadow.get_width()),q.z-bias)/9.;
+    }
+    float3 amb=mix(float3(.23,.214,.18),float3(.51,.56,.58),n.y*.5+.5);
+    float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*float3(1.32,1.27,1.13);
+    rgb+=env*(f0+(1.-f0)*pow(1.-ndv,5.))*(1.-rough*.60);
+    if(kind==4) rgb=mix(rgb,env,.49);
+    if(alpha<.9)rgb=mix(rgb,env,.48);
+    if(i.world.x>9.62&&i.world.x<21.9&&i.world.z>.12&&i.world.z<10.9&&i.world.y<3.42){
+        float3 d=float3(16.25,2.8,7.)-i.world;
+        rgb*=.71;rgb+=base*float3(1.,.63,.36)*max(dot(n,normalize(d)),.05)*4./(1.+dot(d,d));
+    }
+    float fog=1.-exp(-length(i.world-u.eye.xyz)*.0033);
+    return half4(half3(mix(rgb,float3(.53,.59,.60),fog)),half(alpha));
+}

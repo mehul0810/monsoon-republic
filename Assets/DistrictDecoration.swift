@@ -58,3 +58,9 @@ extension DistrictDecoration {
         try StaticMeshPack.read(from: quarterResource("varsha.mesh", extension: "json"))
     }
 }
+
+extension DistrictDecoration {
+    public static func authoredMesh(_ filename: String) throws -> SceneMesh {
+        try StaticMeshPack.read(from: quarterResource(filename + ".mesh", extension: "json"))
+    }
+}

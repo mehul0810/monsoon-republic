@@ -1,0 +1,284 @@
+import AegisCore
+import Foundation
+import simd
+
+struct QuarterInput {
+  private var held = Set<UInt16>()
+  private var suppressed = Set<UInt16>()
+  var interact = false
+  var reset = false
+  var shift = false
+  var control = false
+
+  mutating func key(_ code: UInt16, pressed: Bool, repeated: Bool = false) {
+    if !pressed {
+      held.remove(code)
+      suppressed.remove(code)
+    } else if !repeated, !suppressed.contains(code), held.insert(code).inserted {
+      if code == 14 { interact = true }
+      if code == 15 { reset = true }
+    }
+  }
+  mutating func clear() {
+    suppressed.formUnion(held)
+    held.removeAll()
+    interact = false
+    reset = false
+    shift = false
+    control = false
+  }
+  // A fresh keyDown after focus returns is authoritative even if keyUp occurred in another app.
+  mutating func loseFocus() { self = QuarterInput() }
+  private func down(_ keys: UInt16...) -> Float { keys.contains(where: held.contains) ? 1 : 0 }
+  var axes: SIMD2<Float> { [down(2, 124) - down(0, 123), down(13, 126) - down(1, 125)] }
+  var turn: Float { down(7) - down(12) }
+  var crouch: Bool { control || held.contains(8) }
+}
+
+struct DriverTransfer {
+  let entering: Bool
+  let outside: SIMD2<Float>
+  let heading: Float
+  var progress: Float = 0
+}
+
+struct QuarterSession {
+  let layout: StreetLayout
+  var scene: SceneSnapshot
+  var input = QuarterInput()
+  var yaw: Float = .pi / 2
+  var zoomScale: Float = 1
+  mutating func zoom(_ delta: Float) {
+    guard delta.isFinite else { return }
+    zoomScale = max(0.46, min(1.45, zoomScale * exp(-delta * 0.08)))
+  }
+  var pitch: Float = 0.21
+  var facing: Float = .pi / 2
+  var crouch: Float = 0
+  var gait: Float = 0
+  var stride: Float = 0
+  var sprint: Float = 0
+  var time: Float = 0
+  var transfer: DriverTransfer?
+  var wheelAngle: Float = 0
+  var steerAngle: Float = 0
+  var restartCount = 0
+  var event = ""
+  var eventTime: Float = 0
+  private var clock = FixedStepClock()
+  static let shelf = Bounds([15.1, 2.1], [17.1, 3.3])
+  static let shelfHeight: Float = 1.38
+  static let residents: [SIMD2<Float>] = [[8.28, 5.48], [-8.56, -23.8]]
+  static let serviceCounter = Bounds([19.65, 2.55], [20.37, 8.5])
+  static let benchLegs: [Bounds] = [Float(15.16), 17.04].flatMap { x in
+    [Float(2.16), 3.24].map { z in Bounds([x - 0.033, z - 0.033], [x + 0.033, z + 0.033]) }
+  }
+  static let axle: Float = 2.52
+  static let tire: Float = 0.318
+  init(_ layout: StreetLayout) {
+    self.layout = layout
+    scene = StreetSimulation(layout: layout).snapshot
+    scene.player.heading = facing
+  }
+  mutating func look(dx: Float, dy: Float) {
+    guard dx.isFinite, dy.isFinite else { return }
+    yaw = (yaw + dx * 0.0028).remainder(dividingBy: 2 * .pi)
+    pitch = min(1.07, max(-0.32, pitch + dy * 0.0025))
+  }
+  mutating func advance(_ elapsed: Double) {
+    let steps = clock.advance(elapsedSeconds: elapsed).fixedSteps
+    for _ in 0..<steps { tick(Float(StreetSimulation.fixedStep)) }
+  }
+  mutating func focusLost() {
+    input.loseFocus()
+    clock = FixedStepClock()
+  }
+  static func floor(at p: SIMD2<Float>) -> Float {
+    // Pedestrian pavements have short sloped kerbs at both edges.
+    let distance = abs(abs(p.x) - 8.5)
+    let crossDistance = [-95, -63, 26, 80].map { abs(p.y - Float($0)) }.min()!
+    let ramp = min(1, max(0, (crossDistance - 3.2) / 0.8))
+    return 0.038 + 0.307 * min(1, max(0, (0.96 - distance) / 0.22)) * ramp
+  }
+  private func clearWalk(_ p: SIMD2<Float>, height: Float, car: Bool = true) -> Bool {
+    let radius: Float = 0.28
+    guard layout.footprint.contains(p, margin: -radius),
+      !layout.pedestrianObstacles.contains(where: { $0.contains(p, margin: radius) }),
+      !Self.residents.contains(where: { simd_distance_squared(p, $0) < 0.48 * 0.48 }),
+      !Self.serviceCounter.contains(p, margin: radius),
+      !Self.benchLegs.contains(where: { $0.contains(p, margin: radius) }),
+      !(height > Self.shelfHeight && Self.shelf.contains(p, margin: radius))
+    else { return false }
+    if car {
+      let d = p - scene.car.position
+      let f = scene.car.forward
+      return abs(simd_dot(d, f)) > 2.17 + radius || abs(simd_dot(d, [-f.y, f.x])) > 0.86 + radius
+    }
+    return true
+  }
+  private func clearCar(_ pose: Pose) -> Bool {
+    let f = pose.forward
+    let side = SIMD2(-f.y, f.x)
+    let half = abs(f) * 2.18 + abs(side) * 0.90
+    guard layout.footprint.contains(pose.position - half),
+      layout.footprint.contains(pose.position + half)
+    else { return false }
+    for bounds in layout.buildings {
+      let h = (bounds.upper - bounds.lower) * 0.5
+      let delta = pose.position - (bounds.lower + h)
+      if abs(delta.x) <= h.x + half.x && abs(delta.y) <= h.y + half.y
+        && abs(simd_dot(delta, f)) <= 2.18 + simd_dot(abs(f), h)
+        && abs(simd_dot(delta, side)) <= 0.90 + simd_dot(abs(side), h)
+      {
+        return false
+      }
+    }
+    for resident in Self.residents {
+      let d = resident - pose.position
+      if abs(simd_dot(d, f)) < 2.43 && abs(simd_dot(d, side)) < 1.15 { return false }
+    }
+    return true
+  }
+  private mutating func message(_ text: String) {
+    event = text
+    eventTime = 1.6
+  }
+  private mutating func interact() {
+    let car = scene.car
+    let side = SIMD2(-car.forward.y, car.forward.x)
+    if scene.driving {
+      guard abs(scene.speed) < 0.4 else {
+        message("Stop before getting out")
+        return
+      }
+      let p = car.position + side * 1.48
+      let doorClear =
+        FollowCamera.clearDistance(
+          from: car.position, toward: p,
+          blockers: layout.pedestrianObstacles, padding: 0.28) >= 1.479
+      if doorClear && clearWalk(p, height: 1.66) {
+        scene.player = Pose(position: p, heading: car.heading)
+        transfer = DriverTransfer(entering: false, outside: p, heading: car.heading)
+        scene.driving = false
+        scene.speed = 0
+        facing = car.heading
+        yaw = car.heading
+        input.clear()
+        message("On foot")
+        return
+      }
+      message("Driver’s door is obstructed")
+    } else {
+      guard simd_distance(scene.player.position, car.position) < 2.7 else {
+        message("Move closer to the car")
+        return
+      }
+      // Interacting across the shop wall cannot board the car.
+      let span = simd_distance(car.position, scene.player.position)
+      guard
+        FollowCamera.clearDistance(
+          from: scene.player.position, toward: car.position, blockers: layout.pedestrianObstacles)
+          >= span - 0.001
+      else { return }
+      let door = car.position + side * 1.48
+      let approach =
+        car.position + side * 1.48 + car.forward
+        * simd_dot(scene.player.position - car.position, car.forward)
+      guard clearWalk(door, height: 1.66), clearWalk(approach, height: 1.66),
+        simd_dot(scene.player.position - car.position, side) >= 0
+          || abs(simd_dot(scene.player.position - car.position, car.forward)) >= 2.17
+      else {
+        message("Approach the driver’s door")
+        return
+      }
+      transfer = DriverTransfer(entering: true, outside: scene.player.position, heading: facing)
+      scene.driving = true
+      scene.speed = 0
+      yaw = car.heading
+      crouch = 0
+      input.clear()
+      message("Driving")
+    }
+  }
+  private mutating func tick(_ dt: Float) {
+    if input.reset {
+      var keys = input
+      keys.clear()
+      let next = restartCount + 1
+      self = QuarterSession(layout)
+      restartCount = next
+      input = keys
+      message("Route restarted")
+      return
+    }
+    time += dt
+    eventTime = max(0, eventTime - dt)
+    if var active = transfer {
+      active.progress = min(1, active.progress + dt / 0.82)
+      transfer = active.progress < 1 ? active : nil
+      input.interact = false
+      return
+    }
+    if input.interact {
+      input.interact = false
+      interact()
+    }
+    yaw += input.turn * dt * 2
+    if scene.driving {
+      drive(dt)
+      return
+    }
+    let axes = input.axes
+    let wantsLow = input.crouch || Self.shelf.contains(scene.player.position, margin: 0.28)
+    let target: Float = wantsLow ? 1 : 0
+    crouch += min(dt * 5, max(-dt * 5, target - crouch))
+    let speed: Float = crouch > 0.05 ? 1.30 : (input.shift ? 5.5 : 2.25)
+    let forward = Pose(position: .zero, heading: yaw).forward
+    let wish =
+      (forward * axes.y + SIMD2(-forward.y, forward.x) * axes.x) / max(1, simd_length(axes))
+    let start = scene.player.position
+    var p = start
+    let height = 1.66 - 0.295 * crouch
+    for axis in 0..<2 {
+      var next = p
+      next[axis] += wish[axis] * speed * dt
+      if clearWalk(next, height: height) { p = next }
+    }
+    let d = p - start
+    let velocity = simd_length(d) / dt
+    let strideLength: Float = crouch > 0.1 ? 1.10 : (input.shift ? 2.78 : 1.66)
+    gait = (gait + simd_length(d) * 2 * .pi / strideLength).remainder(dividingBy: 2 * .pi)
+    stride += (min(1, velocity / 1.2) - stride) * min(1, dt * 13)
+    sprint += ((input.shift && velocity > 3 ? 1 : 0) - sprint) * min(1, dt * 10)
+    if velocity > 0.01 {
+      let wanted = atan2(d.x, -d.y)
+      let diff = atan2(sin(wanted - facing), cos(wanted - facing))
+      facing += min(8 * dt, max(-8 * dt, diff))
+    }
+    scene.player = Pose(position: p, heading: facing)
+  }
+  private mutating func drive(_ dt: Float) {
+    let axes = input.axes
+    let current = scene.speed
+    let target: Float = axes.y >= 0 ? axes.y * 17 : axes.y * 4.2
+    let braking = current * axes.y < 0
+    let rate: Float = axes.y == 0 ? 6.5 : braking ? 10.5 : axes.y < 0 ? 2.9 : 4.6
+    var speed = current + max(-rate * dt, min(rate * dt, target - current))
+    if braking && current * speed < 0 { speed = 0 }
+    let desired = axes.x * (0.55 / (1 + abs(speed) * 0.045))
+    steerAngle += max(-2.6 * dt, min(2.6 * dt, desired - steerAngle))
+    var car = scene.car
+    let turn = speed * tan(steerAngle) / Self.axle * dt
+    car.heading += turn
+    car.position += car.forward * speed * dt
+    if clearCar(car) {
+      scene.car = car
+      wheelAngle = (wheelAngle + speed * dt / Self.tire).remainder(dividingBy: 2 * .pi)
+      yaw += turn
+    } else {
+      speed = 0
+    }
+    scene.speed = speed
+    if simd_distance(scene.car.position, layout.goal) < 3 { scene.goalReached = true }
+  }
+}

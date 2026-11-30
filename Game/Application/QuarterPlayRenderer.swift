@@ -1,0 +1,396 @@
+import AegisCore
+import AegisMetal
+import Foundation
+import Metal
+import MonsoonAssets
+import simd
+
+private let identity = matrix_identity_float4x4
+private func translate(_ p: V3) -> simd_float4x4 {
+  var m = identity
+  m.columns.3 = V4(p, 1)
+  return m
+}
+private func rotate(_ angle: Float, _ axis: V3) -> simd_float4x4 {
+  simd_float4x4(simd_quatf(angle: angle, axis: axis))
+}
+private func look(_ eye: V3, _ target: V3) -> simd_float4x4 {
+  let z = simd_normalize(eye - target)
+  let x = simd_normalize(simd_cross([0, 1, 0], z))
+  let y = simd_cross(z, x)
+  return simd_float4x4(rows: [
+    V4(x, -simd_dot(x, eye)), V4(y, -simd_dot(y, eye)), V4(z, -simd_dot(z, eye)), [0, 0, 0, 1],
+  ])
+}
+private struct PlayUniform {
+  var vp = identity, light = identity, model = identity, inverseVP = identity
+  var eye = V4.zero, color = V4(repeating: 1), surface = V4.zero, motion = V4.zero, phase = V4.zero
+}
+private struct PlayDraw {
+  let vertices: any MTLBuffer
+  var indices: (any MTLBuffer)?
+  var offset = 0
+  let count: Int
+  let color: V3
+  let surface: V4
+  var texture: (any MTLTexture)?
+}
+
+enum QuarterDrawError: Error { case unavailable, resource, invalidPose, command, allocation }
+
+/// Varsha's play pass shares the actor pose, opaque shadows and world depth before AEGIS's HDR resolve.
+final class QuarterPlayRenderer {
+  let device: any MTLDevice
+  let queue: any MTLCommandQueue
+  private let shading: any MTLRenderPipelineState
+  private let glass: any MTLRenderPipelineState
+  private let air: any MTLRenderPipelineState
+  private let shadowPass: any MTLRenderPipelineState
+  private let depthState: any MTLDepthStencilState
+  private let readDepth: any MTLDepthStencilState
+  private let resolve: ToneMapPass
+  private let shadow: any MTLTexture
+  private let poseBuffer: any MTLBuffer
+  private let poseCount: Int
+  private let white: any MTLTexture
+  private let plaster: any MTLTexture
+  private let roughness: any MTLTexture
+  private var hdr: (any MTLTexture)?
+  private var depth: (any MTLTexture)?
+  private var district: [PlayDraw] = [], avatar: [PlayDraw] = [], body: [PlayDraw] = [],
+    door: [PlayDraw] = [], wheels: [PlayDraw] = []
+  private let layout: StreetLayout
+  private let occluders: CameraOccluders
+
+  init(
+    layout: StreetLayout, art: SceneMesh, appearance: QuarterAppearance, occluders: CameraOccluders
+  ) throws {
+    self.layout = layout
+    self.occluders = occluders
+    guard let dev = MTLCreateSystemDefaultDevice(), let queue = dev.makeCommandQueue() else {
+      throw QuarterDrawError.unavailable
+    }
+    self.device = dev
+    self.queue = queue
+    resolve = try ToneMapPass(device: dev)
+    let shader = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
+    let library = try dev.makeLibrary(
+      source: String(contentsOf: shader, encoding: .utf8), options: nil)
+    func pipeline(_ vertex: String, _ fragment: String?, blend: Bool = false) throws
+      -> any MTLRenderPipelineState
+    {
+      let d = MTLRenderPipelineDescriptor()
+      d.vertexFunction = library.makeFunction(name: vertex)
+      d.depthAttachmentPixelFormat = .depth32Float
+      if let fragment {
+        d.fragmentFunction = library.makeFunction(name: fragment)
+        d.colorAttachments[0].pixelFormat = ToneMapPass.sceneFormat
+        if blend {
+          let c = d.colorAttachments[0]!
+          c.isBlendingEnabled = true
+          c.sourceRGBBlendFactor = .sourceAlpha
+          c.destinationRGBBlendFactor = .oneMinusSourceAlpha
+        }
+      }
+      return try dev.makeRenderPipelineState(descriptor: d)
+    }
+    shading = try pipeline("quarterVertex", "quarterSurface")
+    glass = try pipeline("quarterVertex", "quarterSurface", blend: true)
+    air = try pipeline("quarterSky", "quarterAir")
+    shadowPass = try pipeline("quarterShadow", nil)
+    let ds = MTLDepthStencilDescriptor()
+    ds.depthCompareFunction = .lessEqual
+    ds.isDepthWriteEnabled = true
+    guard let depthState = dev.makeDepthStencilState(descriptor: ds) else {
+      throw QuarterDrawError.resource
+    }
+    self.depthState = depthState
+    ds.isDepthWriteEnabled = false
+    guard let read = dev.makeDepthStencilState(descriptor: ds) else {
+      throw QuarterDrawError.resource
+    }
+    readDepth = read
+    func texture(_ w: Int, _ h: Int, _ bytes: [UInt8], _ srgb: Bool) throws -> any MTLTexture {
+      let d = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: srgb ? .rgba8Unorm_srgb : .rgba8Unorm, width: w, height: h, mipmapped: w > 1)
+      d.usage = .shaderRead
+      d.storageMode = .shared
+      guard let tex = dev.makeTexture(descriptor: d) else { throw QuarterDrawError.allocation }
+      bytes.withUnsafeBytes {
+        tex.replace(
+          region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!,
+          bytesPerRow: w * 4)
+      }
+      if tex.mipmapLevelCount > 1 {
+        guard let cmd = queue.makeCommandBuffer(), let blit = cmd.makeBlitCommandEncoder() else {
+          throw QuarterDrawError.command
+        }
+        blit.generateMipmaps(for: tex)
+        blit.endEncoding()
+        cmd.commit()
+        cmd.waitUntilCompleted()
+        guard cmd.status == .completed else { throw QuarterDrawError.command }
+      }
+      return tex
+    }
+    white = try texture(1, 1, [255, 255, 255, 255], true)
+    let b = appearance.frontage.baseColor
+    let r = appearance.frontage.metallicRoughnessMap
+    plaster = try texture(b.width, b.height, b.rgba, true)
+    roughness = try texture(r.width, r.height, r.rgba, false)
+    let sd = MTLTextureDescriptor.texture2DDescriptor(
+      pixelFormat: .depth32Float, width: 1024, height: 1024, mipmapped: false)
+    sd.usage = [.renderTarget, .shaderRead]
+    sd.storageMode = .private
+    guard let sm = dev.makeTexture(descriptor: sd) else { throw QuarterDrawError.allocation }
+    shadow = sm
+    func draws(_ mesh: SceneMesh, car: Bool = false) throws -> [PlayDraw] {
+      let vertices = mesh.vertices.map { QuarterVertex($0.position, $0.normal, $0.uv, [1, 1, 1]) }
+      guard
+        let vb = dev.makeBuffer(
+          bytes: vertices, length: vertices.count * MemoryLayout<QuarterVertex>.stride),
+        let ib = dev.makeBuffer(bytes: mesh.indices, length: mesh.indices.count * 2)
+      else { throw QuarterDrawError.allocation }
+      let materials = try Dictionary(
+        uniqueKeysWithValues: mesh.materials.map { m in
+          (m.handle, (m, try m.baseColor.map { try texture($0.width, $0.height, $0.rgba, true) }))
+        })
+      return mesh.submeshes.map { sub in
+        let (m, tex) = materials[sub.material]!
+        let tint = m.linearColor
+        let f = m.metallicRoughness
+        let alpha: Float = car && sub.material.rawValue == 2 ? 0.33 : 1
+        return PlayDraw(
+          vertices: vb, indices: ib, offset: sub.indexRange.lowerBound * 2,
+          count: sub.indexRange.count, color: tint,
+          surface: [f?.roughness ?? 0.78, f?.metallic ?? 0, 0, alpha], texture: tex)
+      }
+    }
+    let player = try DistrictDecoration.authoredMesh("kavya")
+    poseCount = player.vertices.count
+    let url = try DistrictDecoration.quarterResource("kavya", extension: "poses")
+    let data = try Data(contentsOf: url, options: .mappedIfSafe)
+    let header = data.prefix(16)
+    guard data.count == 16 + poseCount * 6 * 12 * 12, header.prefix(4) == Data("KVP1".utf8),
+      header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) }) == poseCount,
+      header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self) }) == 6,
+      header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 12, as: UInt32.self) }) == 12,
+      let buf = data.withUnsafeBytes({
+        dev.makeBuffer(bytes: $0.baseAddress!.advanced(by: 16), length: data.count - 16)
+      })
+    else { throw QuarterDrawError.invalidPose }
+    poseBuffer = buf
+    avatar = try draws(player)
+    body = try draws(DistrictDecoration.authoredMesh("quarter-hatch"), car: true)
+    door = try draws(DistrictDecoration.authoredMesh("quarter-door"), car: true)
+    wheels = try draws(DistrictDecoration.authoredMesh("quarter-wheel"))
+    district = try draws(art)
+    let kit = QuarterStreetscape(layout)
+    for finish in QuarterStreetscape.Finish.allCases {
+      guard let verts = kit.batches[finish], !verts.isEmpty else { continue }
+      guard
+        let vb = dev.makeBuffer(
+          bytes: verts, length: verts.count * MemoryLayout<QuarterVertex>.stride)
+      else { throw QuarterDrawError.allocation }
+      let rough: Float = finish == .window ? 0.18 : finish == .metal ? 0.46 : 0.8
+      let metal: Float = finish == .metal ? 0.67 : 0
+      district.append(
+        PlayDraw(
+          vertices: vb, count: verts.count, color: [1, 1, 1],
+          surface: [rough, metal, Float(finish.rawValue), 1],
+          texture: finish == .plaster ? plaster : nil))
+    }
+  }
+
+  func encode(_ s: QuarterSession, into output: any MTLTexture, command: any MTLCommandBuffer)
+    throws
+  {
+    let w = output.width
+    let h = output.height
+    guard w > 0, h > 0, w <= 8192, h <= 8192 else { throw QuarterDrawError.allocation }
+    if hdr?.width != w || hdr?.height != h || depth == nil {
+      let d = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: ToneMapPass.sceneFormat, width: w, height: h, mipmapped: false)
+      d.storageMode = .private
+      d.usage = [.renderTarget, .shaderRead]
+      hdr = device.makeTexture(descriptor: d)
+      d.pixelFormat = .depth32Float
+      d.usage = .renderTarget
+      depth = device.makeTexture(descriptor: d)
+    }
+    guard let hdr, let depth else { throw QuarterDrawError.allocation }
+    let pose = s.scene.controlledPose
+    let ground = QuarterSession.floor(at: pose.position)
+    let target = V3(
+      pose.position.x, ground + (s.scene.driving ? 1.0 : 1.23 - 0.37 * s.crouch), pose.position.y)
+    let f = Pose(position: .zero, heading: s.yaw).forward
+    let distance: Float = (s.scene.driving ? 6.6 : 3.45) * s.zoomScale
+    let direction = V3(-f.x * cos(s.pitch), sin(s.pitch), -f.y * cos(s.pitch))
+    let back = distance * cos(s.pitch)
+    let arm = FollowCamera.clearDistance(
+      from: pose.position, toward: pose.position - f * back,
+      blockers: s.scene.driving ? layout.buildings : layout.pedestrianObstacles, padding: 0.13)
+    var eye = target + direction * max(0.12, arm / max(0.35, cos(s.pitch)))
+    eye = FollowCamera.clearEye(
+      anchor: pose.position, target: target, eye: eye, blockers: layout.pedestrianObstacles,
+      occluders: occluders)
+    eye.y = max(ground + 0.20, eye.y)
+    if layout.interiors.values.contains(where: { $0.bounds.contains([eye.x, eye.z]) }) {
+      eye.y = min(3.21, eye.y)
+    }
+    if simd_distance(eye, target) < 0.035 { eye = target + direction * 0.035 }
+    var u = PlayUniform()
+    let aspect = Float(w) / Float(h)
+    let sy: Float = 1 / tan(0.50)
+    let near: Float = 0.045
+    let far: Float = 290
+    let projection = simd_float4x4(
+      columns: (
+        [sy / aspect, 0, 0, 0], [0, sy, 0, 0], [0, 0, far / (near - far), -1],
+        [0, 0, near * far / (near - far), 0]
+      ))
+    u.vp = projection * look(eye, target)
+    u.inverseVP = u.vp.inverse
+    u.eye = V4(eye, 1)
+    let lightTarget = V3(round(target.x * 16) / 16, 2, round(target.z * 16) / 16)
+    let lightView = look(lightTarget + simd_normalize(V3(-0.54, 0.80, -0.28)) * 46, lightTarget)
+    u.light = simd_float4x4(diagonal: [1 / 26, 1 / 26, -1 / 92, 1]) * lightView
+    u.motion = [s.crouch, s.stride, s.sprint, s.scene.driving ? 1 : 0]
+    u.phase = [s.time / 3.4, s.gait / (2 * Float.pi), 0, 0]
+    let car = s.scene.car
+    let flatCar = translate([car.position.x, 0, car.position.y]) * rotate(-car.heading, [0, 1, 0])
+    func contact(_ x: Float, _ z: Float) -> Float {
+      let point = flatCar * V4(x, 0, z, 1)
+      return QuarterSession.floor(at: [point.x, point.z])
+    }
+    let leftFront = contact(-0.793, -1.26)
+    let rightFront = contact(0.793, -1.26)
+    let leftRear = contact(-0.793, 1.26)
+    let rightRear = contact(0.793, 1.26)
+    let rise = (leftFront + rightFront + leftRear + rightRear) / 4
+    let roll = atan2(rightFront + rightRear - leftFront - leftRear, 3.172)
+    let incline = atan2(leftFront + rightFront - leftRear - rightRear, 5.04)
+    let attitude = rotate(roll, [0, 0, 1]) * rotate(incline, [1, 0, 0])
+    let modelCar = flatCar * translate([0, rise, 0]) * attitude
+    var seatBlend: Float = s.scene.driving ? 1 : 0
+    let driverAnchor = V3(0.365, 0.56, 0.20)
+    var modelPlayer =
+      s.scene.driving
+      ? modelCar * translate(driverAnchor) * rotate(.pi, [0, 1, 0])
+      : translate([
+        s.scene.player.position.x, QuarterSession.floor(at: s.scene.player.position),
+        s.scene.player.position.y,
+      ]) * rotate(.pi - s.facing, [0, 1, 0])
+    var doorAngle: Float = 0
+    if let t = s.transfer {
+      let progress = t.entering ? t.progress : 1 - t.progress
+      let actual =
+        modelCar.inverse * V4(t.outside.x, QuarterSession.floor(at: t.outside), t.outside.y, 1)
+      let start = V3(actual.x, actual.y, actual.z)
+      let midway = V3(1.48, 0, start.z)
+      let threshold = V3(1.39, 0, 0.20)
+      func ease(_ x: Float) -> Float {
+        let k = min(1, max(0, x))
+        return k * k * (3 - 2 * k)
+      }
+      let approach = simd_mix(start, midway, V3(repeating: ease(progress / 0.22)))
+      let beside = simd_mix(approach, threshold, V3(repeating: ease((progress - 0.22) / 0.23)))
+      seatBlend = ease((progress - 0.45) / 0.48)
+      // Seated samples are pelvis-relative. Blend the origin with the pose
+      // so the planted standing feet do not jump to the driver anchor.
+      let p = simd_mix(beside, driverAnchor, V3(repeating: seatBlend))
+      let offset = atan2(sin(car.heading - t.heading), cos(car.heading - t.heading))
+      modelPlayer =
+        modelCar * translate(p) * rotate(.pi + offset * (1 - ease(progress / 0.53)), [0, 1, 0])
+      doorAngle = 1.04 * ease(progress / 0.35) * (1 - ease((progress - 0.76) / 0.24))
+    }
+    u.motion.w = seatBlend
+    let hinge = V3(0.843, 0.78, -0.70)
+    let modelDoor = modelCar * translate(hinge) * rotate(doorAngle, [0, 1, 0]) * translate(-hinge)
+    func draw(
+      _ enc: any MTLRenderCommandEncoder, _ items: [PlayDraw], _ model: simd_float4x4,
+      _ player: Bool, _ depthOnly: Bool, _ transparent: Bool = false
+    ) {
+      var material = u
+      material.model = model
+      material.phase.z = player ? Float(poseCount) : 0
+      for item in items where (item.surface.w < 1) == transparent {
+        material.color = V4(item.color, 1)
+        material.surface = item.surface
+        enc.setVertexBuffer(item.vertices, offset: 0, index: 0)
+        enc.setVertexBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
+        if !depthOnly {
+          enc.setFragmentBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
+          enc.setFragmentTexture(item.texture ?? white, index: 0)
+        }
+        if let ib = item.indices {
+          enc.drawIndexedPrimitives(
+            type: .triangle, indexCount: item.count, indexType: .uint16, indexBuffer: ib,
+            indexBufferOffset: item.offset)
+        } else {
+          enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: item.count)
+        }
+      }
+    }
+    func scene(_ enc: any MTLRenderCommandEncoder, _ shadowing: Bool) {
+      enc.setVertexBuffer(poseBuffer, offset: 0, index: 2)
+      enc.setDepthStencilState(depthState)
+      draw(enc, district, identity, false, shadowing)
+      draw(enc, avatar, modelPlayer, true, shadowing)
+      draw(enc, body, modelCar, false, shadowing)
+      draw(enc, door, modelDoor, false, shadowing)
+      for z: Float in [-1.26, 1.26] {
+        let steering: Float = z < 0 ? -s.steerAngle : 0
+        for side: Float in [-1, 1] {
+          let model =
+            flatCar * translate([side * 0.793, contact(side * 0.793, z) + QuarterSession.tire, z])
+            * attitude * rotate(steering, [0, 1, 0]) * rotate(-s.wheelAngle, [1, 0, 0])
+          draw(enc, wheels, model, false, shadowing)
+        }
+      }
+      if !shadowing {
+        enc.setRenderPipelineState(glass)
+        enc.setDepthStencilState(readDepth)
+        draw(enc, body, modelCar, false, false, true)
+        draw(enc, door, modelDoor, false, false, true)
+      }
+    }
+    let sp = MTLRenderPassDescriptor()
+    sp.depthAttachment.texture = shadow
+    sp.depthAttachment.loadAction = .clear
+    sp.depthAttachment.storeAction = .store
+    sp.depthAttachment.clearDepth = 1
+    guard let se = command.makeRenderCommandEncoder(descriptor: sp) else {
+      throw QuarterDrawError.command
+    }
+    se.setRenderPipelineState(shadowPass)
+    scene(se, true)
+    se.endEncoding()
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = hdr
+    pass.colorAttachments[0].loadAction = .clear
+    pass.colorAttachments[0].storeAction = .store
+    pass.depthAttachment.texture = depth
+    pass.depthAttachment.loadAction = .clear
+    pass.depthAttachment.storeAction = .dontCare
+    pass.depthAttachment.clearDepth = 1
+    guard let enc = command.makeRenderCommandEncoder(descriptor: pass) else {
+      throw QuarterDrawError.command
+    }
+    enc.setRenderPipelineState(air)
+    enc.setDepthStencilState(readDepth)
+    var sky = u
+    sky.phase.z = Float(w)
+    sky.phase.w = Float(h)
+    enc.setFragmentBytes(&sky, length: MemoryLayout<PlayUniform>.stride, index: 1)
+    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+    enc.setRenderPipelineState(shading)
+    enc.setFragmentTexture(shadow, index: 1)
+    enc.setFragmentTexture(roughness, index: 2)
+    scene(enc, false)
+    enc.endEncoding()
+    guard resolve.encode(source: hdr, output: output, command: command) else {
+      throw QuarterDrawError.command
+    }
+  }
+}
