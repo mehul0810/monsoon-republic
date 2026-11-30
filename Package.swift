@@ -7,7 +7,7 @@ let package = Package(
     products: [.executable(name: "monsoon-republic", targets: ["MonsoonApplication"])],
     dependencies: [
         .package(url: "https://github.com/mehul0810/aegis-engine.git",
-                 revision: "8d216048853ccdd297a8070e0a325c8c10375a82")
+                 revision: "84b63a63d98665c72b82a415a666f6e8148b9549")
     ],
     targets: [
         .target(name: "MonsoonWorld", dependencies: [

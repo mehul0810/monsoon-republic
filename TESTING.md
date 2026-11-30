@@ -17,6 +17,17 @@ existing doorway and camera-matrix diagnostics; the deeper objective route repor
 scripted views and proxy samples, not proof of native control, camera feel, complete
 silhouette visibility, or driver animation.
 
+For the `84b63a63d98665c72b82a415a666f6e8148b9549` importer review, an isolated
+synthetic two-material panel temporarily replaced the decorative mesh in the existing
+fixed district renderer. At 1024 × 576, changing its embedded base-color, green
+roughness, or tangent-space normal map separately changed 9,144 pixels on the targeted
+panel and none elsewhere; maximum encoded-channel changes were 66, 9 and 51 respectively.
+The matched normal-mapped glTF and GLB produced byte-identical packs and PNGs, and a
+missing authored tangent was rejected. This was a diagnostic fixture, not an authored
+game prop. The ordinary street, doorway and room smoke PNGs matched the `8d21604`
+baseline byte for byte; the deeper camera route retained 213 blocked-visible samples
+and no hidden or missing frames. These checks do not establish native feel or realism.
+
 The original awning mesh and its texture are generated together. Run
 `python3 Scripts/build-awning-texture.py --check` to verify both files. Its front rail and wall braces
 extend the camera-only bounds down to 2.04 m; they are not walking colliders. Recheck the doorway
