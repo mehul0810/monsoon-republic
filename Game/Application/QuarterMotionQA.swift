@@ -41,6 +41,9 @@ enum QuarterMotionQA {
     try hold(2, 48, "sprint")
     s.input.shift = false
     try hold(2, 116, "shop-approach")
+    var frontage = s
+    frontage.look(dx: 0.91 / 0.0028, dy: 0)
+    try sample(frontage, "shop-oblique")
     s.look(dx: Float.pi / 2 / 0.0028, dy: 0)
     try hold(13, 68, "threshold")
     guard objective.stage == .driveToMarker else { throw Failure.route }
@@ -57,6 +60,12 @@ enum QuarterMotionQA {
     try steps(27, "enter")
     try steps(25, "seated")
     guard s.scene.driving else { throw Failure.route }
+    var parked = s
+    parked.zoom(6)
+    parked.look(dx: 2.55 / 0.0028, dy: 22)
+    try sample(parked, "front-quarter")
+    parked.look(dx: -1.99 / 0.0028, dy: -22)
+    try sample(parked, "rear-quarter")
     try hold(13, 245, "drive")
     for _ in 0..<180 where objective.stage != .complete { try hold(13, 1) }
     guard objective.stage == .complete else { throw Failure.route }

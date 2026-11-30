@@ -8,6 +8,38 @@ import simd
 @testable import MonsoonApplication
 
 final class MotionControlTests: XCTestCase {
+  func testBundledWheelsFitThePaintedArches() throws {
+    let shell = try DistrictDecoration.authoredMesh("quarter-hatch")
+    let wheel = try DistrictDecoration.authoredMesh("quarter-wheel")
+    let radius = try XCTUnwrap(wheel.vertices.map { hypot($0.position.y, $0.position.z) }.max())
+    XCTAssertEqual(radius, QuarterSession.tire, accuracy: 0.0001)
+    let paint = try XCTUnwrap(shell.submeshes.first { $0.material.rawValue == 0 })
+    let triangles = Array(shell.indices[paint.indexRange])
+    func edgeDistance(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float {
+      let edge = b - a
+      let t = max(0, min(1, -simd_dot(a, edge) / max(1e-12, simd_length_squared(edge))))
+      return simd_length(a + t * edge)
+    }
+    func cross(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float { a.x * b.y - a.y * b.x }
+    for side: Float in [-1, 1] {
+      for axle in [-QuarterSession.axle / 2, QuarterSession.axle / 2] {
+        var clearance = Float.infinity
+        for i in stride(from: 0, to: triangles.count, by: 3) {
+          let pts = triangles[i...i + 2].map { shell.vertices[Int($0)].position }
+          guard pts.contains(where: { side * $0.x > 0.70 }) else { continue }
+          let p = pts.map { SIMD2($0.y - radius, $0.z - axle) }
+          let winding = (0..<3).map { cross(p[$0], p[($0 + 1) % 3]) }
+          if winding.allSatisfy({ $0 > 0 }) || winding.allSatisfy({ $0 < 0 }) {
+            XCTFail("Paint crosses the tire axis")
+            return
+          }
+          for j in 0..<3 { clearance = min(clearance, edgeDistance(p[j], p[(j + 1) % 3]) - radius) }
+        }
+        XCTAssertGreaterThan(clearance, 0.015)
+        XCTAssertLessThan(clearance, 0.065)
+      }
+    }
+  }
   func testPlayableCaptureUsesCompleteLoop() throws {
     var named = Set<String>()
     try QuarterMotionQA.replay(layout: DistrictLayout.loadQuarter()) { _, name in

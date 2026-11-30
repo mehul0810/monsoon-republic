@@ -1,14 +1,33 @@
 """Original unbranded compact hatch and a wheel, in metres (+Y up, nose toward -Z)."""
+import base64
 import json
 import math
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]/"Assets/District"
-PAINT, TRIM, GLASS, LAMP, RED, ALLOY, SEAT, LINER = range(8)
+PAINT, TRIM, GLASS, LAMP, RED, ALLOY, SEAT, LINER, PLATE = range(9)
 palette=[([.028,.155,.166],.38,.22),([.020,.024,.025],.06,.68),
          ([.095,.19,.21],.05,.12),([.80,.83,.73],.25,.17),
          ([.44,.022,.014],.16,.19),([.40,.43,.42],.82,.29),
-         ([.105,.09,.071],0,.89),([.04,.047,.049],0,.83)]
+         ([.105,.09,.071],0,.89),([.04,.047,.049],0,.83),([1,1,1],0,.48)]
+
+def plate_texture():
+    # Original fictional fleet mark stamped on an off-white reflective plate.
+    glyphs = {"V":("101","101","101","101","010"), "Q":("111","101","101","111","001"),
+              "2":("111","001","111","100","111"), "0":("111","101","101","101","111"),
+              "4":("101","101","111","001","001")}
+    w,h=96,24
+    pixels=bytearray((222,217,193,255))*(w*h)
+    for left,char in zip([14,27,48,61,74],"VQ204"):
+        for j,row in enumerate(glyphs[char]):
+            for i,value in enumerate(row):
+                if value=="1":
+                    for y in range(4+j*3,7+j*3):
+                        for x in range(left+i*3,left+i*3+3):
+                            pos=4*(y*w+x)
+                            pixels[pos:pos+4]=bytes((28,31,30,255))
+    return dict(width=w,height=h,srgbRGBA=base64.b64encode(pixels).decode())
+
 
 class Shell:
     def __init__(self):
@@ -33,84 +52,201 @@ class Shell:
         for i,fs in self.faces.items():
             color,metal,rough=palette[i]
             materials.append(dict(id=i,linearColor=color,metallicRoughness=dict(metallic=metal,roughness=rough)))
+            if i == PLATE:
+                materials[-1]["baseColor"] = plate_texture()
             subs.append(dict(indexStart=len(idx),indexCount=len(fs),material=i));idx.extend(fs)
-        assert len(self.vertices)<=4096 and len(idx)<=12288
+        if len(self.vertices)>4096 or len(idx)>12288:
+            raise ValueError((name,len(self.vertices),len(idx)))
         (ROOT/(name+".mesh.json")).write_text(json.dumps(dict(version=5,vertices=self.vertices,
             indices=idx,materials=materials,submeshes=subs),separators=(',',':'))+'\n')
 
+def panel(mesh, rows, material):
+    """Join a sampled stamping or pane, sharing normals within that sheet only."""
+    start = len(mesh.vertices)
+    height, width = len(rows), len(rows[0])
+    for i, row in enumerate(rows):
+        for j, p in enumerate(row):
+            u = [a-b for a,b in zip(row[min(j+1,width-1)], row[max(j-1,0)])]
+            v = [a-b for a,b in zip(rows[min(i+1,height-1)][j], rows[max(i-1,0)][j])]
+            n = (u[1]*v[2]-u[2]*v[1], u[2]*v[0]-u[0]*v[2], u[0]*v[1]-u[1]*v[0])
+            length = math.sqrt(sum(t*t for t in n))
+            mesh.vertices.append([*(round(t,5) for t in p), *(round(t/length,6) for t in n), 0,0])
+    indices = mesh.faces.setdefault(material,[])
+    for i in range(height-1):
+        for j in range(width-1):
+            k = start + i*width + j
+            indices.extend((k,k+1,k+1+width,k,k+1+width,k+width))
+
+
+def profile(keys, z):
+    """Cubic Hermite interpolant through measured longitudinal design stations."""
+    for i, (a,b) in enumerate(zip(keys,keys[1:])):
+        if z <= b[0]:
+            p, q = keys[max(i-1,0)], keys[min(i+2,len(keys)-1)]
+            delta = b[0]-a[0]
+            t = max(0,(z-a[0])/delta)
+            ma = delta*(b[1]-p[1])/(b[0]-p[0])
+            mb = delta*(q[1]-a[1])/(q[0]-a[0])
+            return (1+2*t)*(1-t)**2*a[1]+t*(1-t)**2*ma+t*t*(3-2*t)*b[1]+t*t*(t-1)*mb
+    return keys[-1][1]
+
+
 def body():
-    car=Shell(); door=Shell()
-    # Longitudinal stations follow the rocker and both actual wheel openings.
-    stations=sorted(set([-2.14,-2.05,-1.85,-.68,-.30,.43,.94,1.85,2.07,2.14]+[
-        round(ctr+.365*math.cos(math.pi*j/10),6) for ctr in [-1.26,1.26] for j in range(11)]))
-    def section(z,side):
-        end=max(0,(abs(z)-1.75)/.39)
-        w=.864-.12*end**1.4
-        distance=min(abs(z+1.26),abs(z-1.26))
-        low=.31+(math.sqrt(max(0,.365**2-distance**2)) if distance<=.365 else -.06)
-        belt=.877-.16*max(0,(-z-.7)/1.44)**1.35-.045*max(0,(z-1.1)/1.04)
-        return [(side*(w-.035),low,z),(side*w,max(low+.03,belt-.13),z),(side*(w-.018),belt,z),(side*(w-.065),belt+.034,z)]
-    for a,b in zip(stations,stations[1:]):
-        for side in [-1,1]:
-            left,right=section(a,side),section(b,side)
-            outer = door if side==1 and a>=-.68 and b<=.43 else car
-            for i in range(3):
-                outer.face([left[i],right[i],right[i+1],left[i+1]][::side],PAINT)
-            car.face([left[0],(left[0][0]*.84,left[0][1],a),(right[0][0]*.84,right[0][1],b),right[0]][::side],LINER)
-        if b<=-.68 or a>=1.26+.365:
-            # Crown the bonnet and rear deck: the reflection changes continuously across the width.
-            def deck(z, fraction):
-                w, y, _ = section(z, 1)[3]
-                return (w*fraction, y+.052*(1-fraction*fraction), z)
-            for x, xx in zip([-1,-.82,-.52,0,.52,.82],[-.82,-.52,0,.52,.82,1]):
-                car.face([deck(a,x),deck(b,x),deck(b,xx),deck(a,xx)],PAINT)
-    for z in [-2.14,2.14]:
-        a,b=section(z,-1),section(z,1)
-        car.face([a[0],b[0],b[3],a[3]],PAINT)
-    # Roof and glazed greenhouse with A/B/C pillars and body-colored roof rails.
-    rings=[(-.76,.898,.80),(-.18,1.48,.68),(.02,1.52,.67),(.91,1.51,.66),(1.18,1.45,.63),(1.68,.905,.77)]
-    for idx,(a,b) in enumerate(zip(rings,rings[1:])):
-        za,ya,wa=a;zb,yb,wb=b
-        def crown(x, w, y, z):
-            return (w*x, y+.045*(1-x*x), z)
-        for x, xx in zip([-1,-.84,-.50,0,.50,.84],[-.84,-.50,0,.50,.84,1]):
-            car.face([crown(x,wa,ya,za),crown(x,wb,yb,zb),crown(xx,wb,yb,zb),crown(xx,wa,ya,za)],
-                     GLASS if idx in (0,4) else PAINT)
+    car,door = Shell(),Shell()
+    # Front axle at -1.26 m. The existing hinge, wheel centres and seat anchor are retained.
+    width_keys=[(-2.08,.636),(-1.94,.777),(-1.63,.85),(-1.25,.868),(-.65,.852),
+                (.26,.855),(.86,.868),(1.29,.875),(1.77,.841),(1.98,.783),(2.08,.701)]
+    belt_keys=[(-2.08,.635),(-1.84,.727),(-1.23,.801),(-.90,.847),(-.52,.861),
+               (.43,.908),(1.27,.970),(1.79,.963),(2.08,.913)]
+    roof_keys=[(-.91,.862),(-.80,.954),(-.54,1.205),(-.26,1.427),(-.08,1.485),
+               (.27,1.505),(.72,1.502),(1.04,1.478),(1.19,1.445),(1.46,1.332),
+               (1.71,1.15),(1.91,.963)]
+    roof_width=[(-.91,.797),(-.62,.733),(-.22,.665),(.10,.653),(.83,.655),
+                (1.25,.651),(1.64,.701),(1.91,.781)]
+    ts=[-1,-.87,-.59,-.3,0,.3,.59,.87,1]
+    def section(z,sign):
+        w=profile(width_keys,z)
+        y=profile(belt_keys,z)
+        dz=min(abs(z+1.26),abs(z-1.26))
+        low=.305+math.sqrt(max(0,.368**2-dz**2)) if dz<=.368 else .226
+        span=y-low
+        return [(sign*(w+offset),low+t*span,z) for offset,t in
+                [(-.065,0),(-.045,.09),(-.011,.32),(-.004,.65),(.002,.83),(-.010,.93),(-.033,1)]]
+    def deck(z,t):
+        x,y,_=section(z,1)[-1]
+        sweep=math.copysign(.046,z)*(1-t*t)*max(0,(abs(z)-1.80)/.28)**2
+        return (x*t,y+.064*(1-t*t)+.012*math.exp(-((abs(t)-.72)/.14)**2)*(1-t*t),z+sweep)
+    def roof(z,t):
+        w=profile(roof_width,z)
+        y=profile(roof_keys,z)
+        return (t*w,y+.072*(1-t*t),z)
+    anchors=[-.91,-.7,.43,1.91]
+    zs=sorted(set([round(-2.08+i*4.16/20,6) for i in range(21)] + anchors +
+                  [round(c+.368*math.cos(i*math.pi/12),6) for c in (-1.26,1.26) for i in range(13)]))
+    # The lip has thickness around each radial cut and follows the real width of its fender.
     for side in [-1,1]:
-        def sideface(poly,mat):
-            car.face([(side*x,y,z) for z,y,x in poly][::side],mat)
-        if side<0:
-            sideface([rings[0],rings[1],rings[2],rings[3],rings[4],rings[5]],GLASS)
+        for lo,hi in [(-2.08,-.70),(-.70,.43),(.43,2.08)]:
+            outer=door if side==1 and lo==-.70 else car
+            span=[z for z in zs if lo<=z<=hi]
+            panel(outer,[section(z,side) for z in span],PAINT)
+            for a,b in zip(span,span[1:]):
+                p,q=section(a,side)[0],section(b,side)[0]
+                car.face([p,(p[0]-.095*side,p[1],a),(q[0]-.095*side,q[1],b),q],LINER)
+        for c in [-1.26,1.26]:
+            rows=[]
+            for i in range(21):
+                t=i*math.pi/20
+                rows.append([(side*(profile(width_keys,c+r*math.cos(t))+offset),
+                              .305+r*math.sin(t),c+r*math.cos(t)) for r,offset in
+                             [(.362,-.056),(.369,-.025),(.382,-.015),(.394,-.015)]])
+            panel(car,rows,PAINT)
+    for lo,hi in [(-2.08,-.91),(1.91,2.08)]:
+        panel(car,[[deck(z,t) for t in ts] for z in zs if lo<=z<=hi],PAINT)
+    for side in [-1,1]:
+        # Hood-to-wing gap lies on the crowned stamping and closes at the front and scuttle.
+        def shut_line(z,t):
+            x,y,depth=deck(z,t*side)
+            return x,y+.0025,depth
+        panel(car,[[shut_line(z,t) for t in [.829,.838]] for z in zs if z<=-.91],TRIM)
+    # Compound-curved bonnet and rear cap, including both corners of each bumper.
+    def cap(sign,t,y):
+        end=sign*2.08
+        edge=section(end,1)
+        spacing=[0,.09,.32,.65,.83,.93,1]
+        j=next(k for k in range(6) if y<=spacing[k+1])
+        f=(y-spacing[j])/(spacing[j+1]-spacing[j])
+        x=edge[j][0]*(1-f)+edge[j+1][0]*f
+        top=deck(end,t)[1]
+        return (t*x,.226+(top-.226)*y,
+                end+sign*(1-t*t)*(.046+.031*math.sin(y*math.pi)))
+    for sign in [-1,1]:
+        panel(car,[[cap(sign,t,y) for t in ts] for y in [0,.09,.32,.65,.83,.93,1]],PAINT)
+        def fascia(t,y,offset):
+            x,h,z=cap(sign,t,y)
+            return (x,h,z+sign*offset)
+        panel(car,[[fascia(t*f,y,.011) for t in ts] for y,f in
+                   [(.09,.89),(.17,.94),(.24,.86)]],TRIM)
+        for side in [-1,1]:
+            # Wrap the lamp around the corner from the stamped end panel onto the fender.
+            def lens(u,v,offset=0):
+                end_z=2.08-.255*max(0,2*u-1)
+                z=sign*end_z
+                band=.64+.24*v+.065*u
+                if u<=.5:
+                    x,y,z=cap(sign,(.44+1.12*u)*side,band)
+                    return (x+side*(.003+offset)*2*u,y,z+sign*(.010+offset))
+                points=section(z,1)
+                y=points[0][1]+(points[-1][1]-points[0][1])*band
+                j=next(k for k in range(6) if y<=points[k+1][1])
+                f=(y-points[j][1])/(points[j+1][1]-points[j][1])
+                x=points[j][0]*(1-f)+points[j+1][0]*f
+                return (side*(x+.007+offset),y,z+sign*(.010+offset)*max(0,2-2*u))
+            us=[0,.18,.37,.5,.60,.78,1]
+            panel(car,[[lens(u,v) for u in us] for v in [0,1]],TRIM)
+            for lo,hi,mat in [(.11,.49,RED if sign==1 else ALLOY),
+                              (.55,.75,RED if sign==1 else LAMP),(.79,.89,RED if sign==1 else ALLOY)]:
+                panel(car,[[lens(u,v,.005) for u in us] for v in [lo,hi]],mat)
+        if sign==1:
+            panel(car,[[fascia(t*.875,y,.009) for t in ts] for y in [.48,.495]],TRIM)
+            car.box(0,.65,2.152,.185,.037,.025,TRIM)
         else:
-            door.face([(.80,.90,-.70),(.68,1.46,-.17),(.67,1.48,.40),(.815,.90,.40)],GLASS)
-            sideface([(.46,.90,.815),(.46,1.50,.67),rings[3],rings[4],rings[5]],GLASS)
-        for a,b in [(rings[0],rings[1]),(rings[4],rings[5])]:
-            z,y,w=a;q,h,v=b
-            sideface([(z-.032,y,w+.006),(z+.032,y,w+.006),(q+.04,h,v+.006),(q-.04,h,v+.006)],PAINT)
-        sideface([(.38,.895,.815),(.46,.895,.815),(.46,1.515,.67),(.38,1.515,.67)],TRIM)
-        sideface([(-.74,.877,.826),(1.66,.877,.81),(1.66,.906,.81),(-.74,.906,.826)],ALLOY)
-        for z in [-.70,.43,1.15]:
-            car.box(side*.868,.60,z,.008,.49,.014,TRIM)
-        for z in [.29,1.03]:
-            (door if side==1 and z<.4 else car).box(side*.872,.82,z,.031,.039,.155,ALLOY)
-        (door if side==1 else car).box(side*.927,.95,-.48,.20,.093,.135,PAINT)
-        (door if side==1 else car).box(side*.927,.95,-.403,.15,.065,.013,GLASS)
-        # A rolled lip gives each opening thickness and an arc around the rolling centre.
-        for center in [-1.26,1.26]:
-            for k in range(16):
-                def lip(t,r):
-                    z=center+r*math.cos(t)
-                    return (side*.866, .31+r*math.sin(t),z)
-                a=math.pi*k/16
-                b=math.pi*(k+1)/16
-                car.face([lip(a,.363),lip(b,.363),lip(b,.385),lip(a,.385)][::side],PAINT)
-        for row in range(3):
-            car.box(side*.565,.56+row*.038,-2.148,.315-.022*row,.027,.03,LAMP)
-            car.box(side*.57,.64+row*.041,2.147,.30,.034,.026,RED)
+            panel(car,[[fascia(t*f,y,.010) for t in ts] for y,f in [(.30,.48),(.44,.64),(.65,.60)]],TRIM)
+            for y in [.38,.49,.58]:
+                panel(car,[[fascia(t*.51,h,.015) for t in ts] for h in [y,y+.019]],LINER)
+        plate_y=.525 if sign==1 else .414
+        car.box(0,plate_y,sign*2.158,.456,.116,.014,TRIM)
+        # Order corners as viewed from outside each end.
+        car.face([(sign*x,plate_y+y,sign*2.169) for x,y in
+                  [(-.216,.05),(.216,.05),(.216,-.05),(-.216,-.05)]],PLATE)
+        for vertex,uv in zip(car.vertices[-4:],[(0,0),(1,0),(1,1),(0,1)]):
+            vertex[6:]=uv
+    # Separate painted perimeter and flush laminated glazing. Roof bows in both axes.
+    for lo,hi,kind in [(-.91,-.856,TRIM),(-.856,-.22,GLASS),(-.22,-.18,TRIM),(-.18,1.18,PAINT),
+                       (1.18,1.23,TRIM),(1.23,1.84,GLASS),(1.84,1.91,PAINT)]:
+        steps=max(2,round((hi-lo)/.13))
+        rr=[lo+(hi-lo)*i/steps for i in range(steps+1)]
+        for t0,t1,mat in [(-1,-.952,PAINT),(-.952,-.925,TRIM if kind==GLASS else kind),
+                          (-.925,.925,kind),(.925,.952,TRIM if kind==GLASS else kind),(.952,1,PAINT)]:
+            segments = 4 if t1-t0 > 1 else 1
+            panel(car,[[roof(z,t0+(t1-t0)*i/segments) for i in range(segments+1)] for z in rr],mat)
+    for side in [-1,1]:
+        def side_window(z,v):
+            w,y,_=roof(z,1)
+            bottom=profile(belt_keys,z)
+            shoulder=profile(width_keys,z)-.033
+            return (side*((1-v)*shoulder+v*w+.012*math.sin(v*math.pi)),
+                    bottom+(y-bottom)*v,z)
+        # A and C pillars taper into the shoulder. Rubber and a thin painted frame travel with the door.
+        for lo,hi,mat in [(-.91,-.70,PAINT),(-.70,-.65,TRIM),(-.65,.365,GLASS),
+                           (.365,.43,TRIM),(.43,.495,TRIM),(.495,1.12,GLASS),(1.12,1.18,TRIM),
+                           (1.18,1.54,GLASS),(1.54,1.91,PAINT)]:
+            outer=door if side==1 and lo>=-.70 and hi<=.43 else car
+            steps=max(1,round((hi-lo)/.13))
+            rr=[lo+(hi-lo)*i/steps for i in range(steps+1)]
+            for v0,v1,m in [(0,.05,TRIM),(.05,.91,mat),(.91,.96,TRIM if mat==GLASS else mat),
+                            (.96,1,PAINT)]:
+                panel(outer,[[side_window(z,v) for v in [v0,v1]] for z in rr],m)
+        for z in [-.70,.43,1.17]:
+            p=section(z,side)
+            panel(car,[[(side*(abs(x)+.003),y,z+d) for d in [-.006,.006]] for x,y,z in p],TRIM)
+        for z in [.26,1.04]:
+            shell=door if side==1 and z<.43 else car
+            w=profile(width_keys,z); h=profile(belt_keys,z)-.10
+            shell.box(side*(w+.005),h,z,.018,.057,.170,TRIM)
+            shell.box(side*(w+.021),h+.008,z,.026,.029,.137,ALLOY)
+        mirror=door if side==1 else car
+        mirror.box(side*.847,.975,-.54,.14,.040,.060,TRIM)
+        mirror.box(side*.933,1.01,-.54,.154,.090,.125,PAINT)
+        mirror.box(side*.933,1.01,-.474,.138,.065,.008,ALLOY)
         for z in [.24,1.06]:
             car.box(side*.365,.425,z,.54,.15,.52,SEAT)
             car.box(side*.365,.70,z+.225,.54,.46,.13,SEAT)
             car.box(side*.365,1.00,z+.225,.26,.18,.13,SEAT)
+    # Rear glass wiper and spoiler lip are anchored to the sloped hatch.
+    panel(car,[[tuple(v+d for v,d in zip(roof(z,t),(0,.009,.006))) for t in [-.52,.22]]
+               for z in [1.68,1.704]],TRIM)
+    panel(car,[[tuple(v+d for v,d in zip(roof(1.18,t),(0,.02,offset))) for t in ts]
+               for offset in [0,.105]],PAINT)
     car.box(0,.185,.33,1.52,.055,2.4,LINER)
     # Right-hand driver. The rim is canted toward the baked hands.
     for j in range(24):
@@ -120,15 +256,13 @@ def body():
         car.face([rim(a,.188),rim(b,.188),rim(b,.159),rim(a,.159)],TRIM)
     car.box(.365,.85,-.167,.25,.045,.042,TRIM)
     car.box(0,.775,-.58,1.48,.19,.30,TRIM)
-    for y in [.38,.435,.49]:car.box(0,y,-2.152,.85,.026,.028,TRIM)
-    car.box(0,.51,2.153,.42,.105,.018,LAMP)
     car.save("quarter-hatch")
     door.save("quarter-door")
     return car
 
 def wheel():
     mesh=Shell()
-    N=28
+    N=40
     def point(x,r,a):return (x,r*math.cos(a),r*math.sin(a))
     for j in range(N):
         a=j*2*math.pi/N;b=(j+1)*2*math.pi/N
@@ -138,9 +272,15 @@ def wheel():
         for sign in [-1,1]:
             mesh.face([point(sign*.103,.193,a),point(sign*.103,.193,b),point(sign*.104,.162,b),point(sign*.104,.162,a)],ALLOY)
             mesh.face([point(sign*.059,.175,a),point(sign*.059,.175,b),(sign*.059,0,0)],LINER)
-            if j%4==0:
-                mesh.face([point(sign*.106,.18,a),point(sign*.106,.18,b),point(sign*.107,.038,b+.1),point(sign*.107,.038,a-.1)],ALLOY)
-            mesh.face([point(sign*.108,.042,a),point(sign*.108,.042,b),(sign*.108,0,0)],ALLOY)
+            if j%8 in (0,3):
+                # Five pairs of dished spokes, with a narrow fork at the rim.
+                mesh.face([point(sign*.104,.168,a),point(sign*.104,.168,b+.035),
+                           point(sign*.085,.052,b+.21),point(sign*.085,.052,a+.11)],ALLOY)
+            mesh.face([point(sign*.092,.058,a),point(sign*.092,.058,b),(sign*.092,0,0)],ALLOY)
+            if j%8==0:
+                hub_y,hub_z=.038*math.cos(a+.35),.038*math.sin(a+.35)
+                mesh.face([(sign*.096,hub_y+.009*math.cos(k*math.pi/3),
+                            hub_z+.009*math.sin(k*math.pi/3)) for k in range(6)],TRIM)
     mesh.save("quarter-wheel")
 
 body()

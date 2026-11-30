@@ -19,13 +19,13 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>com.monsoonrepublic.varsha.motion</string>
+<key>CFBundleIdentifier</key><string>com.monsoonrepublic.varsha.coachwork</string>
 <key>CFBundleExecutable</key><string>monsoon-republic</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleName</key><string>Monsoon Republic</string>
 <key>CFBundleDisplayName</key><string>Monsoon Republic</string>
-<key>CFBundleShortVersionString</key><string>0.2</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>0.3</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

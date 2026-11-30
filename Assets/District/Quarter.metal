@@ -54,9 +54,37 @@ fragment half4 quarterAir(float4 p [[position]],constant Uniforms &u [[buffer(1)
     float4 far=u.inverseVP*float4(ndc,1,1);
     return half4(half3(atmosphere(normalize(far.xyz/far.w-u.eye.xyz))),1);
 }
+struct RouteFace { float4 extent, pigmentAndBay; };
+float3 streetReflection(float3 world, float3 ray, float roughness, float3 sky,
+                        constant RouteFace *faces, int count) {
+    if(abs(ray.x)<.001) return sky;
+    float3 result=sky;
+    float nearest=60.;
+    for(int k=0;k<count;++k) {
+        RouteFace face=faces[k];
+        float4 e=face.extent;
+        float distance=(e.x-world.x)/ray.x;
+        if(distance<=0. || distance>=nearest) continue;
+        float2 hit=world.zy+distance*ray.zy;
+        float border=min(min(hit.x-e.y,e.z-hit.x),min(hit.y,e.w-hit.y));
+        if(border<=0.) continue;
+        nearest=distance;
+        float blur=max(.06,roughness*distance*.07);
+        float3 bounce=face.pigmentAndBay.xyz*(e.x>0. ? .70:.36);
+        float bay=face.pigmentAndBay.w;
+        if(bay>0.) {
+            float offset=abs(fract((hit.x-e.y)/bay)-.5)*bay;
+            float floorHeight=fract(hit.y/2.96)*2.96;
+            float aperture=min(.81-offset,min(floorHeight-.92,2.32-floorHeight));
+            bounce=mix(bounce,float3(.10,.136,.144),smoothstep(-blur,blur,aperture));
+        }
+        result=mix(sky,bounce,smoothstep(0.,blur,border)*(1.-smoothstep(42.,60.,distance)));
+    }
+    return result;
+}
 fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[buffer(1)]],
                              texture2d<float> albedo [[texture(0)]], depth2d<float> shadow [[texture(1)]],
-                             texture2d<float> roughMap [[texture(2)]]) {
+                             texture2d<float> roughMap [[texture(2)]], constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     constexpr sampler cmp(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
     float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
@@ -75,16 +103,29 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float fade=1.-smoothstep(.018,.08,length(fwidth(i.uv)));
         base*=.82+.27*patch+.22*(fleck-.5)*fade;
         if(kind==2){rough=clamp(.32+.56*patch,.2,.93);base*=.81+.22*patch;}
-    } else if(kind==0 || kind==9) {
+    } else if(kind==11) {
+        // Square oxide-cement tiles, narrow flush joints and restrained mottling at walking scale.
+        float2 tileUV=i.world.xz/.305;
+        float2 edge=.5-abs(fract(tileUV)-.5);
+        float2 aa=max(fwidth(tileUV),.0001);
+        float2 coverage=smoothstep(.004-aa*.5,.004+aa*.5,edge);
+        float joint=1.-min(coverage.x,coverage.y);
+        float pigment=.85+.17*noise2(floor(tileUV))+.07*noise2(tileUV*3.);
+        base=mix(base*pigment,float3(.171,.156,.141),joint);
+        rough=mix(.54,.89,joint);
+    } else if(kind==9) {
+        rough=.36+.10*noise2(i.uv*3.);
+    } else if(kind==0) {
         base*=albedo.sample(tile,i.uv).rgb;
     }
     if(dot(v,n)<0)n=-n;
     float3 r=reflect(-v,n);
     float3 env=mix(float3(.115,.13,.111),atmosphere(r),smoothstep(-.05,.33,r.y));
-    if(kind==4 || alpha<.9) {
+    if(kind==4 || kind==10 || alpha<.9) {
         float skyline=.07+.16*noise2(float2(atan2(r.z,r.x)*15.,2));
         env*=mix(.27,1.,smoothstep(skyline-.01,skyline+.025,r.y));
     }
+    if(kind==10 || alpha<.9) env=streetReflection(i.world,r,rough,env,faces,int(u.phase.w));
     float ndl=max(dot(n,sun),0.), ndv=max(dot(n,v),.015),ndh=max(dot(n,h),0.),vdh=max(dot(v,h),0.);
     float3 f0=mix(float3(.04),base,metal);
     float3 f=f0+(1.-f0)*pow(1.-vdh,5.);
@@ -103,11 +144,21 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*float3(1.32,1.27,1.13);
     rgb+=env*(f0+(1.-f0)*pow(1.-ndv,5.))*(1.-rough*.60);
     if(kind==4) rgb=mix(rgb,env,.49);
-    if(alpha<.9)rgb=mix(rgb,env,.48);
+    // A second dielectric interface sits above the pigmented automotive finish.
+    if(kind==10) {
+        float coat=.042+.958*pow(1.-ndv,5.);
+        rgb=rgb*(1.-coat)+env*coat;
+    }
+    if(alpha<.9) {
+        float grazing=pow(1.-ndv,4.);
+        rgb=mix(base*.14,env,.18+.73*grazing);
+        alpha=mix(alpha,.87,grazing);
+    }
     if(i.world.x>9.62&&i.world.x<21.9&&i.world.z>.12&&i.world.z<10.9&&i.world.y<3.42){
         float3 d=float3(16.25,2.8,7.)-i.world;
         rgb*=.71;rgb+=base*float3(1.,.63,.36)*max(dot(n,normalize(d)),.05)*4./(1.+dot(d,d));
     }
+    if(kind==12) rgb+=base*1.65;
     float fog=1.-exp(-length(i.world-u.eye.xyz)*.0033);
     return half4(half3(mix(rgb,float3(.53,.59,.60),fog)),half(alpha));
 }

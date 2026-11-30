@@ -55,6 +55,7 @@ final class QuarterPlayRenderer {
   private let white: any MTLTexture
   private let plaster: any MTLTexture
   private let roughness: any MTLTexture
+  private let reflectedFacades: [QuarterStreetscape.ReflectedFacade]
   private var hdr: (any MTLTexture)?
   private var depth: (any MTLTexture)?
   private var district: [PlayDraw] = [], avatar: [PlayDraw] = [], body: [PlayDraw] = [],
@@ -159,11 +160,13 @@ final class QuarterPlayRenderer {
         let (m, tex) = materials[sub.material]!
         let tint = m.linearColor
         let f = m.metallicRoughness
-        let alpha: Float = car && sub.material.rawValue == 2 ? 0.33 : 1
+        // The authored car uses slot zero for clear-coated paint and slot two for laminated glass.
+        let alpha: Float = car && sub.material.rawValue == 2 ? 0.52 : 1
+        let finish: Float = car && sub.material.rawValue == 0 ? 10 : 0
         return PlayDraw(
           vertices: vb, indices: ib, offset: sub.indexRange.lowerBound * 2,
           count: sub.indexRange.count, color: tint,
-          surface: [f?.roughness ?? 0.78, f?.metallic ?? 0, 0, alpha], texture: tex)
+          surface: [f?.roughness ?? 0.78, f?.metallic ?? 0, finish, alpha], texture: tex)
       }
     }
     let player = try DistrictDecoration.authoredMesh("kavya")
@@ -186,6 +189,7 @@ final class QuarterPlayRenderer {
     wheels = try draws(DistrictDecoration.authoredMesh("quarter-wheel"))
     district = try draws(art)
     let kit = QuarterStreetscape(layout)
+    reflectedFacades = kit.reflectedFacades
     for finish in QuarterStreetscape.Finish.allCases {
       guard let verts = kit.batches[finish], !verts.isEmpty else { continue }
       guard
@@ -314,6 +318,7 @@ final class QuarterPlayRenderer {
       var material = u
       material.model = model
       material.phase.z = player ? Float(poseCount) : 0
+      material.phase.w = Float(reflectedFacades.count)
       for item in items where (item.surface.w < 1) == transparent {
         material.color = V4(item.color, 1)
         material.surface = item.surface
@@ -387,6 +392,9 @@ final class QuarterPlayRenderer {
     enc.setRenderPipelineState(shading)
     enc.setFragmentTexture(shadow, index: 1)
     enc.setFragmentTexture(roughness, index: 2)
+    reflectedFacades.withUnsafeBytes { data in
+      enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
+    }
     scene(enc, false)
     enc.endEncoding()
     guard resolve.encode(source: hdr, output: output, command: command) else {

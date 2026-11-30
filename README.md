@@ -30,7 +30,10 @@ the right-hand door to step out. The lower-left guide tracks the objective.
 
 Kavya uses baked V14 vertex poses for standing, walking, running, crouching and sitting.
 The two other V14 residents hold standing poses. The car has an articulated right-hand
-door, steered front wheels and a fitted driver seat. The shop, pavements and surrounding
+door, curved shell, laminated glazing, wrapped lamps, steered front wheels and a fitted driver seat.
+The unbranded body, rims and fictional VQ 204 plates are authored locally with
+`python3 Scripts/build-quarter-car.py`. Varsha Tea has two divided display cabinets and
+a glazed tile base. Nearby gallery apartments and workshops have different frontages. The shop, pavements and surrounding
 facades share the game-owned Metal play pass. AEGIS supplies the district data, mesh
 validation, simulation clock, camera intersection helpers and HDR output transform.
 
