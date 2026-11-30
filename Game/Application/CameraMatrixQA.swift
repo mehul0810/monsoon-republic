@@ -10,6 +10,27 @@ enum CameraMatrixQA {
     enum Route: String, CaseIterable { case offsetLow, offsetHigh, pauseReverse, turnExit, turnExitObjective }
     enum Failure: Error { case missingRoom, missingLight, route(Route), visibility(Route), resources, render }
 
+    /// First and last blocked samples are endpoints, not a claim of a contiguous span.
+    struct BlockedPhases {
+        struct Samples {
+            var count: Int
+            let first: Int
+            var last: Int
+            let start: SIMD2<Float>
+            var end: SIMD2<Float>
+        }
+        private(set) var phases: [String: Samples] = [:]
+
+        mutating func record(phase: String, step: Int, position: SIMD2<Float>) {
+            if var samples = phases[phase] {
+                samples.count += 1; samples.last = step; samples.end = position
+                phases[phase] = samples
+            } else {
+                phases[phase] = Samples(count: 1, first: step, last: step, start: position, end: position)
+            }
+        }
+    }
+
     /// Drives the public simulation controls; it does not synthesize native keyboard events.
     static func traverse(_ route: Route, layout: StreetLayout,
                          observe: (SceneSnapshot, StreetRouteObjective.Stage, String, Int, Bool) throws -> Void) throws {
@@ -93,6 +114,7 @@ enum CameraMatrixQA {
             var firstHidden: String?
             var maxDifference = 0.0, peakPhase = "", peakStep = 0
             var savedHidden = false
+            var phaseBlocks = BlockedPhases()
             try traverse(route, layout: layout) { scene, objectiveStage, phase, step, reset in
                 if route == .turnExitObjective && ((phase == "pivot" && step == 1) ||
                     phase == "vehicle" || phase == "reset") {
@@ -118,6 +140,7 @@ enum CameraMatrixQA {
                 frames += 1
                 var isHidden = false
                 if case .blocked(let visible) = status {
+                    phaseBlocks.record(phase: phase, step: step, position: scene.player.position)
                     if visible { visibleBlocked += 1 } else {
                         hiddenBlocked += 1; isHidden = true
                         if firstHidden == nil {
@@ -151,6 +174,10 @@ enum CameraMatrixQA {
             print(String(format: "%@: max adjacent RGB difference %.6f at %@ step %d; blocked visible %d, hidden %d; no-frame %d; excluded %d vehicle transitions and %d resets",
                          route.rawValue, maxDifference, peakPhase, peakStep, visibleBlocked, hiddenBlocked, noFrame,
                          vehicleTransitions, resets))
+            for phase in phaseBlocks.phases.keys.sorted() {
+                guard let samples = phaseBlocks.phases[phase] else { continue }
+                print("\(route.rawValue): blocked \(phase): \(samples.count) samples, first/last steps \(samples.first)/\(samples.last), player \(samples.start)/\(samples.end)")
+            }
             if let firstHidden { print("\(route.rawValue): first hidden proxy samples at \(firstHidden)") }
             // Only the new regression gates on rejected frames and sampled visibility;
             // blocked-but-visible states and image differences still require review.

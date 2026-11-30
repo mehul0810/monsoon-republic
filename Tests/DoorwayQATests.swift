@@ -7,6 +7,20 @@ import simd
 import XCTest
 
 final class DoorwayQATests: XCTestCase {
+    func testBlockedPhaseSamplesKeepGapsAndPositionsSeparate() throws {
+        var summary = CameraMatrixQA.BlockedPhases()
+        summary.record(phase: "exit", step: 1, position: [10, 7])
+        summary.record(phase: "pivot", step: 30, position: [10.3, 7])
+        summary.record(phase: "exit", step: 9, position: [9, 7])
+        let exit = try XCTUnwrap(summary.phases["exit"])
+        XCTAssertEqual(exit.count, 2)
+        XCTAssertEqual(exit.first, 1)
+        XCTAssertEqual(exit.last, 9)
+        XCTAssertEqual(exit.start, SIMD2<Float>(10, 7))
+        XCTAssertEqual(exit.end, SIMD2<Float>(9, 7))
+        XCTAssertEqual(summary.phases["pivot"]?.count, 1)
+        XCTAssertNil(summary.phases["entry"])
+    }
     func testContinuityUsesFullRotatingPlayerBounds() throws {
         let options = try MonsoonCamera.continuity()
         let proxy = options.proxy

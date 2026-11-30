@@ -59,6 +59,19 @@ Append `--output-dir /private/path/to/new-directory` to save selected and first 
 the parent must exist and the output directory must be new. The original `--doorway-qa` remains the
 centered baseline. Both paths drive simulation controls, not native keyboard events. The renderer does
 not expose eye positions through its public API; verify camera motion and framing in a hands-on playtest.
+The report also groups blocked samples by phase with first/last steps and player positions; those endpoints
+are not necessarily a continuous span. AEGIS does not expose which candidate or obstacle caused a hold.
+
+At game `5951d8a` / AEGIS `8d21604` on M1 Max, `turnExitObjective` reported 213 blocked-visible samples:
+61 at pivot steps 30–90, 96 during exit (first/last steps 1/205), 45 at turnBack steps 1–45 and 11
+at approach steps 1–11. In private temporary counterfactuals, replaying the same simulation snapshots
+with a renderer layout containing only the original room walls also reported 213, with matching phase
+counts and first/last steps; a renderer layout with
+no buildings/walls reported zero. The renderer layouts also remove building art, so neither is a valid
+visual or gameplay configuration. With all walls retained but the awning camera volume omitted, the count
+was 241. These results implicate the room-wall constraint set, but cannot identify a particular wall,
+rejected candidate or framing constraint; they do not establish that holding is wrong. Keep the approved
+layout and awning volume, and judge the actual held view and movement in the native route playtest.
 
 ### Renderer comparison views
 
