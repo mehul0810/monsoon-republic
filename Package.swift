@@ -17,7 +17,7 @@ let package = Package(
         .target(name: "MonsoonAssets", dependencies: [
             .product(name: "AegisCore", package: "aegis-engine"),
             .product(name: "AegisAssets", package: "aegis-engine"),
-        ], path: "Assets", sources: ["DistrictDecoration.swift"], resources: [.copy("Environment")]),
+        ], path: "Assets", sources: ["DistrictDecoration.swift"], resources: [.copy("Environment"), .copy("District")]),
         .target(name: "MonsoonMissions", dependencies: [
             .product(name: "AegisCore", package: "aegis-engine"),
         ], path: "Game/Missions"),

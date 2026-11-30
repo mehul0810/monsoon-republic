@@ -1,0 +1,150 @@
+"""Run with installed Blender in background, with the delivered V14 workbench already open."""
+import base64
+import hashlib
+import json
+import math
+from pathlib import Path
+import sys
+
+import bpy
+
+SOURCE_SHA = "106009be56edbf8358895d6bada4192a5320a85f97707e45148677f09f1ad633"
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def texture(body):
+    # Bake only the delivered final clothed base-color socket; no illumination or raw maps.
+    mat = body.material_slots[0].material
+    nodes = mat.node_tree.nodes
+    links = mat.node_tree.links
+    shader = nodes.get("Principled BSDF")
+    source = shader.inputs["Base Color"].links[0].from_socket
+    emit = nodes.new("ShaderNodeEmission")
+    links.new(source, emit.inputs["Color"])
+    links.new(emit.outputs[0], nodes.get("Material Output").inputs["Surface"])
+    size = 128
+    image = bpy.data.images.new("Street clothing bake", size, size, alpha=False)
+    target = nodes.new("ShaderNodeTexImage")
+    target.image = image
+    nodes.active = target
+    bpy.ops.object.select_all(action="DESELECT")
+    body.select_set(True)
+    bpy.context.view_layer.objects.active = body
+    scene = bpy.context.scene
+    scene.render.engine = "CYCLES"
+    scene.cycles.device = "CPU"
+    scene.cycles.samples = 1
+    bpy.ops.object.bake(type="EMIT", margin=3, use_clear=True)
+    # Blender returns linear samples in bottom-up UV order. AEGIS uses the packed
+    # first row at V=0, so keep the corresponding Blender face UVs unflipped.
+    buf = image.pixels[:]
+    def srgb(v):
+        v = max(0, min(1, v))
+        return round(255 * (12.92*v if v <= .0031308 else 1.055*v**(1/2.4)-.055))
+    rgba = bytes(255 if i % 4 == 3 else srgb(v) for i, v in enumerate(buf))
+    if len(set(rgba)) < 32:
+        raise ValueError("Empty clothing bake")
+    return dict(width=size, height=size, srgbRGBA=base64.b64encode(rgba).decode())
+
+
+def extract(actor):
+    prefix = f"NPC V14 | {actor}"
+    scene = bpy.data.scenes[prefix]
+    bpy.context.window.scene = scene
+    scene.frame_set(1)
+    body = bpy.data.objects[prefix + " | Skin"]
+    for mod in body.modifiers:
+        if mod.type == "SUBSURF":
+            mod.show_render = mod.show_viewport = False
+    tex = texture(body)
+    vertices, indices, materials, submeshes = [], [], [], []
+    def part(obj, tri_budget, color, mapped=False):
+        graph = bpy.context.evaluated_depsgraph_get()
+        mesh = bpy.data.meshes.new_from_object(obj.evaluated_get(graph), depsgraph=graph)
+        temp = bpy.data.objects.new("Street LOD", mesh)
+        scene.collection.objects.link(temp)
+        matrix = obj.matrix_world.copy()
+        mesh.calc_loop_triangles()
+        count = len(mesh.loop_triangles)
+        dec = temp.modifiers.new("Street LOD", "DECIMATE")
+        dec.ratio = min(1, tri_budget/max(count, 1))
+        dec.use_collapse_triangulate = True
+        graph.update()
+        evaluated = temp.evaluated_get(graph)
+        result = evaluated.to_mesh()
+        result.calc_loop_triangles()
+        print(obj.name, count, len(result.loop_triangles), flush=True)
+        normal_matrix = matrix.to_3x3().inverted().transposed()
+        known = {}
+        start = len(indices)
+        for tri in result.loop_triangles:
+            a, b, c = [matrix @ result.vertices[i].co for i in tri.vertices]
+            if (b-a).cross(c-a).length_squared < 1.2e-10:
+                continue  # Below the pinned engine's minimum triangle area at street scale.
+            for idx in tri.loops:
+                loop = result.loops[idx]
+                v = result.vertices[loop.vertex_index]
+                p = matrix @ v.co
+                n = (normal_matrix @ v.normal).normalized()
+                uv = result.uv_layers.active.uv[idx].vector if mapped else (0, 0)
+                key = tuple(round(k, 5) for k in (p.x,p.z,-p.y,n.x,n.z,-n.y,
+                                                  max(0,min(1,uv[0])),max(0,min(1,uv[1]))))
+                if key not in known:
+                    known[key] = len(vertices)
+                    vertices.append(list(key))
+                indices.append(known[key])
+        material = dict(linearColor=list(color), metallicRoughness=dict(metallic=0,roughness=.8))
+        if mapped:
+            material["baseColor"] = tex
+        if len(indices) == start:
+            raise ValueError(f"{obj.name} vanished below the engine triangle limit")
+        if material not in materials:
+            materials.append(material)
+        submeshes.append(dict(indexStart=start,indexCount=len(indices)-start,material=materials.index(material)))
+        evaluated.to_mesh_clear()
+        bpy.data.objects.remove(temp, do_unlink=True)
+        bpy.data.meshes.remove(mesh)
+    part(body, 880, (1,1,1), True)
+    objects = bpy.data.collections[prefix+" | actor"].objects
+    scalp = next(o for o in objects if "scalp underlay" in o.name)
+    hair = next(o for o in objects if o.type == "CURVE" and "brow" not in o.name)
+    hair_color = hair.material_slots[0].material.diffuse_color[:3]
+    part(scalp, 76, hair_color)
+    # Merge the actual groom fibers into a coarse continuous shell for street distance.
+    hair.data.bevel_depth = .004
+    graph = bpy.context.evaluated_depsgraph_get()
+    groom_mesh = bpy.data.meshes.new_from_object(hair.evaluated_get(graph), depsgraph=graph)
+    groom = bpy.data.objects.new("Street groom shell", groom_mesh)
+    scene.collection.objects.link(groom)
+    groom.matrix_world = hair.matrix_world.copy()
+    remesh = groom.modifiers.new("Merge fibers", "REMESH")
+    remesh.mode = "VOXEL"
+    remesh.voxel_size = .008
+    graph.update()
+    part(groom, 160, hair_color)
+    for obj in objects:
+        if "sclera" in obj.name:
+            part(obj, 26, (.65,.61,.54))
+        elif "Iris" in obj.name:
+            part(obj, 22, (.032,.020,.014))
+    for number, material in enumerate(materials):
+        material["id"] = number
+    floor = min(v[1] for v in vertices)
+    for v in vertices:
+        v[1] = round(v[1] - floor, 5)
+    height = max(v[1] for v in vertices)
+    if not 1.5 <= height <= 1.95 or len(indices) > 4050:
+        raise ValueError((actor,height,len(indices)))
+    out = ROOT/"Art"/"Characters"/"v14-street"/(actor+".mesh.json")
+    out.write_text(json.dumps(dict(version=5,vertices=vertices,indices=indices,
+                                   materials=materials,submeshes=submeshes),separators=(",",":"))+"\n")
+    print(actor, "height", height, "triangles",len(indices)//3, "vertices",len(vertices),flush=True)
+
+
+if hashlib.sha256(Path(bpy.data.filepath).read_bytes()).hexdigest() != SOURCE_SHA:
+    raise ValueError("Expected the delivered V14 workbench")
+requested = sys.argv[sys.argv.index("--")+1:]
+for name in requested:
+    if name not in ("Dev","Ritu"):
+        raise ValueError(name)
+    extract(name)

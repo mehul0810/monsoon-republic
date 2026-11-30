@@ -5,11 +5,6 @@ import MonsoonWorld
 import MonsoonMissions
 import MonsoonAssets
 
-let layout = try DistrictLayout.loadBootstrap()
-let pointLight = DistrictLayout.bootstrapPointLight(in: layout)
-let awning = try DistrictDecoration.roomAwning()
-let cameraOccluders = try DistrictDecoration.roomAwningCameraOccluders(for: awning)
-let decoration = try DistrictDecoration.routeDecoration()
 let cameraContinuity = try MonsoonCamera.continuity()
 let cameraStatusChanged: @MainActor (StreetCameraStatus) -> Void = { status in
     print("Camera status: \(status)")
@@ -21,7 +16,28 @@ do {
     FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
     exit(2)
 }
+let isQuarter: Bool
 switch arguments {
+case .play, .benchmark, .districtFrames, .windowSmoke: isQuarter = true
+default: isQuarter = false
+}
+let layout = try isQuarter ? DistrictLayout.loadQuarter() : DistrictLayout.loadBootstrap()
+let pointLight = DistrictLayout.bootstrapPointLight(in: layout)
+let awning = try DistrictDecoration.roomAwning()
+let cameraOccluders = try DistrictDecoration.roomAwningCameraOccluders(for: awning)
+let decoration = try isQuarter ? DistrictDecoration.quarterArt() : DistrictDecoration.routeDecoration()
+let appearance = try isQuarter ? QuarterAppearance() : nil
+switch arguments {
+case .districtFrames(let path):
+    do {
+        guard let appearance else { throw QuarterAppearance.Failure.invalidMaterial }
+        let renderer = try appearance.renderer(layout: layout, art: decoration, light: pointLight,
+                                               occluders: cameraOccluders, continuity: cameraContinuity)
+        try MaterialQA.captureQuarter(layout: layout, renderer: renderer, export: SmokeFrameExport(path: path))
+    } catch {
+        FileHandle.standardError.write(Data("District capture failed: \(error)\n".utf8))
+        exit(1)
+    }
 case .materialQA(let outputDirectory):
     do {
         let export = try SmokeFrameExport(path: outputDirectory)
@@ -51,8 +67,9 @@ case .doorwayQA(let outputDirectory):
     }
 case .benchmark(let width, let height):
     do {
+        guard let appearance else { throw QuarterAppearance.Failure.invalidMaterial }
         try DistrictBenchmark.run(layout: layout, decoration: decoration, pointLight: pointLight,
-                                  cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, width: width, height: height)
+                                  cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, width: width, height: height, appearance: appearance)
     } catch {
         FileHandle.standardError.write(Data("Offscreen benchmark failed: \(error)\n".utf8))
         exit(1)
@@ -70,7 +87,9 @@ case .windowSmoke(let intervalsURL):
         let count = try NativeStreetApp.probeWindow(layout: layout, title: "Monsoon Republic · Presentation Check",
                                                     decoration: decoration, pointLight: pointLight, intervalsURL: intervalsURL,
                                                     frameRate: .sixty, cameraOccluders: cameraOccluders,
-                                                    cameraContinuity: cameraContinuity, cameraStatusChanged: cameraStatusChanged)
+                                                    cameraContinuity: cameraContinuity, instancedMaterials: appearance?.surfaces,
+                                                    frontageMaterial: appearance?.frontage, directionalShadow: appearance?.shadows,
+                                                    environment: appearance?.environment, cameraStatusChanged: cameraStatusChanged)
         print("Monsoon Republic window presented \(count) Metal drawables.")
     } catch {
         print("Monsoon Republic window smoke failed: \(error). Use an unlocked Mac desktop session.")
@@ -86,8 +105,9 @@ case .play(let intervalsURL):
         objective.advance(scene)
         return objective.instruction
     }, reset: { objective.reset() })
-    NativeStreetApp.run(layout: layout, title: "Monsoon Republic · Development Build", presentation: presentation,
+    NativeStreetApp.run(layout: layout, title: "Monsoon Republic · Varsha Quarter", presentation: presentation,
                         decoration: decoration, pointLight: pointLight, intervalsURL: intervalsURL, frameRate: .sixty,
-                        cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity,
-                        cameraStatusChanged: cameraStatusChanged)
+                        cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, instancedMaterials: appearance?.surfaces,
+                        frontageMaterial: appearance?.frontage, directionalShadow: appearance?.shadows,
+                        environment: appearance?.environment, cameraStatusChanged: cameraStatusChanged)
 }

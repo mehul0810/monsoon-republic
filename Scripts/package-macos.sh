@@ -1,0 +1,36 @@
+#!/bin/bash
+# Package the arm64 SwiftPM release product and all of its resource bundles.
+set -euo pipefail
+if [[ $# != 2 || ! -x "$1/monsoon-republic" || -e "$2" || -L "$2" ]]; then
+    echo "Usage: package-macos.sh RELEASE_PRODUCTS NEW_DELIVERY_DIRECTORY" >&2
+    exit 2
+fi
+products=$1
+destination=$2
+[[ "$(lipo -archs "$products/monsoon-republic")" == arm64 ]]
+mkdir -m 700 "$destination"
+app="$destination/Monsoon Republic.app"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+install -m 755 "$products/monsoon-republic" "$app/Contents/MacOS/monsoon-republic"
+for name in MonsoonRepublic_MonsoonAssets MonsoonRepublic_MonsoonWorld AegisEngine_AegisAssets AegisEngine_AegisMetal; do
+    ditto "$products/$name.bundle" "$app/Contents/Resources/$name.bundle"
+done
+cat > "$app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.monsoonrepublic.varsha</string>
+<key>CFBundleExecutable</key><string>monsoon-republic</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleName</key><string>Monsoon Republic</string>
+<key>CFBundleDisplayName</key><string>Monsoon Republic</string>
+<key>CFBundleShortVersionString</key><string>0.1</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+PLIST
+plutil -lint "$app/Contents/Info.plist"
+codesign --sign - --timestamp=none "$app"
+codesign --verify --strict "$app"
+echo "$app"

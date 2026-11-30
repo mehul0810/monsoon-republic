@@ -39,12 +39,11 @@ enum DistrictBenchmark {
 
     static func run(layout: StreetLayout, decoration: SceneMesh, pointLight: ScenePointLight?,
                     cameraOccluders: CameraOccluders, cameraContinuity: StreetCameraContinuityOptions,
-                    width: Int, height: Int) throws {
+                    width: Int, height: Int, appearance: QuarterAppearance) throws {
         guard let pointLight else { throw Failure.missingLight }
         let snapshots = try route(layout: layout)
-        let renderer = try StreetRenderer(color: .bgra8Unorm_srgb, layout: layout, decoration: decoration,
-                                          pointLight: pointLight, cameraOccluders: cameraOccluders,
-                                          cameraContinuity: cameraContinuity)
+        let renderer = try appearance.renderer(layout: layout, art: decoration, light: pointLight,
+                                               occluders: cameraOccluders, continuity: cameraContinuity)
         let device = renderer.device
         let profile = RenderDeviceProfile(device: device)
         let budget = 128 * 1024 * 1024

@@ -184,7 +184,7 @@ For comparable timing context, run `--benchmark-offscreen 512 288` at both revis
 The original worn-plaster source maps, channel conventions and repeatable tile preview are documented in
 `Art/Materials/worn-exterior-plaster/README.md`. Run `python3 Scripts/test-plaster-material.py` and
 `python3 Scripts/build-plaster-material.py --check` to verify their channels, PNG metadata and generation.
-The current pinned renderer does not apply the material to the playable wall.
+The bootstrap fixture uses its historical wall. Varsha Quarter uses both packaged maps on building 4’s exterior.
 
 ### Close material reference shots
 
@@ -302,3 +302,18 @@ Use an unlocked Mac desktop; allow the release build to finish before starting t
 4. Press R to restart and confirm the original position and objective are restored. Try reaching the marker before visiting the room: it must not complete the route. Switch to another app while holding a movement key; on return the game should not retain that input. Esc closes the window.
 
 Record the exact game commit and engine pin, Mac model, display resolution, actual drawable width and height in pixels, and any visible camera, control, collision or lighting issue. The last observed built-in Retina screen is 3456 × 2234 physical pixels, less than 3840 pixels wide; verify the connected display for each run. Screen resolution is not the window's drawable resolution. The resizable window does not guarantee 4K output. Use the opt-in capture summary for dimensions of presented drawables; if its status is incomplete, mixed or unavailable, do not claim a fixed 4K capture. Record native and upscaled resolutions separately. The offscreen smoke check validates rendered pixels; it is not a substitute for this player-facing check or a frame-pacing measurement.
+
+## Varsha Quarter acceptance
+
+Use the release executable inside the app for these commands. The native game, the district
+capture and the benchmark all load the 250 m quarter with identical lighting, materials and
+V14 placements. The historical camera, material and smoke fixtures retain the starter layout.
+
+- Run `--district-frames --output-dir NEW_DIRECTORY`. Inspect Dev on the tea-shop approach,
+  the shelf behind the threshold, Ritu on the separate west walk, and the car arriving at the marker.
+  The capture advances the follow camera at each simulation step and writes selected frames.
+- Run `--benchmark-offscreen 1280 720` or `--benchmark-offscreen 3840 2160` for serial GPU
+  timings. Use the existing presentation recorder for displayed-frame intervals during manual play.
+- On a user-opened window, check the shop sign, crossing the threshold, returning to the
+  parked car, entering with E, driving to the markers, stopping, leaving and replaying with R.
+  Check the residents from both sides and follow a side lane to the district edge.

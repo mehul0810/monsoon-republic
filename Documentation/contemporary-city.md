@@ -1,4 +1,10 @@
-# Contemporary city: 500 m district target
+# Contemporary city authoring brief
+
+**Playable build.** Varsha Quarter occupies exactly 250 × 250 m. Its native entry point,
+controls and two V14 street residents are documented in the [game README](../README.md).
+The earlier 500 m study below is historical and falls outside the current build.
+
+## Earlier 500 m study
 
 This is a game-owned authoring brief, not a playable map or a claim of finished art. The target is a
 contemporary fictional city covering 500 × 500 metres. Preserve the existing storefront-to-car route as

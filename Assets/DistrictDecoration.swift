@@ -46,3 +46,15 @@ public enum DistrictDecoration {
     }
 
 }
+
+extension DistrictDecoration {
+    public static func quarterResource(_ name: String, extension ext: String) throws -> URL {
+        guard let url = Bundle.module.url(forResource: name, withExtension: ext, subdirectory: "District")
+        else { throw ScenePackError.resourceMissing }
+        return url
+    }
+
+    public static func quarterArt() throws -> SceneMesh {
+        try StaticMeshPack.read(from: quarterResource("varsha.mesh", extension: "json"))
+    }
+}

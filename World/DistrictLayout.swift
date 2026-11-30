@@ -12,7 +12,15 @@ public enum DistrictLayout {
     }
 
     public static func loadBootstrap() throws -> StreetLayout {
-        guard let url = Bundle.module.url(forResource: "bootstrap-v2", withExtension: "json",
+        try load("bootstrap-v2")
+    }
+
+    public static func loadQuarter() throws -> StreetLayout {
+        try load("varsha-quarter")
+    }
+
+    private static func load(_ resource: String) throws -> StreetLayout {
+        guard let url = Bundle.module.url(forResource: resource, withExtension: "json",
                                           subdirectory: "Districts")
         else { throw ScenePackError.resourceMissing }
         let input = try FileHandle(forReadingFrom: url)

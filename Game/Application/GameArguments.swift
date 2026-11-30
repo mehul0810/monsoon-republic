@@ -8,9 +8,10 @@ enum GameArguments: Equatable {
     case benchmark(width: Int, height: Int)
     case doorwayQA(outputDirectory: String?)
     case cameraMatrix(outputDirectory: String?, trace: Bool, coverage: Bool)
+    case districtFrames(outputDirectory: String)
     case materialQA(outputDirectory: String)
 
-    static let usage = "Usage: monsoon-republic [--record-presentation NEW_FILE | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--trace | --coverage] [--output-dir NEW_DIRECTORY] | --material-qa --output-dir NEW_DIRECTORY]"
+    static let usage = "Usage: monsoon-republic [--record-presentation NEW_FILE | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--trace | --coverage] [--output-dir NEW_DIRECTORY] | --district-frames --output-dir NEW_DIRECTORY | --material-qa --output-dir NEW_DIRECTORY]"
 
     static func parse(_ args: [String]) throws -> GameArguments {
         switch args {
@@ -21,6 +22,8 @@ enum GameArguments: Equatable {
         case ["--camera-matrix"]: return .cameraMatrix(outputDirectory: nil, trace: false, coverage: false)
         case ["--camera-matrix", "--trace"]: return .cameraMatrix(outputDirectory: nil, trace: true, coverage: false)
         case ["--camera-matrix", "--coverage"]: return .cameraMatrix(outputDirectory: nil, trace: false, coverage: true)
+        case let a where a.count == 3 && a[0] == "--district-frames" && a[1] == "--output-dir" && !a[2].isEmpty:
+            return .districtFrames(outputDirectory: a[2])
         case let a where a.count == 3 && a[0] == "--material-qa" && a[1] == "--output-dir" && !a[2].isEmpty:
             return .materialQA(outputDirectory: a[2])
         case let a where a.count == 3 && a[0] == "--camera-matrix" && a[1] == "--output-dir" && !a[2].isEmpty:
