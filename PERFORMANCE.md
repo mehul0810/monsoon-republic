@@ -297,3 +297,24 @@ commands at 3840 × 2160 offscreen.
 
 Both builds exceeded the 16.67 ms frame budget on individual commands.
 Run-to-run variation limits attribution. Display presentation was excluded.
+
+## Varsha Tea daylight, 1.4.18 (32)
+
+The shop loads a 34,620-byte baked field for the doorway, two glazed bays and
+their awning. Loading and uploading the field took 0.33–1.12 ms across three
+signed launches on an M1 Max. The shader uses two trilinear samples for diffuse
+lighting inside the room. Glossy frontage reflections can use a third.
+Across 75 position and normal pairs, the mean absolute difference from rays
+cast against the awning mesh was 0.00153 in normalized diffuse visibility.
+The largest difference was 0.00837. Furniture and dynamic characters use
+the existing contact and shadow passes.
+
+Three alternating runs per signed build followed the same shop and driving
+route. Each sampled 265 GPU commands at 3840 × 2160 offscreen on the M1 Max.
+
+| Game build | GPU p50 range | GPU p95 range | Slowest sampled command |
+| --- | --- | --- | --- |
+| 1.4.17 (31) | 8.399–10.467 ms | 11.747–18.254 ms | 20.914 ms |
+| 1.4.18 (32) | 6.776–11.690 ms | 8.267–13.667 ms | 16.800 ms |
+
+The sample ranges overlap. These timings exclude presentation.

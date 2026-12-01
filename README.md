@@ -43,7 +43,9 @@ door, curved shell, laminated glazing, wrapped lamps, steered front wheels and a
 The unbranded body, rims and fictional VQ 204 plates are authored locally with
 `python3 Scripts/build-quarter-car.py`. Varsha Tea has two divided display cabinets and
 a glazed tile base. Inside, a copper urn sits on the timber service counter beneath two
-shelf lights. Regenerate the original urn and furniture packs with
+shelf lights. Daylight reaches the room through the doorway and two display
+bays. The awning shades the entrance, and the pendant reflects in the copper
+urn as the player moves around the counter. Regenerate the urn and furniture packs with
 `python3 Scripts/build-tea-counter.py`. Nearby gallery apartments and workshops have different frontages. North of Varsha Tea, Nira Hospital has a walk-in reception and waiting room. City Tickets has a separate public counter across the street. An original parked auto and delivery van stand at the kerbs. Two rooftop cell installations are fixed scenery. Daylight moves into evening over a twelve-minute cycle. A three-minute weather cycle brings cloud cover, a passing shower and a drying road. The shop, pavements and surrounding
 facades share the game-owned Metal play pass. AEGIS supplies the district data, mesh
 validation, simulation clock, camera intersection helpers and HDR output transform.

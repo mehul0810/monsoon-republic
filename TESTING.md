@@ -470,3 +470,22 @@ The regional survey also seeds a separate normal-camera encounter beside each of
 The Sagar Harbour branch in `--regional-survey --output-dir NEW_DIRECTORY` starts the hatchback on the landward approach. Kavya enters, drives between the freight stack and transit shed, brakes, exits and walks to the berth coping. The `quay-*` PNGs repeat the chase, walking and crouched shoreline views in daylight and wet dusk. Adjacent simulation ticks either side of the 200 m sector boundary at z = 400 are saved at driving speed. The three main views each get 24 warmed GPU command timings at 1024 × 576 per lighting condition after the first capture. These measure rendering at the named pose. The continuous harbour-to-pass drive and the two river crossings remain independent controls.
 
 Use the same district acceptance check on later regional passes. Keep the previous playable revision, camera, weather and route for comparison. Inspect ordinary props and terrain-to-road joins, feet and tyre contact, lifted corners, drainage and wet sheen, repeated foliage, storefront depth and streamed silhouettes across a moving sector boundary. Record what is visible and accessible. Compare offscreen GPU p50, p95 and maximum separately from a live 16.67 ms presentation target, including sector geometry bytes and loaded sector count. The original harbour reference is build 22 at `0723fe6` and the approved regional composition. For an isolated visual or timing comparison against build 24, use its immediate parent `7979bb93c0f137fbeef20b346fa3612c5158c0ea` with the same HarbourSurvey and QuarterMotionQA capture code; this holds the engine and gait constant. Use the [previously reviewed normal driving sequence](https://www.youtube.com/watch?v=tJbzMqJGH4k&t=492s) as a sightline reference. The industrial berth has closed loading bays and no foliage in its immediate work lane; inspect vegetation separately where the route enters a planted district.
+
+### Varsha Tea daylight
+
+Run `swift test --force-resolved-versions --filter TeaDaylight` for the game
+field, room layout and native Metal readback. The Metal check samples all six
+directions, a diagonal normal, the doorway at 1 cm intervals, and a point
+above the ceiling. Use a Metal-capable Mac for that check.
+
+Capture matched control and candidate builds with
+`--district-frames --output-dir NEW_DIRECTORY`, then run
+`python3 Scripts/check-varsha-light-frames.py CONTROL CANDIDATE`.
+The report uses display-encoded luma in fixed image regions for the doorway,
+tea counter, faces and exterior. Review the actual images for fixture shape,
+metal response and readability. Use `--neutral` for a same-build control.
+
+After changing the shop openings or awning, regenerate the bundled field with
+`VARSHA_TEA_DAYLIGHT_CAPTURE=1 swift test --force-resolved-versions --filter VarshaTeaDaylightTests/testCaptureCanonicalField`.
+Review the changed resource with the frame check above. A changed room layout
+can bake its own field when the bundled geometry differs.

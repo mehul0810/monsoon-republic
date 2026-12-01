@@ -76,7 +76,11 @@ case .doorwayQA(let outputDirectory):
 case .benchmark(let width, let height, let profileRenderPasses):
     do {
         guard let appearance else { throw QuarterAppearance.Failure.invalidMaterial }
+        let start = ProcessInfo.processInfo.systemUptime
         let renderer = try QuarterPlayRenderer(layout: layout, art: decoration, appearance: appearance, occluders: cameraOccluders)
+        let setup = (ProcessInfo.processInfo.systemUptime - start) * 1000
+        print(String(format: "Renderer initialization %.2f ms, including %.2f ms for tea daylight",
+                     setup, renderer.teaDaylightSetupMilliseconds))
         try QuarterMotionQA.run(renderer: renderer, layout: layout, width: width, height: height, export: nil, profileRenderPasses: profileRenderPasses)
     } catch {
         FileHandle.standardError.write(Data("Offscreen benchmark failed: \(error)\n".utf8))

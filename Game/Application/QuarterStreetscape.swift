@@ -99,13 +99,13 @@ struct QuarterStreetscape {
       box([front - 0.04, 2.76, z], [0.12, 0.085, length], .wood, timber)
     }
     // Display cabinets, inset dark backs, divided lights and stock sheltered by a projecting drip rail.
-    for (z, width) in [(lo + 1.28, Float(1.13)), (hi - 1.00, Float(1.26))] {
+    for (z, width) in VarshaTeaApertures.displayBays(in: room) {
       // Open display bays have a 24 cm masonry reveal and a single front pane.
       // Shelves and tins on the inner side remain visible from the street.
       let glass = front - 0.187
       quad(
-        [glass, 0.92, z - width / 2], [glass, 0.92, z + width / 2],
-        [glass, 2.46, z + width / 2], [glass, 2.46, z - width / 2], .displayGlass,
+        [glass, VarshaTeaApertures.glassBottom, z - width / 2], [glass, VarshaTeaApertures.glassBottom, z + width / 2],
+        [glass, VarshaTeaApertures.glassTop, z + width / 2], [glass, VarshaTeaApertures.glassTop, z - width / 2], .displayGlass,
         [0.79, 0.85, 0.84])
       for sign: Float in [-1, 1] {
         box([front - 0.135, 1.68, z + sign * width / 2], [0.16, 1.69, 0.064], .wood, teak)
@@ -231,20 +231,21 @@ struct QuarterStreetscape {
         for panel in room.walls {
           let plaster = V3(0.60, 0.52, 0.39)
           if let part = room.streetFacingWalls.firstIndex(of: panel) {
-            let center = part == 0 ? b.lower.y + 1.28 : b.upper.y - 1.00
-            let half: Float = part == 0 ? 0.565 : 0.63
+            let bay = VarshaTeaApertures.displayBays(in: room)[part]
+            let center = bay.center
+            let half = bay.width / 2
             let l = Bounds(panel.lower, [panel.upper.x, center - half])
             let r = Bounds([panel.lower.x, center + half], panel.upper)
             let aperture = Bounds([panel.lower.x, center - half], [panel.upper.x, center + half])
             wall(l, 0, 3.4, .plaster, plaster)
             wall(r, 0, 3.4, .plaster, plaster)
-            wall(aperture, 0, 0.91, .plaster, plaster)
-            wall(aperture, 2.47, 3.4, .plaster, plaster)
+            wall(aperture, 0, VarshaTeaApertures.wallBottom, .plaster, plaster)
+            wall(aperture, VarshaTeaApertures.wallTop, 3.4, .plaster, plaster)
           } else {
             wall(panel, 0, 3.4, .plaster, plaster)
           }
         }
-        wall(room.doorway, 2.85, 3.4, .plaster, [0.60, 0.52, 0.39])
+        wall(room.doorway, VarshaTeaApertures.doorwayTop, 3.4, .plaster, [0.60, 0.52, 0.39])
         wall(b, 3.4, 3.56, .cement, [0.38, 0.363, 0.317])
         wall(b, 0, 0.037, .shopFloor, [0.30, 0.215, 0.155])
         teaInterior(room)

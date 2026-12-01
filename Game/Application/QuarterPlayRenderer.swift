@@ -27,7 +27,8 @@ struct PlayUniform {
   var vp = identity, light = identity, model = identity, inverseVP = identity
   var eye = V4.zero, color = V4(repeating: 1), surface = V4.zero, motion = V4.zero, phase = V4.zero,
     interaction = V4.zero, posture = V4.zero, weather = V4.zero, sunlight = V4.zero,
-    carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero, bedrock = V4.zero
+    carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero, bedrock = V4.zero,
+    teaMinimum = V4.zero, teaMaximum = V4.zero
 }
 private struct PlayerJointUniform {
   var bodyMotion = V4.zero, waistAndTurn = V4.zero, neckPivot = V4.zero,
@@ -152,6 +153,8 @@ final class QuarterPlayRenderer {
   private let cityMaterials: [QuarterStreetscape.Finish: MTLTexture]
   private let plaster: any MTLTexture
   private let roughness: any MTLTexture
+  private let teaDaylight: TeaDaylightTextures
+  let teaDaylightSetupMilliseconds: Double
   private let asphaltNormal: any MTLTexture
   private let terrainNormal: any MTLTexture
   private let reflectedFacades: [QuarterStreetscape.ReflectedFacade]
@@ -201,6 +204,9 @@ final class QuarterPlayRenderer {
     }
     self.device = dev
     self.queue = queue
+    let daylightStart = ProcessInfo.processInfo.systemUptime
+    teaDaylight = try TeaDaylightTextures(field: VarshaTeaDaylight.load(layout: layout), device: dev)
+    teaDaylightSetupMilliseconds = (ProcessInfo.processInfo.systemUptime - daylightStart) * 1000
     resolve = try ToneMapPass(device: dev)
     let shader = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
     let library = try dev.makeLibrary(
@@ -510,6 +516,8 @@ final class QuarterPlayRenderer {
     let target = view.target
     let eye = view.eye
     var u = PlayUniform()
+    u.teaMinimum = teaDaylight.minimum
+    u.teaMaximum = teaDaylight.maximum
     let aspect = Float(output.width) / Float(output.height)
     let sy: Float = 1 / tan(0.50)
     let near: Float = 0.045
@@ -801,6 +809,8 @@ final class QuarterPlayRenderer {
       enc.setFragmentTexture(white, index: 9)
       enc.setFragmentTexture(outcrop?.cliffMaps?.color ?? white, index: 10)
       enc.setFragmentTexture(outcrop?.cliffMaps?.normal ?? white, index: 11)
+      enc.setFragmentTexture(teaDaylight.xy, index: 12)
+      enc.setFragmentTexture(teaDaylight.z, index: 13)
       reflectedFacades.withUnsafeBytes { data in
         enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
       }

@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct FootFit { float4x4 joints[6]; float4 enabled; };
@@ -406,6 +406,41 @@ void exposedBedrock(thread float3 &base, thread float3 &n, thread float &rough,
     rough=mix(rough,clamp(pigment.a-.16*wetness,.32,1.),amount);
 }
 
+float teaRoomWeight(float3 point, float4 minimum, float4 maximum) {
+    // Include the interior floor finish and ceiling soffit, stopping before
+    // the outer faces of solid walls. Ease through the depth of the jamb.
+    if (maximum.w <= 0. || any(point < minimum.xyz - float3(minimum.w,.055,.012))
+        || any(point > maximum.xyz + float3(.012,.055,.012))) return 0.;
+    return smoothstep(minimum.x-minimum.w,minimum.x+.28,point.x);
+}
+
+// Six cosine-weighted opening integrals. Squared normal components smoothly
+// interpolate the ambient cube and sum to one for a unit direction.
+float openingVisibility(float3 direction, float4 xy, float2 z) {
+    float3 lobes = select(float3(xy.y, xy.w, z.y), float3(xy.x, xy.z, z.x), direction >= 0.);
+    return dot(direction * direction, lobes);
+}
+
+// One representative point on a finite diffuser. Widen the highlight with
+// the emitter's angular size and preserve its integrated energy.
+float3 fixtureBRDF(float3 base, float metal, float rough, float3 n, float3 v,
+                   float3 l, float angularRadius) {
+    float nl = saturate(dot(n,l));
+    float3 halfway = l+v;
+    halfway *= rsqrt(max(.0001,dot(halfway,halfway)));
+    float nv = max(.015,dot(n,v)), nh = saturate(dot(n,halfway));
+    float alpha = max(.06,rough*rough);
+    float areaAlpha = min(1.,alpha+angularRadius);
+    float a2 = areaAlpha*areaAlpha;
+    float d = 1.+(a2-1.)*nh*nh;
+    float distribution = a2/(M_PI_F*d*d);
+    float k = (rough+1.)*(rough+1.)*.125;
+    float visibility = .25/((nl*(1.-k)+k)*(nv*(1.-k)+k));
+    float3 f0 = mix(float3(.04),base,metal);
+    float3 fresnel = f0+(1.-f0)*pow(1.-saturate(dot(v,halfway)),5.);
+    return nl*(base*(1.-metal)+fresnel*distribution*visibility);
+}
+
 fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[buffer(1)]],
                              texture2d<float> albedo [[texture(0)]], depth2d<float> shadow [[texture(1)]],
                              texture2d<float> roughMap [[texture(2)]], texture2d<float> complexion [[texture(3)]],
@@ -417,6 +452,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                              texture2d<float> rockNormal [[texture(9)]],
                              texture2d<float> cliffColor [[texture(10)]],
                              texture2d<float> cliffNormal [[texture(11)]],
+                             texture3d<float> openingXY [[texture(12)]],
+                             texture3d<float> openingZ [[texture(13)]],
                              constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     constexpr sampler cmp(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
@@ -585,6 +622,36 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     }
     float3 amb=mix(float3(.23,.214,.18),float3(.51,.56,.58),n.y*.5+.5);
     amb*=mix(float3(1.),float3(.43,.47,.57),u.sunlight.w);
+    float teaWeight = teaRoomWeight(i.world,u.teaMinimum,u.teaMaximum);
+    if (teaWeight > 0.) {
+        float3 lo = u.teaMinimum.xyz, hi = u.teaMaximum.xyz;
+        constexpr sampler probe(coord::normalized, address::clamp_to_edge, filter::linear);
+        float3 cell = (i.world-lo)/(hi-lo);
+        float4 xy = openingXY.sample(probe,cell);
+        float2 z = openingZ.sample(probe,cell).xy;
+        float visible = openingVisibility(n,xy,z);
+        float3 daylight = mix(float3(.77,.86,.96),float3(.61,.67,.72),u.weather.x)
+                        * mix(float3(1.),float3(.32,.36,.49),u.sunlight.w);
+        // A low, warm fill represents unresolved diffuse interreflection.
+        // The directional component comes from the actual exterior apertures.
+        float3 fill = float3(.135,.115,.091)*mix(1.,.60,u.sunlight.w);
+        amb = mix(amb,fill+(visible+.09*xy.y)*daylight,teaWeight);
+        float reflectedVisibility = openingVisibility(r,xy,z);
+        if (rough < .57 && r.x < -.08) {
+            // Project the reflection onto the frontage. Sampling deeper into
+            // the baked field widens the opening by the reflected lobe size.
+            float distanceToFront = max(0.,(lo.x-i.world.x)/r.x);
+            float3 hit = i.world+r*distanceToFront;
+            float spread = max(.04,rough*rough*distanceToFront);
+            float2 spill = max(max(lo.yz-hit.yz,hit.yz-hi.yz),float2(0.));
+            float inside = 1.-smoothstep(0.,spread+.08,length(spill));
+            float3 samplePoint = float3(lo.x+spread,hit.yz);
+            float opening = openingXY.sample(probe,(samplePoint-lo)/(hi-lo)).y*inside;
+            float gloss = (1.-smoothstep(.36,.57,rough))*smoothstep(.08,.30,-r.x);
+            reflectedVisibility = mix(reflectedVisibility,opening,gloss);
+        }
+        env = mix(env,fill+max(env,daylight*.85)*reflectedVisibility,teaWeight);
+    }
     if (u.ambientContact.x > 0.0 && alpha >= 1.0) {
         amb *= ambientVisibility(i.position, u.ambientContact, contact);
     }
@@ -643,9 +710,20 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rgb=mix(base*.14,env,.18+.73*grazing);
         alpha=mix(alpha,.87,grazing);
     }
-    if(i.world.x>9.62&&i.world.x<21.9&&i.world.z>.12&&i.world.z<10.9&&i.world.y<3.42){
-        float3 d=float3(16.25,2.8,7.)-i.world;
-        rgb*=.71;rgb+=base*float3(1.,.63,.36)*max(dot(n,normalize(d)),.05)*4./(1.+dot(d,d));
+    if (teaWeight > 0.) {
+        // The pendant spans 1.25 m along the aisle. Its housing shields the
+        // ceiling and the diffuser lights the floor, walls and people beneath it.
+        float zLamp = clamp(i.world.z,6.375,7.625);
+        float3 d = float3(16.25,2.798,zLamp)-i.world;
+        float d2 = max(.0001,dot(d,d));
+        float3 l = d*rsqrt(d2);
+        float illuminance = teaWeight * smoothstep(-.08,.40,l.y) * 5.2 / (1.+d2);
+        float3 lampColor = float3(1.,.80,.60);
+        rgb += fixtureBRDF(base,metal,rough,n,v,l,.13*rsqrt(d2))*lampColor*illuminance;
+        // Broad indirect fill from the lit floor and painted walls. This also
+        // keeps the ceiling around the hood visible while its top stays opaque.
+        float bounce = .24*teaWeight/(1.+.43*d2);
+        rgb += base*(1.-metal)*lampColor*bounce;
         if(i.world.x>18.2 && i.world.y<2.16) {
             // Approximate the two shielded shelf strips by their nearest points.
             constexpr float2 strips[2]={{2.91,4.49},{5.70,7.66}};
@@ -664,7 +742,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 float distribution=a2/(3.14159*term*term);
                 float3 fresnel=f0+(1.-f0)*pow(1.-lDotH,5.);
                 float visibility=1./(4.*(lDotN*(1.-k)+k)*(ndv*(1.-k)+k));
-                float illumination=1.55*mask*lDotN/(1.+2.8*distanceSquared);
+                float illumination=1.55*teaWeight*mask*lDotN/(1.+2.8*distanceSquared);
                 rgb+=float3(1.,.88,.72)*illumination*
                     (base*(1.-metal)*.32+fresnel*min(1.8,distribution*visibility));
             }
