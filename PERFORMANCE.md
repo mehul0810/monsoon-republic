@@ -508,3 +508,30 @@ offscreen on the M1 Max measured GPU p95 of 8.326–8.491 ms in build 38 and
 respectively. The separate 1024 × 576 regional survey recorded 38 timed GPU
 samples with a 4.274 ms p95. Footpath inspection captures run outside those
 38 samples. These measurements exclude display presentation.
+
+## Households and walk-in ground floors in 1.4.26 (40)
+
+Three alternating runs of the same signed, 265-command shop-and-driving
+route on the M1 Max at 3840 × 2160 offscreen produced these GPU timings.
+
+| Build | GPU p95 across three runs | Slowest command |
+| --- | --- | --- |
+| 1.4.25 (39) | 13.399–13.782 ms | 38.919 ms |
+| 1.4.26 (40) | 13.764–14.120 ms | 18.559 ms |
+
+The separate regional session loads the 33-household roster, the expanded
+footways and the enterable homes. Its 38 timed 1024 × 576 captures recorded a
+7.128 ms GPU p95, a 16.180 ms maximum and 640.2 MiB of Metal allocations
+at the reporting point. The 26 footway studies run outside this timing set.
+
+A 4K study of Aarti’s route used the regional session. Each view had one
+warm-up command and 24 measured commands at the same pose.
+
+| View | Nearby household residents | GPU p50 | GPU p95 | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| Patil family at home | 3 | 7.571 ms | 11.234 ms | 11.386 ms |
+| Aarti on the street | 2 | 6.343 ms | 9.588 ms | 11.649 ms |
+| North iron market counter | 1 | 6.904 ms | 12.928 ms | 13.039 ms |
+
+These measurements cover GPU commands on one M1 Max. Display presentation,
+end-to-end frame pacing and base M1 performance were outside this study.

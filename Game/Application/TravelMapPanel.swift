@@ -14,6 +14,7 @@ final class TravelMapPanel: NSView {
   private let close = NSButton(title: "Close", target: nil, action: nil)
   private let footways: CityFootways?
   private let driving: Bool
+  private let originRoom: Bounds?
   private let onClose: () -> Void
   private let onPin: (TravelGuidance?) -> Void
   private var locations: [TravelDestination] = []
@@ -25,6 +26,7 @@ final class TravelMapPanel: NSView {
     canvas = TravelMapCanvas(origin: origin, buildings: session.layout.buildings)
     self.footways = footways
     driving = session.scene.driving
+    originRoom = session.layout.interiors.values.first(where: { $0.bounds.contains(origin) })?.bounds
     self.onClose = onClose
     self.onPin = onPin
     super.init(frame:.zero)
@@ -90,7 +92,10 @@ final class TravelMapPanel: NSView {
   @objc private func clearTarget() { onPin(nil); onClose() }
   @objc private func setTarget() {
     guard let target = selected else { return }
-    onPin(TravelGuidance(destination:target,path:canvas.route))
+    let preciseThrough = originRoom.flatMap { room in
+      canvas.route.firstIndex(where: { !room.contains($0) })
+    }
+    onPin(TravelGuidance(destination:target,path:canvas.route,preciseThrough:preciseThrough))
     onClose()
   }
   @objc private func changeScope() {
@@ -109,7 +114,9 @@ final class TravelMapPanel: NSView {
     canvas.route = []
     var travel: String
     if location.scale == .city, !driving, CityPlan.bounds.contains(canvas.origin),
-       let path = footways?.route(from:canvas.origin,to:location.point), !path.isEmpty {
+       let path = footways?.route(from:canvas.origin,to:location.point,
+         interiorObstacles: QuarterLandmarks.furniture + QuarterSession.benchLegs
+           + [TeaResident.stool, QuarterSession.serviceCounter]), !path.isEmpty {
       canvas.route = path
       let length = zip(path,path.dropFirst()).reduce(Float(0)) { $0 + simd_distance($1.0,$1.1) }
       travel = "Walking route · \(Int(length.rounded())) m"

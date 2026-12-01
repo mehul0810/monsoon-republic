@@ -1,3 +1,4 @@
+import AegisCore
 import MonsoonWorld
 import simd
 
@@ -34,7 +35,7 @@ extension QuarterStreetscape {
     for tree in CityPlan.trees { shadeTree(tree) }
   }
 
-  private mutating func frontage(_ lot: CityPlan.Lot, index: Int) {
+  mutating func frontage(_ lot: CityPlan.Lot, index: Int) {
     let b = lot.bounds, size = b.upper - b.lower, center = (b.lower + b.upper) / 2
     let x = center.x, z = center.y, width = size.x, depth = size.y
     let front = b.upper.y, left = b.lower.x
@@ -48,9 +49,19 @@ extension QuarterStreetscape {
     let finish: Finish = lot.use == .mill || lot.use == .school ? .firedBrick :
       industrial || lot.use == .civic ? .castConcrete : .limeRender
     let brick = V3(0.54,0.29,0.18)
-    // Reserve the forward 1.4 m of the plot for shaded arcades, decks and eaves.
-    box([x,height/2,z-0.7], [width,height,depth-1.4], finish, finish == .firedBrick ? brick : pigment)
-    box([x,0.19,z], [width,0.38,depth], .castConcrete, stone)
+    // Draw walls at their exact collision bounds; door and lintel share the
+    // same aperture. Upper mass and storeys retain the original footprint.
+    let room = CityInteriors.rooms[index].interior
+    for panel in room.walls {
+      wall(panel, 0, storey, finish, finish == .firedBrick ? brick : pigment)
+    }
+    wall(room.doorway, 2.50, storey, finish, finish == .firedBrick ? brick : pigment)
+    wall(b, 0, 0.037, .cement, stone)
+    wall(b, storey - 0.12, storey, .cement, stone)
+    if height > storey {
+      box([x,(height+storey)/2,z-0.7], [width,height-storey,depth-1.4],
+          finish, finish == .firedBrick ? brick : pigment)
+    }
     box([x,height+0.13,z-0.24], [width,0.26,depth-0.48], .castConcrete, stone)
     let bays = max(3, Int(width / (industrial ? 6 : 4.2)))
     let pitch = (width-1.4)/Float(bays)
@@ -58,6 +69,10 @@ extension QuarterStreetscape {
       let y = Float(floor)*storey
       for j in 0..<bays {
         let cx = left+0.7+(Float(j)+0.5)*pitch
+        let facadeShift: Float = floor == 0 ? 1.4 : 0
+        // The central ground-floor bay is the accessible entrance. Do not
+        // draw a door slab, railing, shutter or market stock across it.
+        if floor == 0 && j == bays/2 { continue }
         let garage = industrial && (lot.use != .mill || j == 1)
         let market = lot.use == .bazaar
         let opening = pitch*(garage || market ? 0.84 : 0.69)
@@ -65,67 +80,37 @@ extension QuarterStreetscape {
         let top: Float = garage ? 3.95 : market ? 2.69 : 2.64
         let shutter = garage || (market && j % 4 == 0)
         if lot.use == .flats && !(j == bays/2 && floor == 0) {
-          apartmentPane(center: [cx, y+(top+sill)/2, front-1.342], outward: [0, 0, 1],
+          apartmentPane(center: [cx, y+(top+sill)/2, front-1.342+facadeShift], outward: [0, 0, 1],
                         width: opening, height: top-sill, sill: sill, bay: pitch, storey: storey,
                         building: index + 43, floor: floor, column: j)
         } else {
-          box([cx,y+(top+sill)/2,front-1.375], [opening,top-sill,0.066],
+          box([cx,y+(top+sill)/2,front-1.375+facadeShift], [opening,top-sill,0.066],
               shutter ? .metal : .window, shutter ? V3(0.24,0.30,0.29) : V3(0.17,0.27,0.27))
         }
         if shutter {
           for rib in 1..<7 {
-            box([cx,y+sill+(top-sill)*Float(rib)/7,front-1.33], [opening,0.046,0.048], .metal, iron)
+            box([cx,y+sill+(top-sill)*Float(rib)/7,front-1.33+facadeShift], [opening,0.046,0.048], .metal, iron)
           }
         } else {
-          box([cx,y+(top+sill)/2,front-1.30], [0.064,top-sill,0.09], .metal, iron)
-          box([cx,y+top-0.38,front-1.30], [opening,0.06,0.09], .metal, iron)
-          box([cx,y+top+0.105,front-1.12], [opening+0.30,0.15,0.60], .castConcrete, stone)
+          box([cx,y+(top+sill)/2,front-1.30+facadeShift], [0.064,top-sill,0.09], .metal, iron)
+          box([cx,y+top-0.38,front-1.30+facadeShift], [opening,0.06,0.09], .metal, iron)
+          box([cx,y+top+0.105,front-1.12+facadeShift], [opening+0.30,0.15,0.60], .castConcrete, stone)
         }
         if lot.use == .flats && (j+floor+index)%3 != 1 {
           // Partly drawn woven blinds cut the repeated sky reflection at different heights.
           let drop = 0.32+Float((j*3+floor+index)%5)*0.14
           let blind = (j+floor)%3 == 0 ? V3(0.53,0.38,0.25) : V3(0.54,0.49,0.37)
-          box([cx,y+top-drop/2,front-1.25],[opening*0.96,drop,0.028],.wood,blind)
-          box([cx,y+top-drop,front-1.24],[opening*0.97,0.052,0.063],.wood,blind*0.63)
-        }
-        if floor == 0 && market && !shutter {
-          // Timber bins and tiered stock under the arcade, scaled to a standing vendor.
-          box([cx,0.80,front-0.60],[opening*0.86,0.86,0.83],.wood,[0.38,0.22,0.11])
-          box([cx,1.25,front-0.60],[opening*0.91,0.09,0.92],.wood,[0.51,0.34,0.16])
-          for bin in 0..<4 {
-            let bx = cx+(Float(bin)-1.5)*opening*0.214
-            box([bx,1.36,front-0.61],[opening*0.194,0.15,0.71],.wood,[0.31,0.18,0.09])
-            let palette = [V3(0.75,0.35,0.08),V3(0.36,0.15,0.123),V3(0.33,0.40,0.16)]
-            for stem in 0..<4 {
-              let sx = bx+(Float(stem%2)-0.5)*0.22, sz = front-0.62+Float(stem/2)*0.24
-              let r: Float = 0.135, y: Float = 1.43
-              let tip = V3(sx,y+0.21+0.035*Float(stem%2),sz)
-              let a = V3(sx-r,y,sz-r), b = V3(sx+r,y,sz-r)
-              let c = V3(sx+r,y,sz+r), d = V3(sx-r,y,sz+r)
-              let pigment = palette[(j+bin)%palette.count]
-              for (l,h) in [(b,a),(c,b),(d,c),(a,d)] {
-                let normal = simd_normalize(simd_cross(h-l,tip-l))
-                for p in [l,h,tip] {
-                  batches[.painted,default:[]].append(QuarterVertex(p,normal,[0,0],pigment))
-                }
-              }
-            }
-          }
-        }
-        if floor == 0 && j == bays/2 && !industrial && !market {
-          // Recessed timber entrance and a fixed pull give institutional and domestic
-          // fronts a human-sized threshold, independent of the glazing module.
-          box([cx,1.47,front-1.28],[1.08,2.18,0.13],.wood,[0.27,0.165,0.104])
-          box([cx,1.85,front-1.20],[0.71,0.79,0.033],.window,[0.25,0.30,0.26])
-          box([cx+0.36,1.26,front-1.16],[0.045,0.31,0.08],.metal,[0.53,0.46,0.29])
+          box([cx,y+top-drop/2,front-1.25+facadeShift],[opening*0.96,drop,0.028],.wood,blind)
+          box([cx,y+top-drop,front-1.24+facadeShift],[opening*0.97,0.052,0.063],.wood,blind*0.63)
         }
         let columnX = left+0.7+Float(j)*pitch
+        let railShift: Float = floor == 0 ? 0.205 : 0
         if lot.use == .flats {
-          box([cx,y+0.98,front-0.16],[pitch-0.06,0.082,0.085], .metal, iron)
-          box([columnX,y+0.53,front-0.16],[0.12,1.06,0.12], .metal, iron)
-          box([cx,y+0.37,front-0.19],[pitch-0.1,0.54,0.13], .limeRender, pigment*0.88)
+          box([cx,y+0.98,front-0.16+railShift],[pitch-0.06,0.082,0.085], .metal, iron)
+          box([columnX,y+0.53,front-0.16+railShift],[0.12,1.06,0.12], .metal, iron)
+          box([cx,y+0.37,front-0.19+railShift],[pitch-0.1,0.54,0.13], .limeRender, pigment*0.88)
         } else if !industrial {
-          box([columnX,y+storey/2,front-0.27],[0.28,storey,0.39], .castConcrete, stone)
+          box([columnX,y+storey/2,front-0.27+(floor == 0 ? 0.27 : 0)],[0.28,storey,0.39], .castConcrete, stone)
         }
       }
       if lot.use == .flats || lot.use == .civic || lot.use == .school {

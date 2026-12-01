@@ -10,12 +10,17 @@ struct TravelDestination: Equatable {
   let point: SIMD2<Float>
   let scale: TravelMapScale
 
-  static let city = CityAddresses.all.map {
-    Self(id: $0.id, name: $0.name, kind: $0.kind.label, point: $0.approach, scale: .city)
+  static let city = CityAddresses.all.map { address in
+    let family = CityHouseholds.families.first { $0.address == address.id }
+    let kind = family.map { "Home · " + $0.surname + " family" } ?? address.kind.label
+    return Self(id: address.id, name: address.name, kind: kind, point: address.approach, scale: .city)
   }.sorted { $0.name < $1.name }
 
   static let region = RegionalAtlas.stops.map {
     Self(id: "stop/" + $0.name, name: $0.name, kind: "Regional road", point: $0.point, scale: .region)
+  } + RegionalHomes.homes.map { home in
+    let family = CityHouseholds.regionalFamilies.first { $0.address == home.id }
+    return Self(id:home.id,name:(family?.surname ?? "Courtyard") + " home",kind:"Home",point:home.outside,scale:.region)
   } + RegionalFootways.routes.compactMap {
     guard let point = $0.points.last else { return nil }
     return Self(id: "footway/" + $0.name, name: $0.name, kind: "Footpath", point: point, scale: .region)
@@ -27,13 +32,21 @@ struct TravelGuidance {
   let destination: TravelDestination
   let path: [SIMD2<Float>]
   private(set) var index: Int = 0
-  init(destination: TravelDestination, path: [SIMD2<Float>]) {
+  private let preciseThrough: Int?
+  init(destination: TravelDestination, path: [SIMD2<Float>], preciseThrough: Int? = nil) {
     self.destination = destination
     self.path = path
+    self.preciseThrough = preciseThrough
   }
 
   mutating func update(at position: SIMD2<Float>) {
-    while index < path.count, simd_distance_squared(position, path[index]) < 3 * 3 { index += 1 }
+    while index < path.count {
+      // Interior turns and the doorway must not be skipped merely because
+      // they are close: a wall or furnishing may lie between waypoints.
+      let radius: Float = preciseThrough.map { index <= $0 } == true ? 0.45 : 3
+      guard simd_distance_squared(position, path[index]) < radius * radius else { break }
+      index += 1
+    }
   }
 
   func hint(at position: SIMD2<Float>, driving: Bool) -> String {

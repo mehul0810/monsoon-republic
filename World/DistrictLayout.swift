@@ -21,15 +21,29 @@ public enum DistrictLayout {
 
     public static func loadQuarter() throws -> StreetLayout {
         let core = try loadQuarterFixture()
+        var interiors = core.interiors
+        for room in CityInteriors.rooms {
+            guard let index = room.lotIndex else { preconditionFailure("Missing city lot index") }
+            interiors[core.buildings.count + index] = room.interior
+        }
+        for room in CityInteriors.galleryRooms {
+            guard let index = room.coreBuildingIndex, core.buildings[index] == room.interior.bounds
+            else { preconditionFailure("Gallery does not match fixture") }
+            interiors[index] = room.interior
+        }
         return StreetLayout(footprint: CityPlan.bounds, buildings: core.buildings + CityPlan.lots.map(\.bounds) + CityPlan.trees.map(\.bed),
                             playerStart: core.playerStart, carStart: core.carStart, goal: core.goal,
-                            interiors: core.interiors)
+                            interiors: interiors)
     }
 
     public static func loadRegion() throws -> StreetLayout {
         let city = try loadQuarter()
-        return StreetLayout(footprint: RegionalAtlas.bounds, buildings: city.buildings + RegionalAtlas.sites.map(\.bounds) + [RegionalAtlas.berthLip],
-                            playerStart: city.playerStart, carStart: city.carStart, goal: city.goal, interiors: city.interiors)
+        var interiors = city.interiors
+        for home in RegionalHomes.homes { interiors[city.buildings.count + home.siteIndex] = home.interior }
+        let furniture = RegionalHomes.homes.flatMap(\.furniture)
+        return StreetLayout(footprint: RegionalAtlas.bounds,
+                            buildings: city.buildings + RegionalAtlas.sites.map(\.bounds) + [RegionalAtlas.berthLip] + furniture,
+                            playerStart: city.playerStart, carStart: city.carStart, goal: city.goal, interiors: interiors)
     }
 
     private static func load(_ resource: String) throws -> StreetLayout {

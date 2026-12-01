@@ -141,6 +141,12 @@ struct QuarterSession {
   }
   var squat: Float = 0
   var regionalLife = RegionalLife()
+  var householdLife = HouseholdLife()
+  private(set) var devDepartureHeld = false
+  private(set) var devClockDelay: Float = 0
+  private var householdGreetingAfter: [String: Float] = [:]
+  /// Small fixture layouts retain their original always-present shopkeeper.
+  var devAtWork: Bool { layout.footprint != RegionalAtlas.bounds || householdLife.devAtWork }
   var encounters = Array(repeating: NeighborEncounter(), count: QuarterAdult.allCases.count)
   var cityClock: QuarterCityClock { QuarterCityClock(seconds: daylightSeconds) }
   private func seesPlayer(
@@ -169,7 +175,7 @@ struct QuarterSession {
       blockers: [Bounds([-0.88, -2.14], [0.88, 2.14])], padding: 0.02) >= d - 0.01
   }
   var canGreetDev: Bool {
-    available(.dev) && dev.canGreet(scene.player.position)
+    devAtWork && !devDepartureHeld && available(.dev) && dev.canGreet(scene.player.position)
       && seesPlayer(at: dev.position, heading: dev.heading)
   }
   private func available(_ who: QuarterAdult) -> Bool {
@@ -181,12 +187,18 @@ struct QuarterSession {
     let player = scene.player.position
     let minute = cityClock.minute
     let previousMinute = QuarterCityClock(seconds: max(0, daylightSeconds - dt)).minute
-    let visible = seesPlayer(at: dev.position, heading: dev.heading)
-    let scheduled = minute != previousMinute && [720, 960, 1140].contains(minute)
-    observe(.dev, at: dev.position, heading: dev.heading, visible: visible, dt: dt)
-    dev.advance(
-      dt, player: player, onFoot: visible && !encounters[QuarterAdult.dev.rawValue].needsSpace,
-      checkDoor: scheduled, bodyPresent: !scene.driving)
+    if devAtWork && devDepartureHeld {
+      // Preserve the existing collision-aware return path until Dev reaches his desk.
+      dev.makeRoom()
+      dev.advance(dt, player: player, onFoot: false, bodyPresent: !scene.driving)
+    } else if devAtWork {
+      let visible = seesPlayer(at: dev.position, heading: dev.heading)
+      let scheduled = minute != previousMinute && [720, 960, 1140].contains(minute)
+      observe(.dev, at: dev.position, heading: dev.heading, visible: visible, dt: dt)
+      dev.advance(
+        dt, player: player, onFoot: visible && !encounters[QuarterAdult.dev.rawValue].needsSpace,
+        checkDoor: scheduled, bodyPresent: !scene.driving)
+    }
     for i in walkers.indices {
       let w = walkers[i]
       let footfalls =
@@ -366,7 +378,7 @@ struct QuarterSession {
     clock = FixedStepClock()
   }
   static func floor(at p: SIMD2<Float>) -> Float {
-    if !CityPlan.bounds.contains(p) { return RegionalAtlas.surface(p) }
+    if !CityPlan.bounds.contains(p) { return RegionalHomes.floor(at: p) ?? RegionalAtlas.surface(p) }
     // Pedestrian pavements have short sloped kerbs at both edges.
     let distance = abs(abs(p.x) - 8.5)
     let crossDistance = CityPlan.avenueCrossings.map { abs(p.y - $0) }.min()!
@@ -379,7 +391,14 @@ struct QuarterSession {
       (layout.footprint != RegionalAtlas.bounds || !KesarOutcrop.blocksWalk(from: scene.player.position, to: p, radius: radius)),
       layout.footprint.contains(p, margin: -radius),
       !layout.pedestrianObstacles.contains(where: { $0.contains(p, margin: radius) }),
-      simd_distance_squared(p, dev.position) >= 0.59 * 0.59,
+      InhabitedRooms.at(p)?.furniture.contains(where: { $0.contains(p, margin: radius) }) != true,
+      (!devAtWork || simd_distance_squared(p, dev.position) >= 0.59 * 0.59),
+      !householdLife.local.contains(where: { actor in
+        if actor.routine.person.usesTeaPerformance && devAtWork { return false }
+        let next = simd_distance_squared(p, actor.pose.point)
+        let before = simd_distance_squared(scene.player.position, actor.pose.point)
+        return next < 0.62 * 0.62 && !(before < 0.62 * 0.62 && next > before)
+      }),
       !walkers.contains(where: { simd_distance($0.position, p) < 0.64 }),
       !TeaResident.stool.contains(p, margin: radius),
       !QuarterLandmarks.furniture.contains(where: { $0.contains(p, margin: radius) }),
@@ -422,7 +441,11 @@ struct QuarterSession {
         return false
       }
     }
-    for resident in [dev.position] + walkers.map(\.position) + regionalLife.local.map({ $0.pose.position }) {
+    let householdPositions = householdLife.local.compactMap { actor in
+      actor.routine.person.usesTeaPerformance && devAtWork ? nil : actor.pose.point
+    }
+    for resident in (devAtWork ? [dev.position] : []) + walkers.map(\.position)
+      + regionalLife.local.map({ $0.pose.position }) + householdPositions {
       let d = resident - pose.position
       if abs(simd_dot(d, f)) < 2.43 && abs(simd_dot(d, side)) < 1.15 { return false }
     }
@@ -436,12 +459,14 @@ struct QuarterSession {
   enum Interaction {
     case greet(QuarterAdult)
     case greetRegional(Int)
+    case greetHousehold(id: String, name: String)
     case enter
     case leave(SIMD2<Float>)
     case unavailable(String)
     var prompt: String? {
       switch self {
       case .greetRegional(let i): "E · Greet \(RegionalResident.roster[i].name) · \(RegionalResident.roster[i].job)"
+      case .greetHousehold(_, let name): "E · Greet \(name)"
       case .greet(let adult): "E · Greet \(adult.name)"
       case .enter: "E · Enter hatchback"
       case .leave: "E · Leave hatchback"
@@ -449,10 +474,38 @@ struct QuarterSession {
       }
     }
   }
+  private var householdCandidate: HouseholdLife.Actor? {
+    guard !scene.driving, transfer == nil, jumpHeight == 0,
+      simd_length_squared(lastWalkVelocity) < 7 else { return nil }
+    let player = scene.player.position
+    return householdLife.local.filter { actor in
+      let person = actor.routine.person
+      guard !(person.usesTeaPerformance && devAtWork),
+        time >= (householdGreetingAfter[person.id] ?? 0) else { return false }
+      let distance = simd_distance(player, actor.pose.point)
+      let atWork: Bool
+      switch actor.pose.activity { case .atWork: atWork = true; default: atWork = false }
+      let shop = CityInteriors.room(at: player)
+      let atAssignedCounter = atWork && shop?.id == person.workplace
+        && shop?.id == CityInteriors.room(at: actor.pose.point)?.id
+        && shop?.seller.map { simd_distance($0, actor.pose.point) < 0.45 } == true
+        && shop?.shopper.map { simd_distance($0, player) < 1.0 } == true
+      let reach: Float = atAssignedCounter ? 2.35 : 1.7
+      guard distance < reach,
+        seesPlayer(at: actor.pose.point, heading: actor.pose.heading, range: reach) else { return false }
+      // A seller can talk across a nearby counter; others need a clear short ray.
+      return atAssignedCounter || FollowCamera.clearDistance(from: actor.pose.point, toward: player,
+        blockers: [Self.serviceCounter], padding: 0.035) >= distance - 0.01
+    }.min { simd_distance_squared($0.pose.point, player) < simd_distance_squared($1.pose.point, player) }
+  }
+
   var interaction: Interaction {
     guard transfer == nil && jumpHeight == 0 else { return .unavailable("") }
     if !scene.driving, let i=regionalLife.eligible { return .greetRegional(i) }
     if canGreetDev { return .greet(.dev) }
+    if let actor = householdCandidate {
+      return .greetHousehold(id: actor.routine.person.id, name: actor.routine.person.name)
+    }
     if let neighbor = walkers.filter({
       available($0.adult) && seesPlayer(at: $0.position, heading: $0.heading, range: 1.85)
     })
@@ -500,6 +553,14 @@ struct QuarterSession {
                       duration: regionalLife.encounters[i].pause - time)
       }
       message(reply, spoken: true)
+    case .greetHousehold(let id, _):
+      guard let actor = householdLife.local.first(where: { $0.routine.person.id == id }) else { return }
+      householdGreetingAfter[id] = time + 8
+      let person = actor.routine.person
+      let eyeHeight = person.usesTeaPerformance ? QuarterAdult.dev.eyeHeight
+        : RegionalResident.roster[person.appearance.rawValue].eyeHeight
+      lookAtSpeaker(actor.pose.point, eyeHeight: eyeHeight, duration: 2.8)
+      message(actor.greeting, spoken: true)
     case .greet(let adult):
       greet(adult)
     case .leave(let point):
@@ -554,6 +615,32 @@ struct QuarterSession {
       greetingLook = nil
       input.changeView = false
       if !scene.driving && transfer == nil { shoulderView.toggle() }
+    }
+    if layout.footprint == RegionalAtlas.bounds {
+      let observer = scene.controlledPose.position
+      let nearDev = simd_distance_squared(observer, dev.position) < 65 * 65
+      let baseDevClock = (daylightSeconds - devClockDelay + 720).truncatingRemainder(dividingBy: 720)
+      let devClock = householdLife.effectiveDevClock(baseDevClock)
+      if let routine = HouseholdLife.cityResidents.first(where: { $0.routine.person.usesTeaPerformance })?.routine {
+        if !devDepartureHeld && householdLife.devAtWork
+          && routine.pose(daylightSeconds: devClock).activity != .atWork
+          && simd_distance(dev.position, TeaResident.home) > 0.01 && nearDev {
+          devDepartureHeld = true
+        }
+        if devDepartureHeld {
+          if !nearDev {
+            // Offscreen, the desk is the safe shared handoff for both representations.
+            dev = TeaResident()
+            devDepartureHeld = false
+          } else if simd_distance(dev.position, TeaResident.home) <= 0.01 {
+            devDepartureHeld = false
+          }
+          if devDepartureHeld { devClockDelay = (devClockDelay + dt).truncatingRemainder(dividingBy: 720) }
+        }
+      }
+      let adjusted = (daylightSeconds - devClockDelay + 720).truncatingRemainder(dividingBy: 720)
+      householdLife.update(daylightSeconds: daylightSeconds, observer: observer, devDaylightSeconds: adjusted,
+        player: !scene.driving && transfer == nil ? scene.player.position : nil, step: dt)
     }
     advanceNeighbors(dt)
     let jumpPressed = input.jump

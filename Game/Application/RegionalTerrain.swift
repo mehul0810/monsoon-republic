@@ -75,6 +75,10 @@ extension QuarterStreetscape {
     let step: Float = 10
     let count = Int(RegionalAtlas.sectorSize / step)
     let grid = RegionalTerrainGrid(origin: sector.lower, columns: count, rows: count, step: step)
+    let holes = RegionalHomes.homes.flatMap { [$0.interior.bounds, $0.ramp] }.filter {
+      $0.upper.x >= sector.lower.x && $0.lower.x <= sector.lower.x + RegionalAtlas.sectorSize
+        && $0.upper.y >= sector.lower.y && $0.lower.y <= sector.lower.y + RegionalAtlas.sectorSize
+    }
     for z in 0..<count {
       for x in 0..<count {
         let center = sector.lower + SIMD2(Float(x)+0.5,Float(z)+0.5)*step
@@ -91,13 +95,73 @@ extension QuarterStreetscape {
           appendHardGround(lowA,b.worldPoint,c.worldPoint, .cement)
           appendHardGround(lowA,c.worldPoint,lowD, .cement)
         } else {
-          batches[.regionalGround, default: []] += [a,b,c,a,c,d]
+          if holes.isEmpty {
+            batches[.regionalGround, default: []] += [a,b,c,a,c,d]
+          } else {
+            appendTerrainTriangle([a,b,c], excluding: holes)
+            appendTerrainTriangle([a,c,d], excluding: holes)
+          }
         }
         if RegionalAtlas.bank(center) < 8 {
           func water(_ v: QuarterVertex) -> V3 { [v.p.x,RegionalAtlas.waterLevel([v.p.x,v.p.z]),v.p.z] }
           let port = (1660...2450).contains(center.x) && center.y > 400
           quad(water(a),water(b),water(c),water(d),port ? .harbourWater : .window,
                port ? [0.044,0.129,0.122] : [0.075,0.29,0.29])
+        }
+      }
+    }
+  }
+
+  /// Subtract rectangular home footprints from a terrain triangle, preserving
+  /// interpolated position and shading on each original terrain plane.
+  private mutating func appendTerrainTriangle(_ triangle: [QuarterVertex], excluding holes: [Bounds]) {
+    func clip(_ polygon: [QuarterVertex], axis: Int, value: Float, greater: Bool) -> [QuarterVertex] {
+      guard !polygon.isEmpty else { return [] }
+      func coordinate(_ v: QuarterVertex) -> Float { axis == 0 ? v.p.x : v.p.z }
+      func inside(_ v: QuarterVertex) -> Bool { greater ? coordinate(v) >= value : coordinate(v) <= value }
+      var output = [QuarterVertex](), a = polygon.last!
+      for b in polygon {
+        let ai = inside(a), bi = inside(b)
+        if ai != bi {
+          let t = (value - coordinate(a)) / (coordinate(b) - coordinate(a))
+          var v = a
+          v.p = simd_mix(a.p, b.p, V4(repeating: t))
+          v.n = simd_mix(a.n, b.n, V4(repeating: t))
+          v.uv = simd_mix(a.uv, b.uv, V4(repeating: t))
+          v.tint = simd_mix(a.tint, b.tint, V4(repeating: t))
+          output.append(v)
+        }
+        if bi { output.append(b) }
+        a = b
+      }
+      return output
+    }
+    var polygons = [triangle]
+    for hole in holes {
+      var remainingPolygons = [[QuarterVertex]]()
+      for polygon in polygons {
+        let xs = polygon.map { $0.p.x }, zs = polygon.map { $0.p.z }
+        if xs.max()! <= hole.lower.x || xs.min()! >= hole.upper.x
+            || zs.max()! <= hole.lower.y || zs.min()! >= hole.upper.y {
+          remainingPolygons.append(polygon); continue
+        }
+        var inside = polygon
+        for (axis, value, greater) in [(0,hole.lower.x,true), (0,hole.upper.x,false),
+                                       (1,hole.lower.y,true), (1,hole.upper.y,false)] {
+          let outside = clip(inside, axis: axis, value: value, greater: !greater)
+          if outside.count >= 3 { remainingPolygons.append(outside) }
+          inside = clip(inside, axis: axis, value: value, greater: greater)
+          if inside.count < 3 { break }
+        }
+      }
+      polygons = remainingPolygons
+    }
+    for polygon in polygons where polygon.count >= 3 {
+      for i in 1..<(polygon.count - 1) {
+        let a = polygon[0], b = polygon[i], c = polygon[i+1]
+        let p = V3(a.p.x,a.p.y,a.p.z), q = V3(b.p.x,b.p.y,b.p.z), r = V3(c.p.x,c.p.y,c.p.z)
+        if simd_length_squared(simd_cross(q-p,r-p)) > 0.0000001 {
+          batches[.regionalGround, default: []] += [a,b,c]
         }
       }
     }

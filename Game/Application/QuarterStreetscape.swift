@@ -219,7 +219,8 @@ struct QuarterStreetscape {
     if expanded { outerDistrict() }
     let coreCount = layout.buildings.count - (expanded ? CityPlan.lots.count + CityPlan.trees.count : 0)
     for (i, b) in layout.buildings.prefix(coreCount).enumerated() {
-      if let room = layout.interiors[i] {
+      if let room = layout.interiors[i],
+        !CityInteriors.galleryRooms.contains(where: { $0.coreBuildingIndex == i && $0.interior == room }) {
         if i == QuarterLandmarks.hospital || i == QuarterLandmarks.tickets {
           publicRoom(room, hospital: i == QuarterLandmarks.hospital)
           continue
@@ -324,6 +325,9 @@ struct QuarterStreetscape {
       let c = (b.lower + b.upper) * 0.5
       let d = b.upper - b.lower
       let galleries = [0, 25].contains(i)
+      let galleryRoom = galleries ? layout.interiors[i].flatMap { room in
+        CityInteriors.galleryRooms.contains(where: { $0.coreBuildingIndex == i && $0.interior == room }) ? room : nil
+      } : nil
       let workshop = [1, 3].contains(i)
       let levels = 2 + (i * 7 % 4)
       let h = Float(levels) * 2.96 + 0.48
@@ -334,7 +338,18 @@ struct QuarterStreetscape {
         ? [0.56, 0.388, 0.253] : workshop ? [0.32, 0.416, 0.387] : colors[i % colors.count]
       // Core sits behind a pierced street facade. Glass, sill, frames and
       // the back of the reveal occupy distinct depths.
-      box([c.x - side * 0.17, h / 2, c.y], [d.x - 0.34, h, d.y], .plaster, tint)
+      if let room = galleryRoom {
+        for panel in room.walls {
+          wall(panel, 0, 2.96, .plaster, tint)
+        }
+        wall(room.doorway, 2.30, 2.96, .plaster, tint)
+        wall(b, 0, 0.037, .cement, curb)
+        wall(b, 2.84, 2.96, .cement, curb)
+        box([c.x - side * 0.17, (h + 2.96) / 2, c.y],
+            [d.x - 0.34, h - 2.96, d.y], .plaster, tint)
+      } else {
+        box([c.x - side * 0.17, h / 2, c.y], [d.x - 0.34, h, d.y], .plaster, tint)
+      }
       let bays = max(2, min(8, Int(d.y / 2.75)))
       let bay = d.y / Float(bays)
       if galleries || workshop || i == 2 {
@@ -346,16 +361,22 @@ struct QuarterStreetscape {
       let face = edge - side * 0.12
       for level in 0..<levels {
         let base = Float(level) * 2.96
-        box([face, base + 0.46, c.y], [0.24, 0.92, d.y], .plaster, tint)
+        if level != 0 || galleryRoom == nil {
+          box([face, base + 0.46, c.y], [0.24, 0.92, d.y], .plaster, tint)
+        }
         box([face, base + 2.64, c.y], [0.24, 0.68, d.y], .plaster, tint)
         for j in 0..<bays {
           let z = b.lower.y + (Float(j) + 0.5) * bay
+          if level == 0, let room = galleryRoom,
+             room.doorway.lower.y < z + bay / 2 && room.doorway.upper.y > z - bay / 2 { continue }
           let opening = min(workshop ? 2.06 : 1.68, bay - 0.32)
           let pier = (bay - opening) / 2
-          for sign: Float in [-1, 1] {
-            box(
-              [face, base + 1.61, z + sign * (bay - pier) * 0.5], [0.24, 1.40, pier], .plaster, tint
-            )
+          if level != 0 || galleryRoom == nil {
+            for sign: Float in [-1, 1] {
+              box(
+                [face, base + 1.61, z + sign * (bay - pier) * 0.5], [0.24, 1.40, pier], .plaster, tint
+              )
+            }
           }
           if galleries && level > 0 && j % 2 == 0 {
             for shutter: Float in [-1, 1] {
@@ -370,7 +391,8 @@ struct QuarterStreetscape {
               }
             }
           }
-          let glassX = edge - side * 0.31
+          // Ground-floor panes sit visibly outside the collision-matched wall.
+          let glassX = edge - side * 0.31 + (level == 0 && galleryRoom != nil ? side * 0.36 : 0)
           if galleries && level > 0 {
             apartmentPane(center: [glassX + side * 0.0175, base + 1.61, z], outward: [side, 0, 0],
                           width: opening, height: 1.40, sill: 0.91, bay: bay, storey: 2.96,
@@ -423,12 +445,14 @@ struct QuarterStreetscape {
       box([c.x, h + 0.12, c.y], [d.x + 0.16, 0.24, d.y + 0.16], .cement, curb)
       box([face, h + 0.32, c.y], [0.25, 0.45, d.y + 0.08], .plaster, tint)
       box([edge + side * 0.086, h * 0.5, b.lower.y + 0.23], [0.095, h, 0.095], .metal, iron)
-      let shopZ = c.y - bay * 0.42
-      box([edge + side * 0.055, 1.10, shopZ], [0.14, 2.20, 1.49], .metal, [0.164, 0.205, 0.192])
-      for slat in 0..<16 {
-        box(
-          [edge + side * 0.14, 0.11 + Float(slat) * 0.134, shopZ], [0.04, 0.024, 1.45], .painted,
-          [0.23, 0.259, 0.236])
+      if galleryRoom == nil {
+        let shopZ = c.y - bay * 0.42
+        box([edge + side * 0.055, 1.10, shopZ], [0.14, 2.20, 1.49], .metal, [0.164, 0.205, 0.192])
+        for slat in 0..<16 {
+          box(
+            [edge + side * 0.14, 0.11 + Float(slat) * 0.134, shopZ], [0.04, 0.024, 1.45], .painted,
+            [0.23, 0.259, 0.236])
+        }
       }
       if i % 2 == 0 {
         box([c.x, h + 0.80, c.y - 1.5], [2.1, 1.36, 1.74], .painted, [0.135, 0.168, 0.152])

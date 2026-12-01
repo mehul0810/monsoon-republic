@@ -365,12 +365,13 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         + (visitingCounter && s.teaFill < 1
           ? "Try the copper tea urn, or return to the car" : title))
     if summary.stringValue != text { summary.stringValue = text }
-    let place =
+    let landmark =
       s.layout.interiors[QuarterLandmarks.hospital]?.bounds.contains(
         s.scene.player.position, margin: -0.28) == true
       ? "Nira Hospital"
       : s.layout.interiors[QuarterLandmarks.tickets]?.bounds.contains(
         s.scene.player.position, margin: -0.28) == true ? "City Tickets" : RegionalAtlas.name(at: s.scene.driving ? s.scene.car.position : s.scene.player.position)
+    let place = InhabitedRooms.at(s.scene.controlledPose.position)?.name ?? landmark
     let controls =
       s.cityClock.display + " · " + place + " · "
       + (boarding == nil ? help : "Mouse to look")

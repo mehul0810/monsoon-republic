@@ -59,6 +59,7 @@ public struct CityFootways: Sendable {
         }
     }
     private let obstacles: [Bounds]
+    private let interiors: [StreetInterior]
     private let blocked: [Bool]
     private let weights: [UInt8]
     private let parent: [Int32]
@@ -94,10 +95,11 @@ public struct CityFootways: Sendable {
         if z + 1 < side { out.append(id + side) }
         return out
     }
-    private static func segmentClear(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ obstacles: [Bounds]) -> Bool {
+    private static func segmentClear(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ obstacles: [Bounds],
+                                     margin: Float = clearance) -> Bool {
         for box in obstacles {
-            let lo = box.lower - SIMD2<Float>(repeating: clearance)
-            let hi = box.upper + SIMD2<Float>(repeating: clearance)
+            let lo = box.lower - SIMD2<Float>(repeating: margin)
+            let hi = box.upper + SIMD2<Float>(repeating: margin)
             var enter: Float = 0, exit: Float = 1
             for axis in 0..<2 {
                 let d = b[axis] - a[axis]
@@ -124,10 +126,13 @@ public struct CityFootways: Sendable {
         return best?.0
     }
     public init(layout: StreetLayout) {
-        let obstacles = layout.pedestrianObstacles.filter {
+        // The exterior network must not cut across open interiors merely
+        // because their walls have doorways. Egress is planned separately.
+        let obstacles = layout.buildings.filter {
             $0.upper.x >= -250 && $0.lower.x <= 250 && $0.upper.y >= -250 && $0.lower.y <= 250
         }
         self.obstacles = obstacles
+        self.interiors = Array(layout.interiors.values)
         var blocked = [Bool](repeating: false, count: Self.count)
         for b in obstacles {
             // Clamp in Float before integer conversion: a finite world-space
@@ -263,7 +268,65 @@ public struct CityFootways: Sendable {
     }
     /// Returns nil for invalid or disconnected points. Routes contain bounded
     /// compressed grid steps; callers must handle live blockers and replanning.
-    public func route(from: SIMD2<Float>, to: SIMD2<Float>) -> [SIMD2<Float>]? {
+    public func route(from: SIMD2<Float>, to: SIMD2<Float>, interiorObstacles: [Bounds] = []) -> [SIMD2<Float>]? {
+        guard from.x.isFinite, from.y.isFinite, to.x.isFinite, to.y.isFinite else { return nil }
+        if let room = interiors.first(where: { $0.bounds.contains(from) }) {
+            guard interiorObstacles.count <= 32 else { return nil }
+            let knownFurniture = CityInteriors.room(at: from)?.furniture ?? []
+            let furniture = (knownFurniture + interiorObstacles).filter { item in
+                item.lower.x <= room.bounds.upper.x && item.upper.x >= room.bounds.lower.x
+                  && item.lower.y <= room.bounds.upper.y && item.upper.y >= room.bounds.lower.y
+            }
+            guard furniture.count <= 32 else { return nil }
+            let center = (room.doorway.lower + room.doorway.upper) / 2
+            let outside: SIMD2<Float>
+            switch room.facing {
+            case .lowX: outside = [room.bounds.lower.x - 0.7, center.y]
+            case .highX: outside = [room.bounds.upper.x + 0.7, center.y]
+            case .lowZ: outside = [center.x, room.bounds.lower.y - 0.7]
+            case .highZ: outside = [center.x, room.bounds.upper.y + 0.7]
+            }
+            // Visibility graph around expanded furniture corners. The exterior
+            // footprints remain blockers, except this room uses its true walls.
+            let blockers = obstacles.filter { b in
+                b != room.bounds && b.lower.x <= room.bounds.upper.x + 1
+                  && b.upper.x >= room.bounds.lower.x - 1 && b.lower.y <= room.bounds.upper.y + 1
+                  && b.upper.y >= room.bounds.lower.y - 1
+            } + room.walls + furniture
+            // Furniture anchors are authored for the controller's 0.28 m
+            // radius; keep a small numerical margin without excluding them.
+            let roomMargin: Float = 0.29
+            let pad = roomMargin + 0.02
+            var nodes = [from, outside]
+            for box in furniture {
+                let lo = box.lower - SIMD2<Float>(repeating: pad)
+                let hi = box.upper + SIMD2<Float>(repeating: pad)
+                for p: SIMD2<Float> in [[lo.x,lo.y], [lo.x,hi.y], [hi.x,lo.y], [hi.x,hi.y]]
+                    where room.bounds.contains(p, margin: -roomMargin) {
+                    nodes.append(p)
+                }
+            }
+            var distance = [Float](repeating: .infinity, count: nodes.count)
+            var previous = [Int](repeating: -1, count: nodes.count)
+            var visited = [Bool](repeating: false, count: nodes.count)
+            distance[0] = 0
+            for _ in nodes.indices {
+                guard let current = nodes.indices.filter({ !visited[$0] && distance[$0].isFinite })
+                    .min(by: { distance[$0] < distance[$1] }) else { break }
+                if current == 1 { break }
+                visited[current] = true
+                for next in nodes.indices where !visited[next] && next != current {
+                    guard Self.segmentClear(nodes[current], nodes[next], blockers, margin: roomMargin) else { continue }
+                    let cost = distance[current] + simd_distance(nodes[current], nodes[next])
+                    if cost < distance[next] { distance[next] = cost; previous[next] = current }
+                }
+            }
+            guard previous[1] >= 0, !interiors.contains(where: { $0.bounds.contains(outside) }),
+                  let exterior = route(from: outside, to: to) else { return nil }
+            var prefix = [nodes[1]], cursor = 1
+            while cursor != 0 { cursor = previous[cursor]; prefix.append(nodes[cursor]) }
+            return Array(prefix.reversed()) + Array(exterior.dropFirst())
+        }
         guard let a = Self.nearest(from, blocked: blocked, obstacles: obstacles),
               let b = Self.nearest(to, blocked: blocked, obstacles: obstacles), parent[a] >= 0, parent[b] >= 0 else { return nil }
         if simd_distance_squared(from, to) < 0.000001 { return [from] }

@@ -568,3 +568,13 @@ Esc closes the map. During a scripted presentation replay the map is disabled.
 layout. `RegionalFootwayTests` walks each regional path both ways through the
 game controller. Run `TravelMapTests` with `MR_MAP_REVIEW` set to a fresh
 directory to export the native city and regional map views.
+
+### Households, shops and regional homes
+
+Run the packaged game with `--regional-survey --output-dir NEW_DIRECTORY` and one of these environment flags.
+
+- `MONSOON_HOUSEHOLDS_QA=1` visits the Patil home and North iron market, records Aarti walking in each direction, greets her at the counter and returns to her home. The study seeds the clock and starting positions. It crosses both thresholds with ordinary movement input. Add `MONSOON_HOUSEHOLD_PROFILE=1` for 24 warmed 4K GPU commands in each of the family, commute and counter views.
+- `MONSOON_REGIONAL_HOMES_QA=1` follows a footway and enters one home each at Western Gate, Sangam and the foothills. Each visit records the approach, threshold and interior.
+- `MONSOON_FOOTWAYS_QA=1` runs the regional driving survey and captures both ends of each regional footpath. The unit tests walk each path in both directions.
+
+`CityInteriorTests` checks rendered openings and walks through all 54 added city doors. `RegionalHomesTests` checks the 20 regional doorways, graded thresholds, terrain clearance, furniture and family positions. `HouseholdLifeTests` samples a full 12-minute day for every seller. `HouseholdSurveyTests` covers greetings and Dev’s shift handoff. `InteriorFootwayTests` exercises guidance around interior furniture and full building footprints.

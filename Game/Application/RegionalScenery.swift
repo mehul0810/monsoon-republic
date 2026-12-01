@@ -250,6 +250,11 @@ extension QuarterStreetscape {
         let d=Float(i)*2.2-max(size.x,size.y)/2+1.1
         block(alongX ? d : 0,h+0.36,alongX ? 0 : d,1.20,0.72,1.20,.castConcrete,stone)
       }
+    case .courtyard, .hut:
+      if let index = RegionalAtlas.sites.firstIndex(where: { $0.bounds == site.bounds }),
+         let home = RegionalHomes.home(forSite: index) {
+        regionalHome(home, site: site)
+      }
     case .transitShed:
       sagarShed(site)
     case .freightStack:

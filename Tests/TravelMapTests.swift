@@ -56,6 +56,33 @@ final class TravelMapTests: XCTestCase {
     _ = scope.sendAction(scope.action,to:scope.target)
     XCTAssertEqual(picker.numberOfItems,TravelDestination.region.count)
     try render("region.png")
+    // Verify that the same keyboard-selectable map can pin a route from inside
+    // a furnished flat, with the front door included in the guidance.
+    var indoor = session
+    let home = try XCTUnwrap(CityInteriors.rooms.first { $0.id == "city.north-terraces" })
+    let start = try XCTUnwrap(home.household.last)
+    indoor.scene.player.position = start
+    let indoorPanel = TravelMapPanel(session:indoor,guidance:nil,footways:CityFootways.shared,
+      onClose:{},onPin:{pin = $0})
+    window.contentView = indoorPanel
+    let controls = children(indoorPanel)
+    let choices = try XCTUnwrap(controls.compactMap { $0 as? NSPopUpButton }.first)
+    let shopIndex = try XCTUnwrap(TravelDestination.city.firstIndex { $0.id == "city.north-iron-market" })
+    choices.selectItem(at:shopIndex)
+    _ = choices.sendAction(choices.action,to:choices.target)
+    XCTAssertEqual(indoorPanel.canvas.route.first,start)
+    XCTAssertEqual(indoorPanel.canvas.route.last,TravelDestination.city[shopIndex].point)
+    let pinButton = try XCTUnwrap(controls.compactMap { $0 as? NSButton }.first { $0.title == "Set destination" })
+    pinButton.performClick(nil)
+    XCTAssertEqual(pin?.destination.id,"city.north-iron-market")
+    indoorPanel.layoutSubtreeIfNeeded()
+    let indoorBitmap = try XCTUnwrap(indoorPanel.bitmapImageRepForCachingDisplay(in:indoorPanel.bounds))
+    indoorPanel.cacheDisplay(in:indoorPanel.bounds,to:indoorBitmap)
+    XCTAssertGreaterThan(indoorBitmap.pixelsWide,600)
+    if let directory {
+      try XCTUnwrap(indoorBitmap.representation(using:.png,properties:[:])).write(to:directory.appendingPathComponent("home-to-market.png"))
+    }
+
     closed = false
     let escape = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],
       timestamp:0,windowNumber:window.windowNumber,context:nil,characters:"\u{1b}",

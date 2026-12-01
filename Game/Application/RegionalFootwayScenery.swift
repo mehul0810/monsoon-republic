@@ -37,13 +37,23 @@ extension QuarterStreetscape {
           guard mid.x >= origin.x, mid.x < origin.x + size,
             mid.y >= origin.y, mid.y < origin.y + size else { continue }
           func vertex(_ p: SIMD2<Float>) -> V3 {
-            [p.x, RegionalAtlas.surface(p) + 0.028, p.y]
+            [p.x, QuarterSession.floor(at: p) + 0.028, p.y]
           }
           let start = a + delta * lo, end = a + delta * hi
           let startSide = simd_mix(firstSide, lastSide, SIMD2<Float>(repeating: lo))
           let endSide = simd_mix(firstSide, lastSide, SIMD2<Float>(repeating: hi))
-          quad(vertex(start + startSide), vertex(end + endSide),
-               vertex(end - endSide), vertex(start - startSide), .cement, [0.38, 0.35, 0.29])
+          var a = vertex(start + startSide), b = vertex(end + endSide)
+          var c = vertex(end - endSide), d = vertex(start - startSide)
+          // Terrain/road blending can curve across even a one-metre quad.
+          // Lift the quad only enough to keep both triangle centres above the
+          // physical walking surface, instead of burying the paving.
+          func deficit(_ p: V3, _ q: V3, _ r: V3) -> Float {
+            let center = (p + q + r) / 3
+            return QuarterSession.floor(at: [center.x, center.z]) + 0.004 - center.y
+          }
+          let lift = max(0, deficit(a,b,c), deficit(a,c,d))
+          a.y += lift; b.y += lift; c.y += lift; d.y += lift
+          quad(a, b, c, d, .cement, [0.38, 0.35, 0.29])
         }
       }
     }

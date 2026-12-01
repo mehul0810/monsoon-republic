@@ -28,7 +28,7 @@ struct PlayUniform {
   var eye = V4.zero, color = V4(repeating: 1), surface = V4.zero, motion = V4.zero, phase = V4.zero,
     interaction = V4.zero, posture = V4.zero, weather = V4.zero, sunlight = V4.zero,
     carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero, bedrock = V4.zero,
-    teaMinimum = V4.zero, teaMaximum = V4.zero
+    teaMinimum = V4.zero, teaMaximum = V4.zero, roomLight = V4.zero, roomBounds = V4.zero
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -138,9 +138,14 @@ struct QuarterViewpoint {
     eye = FollowCamera.clearEye(
       anchor: aim, target: target, eye: eye, blockers: layout.pedestrianObstacles,
       occluders: occluders)
+    if let room = InhabitedRooms.at(anchor), drive < 1 {
+      eye = FollowCamera.clearEye(anchor:aim,target:target,eye:eye,blockers:room.furniture,occluders:occluders)
+    }
     eye.y = max(ground + 0.20, eye.y)
     if layout.interiors.values.contains(where: { $0.bounds.contains([eye.x, eye.z]) }) {
-      eye.y = min(3.21, eye.y)
+      let eyeXZ = SIMD2(eye.x,eye.z)
+      let ceiling = InhabitedRooms.at(eyeXZ)?.clearHeight ?? 3.4
+      eye.y = min(QuarterSession.floor(at:eyeXZ) + ceiling - 0.23, eye.y)
     }
     if simd_distance(eye, target) < 0.035 { eye = target + direction * 0.035 }
     return Self(eye: eye, target: target)
@@ -159,7 +164,11 @@ final class QuarterPlayRenderer {
   let queue: any MTLCommandQueue
   private let shading: any MTLRenderPipelineState
   private let showers: any MTLRenderPipelineState
-  private let rainShelters: [V4]
+  private struct RainShelter {
+    let bounds: V4
+    let ceiling: Float
+  }
+  private let rainShelters: [RainShelter]
   private let glass: any MTLRenderPipelineState
   private let air: any MTLRenderPipelineState
   private let shadowPass: any MTLRenderPipelineState
@@ -217,6 +226,9 @@ final class QuarterPlayRenderer {
   private var spatialContactTargets: ContactTargets?
   private var district: [PlayDraw] = [], avatar: [PlayDraw] = [], body: [PlayDraw] = [], steeringWheel: [PlayDraw] = [],
     door: [PlayDraw] = [], wheels: [PlayDraw] = []
+  private var furnishedRooms: [String: [PlayDraw]] = [:]
+  private var nearbyFurnishings: [PlayDraw] = []
+  private var furnishingCell: SIMD2<Int>?
   private var activeSectors: [RegionalAtlas.Sector: [PlayDraw]] = [:]
   private var sectorAnchor: SIMD2<Int>?
   private var regionalDraws: [PlayDraw] = []
@@ -239,8 +251,10 @@ final class QuarterPlayRenderer {
     rainShelters =
       layout.interiors.sorted { $0.key < $1.key }.map {
         let b = $0.value.bounds
-        return V4(b.lower.x, b.lower.y, b.upper.x, b.upper.y)
-      } + [V4(awning.lower.x, awning.lower.z, awning.upper.x, awning.upper.z)]
+        let center = (b.lower+b.upper)/2
+        let ceiling = QuarterSession.floor(at:center) + (InhabitedRooms.at(center)?.clearHeight ?? 3.4)
+        return RainShelter(bounds:V4(b.lower.x,b.lower.y,b.upper.x,b.upper.y),ceiling:ceiling)
+      } + [RainShelter(bounds:V4(awning.lower.x,awning.lower.z,awning.upper.x,awning.upper.z),ceiling:awning.upper.y)]
     self.occluders = occluders
     guard let dev = MTLCreateSystemDefaultDevice(), let queue = dev.makeCommandQueue() else {
       throw QuarterDrawError.unavailable
@@ -453,6 +467,22 @@ final class QuarterPlayRenderer {
     return result
   }
 
+  private func prepareRooms(near position: SIMD2<Float>) throws {
+    let cell = SIMD2(Int(floor(position.x/8)),Int(floor(position.y/8)))
+    guard cell != furnishingCell else { return }
+    let center = SIMD2(Float(cell.x)*8+4,Float(cell.y)*8+4)
+    let rooms = (CityInteriors.rooms + CityInteriors.galleryRooms).filter {
+      $0.interior.bounds.contains(center,margin:20)
+    }
+    let visible = Set(rooms.map(\.id))
+    furnishedRooms = furnishedRooms.filter { visible.contains($0.key) }
+    for room in rooms where furnishedRooms[room.id] == nil {
+      furnishedRooms[room.id] = try upload(.cityRoom(room))
+    }
+    nearbyFurnishings = rooms.flatMap { furnishedRooms[$0.id] ?? [] }
+    furnishingCell = cell
+  }
+
   private func prepareRegion(near p: SIMD2<Float>) throws {
     guard layout.footprint == RegionalAtlas.bounds else { return }
     let coordinate = (p-RegionalAtlas.bounds.lower)/RegionalAtlas.sectorSize
@@ -555,6 +585,7 @@ final class QuarterPlayRenderer {
                            cached: upscale == nil ? nativeTargets : spatialTargets)
     if upscale == nil { nativeTargets = main } else { spatialTargets = main }
     try prepareRegion(near: s.scene.controlledPose.position)
+    try prepareRooms(near:s.scene.controlledPose.position)
     let passCenter = SIMD2(passOccluders.origin.x, passOccluders.origin.z)
     let nearRocks = outcrop != nil && simd_distance_squared(s.scene.controlledPose.position, passCenter) < 120*120
     let view = observation ?? QuarterViewpoint.follow(s, occluders: nearRocks ? passOccluders : occluders)
@@ -563,6 +594,10 @@ final class QuarterPlayRenderer {
     var u = PlayUniform()
     u.teaMinimum = teaDaylight.minimum
     u.teaMaximum = teaDaylight.maximum
+    if let room = InhabitedRooms.nearestFixture(to: s.scene.controlledPose.position) {
+      u.roomLight = V4(room.fixture, room.floor)
+      u.roomBounds = V4(room.bounds.lower.x, room.bounds.lower.y, room.bounds.upper.x, room.bounds.upper.y)
+    }
     let aspect = Float(output.width) / Float(output.height)
     let sy: Float = 1 / tan(0.50)
     let near: Float = 0.045
@@ -670,13 +705,19 @@ final class QuarterPlayRenderer {
       enc.setVertexBytes(&joints, length: MemoryLayout<PlayerJointUniform>.stride, index: 5)
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
-        transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil
+        transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil,
+        scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1]
       ) {
         var material = uniforms
         if residentPose {
           material.interaction = [0, 0, 0, 1]
           material.motion = [0, s.dev.stride, s.dev.gesture, s.dev.seated]
           material.phase.y = s.dev.cycle
+        }
+        if let scheduledDev {
+          material.interaction = [0, 0, 0, 1]
+          material.motion = [0, scheduledDev.pace, 0, 0]
+          material.phase.y = scheduledDev.cycle
         }
         if let walker {
           material.interaction = [0, 0, 0, 2]
@@ -689,7 +730,7 @@ final class QuarterPlayRenderer {
         for item in items where (item.surface.w < 1) == transparent {
           let energized =
             (item.surface.z == 14 && s.brakeLights) || (item.surface.z == 15 && s.scene.speed < -0.03)
-          material.color = V4(item.color, energized ? 1 : 0)
+          material.color = V4(item.color * tint, energized ? 1 : 0)
           material.surface = item.surface
           enc.setVertexBuffer(item.vertices, offset: 0, index: 0)
           enc.setVertexBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
@@ -713,6 +754,7 @@ final class QuarterPlayRenderer {
       if !depthOnly { draw(ridgeDraws, identity, 0) }
       draw(regionalDraws, identity, 0)
       if CityPlan.bounds.contains(s.scene.controlledPose.position,margin:400) { draw(district, identity, 0) }
+      draw(nearbyFurnishings, identity, 0)
       draw(roofCell, translate([16.6, 7.12, -17]), 0)
       draw(roofCell, translate([-16, 3.62, -14]), 0)
       if activeFit.enabled.x > 0 {
@@ -725,14 +767,35 @@ final class QuarterPlayRenderer {
       if activeFit.enabled.x > 0 {
         enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
       }
-      enc.setVertexBuffer(devPoses, offset: 0, index: 2)
-      let pos = s.dev.position
-      let residentModel =
-        translate([pos.x, QuarterSession.floor(at: pos), pos.y])
-        * rotate(.pi - s.dev.heading, [0, 1, 0])
-      draw(resident, residentModel, devCount, residentPose: true)
-      enc.setVertexBuffer(apron.poses, offset: 0, index: 2)
-      draw(apron.parts, residentModel, apron.count, residentPose: true)
+      if s.devAtWork {
+        enc.setVertexBuffer(devPoses, offset: 0, index: 2)
+        let pos = s.dev.position
+        let model = translate([pos.x, QuarterSession.floor(at: pos), pos.y])
+          * rotate(.pi - s.dev.heading, [0, 1, 0])
+        draw(resident, model, devCount, residentPose: true)
+        enc.setVertexBuffer(apron.poses, offset: 0, index: 2)
+        draw(apron.parts, model, apron.count, residentPose: true)
+      }
+      for actor in s.householdLife.local {
+        let person = actor.routine.person
+        if person.usesTeaPerformance && s.devAtWork { continue }
+        let pose = actor.pose, p = pose.point
+        let model = translate([p.x, QuarterSession.floor(at: p), p.y])
+          * rotate(.pi - pose.heading, [0, 1, 0])
+        if person.usesTeaPerformance {
+          enc.setVertexBuffer(devPoses, offset: 0, index: 2)
+          draw(resident, model, devCount, scheduledDev: (pose.speed, pose.cycle))
+          enc.setVertexBuffer(apron.poses, offset: 0, index: 2)
+          draw(apron.parts, model, apron.count, scheduledDev: (pose.speed, pose.cycle))
+        } else if regionalPeople.indices.contains(person.appearance.rawValue) {
+          let mesh = regionalPeople[person.appearance.rawValue]
+          // Stable, subtle clothing/skin variation using existing draw materials.
+          let variant = person.id.utf8.reduce(UInt32(0)) { ($0 &* 31) &+ UInt32($1) } % 3
+          let tint: V3 = variant == 0 ? [1, 1, 1] : variant == 1 ? [1, 0.98, 0.96] : [0.97, 1, 0.98]
+          enc.setVertexBuffer(mesh.poses, offset: 0, index: 2)
+          draw(mesh.parts, model, mesh.count, walker: (pose.speed, pose.cycle), tint: tint)
+        }
+      }
       for (walker, meshes) in zip(s.walkers, pedestrians) {
         let pos = walker.position
         let model =
@@ -851,12 +914,21 @@ final class QuarterPlayRenderer {
       scene(enc, depthOnly: false, uniforms: uniforms)
       if scissor == nil && rain > 0.01 {
         var droplets = uniforms
-        droplets.phase.w = Float(rainShelters.count)
+        // A drop is always within 10.5 m of the eye in each horizontal axis.
+        let nearby = rainShelters.filter { shelter in
+          let b = shelter.bounds
+          return eye.x >= b.x-11 && eye.z >= b.y-11 && eye.x <= b.z+11 && eye.z <= b.w+11
+        }
+        droplets.phase.w = Float(nearby.count)
+        droplets.bedrock.w = CityPlan.bounds.contains([eye.x,eye.z]) ? 0 : QuarterSession.floor(at:[eye.x,eye.z])
         enc.setRenderPipelineState(showers)
         enc.setDepthStencilState(readDepth)
         enc.setVertexBytes(&droplets, length: MemoryLayout<PlayUniform>.stride, index: 1)
-        rainShelters.withUnsafeBytes { bytes in
-          enc.setVertexBytes(bytes.baseAddress!, length: bytes.count, index: 3)
+        if nearby.isEmpty {
+          var unused = RainShelter(bounds:.zero,ceiling:0)
+          enc.setVertexBytes(&unused,length:MemoryLayout<RainShelter>.stride,index:3)
+        } else {
+          nearby.withUnsafeBytes { bytes in enc.setVertexBytes(bytes.baseAddress!,length:bytes.count,index:3) }
         }
         enc.drawPrimitives(
           type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: Int(1200 * rain))

@@ -8,7 +8,12 @@ import XCTest
 final class QuarterLandmarkTests: XCTestCase {
   func testPublicRoomsAndKerbsideRoute() throws {
     let layout = try DistrictLayout.loadQuarter()
-    XCTAssertEqual(layout.interiors.count, 3)
+    let fixture = try DistrictLayout.loadQuarterFixture()
+    XCTAssertEqual(Set(fixture.interiors.keys), [DistrictLayout.bootstrapRoomIndex, QuarterLandmarks.hospital, QuarterLandmarks.tickets])
+    for (index, original) in fixture.interiors {
+      XCTAssertEqual(try XCTUnwrap(layout.interiors[index]).walls, original.walls)
+    }
+    XCTAssertEqual(layout.interiors.count, fixture.interiors.count + CityInteriors.rooms.count + CityInteriors.galleryRooms.count)
     var labels = Set<String>()
     try QuarterMotionQA.visitLandmarks(layout) { state, name in
       guard let name else { return }

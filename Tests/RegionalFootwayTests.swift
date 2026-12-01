@@ -7,7 +7,7 @@ import simd
 final class RegionalFootwayTests: XCTestCase {
   func testPathsAreBoundedAndReachRoadAndFrontage() throws {
     XCTAssertEqual(Set(RegionalFootways.routes.map(\.name)).count, RegionalFootways.routes.count)
-    XCTAssertEqual(RegionalFootways.routes.count, 6)
+    XCTAssertEqual(RegionalFootways.routes.count, 26)
     for route in RegionalFootways.routes {
       XCTAssertGreaterThanOrEqual(route.points.count, 2, route.name)
       XCTAssertLessThanOrEqual(route.points.count, 8, route.name)
@@ -15,7 +15,12 @@ final class RegionalFootwayTests: XCTestCase {
       let end = try XCTUnwrap(route.points.last)
       let joinsRoad = RegionalAtlas.carriageway(start).distance < 7.5
       let joinsAnother = RegionalFootways.routes.contains { other in
-        other.name != route.name && other.points.contains { simd_distance($0, start) < 0.01 }
+        guard other.name != route.name else { return false }
+        return zip(other.points, other.points.dropFirst()).contains { a, b in
+          let d = b - a
+          let t = max(0, min(1, simd_dot(start - a, d) / simd_length_squared(d)))
+          return simd_distance(start, a + d * t) < 0.01
+        }
       }
       XCTAssertTrue(joinsRoad || joinsAnother, route.name)
       XCTAssertTrue(RegionalAtlas.sites.contains { site in
@@ -75,7 +80,7 @@ final class RegionalFootwayTests: XCTestCase {
         let a = vertices[i].p, b = vertices[i + 1].p, c = vertices[i + 2].p
         let center = (a + b + c) / 3
         XCTAssertGreaterThanOrEqual(center.y + 0.01,
-          RegionalAtlas.surface([center.x, center.z]), "buried paving on \(route.name)")
+          QuarterSession.floor(at: [center.x, center.z]), "buried paving on \(route.name)")
       }
     }
   }

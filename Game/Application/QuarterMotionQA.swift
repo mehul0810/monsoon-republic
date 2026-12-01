@@ -783,6 +783,31 @@ enum QuarterMotionQA {
       report("Turn GPU", turnGPUTimes)
       return
     }
+    if regionalSurvey && environment["MONSOON_REGIONAL_HOMES_QA"] == "1", export != nil {
+      try RegionalHomeSurvey.run(layout) { try render($0, $1) }
+      return
+    }
+    if regionalSurvey && environment["MONSOON_HOUSEHOLDS_QA"] == "1", export != nil {
+      let profile = environment["MONSOON_HOUSEHOLD_PROFILE"] == "1"
+      let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb,
+        width: 3840, height: 2160, mipmapped: false)
+      descriptor.usage = .renderTarget
+      descriptor.storageMode = .private
+      let target = profile ? renderer.device.makeTexture(descriptor: descriptor) : nil
+      if profile && target == nil { throw Failure.gpu }
+      try HouseholdSurvey.run(layout) { state, name in
+        try render(state, name)
+        guard let target, ["household-home-family", "household-worker-commute", "household-worker-at-counter"].contains(name) else { return }
+        try render(state, nil, timingOnly: true, timingTarget: target)
+        let start = timings.count
+        for _ in 0..<24 { try render(state, nil, timingOnly: true, timingTarget: target) }
+        let samples = Array(timings[start...])
+        guard samples.count == 24, let stats = FrameStatistics(milliseconds: samples, budget: 1000/60) else { throw Failure.gpu }
+        print(String(format: "%@ · 3840×2160 · 24 warm GPU commands · %d nearby household residents · p50 %.3f, p95 %.3f, max %.3f ms",
+                     name, state.householdLife.local.count, stats.medianMilliseconds, stats.p95Milliseconds, stats.maxMilliseconds))
+      }
+      return
+    }
     if regionalSurvey, let export {
       let full = MTLTextureDescriptor.texture2DDescriptor(
         pixelFormat: .bgra8Unorm_srgb, width: 3840, height: 2160, mipmapped: false)

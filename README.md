@@ -17,16 +17,13 @@ under the teal awning, enter the shop and return to the hatchback. Approach the 
 side or rear, press E and drive north to the turquoise road markings. Stop with room at
 the right-hand door to step out. The lower-left guide tracks the objective.
 
-From the tea shop, follow the cross street at z = 26 east to the homes and school in East Gardens, or west to the mill and bus station in Mill Exchange. The outer ring connects North Works and South Maidan. Names on the facades and the area beside the clock identify your location. Varsha Tea, Nira Hospital and City Tickets have interiors. The 52 new sites are exterior destinations.
+From the tea shop, follow the cross street at z = 26 east to the homes and school in East Gardens, or west to the mill and bus station in Mill Exchange. The outer ring connects North Works and South Maidan. Names on the facades and the area beside the clock identify your location. Walk through the street-level entrances to the 52 city sites, the two gallery buildings and the original tea shop, hospital and ticket office.
 
-At Tamarind Court, the other residential blocks and the two gallery buildings in
-Varsha, you can see furnished rooms through the closed windows. Walk along the
-frontage to see the room behind each frame from a changing angle. Some
-apartments have lamps on at dusk. The residential buildings stay closed.
+The ground floors of Varsha’s 13 residential addresses and 20 regional homes have families. Upper-storey windows still show furnished rooms from the street. Regional homes have level floors and paths to their entrances.
 
 To leave town by car, take the cross street at z = 26. East leads to Sagar Harbour. West leads across the estuary approach to Western Gate, then east across the Sangam toll bridge to the rail town and uphill to Kesar Pass. R returns you to Varsha Tea. The toll lodges are exterior landmarks. Snowfields, mangrove channels and distant urban blocks are first-pass scenery.
 
-Twelve original V14 adults appear in the region, including playable Kavya. Dev, Mei, Amara and Ritu keep their Varsha routines. Meet Idris on the harbour apron, Elena near the western courtyards, Mahesh at the toll lodge, Lin at Sangam station, Bisi on the field margin, Sofia on the estuary approach and Omar at the pass. Approach on foot where they can see you and press E when their name appears. Their walking routes, waits, replies and workwear follow their occupations.
+The region uses twelve original adult character models, including playable Kavya. Household members share these base models and clothing variants. Dev, Mei, Amara and Ritu keep their Varsha routines. Meet Idris on the harbour apron, Elena near the western courtyards, Mahesh at the toll lodge, Lin at Sangam station, Bisi on the field margin, Sofia on the estuary approach and Omar at the pass. Approach on foot where they can see you and press E when their name appears. Their walking routes, waits, replies and workwear follow their occupations.
 
 | Action | Control |
 |---|---|
@@ -39,6 +36,7 @@ Twelve original V14 adults appear in the region, including playable Kavya. Dev, 
 | Drive | W accelerates, S brakes to a short standstill then reverses, A/D steer about the rear axle |
 | Pour cutting chai at Varsha Tea | Stand near the counter tap and hold F. Hold G for the optional counter view. |
 | Greet a neighbor | Approach where they can see you and press E when their name appears. Their reply appears above the controls. |
+| Travel map | Press M to choose a named destination or clear a route. Esc returns to play. |
 | Restart | R |
 | Release mouse / close | Escape releases captured input. A second Escape closes the window. |
 
@@ -81,3 +79,9 @@ marker or select a named destination, then choose **Set destination**. The
 map pauses play. The city view can plot a pedestrian route to a frontage.
 The HUD gives the remaining direct distance and the direction of the next
 walking waypoint. The regional view shows the highway and local footpaths.
+
+### Meet a household and follow a seller
+
+Play starts at 09:00. Open the Varsha city map with **M**, select **North iron market** and set the destination. Walk in from the frontage, stand on the customer side of the counter and press **E** when Aarti’s name appears. Her home is **North terraces**, where Ashwin lives. Aarti normally leaves the counter at 16:30, about three minutes and 45 seconds after a fresh start. Stand to the side to watch her walk out. A seller waits if you block the way. One hour on the district clock takes 30 seconds of play. Opening the map pauses the clock.
+
+At **Rain court**, Leon and Mira live with their 18-year-old twins. Greet a family member to hear who lives there. At **Gulmohar court**, Anita and Ravi are an older couple. The regional map also lists family homes at Western Gate, Sangam and the foothills. Across the 33 addresses there are 85 named residents. Ten work at specific retail addresses and walk there from home. Other family members stay at their home. Upper floors, distant scenery and industrial sites outside Varsha have no additional household interiors.

@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct FootFit { float4x4 joints[6]; float4 enabled; };
@@ -231,8 +231,10 @@ float3 weatherSky(float3 dir, float4 weather, float dusk) {
     return mix(fair,deck*(1.-.64*dusk),weather.x*.90);
 }
 struct RainVertex { float4 position [[position]]; float alpha; };
+struct RainShelter { float4 bounds; float ceiling; };
+
 vertex RainVertex quarterRain(uint id [[vertex_id]],uint drop [[instance_id]],
-    constant Uniforms &u [[buffer(1)]],constant float4 *shelters [[buffer(3)]]) {
+    constant Uniforms &u [[buffer(1)]],constant RainShelter *shelters [[buffer(3)]]) {
     constexpr float2 corners[6]={{-1,0},{1,0},{1,1},{-1,0},{1,1},{-1,1}};
     float k=float(drop);
     float2 seed=float2(hash2(float2(k,19)),hash2(float2(k,71)))*21.;
@@ -241,15 +243,15 @@ vertex RainVertex quarterRain(uint id [[vertex_id]],uint drop [[instance_id]],
     float2 drift=float2(-.13,.045)*height;
     float2 xz=u.eye.xz+fract((seed+drift-u.eye.xz)/21.+.5)*21.-10.5;
     float2 c=corners[id%6];
-    float3 p=float3(xz.x,height,xz.y);
+    float3 p=float3(xz.x,height+u.bedrock.w,xz.y);
     float2 view=normalize(u.eye.xz-xz+float2(.0001,0));
     p.xz+=float2(-view.y,view.x)*c.x*.005;
     p+=float3(-.026,.165,.008)*c.y;
     float distance=length(xz-u.eye.xz);
     float a=.32*smoothstep(1.15,2.65,distance)*(1.-smoothstep(6.,10.3,distance))*smoothstep(.34,.58,height);
     for(int i=0;i<int(u.phase.w);i++){
-        float4 b=shelters[i];
-        if(all(xz>=b.xy)&&all(xz<=b.zw)&&height<3.6)a=0.;
+        float4 b=shelters[i].bounds;
+        if(all(xz>=b.xy)&&all(xz<=b.zw)&&p.y<shelters[i].ceiling)a=0.;
     }
     RainVertex o;o.position=u.vp*float4(p,1);o.alpha=a;return o;
 }
@@ -805,6 +807,16 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float grazing=pow(1.-ndv,4.);
         rgb=mix(base*.14,env,.18+.73*grazing);
         alpha=mix(alpha,.87,grazing);
+    }
+    if(u.roomBounds.x < u.roomBounds.z && all(i.world.xz >= u.roomBounds.xy) &&
+       all(i.world.xz <= u.roomBounds.zw) && i.world.y >= u.roomLight.w-.03 && i.world.y <= u.roomLight.y+.18) {
+        float3 offset = u.roomLight.xyz-i.world;
+        float d2 = max(.003,dot(offset,offset));
+        float3 l = offset*rsqrt(d2);
+        float falloff = 1.-smoothstep(45.,88.,d2);
+        float3 warm = float3(1.,.85,.68)*falloff;
+        rgb += warm*(fixtureBRDF(base,metal,rough,n,v,l,.18*rsqrt(d2))*
+                     (7.5*smoothstep(-.10,.28,l.y)/(1.+d2)) + base*(1.-metal)*(.19/(1.+.11*d2)));
     }
     if (teaWeight > 0.) {
         // The pendant spans 1.25 m along the aisle. Its housing shields the
