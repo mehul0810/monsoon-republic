@@ -157,6 +157,7 @@ final class QuarterPlayRenderer {
   let teaDaylightSetupMilliseconds: Double
   private let asphaltNormal: any MTLTexture
   private let terrainNormal: any MTLTexture
+  private let apartmentRooms: any MTLTexture
   private let reflectedFacades: [QuarterStreetscape.ReflectedFacade]
   private struct Targets {
     let hdr: any MTLTexture
@@ -363,7 +364,7 @@ final class QuarterPlayRenderer {
     let contactRig = try readFootContact("kavya", vertices: poseCount, hasSamples: true)
     footContact = contactRig
     let lookURL = try DistrictDecoration.quarterResource("kavya", extension: "look")
-    guard let lookData = try readExactPoseBytes(from: lookURL, expected: QuarterLookRig.byteCount),
+    guard let lookData = try readExactDistrictBytes(from: lookURL, expected: QuarterLookRig.byteCount),
           let lookRig = QuarterLookRig(data: lookData) else { throw QuarterDrawError.invalidPose }
     self.lookRig = lookRig
     bodyLegWeights = try legBuffer(contactRig.weights)
@@ -382,6 +383,7 @@ final class QuarterPlayRenderer {
     district += try draws(DistrictDecoration.authoredMesh("tea-urn"))
     let kit = QuarterStreetscape(layout.footprint == RegionalAtlas.bounds ? try DistrictLayout.loadQuarter() : layout)
     reflectedFacades = kit.reflectedFacades
+    apartmentRooms = try ApartmentRoomMaps.load(queue: queue, needed: kit.batches[.apartmentWindow] != nil)
     district += try upload(kit)
     if layout.footprint == RegionalAtlas.bounds { ridgeDraws = try upload(.regionalHorizon()) }
   }
@@ -811,6 +813,7 @@ final class QuarterPlayRenderer {
       enc.setFragmentTexture(outcrop?.cliffMaps?.normal ?? white, index: 11)
       enc.setFragmentTexture(teaDaylight.xy, index: 12)
       enc.setFragmentTexture(teaDaylight.z, index: 13)
+      enc.setFragmentTexture(apartmentRooms, index: 14)
       reflectedFacades.withUnsafeBytes { data in
         enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
       }

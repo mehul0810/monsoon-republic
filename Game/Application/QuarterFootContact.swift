@@ -1,5 +1,4 @@
 import AegisCore
-import Darwin
 import Foundation
 import MonsoonWorld
 import simd
@@ -10,23 +9,6 @@ struct QuarterFootFit {
   var leftThigh = identity, leftShin = identity, leftShoe = identity
   var rightThigh = identity, rightShin = identity, rightShoe = identity
   var enabled = SIMD4<Float>.zero
-}
-
-func readExactPoseBytes(from url: URL, expected: Int) throws -> Data? {
-  let descriptor = url.path.withCString { open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
-  guard descriptor >= 0 else { return nil }
-  let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-  defer { try? file.close() }
-  var info = stat()
-  guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
-        info.st_size == expected else { return nil }
-  var data = Data()
-  data.reserveCapacity(expected)
-  while data.count <= expected {
-    guard let part = try file.read(upToCount: expected + 1 - data.count), !part.isEmpty else { break }
-    data.append(part)
-  }
-  return data.count == expected ? data : nil
 }
 
 struct QuarterFootContact {
@@ -52,7 +34,7 @@ struct QuarterFootContact {
   static func read(from url: URL, vertices: Int, hasSamples: Bool) throws -> Self? {
     guard (1...4096).contains(vertices) else { return nil }
     let expected = 16 + (hasSamples ? 12 * 12 * 60 : 0) + vertices * 8
-    guard let data = try readExactPoseBytes(from: url, expected: expected) else { return nil }
+    guard let data = try readExactDistrictBytes(from: url, expected: expected) else { return nil }
     return Self(data: data, vertices: vertices, hasSamples: hasSamples)
   }
 

@@ -63,8 +63,14 @@ extension QuarterStreetscape {
         let sill: Float = garage || market || (j == bays/2 && floor == 0) ? 0.38 : 1.02
         let top: Float = garage ? 3.95 : market ? 2.69 : 2.64
         let shutter = garage || (market && j % 4 == 0)
-        box([cx,y+(top+sill)/2,front-1.375], [opening,top-sill,0.066],
-            shutter ? .metal : .window, shutter ? V3(0.24,0.30,0.29) : V3(0.17,0.27,0.27))
+        if lot.use == .flats && !(j == bays/2 && floor == 0) {
+          apartmentPane(center: [cx, y+(top+sill)/2, front-1.342], outward: [0, 0, 1],
+                        width: opening, height: top-sill, sill: sill, bay: pitch, storey: storey,
+                        building: index + 43, floor: floor, column: j)
+        } else {
+          box([cx,y+(top+sill)/2,front-1.375], [opening,top-sill,0.066],
+              shutter ? .metal : .window, shutter ? V3(0.24,0.30,0.29) : V3(0.17,0.27,0.27))
+        }
         if shutter {
           for rib in 1..<7 {
             box([cx,y+sill+(top-sill)*Float(rib)/7,front-1.33], [opening,0.046,0.048], .metal, iron)

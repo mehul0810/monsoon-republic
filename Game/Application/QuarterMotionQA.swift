@@ -324,7 +324,7 @@ enum QuarterMotionQA {
   }
   /// Tour on the ordinary movement path. Use the east service street to cross the
   /// old district; the exterior captures are taken from the player-controlled camera.
-  static func tourCity(_ layout: StreetLayout, sample: (QuarterSession, String) throws -> Void) throws {
+  static func tourCity(_ layout: StreetLayout, frontageStudies: Bool = false, sample: (QuarterSession, String) throws -> Void) throws {
     var visitor = QuarterSession(layout)
     func leg(_ axis: Int, _ target: Float) throws {
       let direction: Float = target >= visitor.scene.player.position[axis] ? 1 : -1
@@ -348,6 +348,53 @@ enum QuarterMotionQA {
     try leg(1,-63)
     try leg(0,160)
     try observe("city-east-housing", yaw: -0.56)
+    if frontageStudies {
+      // Branch from the existing route so these pedestrian studies cannot change
+      // the original tour or its saved city-east-housing view.
+      var frontage = visitor
+      func frontageStep() throws {
+        frontage.advance(StreetSimulation.fixedStep)
+        // Tamarind Court occupies x=132...166, z=-88.5...-69.5. Stay outside it.
+        guard frontage.scene.player.position.y > -68.5 else { throw Failure.route }
+      }
+      func frontageWalk(_ axis: Int, _ target: Float) throws {
+        let direction: Float = target >= frontage.scene.player.position[axis] ? 1 : -1
+        let key: UInt16 = axis == 0 ? (direction > 0 ? 13 : 1) : (direction > 0 ? 2 : 0)
+        frontage.input.key(key, pressed: true)
+        for _ in 0..<1800 where direction * (target - frontage.scene.player.position[axis]) > 0.025 {
+          try frontageStep()
+        }
+        frontage.input.key(key, pressed: false)
+        guard abs(frontage.scene.player.position[axis] - target) < 0.08 else { throw Failure.route }
+      }
+      func frontageView(_ name: String, yaw: Float, wetDusk: Bool = false) throws {
+        var view = frontage
+        view.look(dx: (yaw - view.yaw) / 0.0028, dy: (0.08 - view.pitch) / 0.0025)
+        view.daylightSeconds = wetDusk ? 360 : 0
+        view.weather = QuarterWeather()
+        if wetDusk { view.weather.advance(60) }
+        try sample(view, name)
+      }
+      try frontageWalk(1, -67.5)
+      try frontageWalk(0, 152)
+      try frontageView("tamarind-oblique-east", yaw: -0.32)
+      let passStart = frontage.scene.player.position.x
+      frontage.input.key(1, pressed: true)
+      for step in 0..<120 {
+        try frontageStep()
+        if step == 60 {
+          try frontageView("tamarind-front-day", yaw: 0)
+          try frontageView("tamarind-front-wet-dusk", yaw: 0, wetDusk: true)
+        }
+        if step.isMultiple(of: 2) {
+          try frontageView(String(format: "tamarind-pass-%04d", step / 2), yaw: 0)
+        }
+      }
+      frontage.input.key(1, pressed: false)
+      guard passStart - frontage.scene.player.position.x > 1 else { throw Failure.route }
+      try frontageWalk(0, 139)
+      try frontageView("tamarind-oblique-west", yaw: 0.32)
+    }
     try leg(0,-188)
     try observe("city-loom-hall", yaw: -0.68)
     try leg(0,-177)
@@ -726,7 +773,9 @@ enum QuarterMotionQA {
           print("Automated doorway interaction · " + name + " · " + cue)
         }
       }
-      try tourCity(layout) { try render($0, $1) }
+      try tourCity(layout, frontageStudies: true) { state, name in
+        try render(state, name, recordTiming: !name.hasPrefix("tamarind-"))
+      }
       try visitLandmarks(layout) { try render($0, $1) }
       try visitNeighbors(layout) { s, label in
         try render(s, label)

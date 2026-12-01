@@ -30,6 +30,7 @@ struct QuarterStreetscape {
     case cupGlass = 16
     case tea, stream, tapLever, displayGlass, streetLamp
     case limeRender = 25, castConcrete, firedBrick, distantLand, quaySlab, harbourWater, cabinGlass, regionalGround
+    case apartmentWindow = 34
   }
   // Only the near street-facing planes contribute to the hatch's local reflection.
   // Bounds, height, bay spacing and pigment come from the same visible facade.
@@ -370,7 +371,13 @@ struct QuarterStreetscape {
             }
           }
           let glassX = edge - side * 0.31
-          box([glassX, base + 1.61, z], [0.035, 1.40, opening], .window, [0.16, 0.23, 0.24])
+          if galleries && level > 0 {
+            apartmentPane(center: [glassX + side * 0.0175, base + 1.61, z], outward: [side, 0, 0],
+                          width: opening, height: 1.40, sill: 0.91, bay: bay, storey: 2.96,
+                          building: i, floor: level, column: j)
+          } else {
+            box([glassX, base + 1.61, z], [0.035, 1.40, opening], .window, [0.16, 0.23, 0.24])
+          }
           box([glassX + side * 0.033, base + 1.61, z], [0.045, 1.40, 0.041], .metal, iron)
           box([glassX + side * 0.03, base + 1.96, z], [0.045, 0.035, opening], .metal, iron)
           box([edge + side * 0.055, base + 0.91, z], [0.34, 0.09, opening + 0.16], .cement, curb)

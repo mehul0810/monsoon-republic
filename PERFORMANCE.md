@@ -366,3 +366,45 @@ driving route on an M1 Max at 3840 × 2160. Each sampled 265 GPU commands.
 | 1.4.20 (34) | 6.664–6.778 ms | 7.976–8.271 ms | 19.356 ms |
 
 These offscreen timings exclude display presentation.
+
+## Residential windows, 1.4.21 (35)
+
+Varsha's residential facades contain 343 projected panes. Of these, 316
+are in the outer residential blocks and 27 are in the original gallery
+buildings. Each closed pane uses six vertices in one shared material batch.
+The previous glass boxes used 36 vertices per pane. This removes 10,290
+vertices from those surfaces. The walls, frames, balcony rails and blinds
+still have geometry.
+
+Two photographed rooms share one sRGB cube array. The packaged base faces
+occupy 3,145,728 bytes. The nine mip levels occupy 4,194,288 logical texture
+bytes before driver padding. Parallax comes from intersecting the view ray
+with a room-sized box. Furniture stays in the photographs, and the balcony
+reflection approximates the local rail, parapet and soffit. Residential
+collision remains at the facade.
+
+Three alternating runs per signed build completed the 265-command shop and
+driving route at 3840 × 2160 offscreen on an M1 Max.
+
+| Build | GPU p50 range | GPU p95 range | Slowest sampled command |
+| --- | --- | --- | --- |
+| 1.4.20 (34) | 6.540–6.618 ms | 7.809–7.964 ms | 20.435 ms |
+| 1.4.21 (35) | 6.577–6.638 ms | 7.907–7.962 ms | 19.326 ms |
+
+The p95 ranges overlap. Both builds had individual commands over 16.67 ms.
+The runs exclude display presentation.
+
+At Tamarind Court, a separate test used the regional play renderer and the
+same three camera states in both builds. Each pose had eight warm-up draws
+followed by 24 serial draws at 3840 × 2160. All 24 wet-dusk draws included
+the road reflection. The two daylight poses used the dry path.
+
+| View | 1.4.20 GPU p50 / p95 | 1.4.21 GPU p50 / p95 |
+| --- | --- | --- |
+| Oblique daylight | 5.226 / 5.520 ms | 5.373 / 5.611 ms |
+| Front daylight | 5.154 / 5.566 ms | 5.416 / 5.695 ms |
+| Front wet dusk | 6.534 / 6.795 ms | 6.770 / 7.146 ms |
+
+The largest observed p95 increase was 0.351 ms at wet dusk. Each fixed pose
+was measured once per build. These samples exclude walking, streaming and
+display pacing.

@@ -177,6 +177,7 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
     o.clip=dot(u.clipPlane,float4(o.world,1));
     o.light=u.light*float4(o.world,1);
     o.normal=normalize((u.model*float4(n,0)).xyz);o.uv=a.uv.xy;o.color=float4((finish==23 || finish==24) ? a.p.xyz : a.tint.xyz*u.color.xyz,1.);
+    if(finish==34) o.color=a.tint; // Room dimensions and the bay's stable style.
     return o;
 }
 vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
@@ -441,6 +442,87 @@ float3 fixtureBRDF(float3 base, float metal, float rough, float3 n, float3 v,
     return nl*(base*(1.-metal)+fresnel*distribution*visibility);
 }
 
+// Intersect the sightline through a pane with its room in metres. +Z goes
+// inward, +Y up and +X to the right as seen from the pavement.
+float3 apartmentProbeDirection(float2 pane, float3 ray, float3 size) {
+    float3 origin=float3(pane,0.);
+    float3 boundary=float3(ray.x<0. ? -.5*size.x : .5*size.x,
+                           ray.y<0. ? 0. : size.y,size.z);
+    float3 travel=abs(boundary-origin)/max(abs(ray),float3(.00001));
+    float t=min(travel.x,min(travel.y,travel.z));
+    float3 hit=origin+ray*t;
+    return hit-float3(0.,1.48,size.z*.49);
+}
+
+float3 apartmentLight(float2 pane, float4 room, float3 normal, float3 view,
+                      float3 reflection, float dusk, float cloudCover,
+                      texturecube_array<float> maps, float footprint) {
+    constexpr sampler glass(coord::normalized,filter::linear,mip_filter::linear);
+    float3 right=cross(float3(0,1,0),normal);
+    float cosine=saturate(dot(view,normal));
+    float3 ray=float3(dot(-view,right),-view.y,cosine);
+    float3 direction=apartmentProbeDirection(pane,ray,room.xyz);
+    uint style=uint(round(room.w));
+    float swivel=(float((style>>1u)&7u)-3.5)*.075;
+    float2 rotation=normalize(float2(1.,swivel));
+    direction.xz=float2(dot(direction.xz,rotation),
+                        direction.z*rotation.x-direction.x*rotation.y);
+    uint roomIndex=style&1u;
+    float3 interior=maps.sample(glass,direction,roomIndex).rgb;
+    // Balance the photographed lamp light against the outdoor exposure. Only
+    // the occupied evening rooms retain the full warmth of the source.
+    bool lit=(style&0x8000u)!=0u;
+    float3 adjusted=interior*(roomIndex==0 ? float3(.77,.94,1.40) : float3(.92,.98,1.10));
+    float3 day=mix(float3(dot(adjusted,float3(.213,.715,.072))),adjusted,.62);
+    float transmission=.31+.08*float((style>>4u)&3u)/3.;
+    float3 evening=lit ? interior*float3(.70,.65,.58) : day*.07;
+    interior=mix(day*transmission*(1.-.24*cloudCover),evening,dusk);
+
+    // Some homes have a sheer curtain just inside the pane. Its hem and folds
+    // move independently of the far wall as the player walks past.
+    if(((style>>6u)&3u)!=0u) {
+        float2 cloth=pane+ray.xy*.16/max(cosine,.015);
+        float side=(style&0x100u)!=0u ? 1. : -1.;
+        float edge=room.x*(float((style>>9u)&3u)*.09-.13)
+                  + .045*sin(cloth.y*1.8+float(style&7u));
+        float width=max(.012,footprint);
+        float coverage=smoothstep(edge-width,edge+width,cloth.x*side);
+        float pleat=cloth.x*43.+.62*sin(cloth.x*13.+cloth.y*.7)+.34*sin(cloth.y*2.1);
+        float folds=.5+.5*cos(pleat);
+        folds=mix(folds,.5,smoothstep(.025,.095,footprint));
+        float3 fabric=mix(float3(.164,.153,.129),float3(.245,.228,.19),folds);
+        fabric*=mix(1.-.18*cloudCover,lit ? .46 : .16,dusk);
+        interior=mix(interior,fabric,.85*coverage);
+    }
+    if(normal.z>.5) {
+        // Reflection of the balcony in front of this bay. Its top rail is
+        // 1.182 m from the glass and its slab projects a further 0.16 m.
+        // Limit the model to the nearby bays at a grazing view.
+        float2 outward=float2(ray.x,ray.y)/max(cosine,.015);
+        float2 rail=pane+outward*1.182;
+        float reach=1.-smoothstep(room.x,room.x*1.5,abs(rail.x));
+        float blur=clamp(footprint,.012,.13);
+        float railMask=1.-smoothstep(.041,.041+blur,abs(rail.y-.98));
+        float parapet=1.-smoothstep(.27,.27+blur,abs(rail.y-.37));
+        float slab=smoothstep(room.y-.06,room.y+.05,pane.y+outward.y*1.342);
+        float ambient=1.-.55*dusk;
+        reflection=mix(reflection,float3(.20,.19,.17)*ambient,reach*max(parapet,slab));
+        reflection=mix(reflection,float3(.085,.104,.099)*ambient,reach*railMask);
+    }
+    float fresnel=.075+.925*pow(1.-cosine,5.);
+    return mix(interior,reflection,fresnel);
+}
+
+float3 quarterAerialPerspective(float3 rgb,float3 world,constant Uniforms &u) {
+    // A tree, a streamed slope and the coarse ridge behind it share the same air.
+    float highlands=smoothstep(760.,1500.,-u.eye.z);
+    float extinction=mix(.0033,mix(.00063,.00145,u.weather.x),highlands);
+    float fog=1.-exp(-length(world-u.eye.xyz)*extinction);
+    float3 air=mix(float3(.53,.59,.60),float3(.24,.21,.23),u.sunlight.w);
+    air=mix(air,float3(.295,.34,.367)*(1.-.64*u.sunlight.w),highlands*u.weather.x*.90);
+    return mix(rgb,air,fog);
+}
+
 fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[buffer(1)]],
                              texture2d<float> albedo [[texture(0)]], depth2d<float> shadow [[texture(1)]],
                              texture2d<float> roughMap [[texture(2)]], texture2d<float> complexion [[texture(3)]],
@@ -454,6 +536,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                              texture2d<float> cliffNormal [[texture(11)]],
                              texture3d<float> openingXY [[texture(12)]],
                              texture3d<float> openingZ [[texture(13)]],
+                             texturecube_array<float> apartmentRooms [[texture(14)]],
                              constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     constexpr sampler cmp(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
@@ -606,6 +689,16 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         env*=mix(.27,1.,smoothstep(skyline-.01,skyline+.025,r.y));
     }
     if(kind==10 || alpha<.9) env=streetReflection(i.world,r,rough,env,faces,int(u.phase.w));
+    if(kind==34) {
+        if(abs(geometricNormal.x)>.5) {
+            // Gallery glazing sits behind the masonry. Start beyond its own
+            // front plane before testing the facades across the avenue.
+            env=streetReflection(i.world+geometricNormal*.40,r,.18,env,faces,int(u.phase.w));
+        }
+        float3 glazed=apartmentLight(i.uv,i.color,geometricNormal,v,env,u.sunlight.w,u.weather.x,
+                                     apartmentRooms,length(fwidth(i.uv)));
+        return half4(half3(quarterAerialPerspective(glazed,i.world,u)),1);
+    }
     float ndl=max(dot(n,sun),0.), ndv=max(dot(n,v),.015),ndh=max(dot(n,h),0.),vdh=max(dot(v,h),0.);
     float3 f0=mix(float3(.04),base,metal);
     float3 f=f0+(1.-f0)*pow(1.-vdh,5.);
@@ -784,15 +877,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(kind==12) rgb+=base*1.65;
     if(kind==14 && u.color.w>.5) rgb+=float3(1.68,.035,.013);
     if(kind==15 && u.color.w>.5) rgb+=float3(1.22,1.17,.97);
-    // A tree, a streamed slope and the coarse ridge behind it share the same air.
-    float highlands=smoothstep(760.,1500.,-u.eye.z);
-    float extinction=mix(.0033,mix(.00063,.00145,u.weather.x),highlands);
-    float fog=1.-exp(-length(i.world-u.eye.xyz)*extinction);
-    float3 air=mix(float3(.53,.59,.60),float3(.24,.21,.23),u.sunlight.w);
-    // Use the mean overcast horizon from weatherSky for light scattered into
-    // the mountain view. A bright fair-weather veil makes a rainy ridge glow.
-    air=mix(air,float3(.295,.34,.367)*(1.-.64*u.sunlight.w),highlands*u.weather.x*.90);
-    return half4(half3(mix(rgb,air,fog)),half(alpha));
+    return half4(half3(quarterAerialPerspective(rgb,i.world,u)),half(alpha));
 }
 
 // Deterministic, periodic masonry recipes baked once into linear R8 mip chains.

@@ -19,6 +19,11 @@ the right-hand door to step out. The lower-left guide tracks the objective.
 
 From the tea shop, follow the cross street at z = 26 east to the homes and school in East Gardens, or west to the mill and bus station in Mill Exchange. The outer ring connects North Works and South Maidan. Names on the facades and the area beside the clock identify your location. Varsha Tea, Nira Hospital and City Tickets have interiors. The 52 new sites are exterior destinations.
 
+At Tamarind Court, the other residential blocks and the two gallery buildings in
+Varsha, you can see furnished rooms through the closed windows. Walk along the
+frontage to see the room behind each frame from a changing angle. Some
+apartments have lamps on at dusk. The residential buildings stay closed.
+
 To leave town by car, take the cross street at z = 26. East leads to Sagar Harbour. West leads across the estuary approach to Western Gate, then east across the Sangam toll bridge to the rail town and uphill to Kesar Pass. R returns you to Varsha Tea. The toll lodges are exterior landmarks. Snowfields, mangrove channels and distant urban blocks are first-pass scenery.
 
 Twelve original V14 adults appear in the region, including playable Kavya. Dev, Mei, Amara and Ritu keep their Varsha routines. Meet Idris on the harbour apron, Elena near the western courtyards, Mahesh at the toll lodge, Lin at Sangam station, Bisi on the field margin, Sofia on the estuary approach and Omar at the pass. Approach on foot where they can see you and press E when their name appears. Their walking routes, waits, replies and workwear follow their occupations.
@@ -38,6 +43,9 @@ Twelve original V14 adults appear in the region, including playable Kavya. Dev, 
 | Release mouse / close | Escape releases captured input. A second Escape closes the window. |
 
 Kavya uses baked V14 vertex poses for standing, walking, running, sprinting, crouching, squatting, jumping, landing, sitting, reaching for the door handle and working the tea tap.
+When you change direction on foot, her head turns toward the new path ahead of
+her shoulders. You can also look sideways, up or down with the mouse. On a
+sustained side glance, the neck tilts slightly and the upper body follows.
 A separate original canvas overshirt, twill trousers and shoes follow the same baked motion. Dev gets up from his stool to meet an arriving visitor, yields in the doorway and returns to his seat. Mei makes deliveries on the east pavement and usually has time for only a quick reply. Amara takes longer breaks by the tea frontage. Across the road, Ritu walks from her waiting spot to City Tickets to check the queue. Their pauses follow the district clock. Passing normally leaves them to their errands. If someone asks for room, back off a few steps and let them continue. Kavya’s tea-and-driving route stays under your control. The car has an articulated right-hand
 door, curved shell, laminated glazing, wrapped lamps, steered front wheels and a fitted driver seat. On entry Kavya walks to the driver’s door, grips the handle as the door cracks open, releases it and takes her seat. Mouse look stays available throughout.
 The unbranded body, rims and fictional VQ 204 plates are authored locally with

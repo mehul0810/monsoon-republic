@@ -259,7 +259,7 @@ including rain, an evening doorway, interior and driving views. This mode saves 
 only and does not change the game's display path.
 
 The packaged executable is `Monsoon Republic.app/Contents/MacOS/monsoon-republic`. Run
-`--district-frames --output-dir NEW_DIRECTORY` for 93 PNGs at 1024 × 576. The scripted
+`--district-frames --output-dir NEW_DIRECTORY` for 257 PNGs at 1024 × 576. The scripted
 keys and mouse deltas flow through the playable simulation. The native window and image
 export use the same actor deformation, shadows, materials, camera and HDR resolve.
 The native objective and controls panel is an AppKit overlay and appears only in the window.
@@ -499,3 +499,17 @@ After changing the shop openings or awning, regenerate the bundled field with
 `VARSHA_TEA_DAYLIGHT_CAPTURE=1 swift test --force-resolved-versions --filter VarshaTeaDaylightTests/testCaptureCanonicalField`.
 Review the changed resource with the frame check above. A changed room layout
 can bake its own field when the bundled geometry differs.
+
+### Residential windows
+
+Run `swift test --force-resolved-versions --filter ApartmentWindowTests` to check
+street-facing geometry, the walking route outside Tamarind Court and Metal
+readback of straight, oblique, upward and grazing rays in the shipped rooms.
+The GPU check also compares lit and unlit windows at wet dusk.
+
+The packaged district capture includes `tamarind-front-day.png`,
+`tamarind-front-wet-dusk.png` and east and west oblique views. Watch the
+60 numbered `tamarind-pass-*` frames at 30 fps. Follow a furnishing relative
+to its window frame as the player passes. Check the rails, mullions and
+curtains for masking and the surrounding pavement for lighting continuity.
+The 64 Tamarind images are excluded from the original district timing sample.
