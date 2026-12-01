@@ -202,6 +202,26 @@ final class MotionControlTests: XCTestCase {
       }
     }
   }
+  func testKavyaBlinksBrieflyAndFullyReopensBetweenBlinks() {
+    var previouslyClosed = false, durations: [Int] = []
+    var peaks: [Float] = []
+    for frame in 0..<780 {
+      let time = Float(frame) / 60
+      let amount = QuarterExpression.eyelid(at: time)
+      XCTAssertTrue((0...1).contains(amount))
+      XCTAssertEqual(amount, QuarterExpression.eyelid(at: time + 13), accuracy: 0.0001)
+      if amount > 0 {
+        if !previouslyClosed { durations.append(0); peaks.append(0) }
+        durations[durations.count - 1] += 1
+        peaks[peaks.count - 1] = max(peaks.last!, amount)
+      }
+      previouslyClosed = amount > 0
+    }
+    XCTAssertEqual(durations.count, 3)
+    XCTAssertTrue(durations.allSatisfy { (11...13).contains($0) })
+    XCTAssertTrue(peaks.allSatisfy { $0 > 0.97 })
+  }
+
   func testPlayableCaptureUsesCompleteLoop() throws {
     var named = Set<String>()
     try QuarterMotionQA.replay(layout: DistrictLayout.loadQuarter()) { _, name in
@@ -209,7 +229,7 @@ final class MotionControlTests: XCTestCase {
     }
     XCTAssertTrue(
       named.isSuperset(of: [
-        "idle-front", "sprint", "crouch-walk", "enter", "seated", "drive", "turn", "on-foot-again",
+        "idle-front", "face-blink", "face-reopened", "sprint", "crouch-walk", "enter", "seated", "drive", "turn", "on-foot-again",
         "restart", "counter-approach", "counter-study", "pour", "chai-ready",
       ]))
   }

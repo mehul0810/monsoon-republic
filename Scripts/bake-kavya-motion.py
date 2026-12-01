@@ -124,6 +124,15 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
             if not shop_resident and mode in ('walk','run') and b.name in ('pelvis','chest'):
                 twist=(.065 if mode=='walk' else .102)*a*(1 if b.name=='pelvis' else -1.65)
                 local=local @ Matrix.Translation(pivot) @ Matrix.Rotation(twist,4,'Y') @ Matrix.Translation(-pivot)
+            # For the playable lead, load the stance-side waist and let the upper chest
+            # counterbalance it. Neither leg nor the grounded simulation root is displaced.
+            if not shop_resident and not pedestrian and mode in ('walk','run') and b.name in ('lumbar','chest','neck'):
+                lean = math.cos(phase-.30)*(.052 if mode=='walk' else .075)
+                lean *= {'lumbar':1.,'chest':-.58,'neck':-.36}[b.name]
+                local = local @ Matrix.Translation(pivot) @ Matrix.Rotation(lean,4,'Z') @ Matrix.Translation(-pivot)
+            if shop_resident and mode=='welcome' and b.name in ('head','chest'):
+                glance=(.12+.065*math.sin(phase))*(1 if b.name=='head' else -.30)
+                local = local @ Matrix.Translation(pivot) @ Matrix.Rotation(glance,4,'Y') @ Matrix.Translation(-pivot)
             palette.append(palette[parents[i]] @ local if parents[i]>=0 else local)
         return palette
     # Absolute positions in millimetres and unit normals in signed 16-bit storage.
@@ -142,7 +151,18 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                 mats=matrices(mode,2*math.pi*f/samples)
                 normals=[m.to_3x3().inverted().transposed() for m in mats]
                 pp=[]; nn=[]
-                for v,n,w in zip(pos,norm,weights):
+                phase = 2*math.pi*f/samples
+                sway = (.21 if mode=='run' else .14)*math.sin(phase-.65)
+                hair_pivot = Vector((0.,1.505,-.16))
+                for index,(v,n,w) in enumerate(zip(pos,norm,weights)):
+                    if (not shop_resident and not pedestrian and mode in ('walk','run')
+                            and index>=body_count and v.y<hair_pivot.y and v.z<-.13):
+                        # Bend the shell and the raised strands together in bind space.
+                        # Ease from the nape into the free length, before head motion.
+                        fall = min(1., (hair_pivot.y-v.y)/.16)
+                        curl = Matrix.Rotation(sway*fall*fall,3,'Z')
+                        v = hair_pivot + curl @ (v-hair_pivot)
+                        n = curl @ n
                     vp=Vector((0,0,0)); vn=Vector((0,0,0))
                     for j,weight in w:
                         vp+=(mats[j] @ v)*weight

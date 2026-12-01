@@ -119,6 +119,8 @@ final class QuarterPlayRenderer {
   private let devCount: Int
   private let roofCell: [PlayDraw]
   private let resident: [PlayDraw]
+  private let apron: WalkingMesh
+  private let complexion: any MTLTexture
   private struct WalkingMesh {
     let parts: [PlayDraw]
     let poses: any MTLBuffer
@@ -223,6 +225,9 @@ final class QuarterPlayRenderer {
       }
       return tex
     }
+    let faceMap = try Data(contentsOf: DistrictDecoration.quarterResource("kavya-complexion", extension: "rgba"))
+    guard faceMap.count == 128 * 128 * 4 else { throw QuarterDrawError.resource }
+    complexion = try texture(128, 128, Array(faceMap), true)
     white = try texture(1, 1, [255, 255, 255, 255], true)
     let b = appearance.frontage.baseColor
     let r = appearance.frontage.metallicRoughnessMap
@@ -234,7 +239,7 @@ final class QuarterPlayRenderer {
     sd.storageMode = .private
     guard let sm = dev.makeTexture(descriptor: sd) else { throw QuarterDrawError.allocation }
     shadow = sm
-    func draws(_ mesh: SceneMesh, car: Bool = false, clothing: Bool = false) throws -> [PlayDraw] {
+    func draws(_ mesh: SceneMesh, car: Bool = false, clothing: Bool = false, kavya: Bool = false) throws -> [PlayDraw] {
       let vertices = mesh.vertices.map { QuarterVertex($0.position, $0.normal, $0.uv, [1, 1, 1]) }
       guard
         let vb = dev.makeBuffer(
@@ -252,6 +257,14 @@ final class QuarterPlayRenderer {
         // The authored car uses slot zero for clear-coated paint and slot two for laminated glass.
         let alpha: Float = car && sub.material.rawValue == 2 ? 0.52 : 1
         var finish: Float = clothing && tex != nil ? 13 : car && sub.material.rawValue == 0 ? 10 : 0
+        if kavya {
+          // Slots in the authored Kavya pack: clothed body, sclera and iris.
+          switch sub.material.rawValue {
+          case 0: finish = 23
+          case 4, 5: finish = 24
+          default: break
+          }
+        }
         if car && sub.material.rawValue == 3 { finish = 22 }
         if car && sub.material.rawValue == 4 { finish = 14 }
         if car && sub.material.rawValue == 9 { finish = 15 }
@@ -297,7 +310,11 @@ final class QuarterPlayRenderer {
     outfitCount = clothes.vertices.count
     outfitPoses = try readPoses("kavya-outfit", count: outfitCount)
     outfit = try draws(clothes, clothing: true)
-    avatar = try draws(player)
+    avatar = try draws(player, kavya: true)
+    let apronMesh = try DistrictDecoration.authoredMesh("dev-apron")
+    apron = try WalkingMesh(parts: draws(apronMesh, clothing: true),
+                            poses: readPoses("dev-apron", count: apronMesh.vertices.count, clips: 4),
+                            count: apronMesh.vertices.count)
     body = try draws(DistrictDecoration.authoredMesh("quarter-hatch"), car: true)
     door = try draws(DistrictDecoration.authoredMesh("quarter-door"), car: true)
     wheels = try draws(DistrictDecoration.authoredMesh("quarter-wheel"))
@@ -379,7 +396,7 @@ final class QuarterPlayRenderer {
     let lightView = look(lightTarget + sun * 46, lightTarget)
     u.light = simd_float4x4(diagonal: [1 / 26, 1 / 26, -1 / 92, 1]) * lightView
     u.interaction = [s.teaReach, s.teaFill, s.dispensing ? 1 : 0, 0]
-    u.posture = [s.squat, min(1, s.jumpHeight * 2.1), 0, 0]
+    u.posture = [s.squat, min(1, s.jumpHeight * 2.1), 0, QuarterExpression.eyelid(at: s.time)]
     u.motion = [s.crouch, s.stride, s.sprint, s.scene.driving ? 1 : 0]
     u.phase = [s.time / 3.4, s.gait / (2 * Float.pi), 0, 0]
     let car = s.scene.car
@@ -498,6 +515,8 @@ final class QuarterPlayRenderer {
         translate([pos.x, QuarterSession.floor(at: pos), pos.y])
         * rotate(.pi - s.dev.heading, [0, 1, 0])
       draw(enc, resident, residentModel, devCount, shadowing, residentPose: true)
+      enc.setVertexBuffer(apron.poses, offset: 0, index: 2)
+      draw(enc, apron.parts, residentModel, apron.count, shadowing, residentPose: true)
       for (walker, meshes) in zip(s.walkers, pedestrians) {
         let pos = walker.position
         let model =
@@ -563,6 +582,7 @@ final class QuarterPlayRenderer {
     enc.setRenderPipelineState(shading)
     enc.setFragmentTexture(shadow, index: 1)
     enc.setFragmentTexture(roughness, index: 2)
+    enc.setFragmentTexture(complexion, index: 3)
     reflectedFacades.withUnsafeBytes { data in
       enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
     }

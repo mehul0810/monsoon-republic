@@ -70,7 +70,7 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
     o.world=(u.model*float4(p,1)).xyz;
     o.position=u.vp*float4(o.world,1);
     o.light=u.light*float4(o.world,1);
-    o.normal=normalize((u.model*float4(n,0)).xyz);o.uv=a.uv.xy;o.color=a.tint.xyz*u.color.xyz;
+    o.normal=normalize((u.model*float4(n,0)).xyz);o.uv=a.uv.xy;o.color=(finish==23 || finish==24) ? a.p.xyz : a.tint.xyz*u.color.xyz;
     return o;
 }
 vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]]) {return placed(id,v,u,poses);}
@@ -144,7 +144,7 @@ float3 streetReflection(float3 world, float3 ray, float roughness, float3 sky,
 }
 fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[buffer(1)]],
                              texture2d<float> albedo [[texture(0)]], depth2d<float> shadow [[texture(1)]],
-                             texture2d<float> roughMap [[texture(2)]], constant RouteFace *faces [[buffer(2)]]) {
+                             texture2d<float> roughMap [[texture(2)]], texture2d<float> complexion [[texture(3)]], constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     constexpr sampler cmp(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
     float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
@@ -177,6 +177,33 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rough=.36+.10*noise2(i.uv*3.);
     } else if(kind==13) {
         base*=albedo.sample(tile,i.uv*14.).rgb;
+    } else if(kind==23 || kind==24) {
+        float3 bind=i.color;
+        base=u.color.rgb*albedo.sample(tile,i.uv).rgb;
+        constexpr sampler skinSampler(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
+        float2 faceUV=(bind.xy-float2(-.089,1.423))/float2(.178,.186);
+        float4 pigment=complexion.sample(skinSampler,faceUV);
+        if(kind==23) {
+            float mask=smoothstep(1.422,1.449,bind.y)*smoothstep(-.044,-.004,bind.z);
+            base*=mix(float3(1.),2.*pigment.rgb,mask);
+            rough=mix(rough,pigment.a,mask);
+        } else {
+            // An upper/lower lid mask follows the original eye surfaces in head space.
+            // The iris and white share one aperture at every pose and viewing direction.
+            float side=abs(bind.x);
+            float uEye=clamp((side-.031)/.0145,-1.,1.);
+            float halfArc=sqrt(max(0.,1.-uEye*uEye));
+            float axis=1.5419+.0017*uEye;
+            float top=axis+.0055*halfArc, bottom=axis-.0038*halfArc;
+            float blink=u.posture.w;
+            top=mix(top,bottom+.0002,blink);
+            float aa=max(.00045,fwidth(bind.y)*.6);
+            float lid=max(smoothstep(top-aa,top+aa,bind.y),1.-smoothstep(bottom-aa,bottom+aa,bind.y));
+            float lash=1.-smoothstep(.0003,.0016+aa,abs(bind.y-top));
+            base=mix(base,float3(.285,.146,.086)*2.*pigment.rgb,lid);
+            base*=1.-.43*lash;
+            rough=mix(.25,.59,lid);
+        }
     } else if(kind==0) {
         base*=albedo.sample(tile,i.uv).rgb;
     }

@@ -1,4 +1,4 @@
-"""Fit an original overshirt, trousers and shoes to the delivered clothed V14 Kavya.
+"""Fit original outerwear to the delivered clothed street characters.
 Run with background Blender, the unchanged V14 workbench, and the shipped Kavya bake.
 No photo, source rig, image or third-party garment is embedded in the exports.
 """
@@ -16,10 +16,10 @@ import numpy as np
 DISTRICT = Path(__file__).resolve().parents[1] / "Assets/District"
 EXPECTED = "106009be56edbf8358895d6bada4192a5320a85f97707e45148677f09f1ad633"
 if hashlib.sha256(Path(bpy.data.filepath).read_bytes()).hexdigest() != EXPECTED:
-    raise ValueError("Load the delivered V14 workbench before fitting Kavya.")
+    raise ValueError("Load the delivered V14 workbench before fitting the garments.")
 
 actor = sys.argv[sys.argv.index("--")+1] if "--" in sys.argv else "Kavya"
-if actor not in ("Kavya","Mei","Amara"): raise ValueError(actor)
+if actor not in ("Kavya","Mei","Amara","Dev"): raise ValueError(actor)
 prefix = actor.lower()
 scene = bpy.data.scenes["NPC V14 | "+actor]
 bpy.context.window.scene = scene
@@ -34,7 +34,8 @@ skin = base["submeshes"][0]
 tris = np.array(base["indices"][skin["indexStart"]:skin["indexStart"]+skin["indexCount"]]).reshape(-1,3)
 body_weights = runpy.run_path(str(Path(__file__).with_name("bake-kavya-motion.py")))["body_weights"]
 body_count = int(tris.max()) + 1
-bindings = body_weights(scene, body, vertices[:body_count], 3000 if actor=="Kavya" else 1150)
+budget = {"Kavya": 3000, "Dev": 2450, "Mei": 1150, "Amara": 1150}[actor]
+bindings = body_weights(scene, body, vertices[:body_count], budget)
 arm = [sum(w for name,w in groups if name.startswith(("upper_arm", "forearm", "hand")))
        for groups in bindings] + [0.] * (len(vertices)-body_count)
 
@@ -61,7 +62,7 @@ if actor=="Mei":
 elif actor=="Amara":
     materials[canvas]=([.53,.28,.08],.77)
     materials[twill]=([.043,.088,.12],.82)
-bindings, indices, lookup = [], [[] for _ in materials], {}
+bindings, lookup = [], {}
 main_edges = {}
 layers = []
 
@@ -71,53 +72,86 @@ def layer(mat, fields, offset, label):
 def fold(center,width):
     return np.exp(-((y-center)/width)**2)
 
-shirt_ease = .013 + .009*(1-arm) + .005*np.cos(x*58+z*8)**2*(1-arm)
-# Let the back hem fall away from the waist. Gentle folds converge at the armhole.
-shirt_ease += .009*fold(.86,.07) + .006*np.sin(y*82+z*22)*arm*fold(1.095,.079)
-if actor=="Kavya":
-    # The overshirt hangs from a sewn yoke. Two sides of the inverted box pleat
-    # release gradually below the seam rather than stretching the waist sideways.
-    back = np.maximum(-nz,0)*(1-arm)
-    length = np.clip((1.25-y)/.055,0,1)*np.clip((y-.85)/.085,0,1)
-    shirt_ease += back*length*(.013*np.exp(-((np.abs(x)-.029)/.014)**2)+.005)
-pant_ease = .014 + .012*fold(.225,.13)+.004*np.sin(120*y+14*z)*fold(.126,.045) + .007*fold(.70,.15) + .005*np.cos(64*x+z*17)**2
-pant_ease += .008*(.5+.5*np.sin(121*y+32*z+19*np.abs(x)))*fold(.48,.081)
-shoe_ease = .009 + .010*(1-np.abs(ny)) + .008*np.maximum(nz,0)
-layer(twill,trousers,pant_ease,"trousers")
-layer(seam,trousers+[z+.103,-z-.079,np.abs(nx)-.53],pant_ease+.002,"outseams")
-layer(twill,trousers+[.104-y],pant_ease+.0045,"trouser hems")
-layer(canvas,shirt,shirt_ease,"overshirt")
-layer(rib,shirt+[.029-(y-hem),arm-.48],shirt_ease+.004,"rolled cuffs")
-layer(canvas,shirt+[.019-(y-hem),.52-arm],shirt_ease+.004,"hem binding")
-layer(rib,shirt+[.027-(neckline-y),.116-np.abs(x)],shirt_ease+.0045,"collar stand")
-layer(canvas,shirt+[x+.014,.014-x,nz-.30],shirt_ease+.006,"front placket")
-# A single applied chest pocket with a folded top and angled lower corners.
-pocket = [x-.033,.118-x,y-1.105-.36*np.abs(x-.076),1.229-y,nz-.33]
-layer(canvas,shirt+pocket,shirt_ease+.009,"patch pocket")
-layer(rib,shirt+pocket+[y-1.217],shirt_ease+.011,"pocket welt")
-layer(rib,shirt+[y-1.241+.13*np.abs(x),1.257-y-.13*np.abs(x), -nz-.32,.46-arm],
-      shirt_ease+.003,"back yoke seam")
-if actor=="Kavya":
-    yoke = shirt+[y-1.251+.13*np.abs(x),-nz-.30,.49-arm]
-    layer(canvas,yoke,shirt_ease+.008,"double shoulder yoke")
-    layer(canvas,shirt+pocket+[y-1.197],shirt_ease+.014,"folded pocket flap")
-# Two collar leaves turn over from the stand at the front neckline.
-for side in (-1,1):
-    along=x*side
-    layer(canvas,shirt+[along-.011,.077-along,nz-.27,neckline-y-.008,
-                        y-1.252-.64*np.abs(along-.046)],shirt_ease+.009,"collar leaf")
-for height in [0.91,1.02,1.13,1.24]:
-    layer(hardware,shirt+[x+.006,.006-x,y-height+.006,height+.006-y,nz-.34],shirt_ease+.010,"snap")
-layer(leather,shoes,shoe_ease,"shoes")
-layer(sole,shoes+[.025-y],shoe_ease+.005,"soles")
-layer(leather,shoes+[y-.087],shoe_ease+.005,"shoe collars")
-for sign in [-1,1]:
-    across=sign*x-.17
-    for at in [-.074,-.053,-.032]:
-        for slant in [-.32,.32]:
-            stripe=z-at-slant*across
-            layer(seam,shoes+[sign*x-.10,ny-.38,across+.033,.033-across,
-                              stripe+.0025,.0025-stripe],shoe_ease+.004,"woven laces")
+if actor=="Dev":
+    # Work apron cut on Dev's torso and upper thighs. The notched hem splits
+    # over the thighs during sitting. The shoulder tapes continue down the back.
+    materials = [([.34,.158,.051],.83), ([.135,.078,.042],.86), ([.48,.365,.215],.77),
+                 ([.175,.240,.224],.86)]
+    torso = [.40-arm]
+    # A work shirt underneath covers the shoulders and upper arms. Its collar
+    # drops at the sternum and the short sleeves end above the bent elbow.
+    cuff = .937+.178*arm
+    collar = 1.394-.063*np.maximum(nz,0)*np.exp(-(x/.075)**2)
+    shirt = [y-cuff,collar-y]
+    layer(3,shirt,.0075,"work shirt")
+    layer(3,shirt+[.022-(y-cuff),arm-.45],.010,"sleeve turn")
+    top = 1.293+.027*(abs(x)/.134)**2
+    hemline = .674+.081*np.exp(-(x/.032)**2)
+    width = .108+.083*np.clip((1.29-y)/.26,0,1)
+    apron_fields = torso+[y-hemline,top-y,width-abs(x),nz+.10]
+    ease = .017+.008*np.cos(x*51+y*8)**2+.012*fold(.73,.09)
+    layer(0,apron_fields,ease,"apron front")
+    layer(1,apron_fields+[.023-(y-hemline)],ease+.0045,"turned hem")
+    layer(2,apron_fields+[y-top+.018],ease+.004,"bib binding")
+    pocket = apron_fields+[y-1.006-.32*np.abs(x-.025),1.128-y,x+.091,.126-x]
+    layer(1,pocket,ease+.008,"deep tool pocket")
+    layer(2,pocket+[y-1.112],ease+.011,"pocket welt")
+    layer(1,torso+[y-1.003,1.039-y],ease+.005,"waist tie")
+    # A broad rear bib joins both tapes above the shoulder blades. Let the
+    # canvas return under the waist tie and keep the attachment off the armhole.
+    back_width = .085+.037*np.clip((y-1.04)/.20,0,1)
+    back = torso+[y-1.02,1.307-y,back_width-abs(x),-nz-.12]
+    layer(0,back,.024,"rear bib")
+    strap = .093+.018*np.clip((y-1.30)/.10,0,1)
+    layer(2,[.74-arm,.020-np.abs(abs(x)-strap),y-1.282,1.48-y],.031,"shoulder tape")
+else:
+    shirt_ease = .013 + .009*(1-arm) + .005*np.cos(x*58+z*8)**2*(1-arm)
+    # Let the back hem fall away from the waist. Gentle folds converge at the armhole.
+    shirt_ease += .009*fold(.86,.07) + .006*np.sin(y*82+z*22)*arm*fold(1.095,.079)
+    if actor=="Kavya":
+        # The overshirt hangs from a sewn yoke. Two sides of the inverted box pleat
+        # release gradually below the seam rather than stretching the waist sideways.
+        back = np.maximum(-nz,0)*(1-arm)
+        length = np.clip((1.25-y)/.055,0,1)*np.clip((y-.85)/.085,0,1)
+        shirt_ease += back*length*(.013*np.exp(-((np.abs(x)-.029)/.014)**2)+.005)
+    pant_ease = .014 + .012*fold(.225,.13)+.004*np.sin(120*y+14*z)*fold(.126,.045) + .007*fold(.70,.15) + .005*np.cos(64*x+z*17)**2
+    pant_ease += .008*(.5+.5*np.sin(121*y+32*z+19*np.abs(x)))*fold(.48,.081)
+    shoe_ease = .009 + .010*(1-np.abs(ny)) + .008*np.maximum(nz,0)
+    layer(twill,trousers,pant_ease,"trousers")
+    layer(seam,trousers+[z+.103,-z-.079,np.abs(nx)-.53],pant_ease+.002,"outseams")
+    layer(twill,trousers+[.104-y],pant_ease+.0045,"trouser hems")
+    layer(canvas,shirt,shirt_ease,"overshirt")
+    layer(rib,shirt+[.029-(y-hem),arm-.48],shirt_ease+.004,"rolled cuffs")
+    layer(canvas,shirt+[.019-(y-hem),.52-arm],shirt_ease+.004,"hem binding")
+    layer(rib,shirt+[.027-(neckline-y),.116-np.abs(x)],shirt_ease+.0045,"collar stand")
+    layer(canvas,shirt+[x+.014,.014-x,nz-.30],shirt_ease+.006,"front placket")
+    # A single applied chest pocket with a folded top and angled lower corners.
+    pocket = [x-.033,.118-x,y-1.105-.36*np.abs(x-.076),1.229-y,nz-.33]
+    layer(canvas,shirt+pocket,shirt_ease+.009,"patch pocket")
+    layer(rib,shirt+pocket+[y-1.217],shirt_ease+.011,"pocket welt")
+    layer(rib,shirt+[y-1.241+.13*np.abs(x),1.257-y-.13*np.abs(x), -nz-.32,.46-arm],
+          shirt_ease+.003,"back yoke seam")
+    if actor=="Kavya":
+        yoke = shirt+[y-1.251+.13*np.abs(x),-nz-.30,.49-arm]
+        layer(canvas,yoke,shirt_ease+.008,"double shoulder yoke")
+        layer(canvas,shirt+pocket+[y-1.197],shirt_ease+.014,"folded pocket flap")
+    # Two collar leaves turn over from the stand at the front neckline.
+    for side in (-1,1):
+        along=x*side
+        layer(canvas,shirt+[along-.011,.077-along,nz-.27,neckline-y-.008,
+                            y-1.252-.64*np.abs(along-.046)],shirt_ease+.009,"collar leaf")
+    for height in [0.91,1.02,1.13,1.24]:
+        layer(hardware,shirt+[x+.006,.006-x,y-height+.006,height+.006-y,nz-.34],shirt_ease+.010,"snap")
+    layer(leather,shoes,shoe_ease,"shoes")
+    layer(sole,shoes+[.025-y],shoe_ease+.005,"soles")
+    layer(leather,shoes+[y-.087],shoe_ease+.005,"shoe collars")
+    for sign in [-1,1]:
+        across=sign*x-.17
+        for at in [-.074,-.053,-.032]:
+            for slant in [-.32,.32]:
+                stripe=z-at-slant*across
+                layer(seam,shoes+[sign*x-.10,ny-.38,across+.033,.033-across,
+                                  stripe+.0025,.0025-stripe],shoe_ease+.004,"woven laces")
 
 def cut(poly, values):
     result = []
@@ -136,6 +170,7 @@ def vertex(tri, weights, layer_id):
         bindings.append((tri.copy(),weights.copy(),layer_id))
     return lookup[key]
 
+indices = [[] for _ in materials]
 for layer_id,(mat,fields,offset,label) in enumerate(layers):
     for tri in tris:
         if any(np.max(field[tri]) < 0 for field in fields): continue
@@ -149,7 +184,7 @@ for layer_id,(mat,fields,offset,label) in enumerate(layers):
             if np.linalg.norm(np.cross(pts[1]-pts[0],pts[2]-pts[0])) <= .000021: continue
             face=[vertex(tri,w,layer_id) for w in weights]
             indices[mat].extend(face)
-            if label == "overshirt":
+            if label in ("overshirt","apron front"):
                 boundary=main_edges.setdefault(layer_id,{})
                 for i,j in zip(face,face[1:]+face[:1]):
                     key=tuple(sorted((i,j)))
@@ -223,15 +258,16 @@ for material in mats:
     rgba=np.stack((rgb,rgb,rgb,np.full_like(rgb,255)),axis=-1)
     material["baseColor"]=dict(width=size,height=size,srgbRGBA=base64.b64encode(rgba.tobytes()).decode())
 mesh=dict(version=5,vertices=mesh_vertices,indices=all_indices,materials=mats,submeshes=subs)
-(DISTRICT/(prefix+"-outfit.mesh.json")).write_text(json.dumps(mesh,separators=(',',':'))+'\n')
+garment = prefix + ("-apron" if actor=="Dev" else "-outfit")
+(DISTRICT/(garment+".mesh.json")).write_text(json.dumps(mesh,separators=(',',':'))+'\n')
 raw=(DISTRICT/(prefix+".poses")).read_bytes()
 magic,count,clips,frames=struct.unpack_from('<4sIII',raw)
 assert magic==b'KVP1' and count==len(vertices)
 poses=np.frombuffer(raw,offset=16,dtype='<i2').reshape(clips,frames,count,6)
-with (DISTRICT/(prefix+"-outfit.poses")).open('wb') as out:
+with (DISTRICT/(garment+".poses")).open('wb') as out:
     out.write(struct.pack('<4sIII',magic,len(bindings),clips,frames))
     for clip in range(clips):
         for frame in poses[clip]:
             p,n=wrap(frame[:,:3]*.001,frame[:,3:]/32767,clip==5)
             out.write(np.rint(np.column_stack([p*1000,np.clip(n,-1,1)*32767])).astype('<i2').tobytes())
-print('Kavya outfit:',len(bindings),'vertices',len(all_indices)//3,'triangles',len(mats),'materials')
+print(garment,len(bindings),'vertices',len(all_indices)//3,'triangles',len(mats),'materials')

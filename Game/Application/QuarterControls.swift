@@ -52,6 +52,21 @@ struct DriverTransfer {
   var progress: Float = 0
 }
 
+enum QuarterExpression {
+  /// Closedness of the painted upper lid. Each blink closes faster than it opens.
+  static func eyelid(at seconds: Float) -> Float {
+    let phase = seconds.truncatingRemainder(dividingBy: 13)
+    for start: Float in [2.34, 6.42, 10.9] {
+      let t = phase - start
+      if t >= 0 && t < 0.20 {
+        let fraction = t < 0.075 ? t / 0.075 : (0.20 - t) / 0.125
+        return fraction * fraction * (3 - 2 * fraction)
+      }
+    }
+    return 0
+  }
+}
+
 struct QuarterSession {
   let layout: StreetLayout
   var scene: SceneSnapshot

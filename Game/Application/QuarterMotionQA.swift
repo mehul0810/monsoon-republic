@@ -47,6 +47,17 @@ enum QuarterMotionQA {
     try steps(1, "idle-front")
     s.zoom(20)
     try steps(1, "face-close")
+    if visitResident {
+      var portrait = s
+      for _ in 0..<180 where QuarterExpression.eyelid(at: portrait.time) < 0.98 {
+        portrait.advance(StreetSimulation.fixedStep)
+      }
+      guard QuarterExpression.eyelid(at: portrait.time) >= 0.98 else { throw Failure.route }
+      try sample(portrait, "face-blink")
+      for _ in 0..<14 { portrait.advance(StreetSimulation.fixedStep) }
+      guard QuarterExpression.eyelid(at: portrait.time) == 0 else { throw Failure.route }
+      try sample(portrait, "face-reopened")
+    }
     s.zoomScale = 1
     s.look(dx: -1.5 * Float.pi / 0.0028, dy: 18)
     try hold(2, 68, "walk-a")
@@ -309,7 +320,7 @@ enum QuarterMotionQA {
     }
     try replay(layout: layout, visitResident: export != nil) { state, name in
       try render(state, name)
-      if export != nil, let name, ["threshold", "pour", "drive"].contains(name) {
+      if export != nil, let name, ["walk-b", "threshold", "pour", "drive"].contains(name) {
         var day = state
         day.weather = QuarterWeather()
         try render(day, name + "-daylight")
