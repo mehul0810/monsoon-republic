@@ -7,12 +7,19 @@ enum PhotoCastSurvey {
   static func run(
     _ layout: StreetLayout, sample: (QuarterSession, String, QuarterViewpoint) throws -> Void
   ) throws {
-    func view(_ pose: Pose, height: Float, rear: Bool = false) -> QuarterViewpoint {
+    func view(_ pose: Pose, height: Float) -> QuarterViewpoint {
       let p = pose.position
       let f = pose.forward
-      let eye = p + f * (rear ? -1.68 : 1.90) + SIMD2(-f.y, f.x) * 0.79
+      let eye = p + f * 1.90 + SIMD2(-f.y, f.x) * 0.79
       let floor = QuarterSession.floor(at: p)
       return QuarterViewpoint(eye: [eye.x, floor + height + 0.20, eye.y], target: [p.x, floor + height, p.y])
+    }
+    func groomView(_ pose: Pose, height: Float) -> QuarterViewpoint {
+      let forward = pose.forward
+      let eye = pose.position + forward * 0.77 + SIMD2(-forward.y, forward.x) * 0.54
+      let y = QuarterSession.floor(at: pose.position) + height
+      return QuarterViewpoint(eye: [eye.x, y + 0.04, eye.y],
+                              target: [pose.position.x, y, pose.position.y])
     }
     func tick(_ s: inout QuarterSession, count: Int) {
       for _ in 0..<count { s.advance(StreetSimulation.fixedStep) }
@@ -34,8 +41,8 @@ enum PhotoCastSurvey {
     try sample(controlled, "kavya-rain-dry-cloth", view(wet.scene.player, height: 0.96))
     try sample(wet, "kavya-rain-wet-cloth", view(wet.scene.player, height: 0.96))
     controlled.kavyaClimate = CastClimate(windFrom: CastClimate(), moistureFrom: wet.kavyaClimate)
-    try sample(controlled, "kavya-rain-calm-hair", view(wet.scene.player, height: 1.20, rear: true))
-    try sample(wet, "kavya-rain-wind-hair", view(wet.scene.player, height: 1.20, rear: true))
+    try sample(controlled, "kavya-rain-calm-hair", groomView(wet.scene.player, height: 1.45))
+    try sample(wet, "kavya-rain-wind-hair", groomView(wet.scene.player, height: 1.45))
     // Seed the actor at an authored interior, then tick the same controller in shelter.
     guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else { throw QuarterMotionQA.Failure.route }
     let shelter = (room.bounds.lower + room.bounds.upper) * 0.5
@@ -126,12 +133,12 @@ enum PhotoCastSurvey {
     dryIdris.idrisClimate = CastClimate(windFrom: harbour.idrisClimate, moistureFrom: CastClimate())
     try sample(dryIdris, "idris-rain-dry-cloth", idrisView(wetIdris))
     try sample(harbour, "idris-rain-wet-cloth", idrisView(wetIdris))
-    let groomView = view(Pose(position: wetIdris.pose.position, heading: wetIdris.pose.heading),
-                         height: 1.38, rear: true)
+    let idrisGroom = groomView(Pose(position: wetIdris.pose.position, heading: wetIdris.pose.heading),
+                              height: 1.58)
     var calmIdris = harbour
     calmIdris.idrisClimate = CastClimate(windFrom: CastClimate(), moistureFrom: harbour.idrisClimate)
-    try sample(calmIdris, "idris-rain-calm-hair", groomView)
-    try sample(harbour, "idris-rain-wind-hair", groomView)
+    try sample(calmIdris, "idris-rain-calm-hair", idrisGroom)
+    try sample(harbour, "idris-rain-wind-hair", idrisGroom)
     if PhotoCastPreview.enabled && harbour.idrisClimate.moisture <= 0.75 {
       throw QuarterMotionQA.Failure.route
     }

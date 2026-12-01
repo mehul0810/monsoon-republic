@@ -211,7 +211,9 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         float phase=u.weather.w*1.88495559+a.p.y*19.+a.p.x*15.;
         // Wet lengths hang heavier and flutter less as water accumulates.
         float wet=saturate(u.castClimate.z);
-        float scale=mobility*mobility*(mix(.052,.041,wet)+mix(.018,.007,wet)*sin(phase));
+        // The export already scales each short strand by its free length.
+        // Applying that mask twice made short hair look fixed in a gust.
+        float scale=mobility*(mix(.052,.041,wet)+mix(.018,.007,wet)*sin(phase));
         o.world.xz+=u.castClimate.xy*scale;
     }
     o.position=u.vp*float4(o.world,1);
