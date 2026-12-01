@@ -52,6 +52,45 @@ final class PhotoCastTests: XCTestCase {
     }
   }
 
+  func testShirtEdgesStayTogetherThroughLocomotionAndSteering() throws {
+    for actor in ["kavya-photo", "idris-photo"] {
+      let mesh = try DistrictDecoration.authoredMesh(actor)
+      let shirt = try XCTUnwrap(mesh.submeshes.first { $0.material.rawValue == 3 })
+      let indices = mesh.indices[shirt.indexRange].map(Int.init)
+      let poses = try Data(contentsOf: DistrictDecoration.quarterResource(actor, extension: "poses"))
+      let count = mesh.vertices.count
+      let clips = actor == "kavya-photo" ? 12 : 2
+      guard poses.count == 16 + clips * 12 * count * 12 else {
+        XCTFail("Malformed pose bank for \(actor)")
+        continue
+      }
+      for clip in (clips == 2 ? [1] : [1, 2, 5, 10]) {
+        var maximum: Float = 0
+        for frame in 0..<12 {
+          let start = 16 + (clip * 12 + frame) * count * 12
+          let posed = poses.withUnsafeBytes { bytes in
+            (0..<count).map { index -> SIMD3<Float> in
+              func metres(_ offset: Int) -> Float {
+                let raw = bytes.loadUnaligned(fromByteOffset: start + index * 12 + offset, as: Int16.self)
+                return Float(Int16(littleEndian: raw)) / 1000
+              }
+              return [metres(0), metres(2), metres(4)]
+            }
+          }
+          for i in stride(from: 0, to: indices.count, by: 3) {
+            for corner in 0..<3 {
+              let a = indices[i + corner], b = indices[i + (corner + 1) % 3]
+              let rest = simd_distance(mesh.vertices[a].position, mesh.vertices[b].position)
+              maximum = max(maximum, simd_distance(posed[a], posed[b]) - rest)
+            }
+          }
+        }
+        // Build 46 stretched a shirt edge 12 cm walking and 37 cm at the wheel.
+        XCTAssertLessThan(maximum, 0.065, "\(actor) clip \(clip)")
+      }
+    }
+  }
+
   func testSustainedRainWetsAndShelterDriesClothingWhileWindChangesHeading() {
     var weather = QuarterWeather()
     var exposed = CastClimate()

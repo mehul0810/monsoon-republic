@@ -68,6 +68,7 @@ for actor in actors:
     origin = rig.matrix_world.translation.copy()
     group_names = {g.index:g.name for g in body.vertex_groups}
     size = 1.0 if actor == 'Kavya' else 1.075
+    underarm_height = (1.23 if actor == 'Kavya' else 1.17) * size
     arm_names = ('collar.', 'upper_arm.', 'forearm.', 'hand.')
     leg_names = ('thigh.', 'shin.', 'foot.', 'toe.')
     torso_names = ('pelvis', 'lumbar', 'chest', 'neck', 'head')
@@ -85,11 +86,11 @@ for actor in actors:
         edge = .235 - .16 * max(0., min(.24, p.y / size - 1.06))
         return abs(p.x) > edge * size and p.y > .62 * size
 
-    def dressed(poly, p):
+    def dressed(poly, p, arm):
         y = p.y / size
         if poly.material_index == 1:
             return 1
-        if arm_surface(p):
+        if arm:
             return 3 if y > 1.13 else 0
         if y < .155:
             return 5
@@ -99,11 +100,29 @@ for actor in actors:
         collar = 1.327 + min(.115, abs(p.x / size) * .72)
         return 3 if y < collar else 0
 
-    def bind_skin(vertex, p):
+    def smooth_band(value, half_width):
+        t = min(1., max(0., .5 + .5 * value / half_width))
+        return t*t*(3.-2.*t)
+
+    arm_joints = {name:game_point(rig.matrix_world @ rig.data.bones[name].head_local)
+                  for name in group_names.values() if name.startswith(arm_names)}
+
+    def bind_skin(vertex, p, arm):
         side = '.L' if p.x > 0 else '.R'
-        if arm_surface(p):
-            if p.y < .895 * size:
-                return [['hand'+side,1]]
+        if arm:
+            # The wrist and elbow bend over a short band on the actual limb
+            # axis. Distant influences in the source fit pull a bent forearm
+            # out into a wedge when the palm turns to meet the wheel.
+            if p.y < underarm_height:
+                shoulder, elbow, wrist = (arm_joints[bone+side] for bone in ('upper_arm','forearm','hand'))
+                upper_axis = (elbow-shoulder).normalized()
+                lower_axis = (wrist-elbow).normalized()
+                below_elbow = smooth_band((p-elbow).dot((upper_axis+lower_axis).normalized()), .063*size)
+                below_wrist = smooth_band((p-wrist).dot(lower_axis), .035*size)
+                return [[bone+side, w] for bone,w in (
+                    ('upper_arm',1.-below_elbow),
+                    ('forearm',below_elbow*(1.-below_wrist)),
+                    ('hand',below_elbow*below_wrist)) if w > 0]
             allowed = lambda n: n.startswith(arm_names) and n.endswith(side)
         elif p.y < .84 * size:
             allowed = lambda n: (
@@ -111,7 +130,7 @@ for actor in actors:
             ) or (n == 'pelvis' and p.y > .78 * size)
         else:
             allowed = lambda n: n in torso_names or (
-                p.y > 1.23 * size and n.startswith(arm_names[:2]) and n.endswith(side)
+                p.y >= underarm_height and n.startswith(arm_names[:3]) and n.endswith(side)
             ) or (p.y < 1.04 * size and n.startswith('thigh.'))
         pairs = [(group_names[g.group], float(g.weight)) for g in vertex.groups
                  if g.group in group_names and g.weight > 0 and allowed(group_names[g.group])]
@@ -154,6 +173,32 @@ for actor in actors:
                     dist=.00001, plane_co=cut, plane_no=up, clear_inner=False, clear_outer=False)
             fitted.to_mesh(reduced)
             fitted.free()
+        # Below the armpit the arms and trunk are separate islands in a
+        # horizontal slice. Use connected skin rather than a per-point X cutoff:
+        # the inner elbow can be closer to the centre than the side of the shirt.
+        arm_vertices = {}
+        if mode == 'body':
+            points = [game_point(temp.matrix_world @ v.co) for v in reduced.vertices]
+            neighbours = {i: [] for i,p in enumerate(points) if p.y < underarm_height}
+            for edge in reduced.edges:
+                a,b = edge.vertices
+                if a in neighbours and b in neighbours:
+                    neighbours[a].append(b)
+                    neighbours[b].append(a)
+            for seed in neighbours:
+                if seed in arm_vertices:
+                    continue
+                island = {seed}
+                queue = [seed]
+                while queue:
+                    for i in neighbours[queue.pop()]:
+                        if i not in island:
+                            island.add(i)
+                            queue.append(i)
+                is_arm = any(abs(points[i].x) > .32*size and points[i].y < .96*size for i in island)
+                if is_arm and any(points[i].y < .5*size for i in island):
+                    raise ValueError(f'Arm connects to the legs in the {actor} bind pose')
+                arm_vertices.update(dict.fromkeys(island, is_arm))
         reduced.calc_loop_triangles()
         normal_matrix = temp.matrix_world.to_3x3().inverted().transposed()
         uv_body = reduced.uv_layers.get('MR_Body_4K')
@@ -167,7 +212,8 @@ for actor in actors:
             points = [game_point(p) for p in world]
             centroid = sum(points, Vector()) / 3
             if mode == 'body':
-                mat = dressed(poly, centroid)
+                arm = sum(arm_vertices.get(i, arm_surface(p)) for i,p in zip(tri.vertices,points)) >= 2
+                mat = dressed(poly, centroid, arm)
             elif mode == 'hair': mat = 2
             else: mat = 6 if 'sclera' in obj.name else 7
             normals = [game_dir(normal_matrix @ reduced.corner_normals[l].vector) for l in tri.loops]
@@ -181,7 +227,10 @@ for actor in actors:
                 if mode == 'body':
                     uv = (uv_head if mat == 1 else uv_body).data[loop_index].uv
                     uv = [min(1,max(0,float(uv.x))),min(1,max(0,float(uv.y)))]
-                    pairs = bind_skin(reduced.vertices[tri.vertices[i]], game_point(world[i]))
+                    index = tri.vertices[i]
+                    source_point = game_point(world[i])
+                    pairs = bind_skin(reduced.vertices[index], source_point,
+                                      arm_vertices.get(index, arm_surface(source_point)))
                 else:
                     # Curves and eyes are authored head attachments. The root is
                     # rigid; braid tips carry a normalized motion mask in UV.y.
