@@ -2,44 +2,59 @@ import AegisCore
 import Foundation
 import simd
 
-/// Model-space lateral and forward lean, followed by neck yaw and pitch in radians.
 struct QuarterUpperBody {
-  private(set) var angles = V4.zero
+  private var lean = SIMD2<Float>.zero
+  // X is yaw, Y is pitch and Z is roll, in model space.
+  private var cervical = DampedResponse3()
+  private var gaze = DampedResponse3()
+  var angles: V4 { V4(lean.x, lean.y, cervical.value.x, cervical.value.y) }
+  var neckRoll: Float { cervical.value.z }
+  var headAngles: V3 { gaze.value }
 
   mutating func advance(_ dt: Float, acceleration: SIMD2<Float>, facing: Float,
-                        viewYaw: Float, viewPitch: Float, reaching: Bool) {
+                        turnRate: Float, stride: Float, viewYaw: Float, viewPitch: Float,
+                        reaching: Bool) {
     let forward = Pose(position: .zero, heading: facing).forward
-    let lateral = SIMD2(forward.y, -forward.x)
-    // When looking directly behind, return toward neutral instead of flipping
-    // the head from one shoulder to the other at the ±π seam.
-    let target = reaching ? V4.zero : V4(
-      max(-0.075, min(0.075, simd_dot(acceleration, lateral) * 0.009)),
-      max(-0.09, min(0.09, simd_dot(acceleration, forward) * 0.008)),
-      0.64 * sin(facing - viewYaw),
-      max(-0.26, min(0.32, (viewPitch - 0.21) * 0.70)))
-    let rate = V4(8, 8, 7, 6)
-    angles += (target - angles) * simd_min(V4(repeating: 1), rate * dt)
+    let lateral = simd_dot(acceleration, SIMD2(forward.y, -forward.x))
+    let longitudinal = simd_dot(acceleration, forward)
+    let leanTarget = SIMD2(max(-0.075, min(0.075, lateral * 0.009)),
+                           max(-0.09, min(0.09, longitudinal * 0.008)))
+    lean += ((reaching ? .zero : leanTarget) - lean) * min(1, 8 * dt)
+
+    // Looking behind returns smoothly through neutral at the camera's ±π seam.
+    // During a change of direction the eyes and skull lead the slower neck.
+    let yaw = max(-0.64, min(0.64, 0.64 * sin(facing - viewYaw) - 0.032 * turnRate * stride))
+    let pitch = max(-0.26, min(0.32, (viewPitch - 0.21) * 0.70))
+    let sideLoad = max(-1, min(1, lateral / 15))
+    let forwardLoad = max(-1, min(1, longitudinal / 15))
+    cervical.advance(toward: reaching ? .zero : V3(yaw, pitch, -0.055 * sideLoad),
+                     angularFrequency: 13, seconds: dt)
+    gaze.advance(toward: reaching ? .zero : V3(0.45 * yaw, 0.55 * pitch - 0.035 * forwardLoad,
+                                               -0.025 * sideLoad),
+                 angularFrequency: 25, seconds: dt)
   }
 }
 
-/// Two original rig landmarks per baked key. Their positions follow the same
-/// moving pose as the clothes, head and hair, including crouch and landing.
+/// Landmarks share the pose stream's clip, interpolation and blend order.
 struct QuarterLookRig {
   struct Pivots {
-    let waist, neck: V3
+    let waist, neck, head: V3
+    var counterTilt = V3.zero
+
     func blend(_ other: Self, _ amount: Float) -> Self {
       let t = V3(repeating: amount)
-      return Self(waist: simd_mix(waist, other.waist, t), neck: simd_mix(neck, other.neck, t))
+      return Self(waist: simd_mix(waist, other.waist, t), neck: simd_mix(neck, other.neck, t),
+                  head: simd_mix(head, other.head, t), counterTilt: simd_mix(counterTilt, other.counterTilt, t))
     }
   }
   private let keys: [Pivots]
-  static let byteCount = 16 + 144 * 2 * 6
+  static let byteCount = 16 + 144 * 3 * 6
 
   init?(data: Data) {
-    guard data.count == Self.byteCount, data.prefix(4) == Data("KLA1".utf8) else { return nil }
+    guard data.count == Self.byteCount, data.prefix(4) == Data("KLA2".utf8) else { return nil }
     let decoded = data.withUnsafeBytes { bytes -> [Pivots]? in
       func field(_ at: Int) -> UInt32 { bytes.loadUnaligned(fromByteOffset: at, as: UInt32.self) }
-      guard field(4) == 144, field(8) == 2, field(12) == 6 else { return nil }
+      guard field(4) == 144, field(8) == 3, field(12) == 6 else { return nil }
       func point(_ at: Int) -> V3 {
         func component(_ i: Int) -> Float {
           Float(bytes.loadUnaligned(fromByteOffset: at + i * 2, as: Int16.self)) * 0.001
@@ -47,14 +62,29 @@ struct QuarterLookRig {
         return [component(0), component(1), component(2)]
       }
       return (0..<144).map {
-        let at = 16 + $0 * 12
-        return Pivots(waist: point(at), neck: point(at + 6))
+        let at = 16 + $0 * 18
+        return Pivots(waist: point(at), neck: point(at + 6), head: point(at + 12))
       }
     }
-    guard let decoded, decoded.allSatisfy({
+    guard var decoded, decoded.allSatisfy({
       simd_length($0.waist) < 4 && simd_length($0.neck) < 4
+        && simd_length($0.head) < 4 && (0.04...0.19).contains($0.head.y - $0.neck.y)
+        && simd_distance($0.head, $0.neck) < 0.22
         && (0.12...0.8).contains($0.neck.y - $0.waist.y)
     }) else { return nil }
+    // Measure the cervical axis against each gait's own average posture. This
+    // keeps some step motion in the gaze without pulling a running head upright.
+    for clip in 0..<12 where QuarterGaitSample.curved(clip) {
+      let range = (12 * clip)..<(12 * clip + 12)
+      func tilt(_ p: Pivots) -> V3 {
+        let axis = p.head - p.neck
+        return V3(0, atan2(axis.z, axis.y), atan2(axis.x, axis.y))
+      }
+      let mean = range.reduce(V3.zero) { $0 + tilt(decoded[$1]) } / 12
+      for i in range {
+        decoded[i].counterTilt = (mean - tilt(decoded[i])) * V3(0, 0.50, 0.65)
+      }
+    }
     keys = decoded
   }
 
@@ -71,7 +101,9 @@ struct QuarterLookRig {
         MonotoneCubic.sample(previous: p, start: a, end: b, next: n, progress: t) ?? a
       }
       return Pivots(waist: arc(p.waist, a.waist, b.waist, n.waist),
-                    neck: arc(p.neck, a.neck, b.neck, n.neck))
+                    neck: arc(p.neck, a.neck, b.neck, n.neck),
+                    head: arc(p.head, a.head, b.head, n.head),
+                    counterTilt: arc(p.counterTilt, a.counterTilt, b.counterTilt, n.counterTilt))
     }
     var result = gait.locomotion(sample, blend: { $0.blend($1, $2) })
     if s.squat > 0 { result = result.blend(sample(7, gait.breath), s.squat) }

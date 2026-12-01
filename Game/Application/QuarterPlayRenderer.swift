@@ -28,7 +28,8 @@ private struct PlayUniform {
   var eye = V4.zero, color = V4(repeating: 1), surface = V4.zero, motion = V4.zero, phase = V4.zero,
     interaction = V4.zero, posture = V4.zero, weather = V4.zero, sunlight = V4.zero,
     carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero,
-    bodyMotion = V4.zero, waistPivot = V4.zero, neckPivot = V4.zero
+    bodyMotion = V4.zero, waistPivot = V4.zero, neckPivot = V4.zero,
+    headPivot = V4.zero, headAngles = V4.zero
 }
 private struct PlayDraw {
   let vertices: any MTLBuffer
@@ -538,11 +539,14 @@ final class QuarterPlayRenderer {
     u.motion = [s.crouch, s.stride, s.gaitBlend, s.scene.driving ? 1 : 0]
     u.phase = [s.time / 3.4, s.gait / (2 * Float.pi), 0, 0]
     if !s.scene.driving && s.transfer == nil && s.teaReach < 1
-        && simd_length_squared(s.upperBody.angles) > 0.000001 {
+        && (s.stride > 0.0001 || simd_length_squared(s.upperBody.angles) > 0.000001
+              || simd_length_squared(s.upperBody.headAngles) > 0.000001 || abs(s.upperBody.neckRoll) > 0.001) {
       let pivots = lookRig.pivots(s)
       u.bodyMotion = s.upperBody.angles * (1 - s.teaReach)
       u.waistPivot = V4(pivots.waist, 1)
       u.neckPivot = V4(pivots.neck, 1)
+      u.headPivot = V4(pivots.head, 1)
+      u.headAngles = V4(s.upperBody.headAngles + pivots.counterTilt, s.upperBody.neckRoll) * (1 - s.teaReach)
     }
     let car = s.scene.car
     let f = s.scene.driving ? car.forward : SIMD2<Float>.zero
@@ -667,9 +671,7 @@ final class QuarterPlayRenderer {
       }
       draw(avatar, modelPlayer, poseCount)
       enc.setVertexBuffer(outfitPoses, offset: 0, index: 2)
-      if activeFit.enabled.x > 0 {
-        enc.setVertexBuffer(outfitLegWeights, offset: 0, index: 4)
-      }
+      enc.setVertexBuffer(outfitLegWeights, offset: 0, index: 4)
       draw(outfit, modelPlayer, outfitCount)
       if activeFit.enabled.x > 0 {
         enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)

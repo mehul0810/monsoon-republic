@@ -60,14 +60,13 @@ struct QuarterFootContact {
     let frames = hasSamples ? 12 * 12 : 0
     let weightStart = 16 + frames * 60
     guard (1...4096).contains(vertices), data.count == weightStart + vertices * 8,
-          data.prefix(4) == Data("KFC1".utf8) else { return nil }
+          data.prefix(4) == Data("KFC2".utf8) else { return nil }
     let samples = data.withUnsafeBytes { bytes -> [Leg]? in
       guard bytes.loadUnaligned(fromByteOffset: 4, as: UInt32.self) == vertices,
             bytes.loadUnaligned(fromByteOffset: 8, as: UInt32.self) == frames,
             bytes.loadUnaligned(fromByteOffset: 12, as: UInt32.self) == 8 else { return nil }
       for i in stride(from: weightStart, to: bytes.count, by: 8) {
-        guard bytes[i..<(i + 6)].reduce(0, { $0 + Int($1) }) <= 255,
-              bytes[i + 6] == 0, bytes[i + 7] == 0 else { return nil }
+        guard bytes[i..<(i + 8)].reduce(0, { $0 + Int($1) }) <= 255 else { return nil }
       }
       return (0..<(frames * 2)).map { index in
         func point(_ corner: Int) -> V3 {

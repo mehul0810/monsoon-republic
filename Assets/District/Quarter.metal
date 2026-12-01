@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bodyMotion, waistPivot, neckPivot; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bodyMotion, waistPivot, neckPivot, headPivot, headAngles; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct FootFit { float4x4 joints[6]; float4 enabled; };
 struct VertexOut { float4 position [[position]]; float clip [[clip_distance]]; float3 world, normal; float2 uv; float3 color; float4 light; };
@@ -52,19 +52,27 @@ float2 yawPlane(float2 p, float angle) {
     return float2(c*p.x + s*p.y, c*p.y - s*p.x);
 }
 
-void upperBody(thread float3 &p, thread float3 &n, float3 bind,
-               float4 motion, float3 waist, float3 neck) {
-    // Rotate the head about the current authored neck. The bind-space mask
-    // follows the same vertices through a crouch or a rising shoulder.
-    float head = smoothstep(1.295,1.408,bind.y) * (1. - smoothstep(.105,.165,abs(bind.x)));
-    if(head>0.) {
-        float3 d = p - neck;
-        d.yz = yawPlane(d.yz,-head*motion.w);
-        n.yz = yawPlane(n.yz,-head*motion.w);
-        d.xz = yawPlane(d.xz,head*motion.z);
-        n.xz = yawPlane(n.xz,head*motion.z);
-        p = neck + d;
-    }
+// Angles are yaw, pitch and roll in the baked character's model space.
+void rotateJoint(thread float3 &p, thread float3 &n, float3 pivot, float3 angles) {
+    float3 d = p - pivot;
+    d.yz = yawPlane(d.yz,-angles.y);
+    n.yz = yawPlane(n.yz,-angles.y);
+    d.xz = yawPlane(d.xz,angles.x);
+    n.xz = yawPlane(n.xz,angles.x);
+    d.xy = yawPlane(d.xy,angles.z);
+    n.xy = yawPlane(n.xy,angles.z);
+    p = pivot + d;
+}
+
+void upperBody(thread float3 &p, thread float3 &n, float2 weights,
+               float4 motion, float3 waist, float3 neck, float3 head, float4 headAngles) {
+    // Correct the skull first, then carry it with the parent neck. The braid,
+    // eyelids and garment use the original rig's influences at every height.
+    if(weights.y>0.)
+        rotateJoint(p,n,head,weights.y*headAngles.xyz);
+    float cervical = weights.x + weights.y;
+    if(cervical>0.)
+        rotateJoint(p,n,neck,cervical*float3(.55*motion.z,.45*motion.w,headAngles.w));
     // Turn and lean the rib cage through horizontal slices. Hands, trousers
     // and cloth at the same height receive exactly the same planar transform.
     float span = max(.12,neck.y-waist.y);
@@ -131,8 +139,10 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
             }
         }
     }
-    if(u.waistPivot.w>0. && u.phase.z>0. && u.interaction.w==0.)
-        upperBody(p,n,a.p.xyz,u.bodyMotion,u.waistPivot.xyz,u.neckPivot.xyz);
+    if(u.waistPivot.w>0. && u.phase.z>0. && u.interaction.w==0.) {
+        float2 weights = float2(legWeights[id*8+6],legWeights[id*8+7])/255.;
+        upperBody(p,n,weights,u.bodyMotion,u.waistPivot.xyz,u.neckPivot.xyz,u.headPivot.xyz,u.headAngles);
+    }
     int finish=int(u.surface.z);
     if(finish==17) {
         float fill=u.interaction.y;

@@ -7,13 +7,24 @@ final class GaitArtTests: XCTestCase {
   func testSpineMovesInBothDirectionsWithoutExcessiveLean() throws {
     let url = try DistrictDecoration.quarterResource("kavya", extension: "look")
     let data = try Data(contentsOf: url)
-    XCTAssertEqual(data.count, 16 + 144 * 12)
-    guard data.count == 16 + 144 * 12 else { return }
-    XCTAssertEqual(data.prefix(4), Data("KLA1".utf8))
+    XCTAssertEqual(data.count, 16 + 144 * 18)
+    guard data.count == 16 + 144 * 18 else { return }
+    XCTAssertEqual(data.prefix(4), Data("KLA2".utf8))
+    data.withUnsafeBytes { bytes in
+      XCTAssertEqual(bytes.loadUnaligned(fromByteOffset: 4, as: UInt32.self), 144)
+      XCTAssertEqual(bytes.loadUnaligned(fromByteOffset: 8, as: UInt32.self), 3)
+      XCTAssertEqual(bytes.loadUnaligned(fromByteOffset: 12, as: UInt32.self), 6)
+      for frame in 0..<144 {
+        let offset = 16 + frame * 18
+        let neckY = bytes.loadUnaligned(fromByteOffset: offset + 8, as: Int16.self)
+        let headY = bytes.loadUnaligned(fromByteOffset: offset + 14, as: Int16.self)
+        XCTAssertTrue((80...120).contains(Int(headY) - Int(neckY)), "frame \(frame)")
+      }
+    }
     for (name, clip) in [("walk", 1), ("run", 10), ("sprint", 2), ("crouch walk", 4)] {
       var sideways: [Float] = [], forward: [Float] = []
       for frame in 0..<12 {
-        let offset = 16 + (clip * 12 + frame) * 12
+        let offset = 16 + (clip * 12 + frame) * 18
         let (lumbar, neck): (SIMD3<Float>, SIMD3<Float>) = data.withUnsafeBytes { bytes in
           func point(_ start: Int) -> SIMD3<Float> {
             SIMD3(Float(bytes.loadUnaligned(fromByteOffset: start, as: Int16.self)),

@@ -275,7 +275,7 @@ print(garment,len(bindings),'vertices',len(all_indices)//3,'triangles',len(mats)
 if actor == "Kavya":
     contact = (DISTRICT / "kavya.feet").read_bytes()
     magic, count, frames, pitch = struct.unpack_from('<4sIII', contact)
-    if magic != b'KFC1' or count != len(vertices) or frames != clips * 12 or pitch != 8:
+    if magic != b'KFC2' or count != len(vertices) or frames != clips * 12 or pitch != 8:
         raise ValueError("Kavya foot weights do not match the source motion")
     influence = np.frombuffer(contact, offset=16 + frames * 60, dtype=np.uint8).reshape(count, 8)
     # Use the garment's existing barycentric binding for the same correction as the body.

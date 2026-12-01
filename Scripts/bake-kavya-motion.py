@@ -400,7 +400,7 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                     packed.extend(round(max(-1,min(1,x))*32767) for x in n)
                 out.write(packed.tobytes())
                 if lead:
-                    for name in ('lumbar', 'neck'):
+                    for name in ('lumbar', 'neck', 'head'):
                         bone = names.index(name)
                         point = mats[bone] @ bind[bone].translation - offset
                         look_frames.extend(struct.pack('<hhh', *(round(x*1000) for x in point)))
@@ -412,13 +412,14 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                 heights.append(round(max(v.y for v in pp)-low,3))
             print(mode,min(heights),max(heights),flush=True)
     if lead:
-        # Existing skin influences drive the corrective transforms for the baked legs.
-        # Six lanes hold thigh, shin and shoe weights for each side. Two lanes pad
-        # the stride to eight bytes for direct Metal buffer access.
+        # Existing disjoint skin influences drive the leg and look corrections.
+        # Six lanes hold thigh, shin and shoe weights for each side. The final
+        # two hold the neck and head weights from the same normalized skin.
         lanes = {}
         for index, (_, (thigh, shin, foot, toe), _) in enumerate(legs):
             lanes.update({thigh: 3 * index, shin: 3 * index + 1,
                           foot: 3 * index + 2, toe: 3 * index + 2})
+        lanes.update({names.index('neck'): 6, names.index('head'): 7})
         packed_weights = bytearray()
         for vertex in weights:
             influences = [0.] * 8
@@ -427,9 +428,9 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                     influences[lanes[bone]] += weight
             packed_weights.extend(int(255 * min(1., influence)) for influence in influences)
         with destination.with_suffix('.feet').open('wb') as contacts:
-            contacts.write(struct.pack('<4sIII', b'KFC1', len(vertices), len(modes) * samples, 8))
+            contacts.write(struct.pack('<4sIII', b'KFC2', len(vertices), len(modes) * samples, 8))
             contacts.write(contact_frames.tobytes())
             contacts.write(packed_weights)
         with destination.with_suffix('.look').open('wb') as anchors:
-            anchors.write(struct.pack('<4sIII', b'KLA1', len(modes) * samples, 2, 6))
+            anchors.write(struct.pack('<4sIII', b'KLA2', len(modes) * samples, 3, 6))
             anchors.write(look_frames)

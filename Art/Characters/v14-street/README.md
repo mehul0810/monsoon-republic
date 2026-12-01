@@ -56,10 +56,14 @@ different times, and the ankle relaxes during swing. The serving, seated, squat,
 samples retain their separate authored hand shapes. The reduced mesh limits how
 closely these procedural deformations can represent individual finger joints.
 
-The same bake records the lumbar and neck pivots in `kavya.look`. Looking left,
-right, up or down turns the head about its current neck position. The rib cage
-follows part of the turn, and acceleration and braking shift the upper body
-over the hips. The player mesh, fitted clothing, shadow and reflected image all
-use the same deformation.
+The bake records the current lumbar, neck and skull pivots in `kavya.look`.
+The final two lanes of each eight-byte `.feet` skin row carry the original
+neck and skull influences. The fitted shirt uses their barycentric weights and
+the braid follows the skull through the full turn. The skull starts a glance
+before the lower neck catches up. As Kavya changes direction or brakes, the
+two joints respond to the actual turn and acceleration. During steady travel
+the skull takes up part of each step’s sideways tilt and nod around that
+pace’s average posture. Inspect the `look` and `turn` sequences from the
+packaged `--locomotion-frames` replay for the front and three-quarter views.
 
 The regional roster uses seven additional derivatives of the same original clothed V14 source, with bounded idle/walk vertex poses. Run the existing background Blender exporter with `-- Idris Elena Mahesh Lin Bisi Omar Sofia`. The exporter checks the original workbench SHA before reading the actors. The private game stores only the baked runtime meshes, poses and original generator. Role equipment is bound to the chest or pelvis before pose baking. No new body master or reference image is packaged. Regional roles draw on the approved City & Heritage and Coast, Rail & Highlands concepts. Kavya and Dev retain their existing identities.

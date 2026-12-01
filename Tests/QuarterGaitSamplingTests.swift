@@ -13,8 +13,8 @@ final class QuarterGaitSamplingTests: XCTestCase {
     let probe = """
     kernel void probeBody(constant float4 *params [[buffer(0)]], device float4 *output [[buffer(1)]],
                           uint i [[thread_position_in_grid]]) {
-        float3 p=params[3+i].xyz, n=float3(0.,0.,1.);
-        upperBody(p,n,p,params[0],params[1].xyz,params[2].xyz);
+        float3 p=params[5+i].xyz, n=float3(0.,0.,1.);
+        upperBody(p,n,float2(0.,params[5+i].w),params[0],params[1].xyz,params[2].xyz,params[3].xyz,params[4]);
         output[i]=float4(p,1.);
     }
     """
@@ -26,12 +26,14 @@ final class QuarterGaitSamplingTests: XCTestCase {
     let rig = try XCTUnwrap(QuarterLookRig(data: look))
     XCTAssertNil(QuarterLookRig(data: look.dropLast()))
     var malformed = look
-    malformed[8] = 3
+    malformed[8] = 2
     XCTAssertNil(QuarterLookRig(data: malformed))
     var coincident = look
     coincident.replaceSubrange(22..<28, with: look[16..<22])
     XCTAssertNil(QuarterLookRig(data: coincident))
-    let head = V4(0, 1.54, 0.05, 1), boot = V4(0.12, 0.03, 0.1, 1)
+    let head = V4(0, 1.54, 0.05, 1), boot = V4(0.12, 0.03, 0.1, 0)
+    // A low braid point and a facial landmark both have full skull influence.
+    let braid = V4(0.005, 1.403, -0.204, 1)
     var s = QuarterSession(layout)
     let rest = rig.pivots(s)
     for (dx, dy) in [(450, 0), (-450, 0), (0, 360), (0, -360)] {
@@ -42,22 +44,24 @@ final class QuarterGaitSamplingTests: XCTestCase {
       for _ in 0..<60 { s.advance(StreetSimulation.fixedStep) }
       XCTAssertLessThan(first, 0.13 * simd_length(s.upperBody.angles))
       let pivots = rig.pivots(s)
-      let params = [s.upperBody.angles, V4(pivots.waist, 1), V4(pivots.neck, 1), head, boot]
-      let output = try XCTUnwrap(device.makeBuffer(length: 2 * MemoryLayout<V4>.stride, options: .storageModeShared))
+      let params = [s.upperBody.angles, V4(pivots.waist, 1), V4(pivots.neck, 1), V4(pivots.head, 1),
+                    V4(s.upperBody.headAngles + pivots.counterTilt, s.upperBody.neckRoll), head, boot, braid]
+      let output = try XCTUnwrap(device.makeBuffer(length: 3 * MemoryLayout<V4>.stride, options: .storageModeShared))
       let command = try XCTUnwrap(queue.makeCommandBuffer())
       let encoder = try XCTUnwrap(command.makeComputeCommandEncoder())
       encoder.setComputePipelineState(pipeline)
       params.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 0) }
       encoder.setBuffer(output, offset: 0, index: 1)
-      encoder.dispatchThreads(MTLSize(width: 2, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 2, height: 1, depth: 1))
+      encoder.dispatchThreads(MTLSize(width: 3, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 3, height: 1, depth: 1))
       encoder.endEncoding()
       command.commit()
       command.waitUntilCompleted()
       XCTAssertEqual(command.status, .completed)
-      let points = output.contents().bindMemory(to: V4.self, capacity: 2)
+      let points = output.contents().bindMemory(to: V4.self, capacity: 3)
       if dx != 0 { XCTAssertLessThan((points[0].x - head.x) * (dx > 0 ? 1 : -1), -0.05) }
       if dy != 0 { XCTAssertLessThan((points[0].y - head.y) * (dy > 0 ? 1 : -1), -0.014) }
-      XCTAssertEqual(points[1], boot)
+      XCTAssertEqual(points[1], V4(boot.x, boot.y, boot.z, 1))
+      XCTAssertEqual(simd_distance(points[0], points[2]), simd_distance(head, braid), accuracy: 0.0002)
     }
     s.input.control = true
     for _ in 0..<60 { s.advance(StreetSimulation.fixedStep) }
@@ -66,6 +70,60 @@ final class QuarterGaitSamplingTests: XCTestCase {
     XCTAssertGreaterThan(rest.waist.y - low.waist.y, 0.22)
     s.focusLost()
     XCTAssertEqual(s.upperBody.angles, .zero)
+  }
+
+  func testSkullLeadsNeckAndSettlesWithoutSnappingOnReversal() throws {
+    var s = QuarterSession(try DistrictLayout.loadQuarter())
+    s.look(dx: 400, dy: 100)
+    for _ in 0..<5 { s.advance(StreetSimulation.fixedStep) }
+    let earlyHead = s.upperBody.headAngles.x / 0.45, earlyNeck = s.upperBody.angles.z
+    XCTAssertLessThan(earlyHead, 1.8 * earlyNeck)
+    XCTAssertLessThan(earlyNeck, -0.02)
+    let before = s.upperBody.headAngles.x
+    s.look(dx: -800, dy: -200)
+    s.advance(StreetSimulation.fixedStep)
+    XCTAssertLessThan(abs(s.upperBody.headAngles.x - before), 0.025)
+    for _ in 0..<90 { s.advance(StreetSimulation.fixedStep) }
+    XCTAssertGreaterThan(s.upperBody.headAngles.x, 0.2)
+    XCTAssertEqual(s.upperBody.headAngles.x / 0.45, s.upperBody.angles.z, accuracy: 0.0001)
+    s.focusLost()
+    XCTAssertEqual(s.upperBody.headAngles, .zero)
+    XCTAssertEqual(s.upperBody.neckRoll, 0)
+  }
+
+  func testStraightGaitsPartiallySteadyTheHeadAroundTheirAuthoredPosture() throws {
+    let rig = try XCTUnwrap(QuarterLookRig(data: Data(contentsOf:
+      DistrictDecoration.quarterResource("kavya", extension: "look"))))
+    let layout = try DistrictLayout.loadQuarter()
+    for pace in 0..<4 {
+      var s = QuarterSession(layout)
+      s.scene.player.position = [-1, 34]
+      s.yaw = .pi
+      s.facing = s.yaw
+      s.input.option = pace == 1
+      s.input.shift = pace == 2
+      s.input.key(13, pressed: true)
+      if pace == 3 { s.input.key(8, pressed: true) }
+      for _ in 0..<50 { s.advance(StreetSimulation.fixedStep) }
+      var baked: [SIMD2<Float>] = [], corrected: [SIMD2<Float>] = []
+      for _ in 0..<60 {
+        s.advance(StreetSimulation.fixedStep)
+        let p = rig.pivots(s), axis = p.head - p.neck
+        let tilt = SIMD2(atan2(axis.z, axis.y), atan2(axis.x, axis.y))
+        let upper = s.upperBody.headAngles + p.counterTilt
+        baked.append(tilt)
+        corrected.append(tilt + SIMD2(upper.y, upper.z))
+      }
+      for component in 0..<2 {
+        func span(_ values: [SIMD2<Float>]) -> Float {
+          let samples = values.map { $0[component] }
+          return samples.max()! - samples.min()!
+        }
+        XCTAssertGreaterThan(span(baked), 0.01, "pace \(pace)")
+        XCTAssertGreaterThan(span(corrected), 0.22 * span(baked), "pace \(pace)")
+        XCTAssertLessThan(span(corrected), 0.72 * span(baked), "pace \(pace)")
+      }
+    }
   }
 
   func testMetalGaitArcsAgreeWithCPUAndEaseThroughKeyPoses() throws {

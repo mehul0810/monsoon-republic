@@ -29,7 +29,9 @@ final class HandFitCaptureTests: XCTestCase {
         "cycle": gait.cycle, "breath": gait.breath, "pace": gait.pace,
         "stride": gait.stride, "crouch": gait.crouch,
         "motion": [s.upperBody.angles.x, s.upperBody.angles.y, s.upperBody.angles.z, s.upperBody.angles.w],
-        "waist": xyz(pivot.waist), "neck": xyz(pivot.neck), "enabled": fit.enabled.x,
+        "waist": xyz(pivot.waist), "neck": xyz(pivot.neck), "head": xyz(pivot.head),
+        "headAngles": xyz(s.upperBody.headAngles + pivot.counterTilt), "neckRoll": s.upperBody.neckRoll,
+        "enabled": fit.enabled.x,
         "fit": [matrix(fit.leftThigh), matrix(fit.leftShin), matrix(fit.leftShoe),
                 matrix(fit.rightThigh), matrix(fit.rightShin), matrix(fit.rightShoe)]])
     }

@@ -595,6 +595,7 @@ struct QuarterSession {
     let strideLength: Float = crouch > 0.1 ? 1.10 : uprightCycleDistance
     gait = (gait + simd_length(d) * 2 * .pi / strideLength).remainder(dividingBy: 2 * .pi)
     stride += (min(1, velocity / 1.2) - stride) * min(1, dt * 13)
+    let previousFacing = facing
     if velocity > 0.01 {
       // Start rotating during deceleration when the player asks for a reversal.
       // If collision constrained the movement, keep facing the actual path.
@@ -607,7 +608,8 @@ struct QuarterSession {
     }
     scene.player = Pose(position: p, heading: facing)
     upperBody.advance(dt, acceleration: (lastWalkVelocity - previousVelocity) / dt,
-                      facing: facing, viewYaw: yaw, viewPitch: pitch, reaching: aligningToTap || teaReach > 0)
+                      facing: facing, turnRate: (facing - previousFacing) / dt, stride: stride,
+                      viewYaw: yaw, viewPitch: pitch, reaching: aligningToTap || teaReach > 0)
     if jumpHeight == 0 && landingRecovery == 0 && squat == 0 && !aligningToTap && teaReach == 0 {
       let sample = QuarterGaitSample(self)
       leftPlant = QuarterFootPlant.advance(leftPlant, root: scene.player, gait: sample, leg: 0)

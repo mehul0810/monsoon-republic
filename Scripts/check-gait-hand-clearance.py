@@ -88,30 +88,45 @@ def tree(vertices, triangles):
     return BVHTree.FromPolygons([Vector(p) for p in vertices], triangles.tolist(), all_triangles=True, epsilon=0)
 
 raw_pivots = (assets / 'kavya.look').read_bytes()
-if len(raw_pivots) != 1744 or struct.unpack_from('<4sIII', raw_pivots) != (b'KLA1', 144, 2, 6):
+if len(raw_pivots) != 2608 or struct.unpack_from('<4sIII', raw_pivots) != (b'KLA2', 144, 3, 6):
     raise ValueError('Unexpected landmark stream')
-pivots = np.frombuffer(raw_pivots, dtype='<i2', offset=16).reshape(12, 12, 2, 3).astype(np.float32) * .001
+pivots = np.frombuffer(raw_pivots, dtype='<i2', offset=16).reshape(12, 12, 3, 3).astype(np.float32) * .001
 print('kavya.look', hashlib.sha256(raw_pivots).hexdigest(), flush=True)
+
+def influences(name, count, frames):
+    data = (assets / (name + '.feet')).read_bytes()
+    magic, vertices, nframes, stride = struct.unpack_from('<4sIII', data)
+    if (magic, vertices, nframes, stride) != (b'KFC2', count, frames, 8) or len(data) != 16 + frames * 60 + count * 8:
+        raise ValueError('Unexpected fit and head weight stream')
+    print(name + '.feet', hashlib.sha256(data).hexdigest(), flush=True)
+    return np.frombuffer(data, dtype=np.uint8, offset=16 + frames * 60).reshape(count, 8).astype(np.float32) / 255
+
+bw = influences('kavya', len(bind), 144)
+cw = influences('kavya-outfit', len(cloth_bind), 0)
 
 def linear(stream, clip, cycle):
     phase = (cycle % 1) * 12
     k = int(phase); t = phase - k
     return stream[clip, k] * (1-t) + stream[clip, (k+1)%12] * t
 
-def upper(points, bind_points, pivot, angles):
+def upper(points, weights, pivot, angles, head_angles, neck_roll):
     p = points.copy()
     lean_x, lean_z, yaw, pitch = angles
-    head = np.clip((bind_points[:, 1]-1.295)/.113, 0, 1)
-    head = head*head*(3-2*head)
-    mask = np.clip((np.abs(bind_points[:, 0])-.105)/.06, 0, 1)
-    head *= 1-mask*mask*(3-2*mask)
-    d = p-pivot[1]
+
     def rotate(u, v, angle):
         c, s = np.cos(angle), np.sin(angle)
         return c*u+s*v, c*v-s*u
-    d[:, 1], d[:, 2] = rotate(d[:, 1].copy(), d[:, 2].copy(), -head*pitch)
-    d[:, 0], d[:, 2] = rotate(d[:, 0].copy(), d[:, 2].copy(), head*yaw)
-    p = pivot[1]+d
+
+    def rotate_about(points, center, weight, rotation):
+        yaw, pitch, roll = rotation
+        d = points - center
+        d[:, 1], d[:, 2] = rotate(d[:, 1].copy(), d[:, 2].copy(), -weight*pitch)
+        d[:, 0], d[:, 2] = rotate(d[:, 0].copy(), d[:, 2].copy(), weight*yaw)
+        d[:, 0], d[:, 1] = rotate(d[:, 0].copy(), d[:, 1].copy(), weight*roll)
+        return center + d
+
+    p = rotate_about(p, pivot[2], weights[:, 7], head_angles)
+    p = rotate_about(p, pivot[1], weights[:, 6] + weights[:, 7], (.55*yaw, .45*pitch, neck_roll))
     span = max(.12, float(pivot[1, 1]-pivot[0, 1]))
     t = np.clip((p[:, 1]-pivot[0, 1])/span, 0, 1)
     w = t*t*(3-2*t)
@@ -127,8 +142,11 @@ def upper(points, bind_points, pivot, angles):
 scenarios = [('walk',1,1,0,1,0), ('walk-run',1,10,.5,1,0), ('run',10,10,0,1,0),
              ('run-sprint',10,2,.5,1,0), ('sprint',2,2,0,1,0),
              ('crouch',4,4,0,1,1), ('start-25',1,1,0,.25,0), ('start-50',1,1,0,.5,0)]
-extremes = [(0,0,0,0), (.075,.09,.64,.32), (-.075,-.09,-.64,-.26),
-            (.075,-.09,-.64,.32), (-.075,.09,.64,-.26)]
+extremes = [((0,0,0,0), (0,0,0), 0),
+            ((.075,.09,.64,.32), (.45*.64,.55*.32+.07,.08), .06),
+            ((-.075,-.09,-.64,-.26), (-.45*.64,-.55*.26-.07,-.08), -.06),
+            ((.075,-.09,-.64,.32), (-.45*.64,.55*.32+.07,-.08), .06),
+            ((-.075,.09,.64,-.26), (.45*.64,-.55*.26-.07,.08), -.06)]
 contacts = 0
 for label, first, second, blend, stride, crouch in scenarios:
     for step in range(24):
@@ -144,9 +162,9 @@ for label, first, second, blend, stride, crouch in scenarios:
             bp1 = linear(bp, 0, 0) * (1-stride) + bp1 * stride
             cp1 = linear(cp, 0, 0) * (1-stride) + cp1 * stride
             pivot = linear(pivots, 0, 0) * (1-stride) + pivot * stride
-        for angles in extremes:
-            bpos = upper(bp1, bind, pivot, angles)
-            cpos = upper(cp1, cloth_bind, pivot, angles)
+        for angles, head_angles, neck_roll in extremes:
+            bpos = upper(bp1, bw, pivot, angles, head_angles, neck_roll)
+            cpos = upper(cp1, cw, pivot, angles, head_angles, neck_roll)
             body_tree = tree(bpos, torso); cloth_tree = tree(cpos, cloth_tri)
             for side, faces in zip(('L','R'), hands):
                 hand_tree = tree(bpos, faces)
@@ -179,14 +197,6 @@ if '--' in sys.argv:
     rows = json.loads(manifest_bytes)
     if not isinstance(rows, list) or not 1 <= len(rows) <= 1000:
         raise ValueError('Unexpected manifest sample count')
-    def influences(name, count, frames):
-        data = (assets / (name + '.feet')).read_bytes()
-        magic, vertices, nframes, stride = struct.unpack_from('<4sIII', data)
-        if (magic, vertices, nframes, stride) != (b'KFC1', count, frames, 8) or len(data) != 16 + frames * 60 + count * 8:
-            raise ValueError('Unexpected fit weight stream')
-        return np.frombuffer(data, dtype=np.uint8, offset=16 + frames * 60).reshape(count, 8)[:, :6].astype(np.float32) / 255
-    bw = influences('kavya', len(bind), 144)
-    cw = influences('kavya-outfit', len(cloth_bind), 0)
     def locomotion(stream, row):
         pace, cycle, stride, crouch, breath = (row[k] for k in ('pace', 'cycle', 'stride', 'crouch', 'breath'))
         result = linear(stream, 0, breath)
@@ -218,10 +228,10 @@ if '--' in sys.argv:
         if m.shape != (6, 16) or not np.all(np.isfinite(m)):
             raise ValueError('Invalid fit matrices')
         matrices = [v.reshape(4,4).T for v in m]
-        pivot = np.asarray([row['waist'], row['neck']], dtype=np.float32)
+        pivot = np.asarray([row['waist'], row['neck'], row['head']], dtype=np.float32)
         angles = row['motion']
-        bpos = upper(apply_fit(locomotion(bp, row), bw, matrices, row['enabled']), bind, pivot, angles)
-        cpos = upper(apply_fit(locomotion(cp, row), cw, matrices, row['enabled']), cloth_bind, pivot, angles)
+        bpos = upper(apply_fit(locomotion(bp, row), bw, matrices, row['enabled']), bw, pivot, angles, row['headAngles'], row['neckRoll'])
+        cpos = upper(apply_fit(locomotion(cp, row), cw, matrices, row['enabled']), cw, pivot, angles, row['headAngles'], row['neckRoll'])
         body_tree, cloth_tree = tree(bpos, torso), tree(cpos, cloth_tri)
         for side, faces in zip(('L','R'), hands):
             hand_tree = tree(bpos, faces)
