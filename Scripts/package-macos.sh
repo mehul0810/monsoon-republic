@@ -7,6 +7,29 @@ if [[ $# != 2 || ! -x "$1/monsoon-republic" || -e "$2" || -L "$2" ]]; then
 fi
 products=$1
 destination=$2
+# Each row records a distributable build. Validate the history before creating anything.
+versions="$(dirname "$0")/../Configuration/game-versions.tsv"
+metadata=$(LC_ALL=C awk '
+    /^[[:space:]]*(#|$)/ { next }
+    NF != 2 || $1 !~ /^[0-9]+[.][0-9]+[.][0-9]+$/ || $2 !~ /^[1-9][0-9]*$/ {
+        print FILENAME ":" FNR ": expected X.Y.Z and a positive integer build" > "/dev/stderr"
+        invalid = 1; exit
+    }
+    $2 + 0 <= build + 0 {
+        print FILENAME ":" FNR ": build must increase from " build > "/dev/stderr"
+        invalid = 1; exit
+    }
+    { version = $1; build = $2 }
+    END {
+        if (invalid) exit 1
+        if (version == "") {
+            print FILENAME ": no game version found" > "/dev/stderr"
+            exit 1
+        }
+        print version, build
+    }
+' "$versions")
+read -r version build <<< "$metadata"
 [[ "$(lipo -archs "$products/monsoon-republic")" == arm64 ]]
 mkdir -m 700 "$destination"
 app="$destination/Monsoon Republic.app"
@@ -15,7 +38,7 @@ install -m 755 "$products/monsoon-republic" "$app/Contents/MacOS/monsoon-republi
 for name in MonsoonRepublic_MonsoonAssets MonsoonRepublic_MonsoonWorld AegisEngine_AegisAssets AegisEngine_AegisMetal; do
     ditto "$products/$name.bundle" "$app/Contents/Resources/$name.bundle"
 done
-cat > "$app/Contents/Info.plist" <<'PLIST'
+cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -24,8 +47,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleName</key><string>Monsoon Republic</string>
 <key>CFBundleDisplayName</key><string>Monsoon Republic</string>
-<key>CFBundleShortVersionString</key><string>1.4</string>
-<key>CFBundleVersion</key><string>14</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$build</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
@@ -33,4 +56,5 @@ PLIST
 plutil -lint "$app/Contents/Info.plist"
 codesign --sign - --timestamp=none "$app"
 codesign --verify --strict "$app"
+printf 'Monsoon Republic %s (build %s)\n' "$version" "$build" >&2
 echo "$app"

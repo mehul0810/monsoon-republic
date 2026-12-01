@@ -42,6 +42,8 @@ shelf lights. Regenerate the original urn and furniture packs with
 facades share the game-owned Metal play pass. AEGIS supplies the district data, mesh
 validation, simulation clock, camera intersection helpers and HDR output transform.
 
+The Tea Shift milestone shipped as build 14. Its original bundle reports `1.4`; the three-component game version for that build is **1.4.0**. The last row of the [game version history](Configuration/game-versions.tsv) supplies the version and build number for the next package. In Finder, select the app and choose **Get Info** to see its packaged version.
+
 For a local arm64 application bundle, build the release product and run
 `Scripts/package-macos.sh "$(swift build -c release --show-bin-path)" NEW_DIRECTORY`.
 The destination must be new. Double-click **Monsoon Republic.app** inside it.

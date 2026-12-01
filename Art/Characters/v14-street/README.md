@@ -24,7 +24,7 @@ Kavya and Dev use an opaque groom undercoat with raised, tapered locks. The Blen
 
 To regenerate this pair, use the same background Blender command above with `-- Kavya Dev`. Then run it with `--python Scripts/build-kavya-outfit.py -- Kavya` to refit the cloth. Inspect `idle`, `face-close`, `sprint`, `dev-seated`, `dev-welcome`, `driver-latch-study` and the matched daylight/evening threshold frames from the packaged replay. The close view makes any overly broad highlights or straight hairline edges easy to see.
 
-### V14-14 character comparison
+### Tea Shift character comparison (1.4.0, build 14)
 
 The gym screenshot shows a distinct brow, eye opening and cheek plane under one light. The night motorcycle screenshot shows the separation of a jacket, shirt and bent trousers by their edges and reflections. These prompted a local pigment and roughness study on Kavya’s own V14 head and a separate woven work shirt and apron for Dev. The screenshot of the pair shows two faces remaining legible at different angles and distances. Dev now turns his head slightly as he greets Kavya from his existing doorway position. All shipped character art comes from the original V14 workbench and the game’s own authoring scripts. [Lucia Caminos 01](https://www.rockstargames.com/VI/_next/static/media/Lucia_Caminos_01.0a7yqvewctkfp.jpg) · [Lucia Caminos 03](https://www.rockstargames.com/VI/_next/static/media/Lucia_Caminos_03.14xgd2y_ymmeg.jpg) · [Jason and Lucia 01](https://www.rockstargames.com/VI/_next/static/media/Jason_and_Lucia_01.0naeahss9-1x6.jpg)
 
