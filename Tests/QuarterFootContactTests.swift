@@ -7,6 +7,34 @@ import XCTest
 import simd
 
 final class QuarterFootContactTests: XCTestCase {
+  func testPlantedHeelAndToeTravelMatchesGroundSpeed() throws {
+    let mesh = try DistrictDecoration.authoredMesh("kavya")
+    let url = try DistrictDecoration.quarterResource("kavya", extension: "feet")
+    let rig = try XCTUnwrap(QuarterFootContact.read(from: url, vertices: mesh.vertices.count, hasSamples: true))
+    var session = QuarterSession(try DistrictLayout.loadQuarter())
+    session.stride = 1
+    let gaits: [(name: String, pace: Float, travel: Float, support: Float, offset: Float)] = [
+      ("walk", 0, 1.22, 0.62, 0), ("run", 1, 2.06, 0.45, 0.055), ("sprint", 2, 2.60, 0.37, 0),
+    ]
+    for gait in gaits {
+      session.gaitBlend = gait.pace
+      for leg in 0..<2 {
+        for frame in 0..<12 {
+          let cycle = Float(frame) / 12
+          let phase = (cycle + gait.offset + Float(leg) * 0.5).truncatingRemainder(dividingBy: 1)
+          guard phase + 1 / 12 <= gait.support else { continue }
+          session.gait = cycle * 2 * .pi
+          let from = rig.stance(leg, session)
+          session.gait = (cycle + 1 / 12) * 2 * .pi
+          let to = rig.stance(leg, session)
+          let rollOnHeel = phase < gait.support * 0.40
+          let footTravel = rollOnHeel ? to.heel.z - from.heel.z : to.toe.z - from.toe.z
+          XCTAssertEqual(footTravel + gait.travel / 12, 0, accuracy: 0.002, "\(gait.name), foot \(leg), phase \(frame)")
+        }
+      }
+    }
+  }
+
   func testCurbCorrectionsReduceSolePenetrationAndPreserveFlatGround() throws {
     let gaits: [(String, Float)] = [("walk", 0), ("run", 1), ("sprint", 2)]
     for (name, pace) in gaits {

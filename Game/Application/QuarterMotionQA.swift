@@ -110,7 +110,7 @@ enum QuarterMotionQA {
         runner.input.option = true
         runner.input.key(2, pressed: true)
         for _ in 0..<30 { runner.advance(StreetSimulation.fixedStep) }
-        guard runner.gaitBlend == 1 else { throw Failure.route }
+        guard runner.gaitBlend > 0.999 else { throw Failure.route }
         try gaitStudy(runner, "run-side-contact", cycle: 0)
         try gaitStudy(runner, "run-side-swing", cycle: 0.24)
       }
@@ -145,16 +145,19 @@ enum QuarterMotionQA {
         for _ in 0..<240 { motion.advance(StreetSimulation.fixedStep) }
         try sample(motion, "pavement-pass")
       }
+      s.input.key(2, pressed: true)
+      for _ in 0..<300 where s.scene.player.position.x < room.bounds.lower.x - 0.42 { try steps(1) }
+      guard s.scene.player.position.x >= room.bounds.lower.x - 0.42 else { throw Failure.route }
       if captureStudies {
-        try hold(2, 84)
         guard s.dev.phase == .seated else { throw Failure.route }
         var observer = s
         observer.look(dx: Float.pi / 2 / 0.0028, dy: 0)
         try sample(observer, "dev-seated")
-        try hold(2, 32, "shop-approach")
-      } else {
-        try hold(2, 116, "shop-approach")
       }
+      for _ in 0..<60 where s.scene.player.position.x < room.bounds.lower.x + 0.12 { try steps(1) }
+      s.input.key(2, pressed: false)
+      guard s.scene.player.position.x >= room.bounds.lower.x + 0.12 else { throw Failure.route }
+      try sample(s, "shop-approach")
       var frontage = s
       frontage.look(dx: 0.91 / 0.0028, dy: 0)
       try sample(frontage, "shop-oblique")
@@ -164,13 +167,17 @@ enum QuarterMotionQA {
         for _ in 0..<160 where s.dev.stride < 0.72 { try steps(1) }
         try sample(s, "dev-walk-a")
         try steps(27, "dev-walk-b")
+        for _ in 0..<150 {
+          if case .greet(.dev) = s.interaction { break }
+          try steps(1)
+        }
         guard case .greet(.dev) = s.interaction else { throw Failure.route }
         try hold(14, 1)
         try steps(43, "dev-welcome")
         guard s.dev.acknowledged && s.dev.gesture > 0.9 else { throw Failure.route }
       }
     }
-    try hold(13, 68, "threshold")
+    try hold(13, 98, "threshold")
     guard objective.stage == .driveToMarker else { throw Failure.route }
     s.input.key(8, pressed: true)
     try steps(40, "crouch-idle")
@@ -188,8 +195,8 @@ enum QuarterMotionQA {
       try sample(observer, "dev-sitting")
     }
     // Follow the shop aisle to the counter, pause a partial pour, then return through the real doorway.
-    for _ in 0..<240 where s.scene.player.position.x < 19.16 { try hold(13, 1) }
-    for _ in 0..<110 where s.scene.player.position.y > 4.12 { try hold(0, 1) }
+    for _ in 0..<380 where s.scene.player.position.x < 19.16 { try hold(13, 1) }
+    for _ in 0..<180 where s.scene.player.position.y > 4.12 { try hold(0, 1) }
     try steps(16, "counter-approach")
     if captureStudies {
       var shelter = s
@@ -211,11 +218,11 @@ enum QuarterMotionQA {
     guard s.teaFill == partial else { throw Failure.route }
     try hold(3, 125, "chai-ready")
     guard s.teaFill == 1 else { throw Failure.route }
-    for _ in 0..<110 where s.scene.player.position.y < 6.99 { try hold(2, 1) }
+    for _ in 0..<180 where s.scene.player.position.y < 6.99 { try hold(2, 1) }
     // Return to the original road, then approach the car using camera-relative W.
-    for _ in 0..<600 where s.scene.player.position.x > -0.98 { try hold(1, 1) }
+    for _ in 0..<850 where s.scene.player.position.x > -0.98 { try hold(1, 1) }
     s.look(dx: -Float.pi / 2 / 0.0028, dy: 0)
-    try hold(13, 70, "car-approach")
+    try hold(13, 103, "car-approach")
     try hold(14, 1)
     guard let entry = s.transfer?.entry else { throw Failure.route }
     for _ in 0..<300 where (s.transfer?.progress ?? 1) * entry.duration < entry.approachTime + 0.36
@@ -292,7 +299,7 @@ enum QuarterMotionQA {
       let direction: Float = target >= visitor.scene.player.position[axis] ? 1 : -1
       let key: UInt16 = axis == 0 ? (direction > 0 ? 13 : 1) : (direction > 0 ? 2 : 0)
       visitor.input.key(key, pressed: true)
-      for _ in 0..<12000 where direction*(target-visitor.scene.player.position[axis]) > 0.025 {
+      for _ in 0..<16000 where direction*(target-visitor.scene.player.position[axis]) > 0.025 {
         visitor.advance(StreetSimulation.fixedStep)
       }
       visitor.input.key(key, pressed: false)
@@ -375,9 +382,48 @@ enum QuarterMotionQA {
     else { throw Failure.route }
     try walk(13, 0, -8.5)
   }
+  private static func locomotionFrames(
+    layout: StreetLayout, sample: (QuarterSession, String) throws -> Void
+  ) throws {
+    var session = QuarterSession(layout)
+    session.scene.player.position = [-1, 34]
+    session.yaw = .pi
+    session.facing = session.yaw
+    session.pitch = 0.11
+    session.zoomScale = 0.76
+    session.shoulderView = false
+    // Same input, time, camera offset and dry avenue for each recorded revision.
+    for step in 0..<480 {
+      switch step {
+      case 18: session.input.key(13, pressed: true)
+      case 138: session.input.option = true
+      case 222: session.input.shift = true
+      case 294:
+        session.input.key(13, pressed: false)
+        session.input.option = false
+        session.input.shift = false
+      case 336:
+        session.input.key(8, pressed: true)
+        session.input.key(13, pressed: true)
+      case 396:
+        session.input.key(8, pressed: false)
+        session.input.key(13, pressed: false)
+      case 420: session.input.key(49, pressed: true)
+      case 421: session.input.key(49, pressed: false)
+      default: break
+      }
+      session.advance(StreetSimulation.fixedStep)
+      if step.isMultiple(of: 2) {
+        var observer = session
+        observer.yaw = .pi / 2
+        try sample(observer, String(format: "motion-%04d", step / 2))
+      }
+    }
+  }
+
   static func run(
     renderer: QuarterPlayRenderer, layout: StreetLayout, width: Int, height: Int,
-    export: SmokeFrameExport?, profileRenderPasses: Bool = false
+    export: SmokeFrameExport?, profileRenderPasses: Bool = false, locomotionOnly: Bool = false
   ) throws {
     let d = MTLTextureDescriptor.texture2DDescriptor(
       pixelFormat: .bgra8Unorm_srgb, width: width, height: height, mipmapped: false)
@@ -424,6 +470,10 @@ enum QuarterMotionQA {
         guard Set(p).count > 64 else { throw Failure.image }
         try export.write(p, width: width, height: height, name: name + ".png")
       }
+    }
+    if locomotionOnly {
+      try locomotionFrames(layout: layout) { try render($0, $1) }
+      return
     }
     try replay(layout: layout, route: export == nil ? .through : .captureStudies) { state, name in
       try render(state, name)

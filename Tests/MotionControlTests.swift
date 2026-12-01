@@ -213,9 +213,9 @@ final class MotionControlTests: XCTestCase {
   func testPlayableRunSprintAndJumpLandingPhases() throws {
     let layout = try DistrictLayout.loadQuarter()
     for (option, shift, pace, distance) in [
-      (false, false, 0 as Float, 2.25 as Float),
-      (true, false, 1, 3.65),
-      (true, true, 2, 5.5)
+      (false, false, 0 as Float, 1.5095 as Float),
+      (true, false, 1, 3.0033),
+      (true, true, 2, 4.3417)
     ] {
       var session = QuarterSession(layout)
       session.input.option = option
@@ -373,13 +373,14 @@ final class MotionControlTests: XCTestCase {
     }
     XCTAssertEqual(legacy.snapshot.player.position, layout.playerStart)
     XCTAssertGreaterThan(legacy.snapshot.player.heading, 1)
-    for (keys, length) in [([UInt16(2)], 2.25), ([2, 1], 2.25), ([1], 2.25)] {
+    let directions: [[UInt16]] = [[2], [2, 1], [1]]
+    for keys in directions {
       var s = QuarterSession(layout)
       s.look(dx: -Float.pi / 2 / 0.0028, dy: 0)
       for k in keys { s.input.key(k, pressed: true) }
       for _ in 0..<60 { s.advance(1 / 60) }
       XCTAssertEqual(
-        Double(simd_distance(s.scene.player.position, layout.playerStart)), length, accuracy: 0.001)
+        Double(simd_distance(s.scene.player.position, layout.playerStart)), 1.5095, accuracy: 0.001)
     }
   }
   func testQuarterWalkDriveStopExitRestart() throws {
@@ -393,10 +394,17 @@ final class MotionControlTests: XCTestCase {
     }
     hold(14, 1)
     XCTAssertFalse(s.scene.driving)
-    hold(2, 345)
+    hold(2, 500)
     XCTAssertTrue(layout.interiors[4]!.bounds.contains(s.scene.player.position, margin: -0.6))
-    hold(0, 345)
-    hold(13, 70)
+    // Let the walker clear the pavement while Kavya is still inside the shop.
+    for _ in 0..<240 { s.advance(1 / 60) }
+    hold(13, 29)
+    for _ in 0..<650 where s.scene.player.position.x > -0.98 { hold(0, 1) }
+    XCTAssertEqual(s.scene.player.position.x, -0.98, accuracy: 0.04, "Return through the shop door at \(s.scene.player.position)")
+    for _ in 0..<140 where s.scene.player.position.y > 4.4 { hold(13, 1) }
+    guard case .enter = s.interaction else {
+      return XCTFail("The return route must reach the driver's door from \(s.scene.player.position), got \(s.interaction)")
+    }
     hold(14, 1)
     XCTAssertTrue(s.scene.driving)
     for _ in 0..<300 where s.transfer != nil { s.advance(1 / 60) }
@@ -423,6 +431,56 @@ final class MotionControlTests: XCTestCase {
     s.advance(1 / 60)
     XCTAssertEqual(s.scene.player.position, layout.playerStart)
   }
+  func testGaitSpeedTransitionsAccelerateBrakeAndSettleOnFlatGround() throws {
+    var session = QuarterSession(try DistrictLayout.loadQuarter())
+    var previousSpeed: Float = 0
+    func step() -> Float {
+      let x = session.scene.player.position.x
+      session.advance(1 / 60)
+      let speed = (session.scene.player.position.x - x) * 60
+      XCTAssertLessThanOrEqual(speed - previousSpeed, 0.251)
+      XCTAssertLessThanOrEqual(previousSpeed - speed, 0.535)
+      previousSpeed = speed
+      return speed
+    }
+    session.input.key(13, pressed: true)
+    XCTAssertEqual(step(), 0.25, accuracy: 0.001)
+    for _ in 0..<44 { _ = step() }
+    XCTAssertEqual(previousSpeed, 1.58, accuracy: 0.001)
+    session.input.option = true
+    for _ in 0..<44 { _ = step() }
+    XCTAssertEqual(previousSpeed, 3.35, accuracy: 0.001)
+    session.input.shift = true
+    for _ in 0..<35 { _ = step() }
+    XCTAssertEqual(previousSpeed, 5.2, accuracy: 0.001)
+    session.input.key(13, pressed: false)
+    let release = session.scene.player.position
+    for _ in 0..<30 { _ = step() }
+    let brakingDistance = simd_distance(release, session.scene.player.position)
+    XCTAssertGreaterThan(brakingDistance, 0.36)
+    XCTAssertLessThan(brakingDistance, 0.43)
+    XCTAssertEqual(previousSpeed, 0)
+    XCTAssertLessThan(session.stride, 0.02)
+  }
+
+  func testTeaWaitsForBrakingBeforeAligningToTheTap() throws {
+    var session = QuarterSession(try DistrictLayout.loadQuarter())
+    session.scene.player.position = [18.60, QuarterSession.servingStance.y]
+    session.input.shift = true
+    session.input.key(13, pressed: true)
+    for _ in 0..<12 { session.advance(1 / 60) }
+    session.input.key(13, pressed: false)
+    session.input.key(3, pressed: true)
+    XCTAssertFalse(session.canServeTea)
+    let release = session.scene.player.position.x
+    session.advance(1 / 60)
+    XCTAssertGreaterThan(session.scene.player.position.x - release, 0.025)
+    XCTAssertEqual(session.teaReach, 0)
+    XCTAssertFalse(session.dispensing)
+    for _ in 0..<120 where !session.dispensing { session.advance(1 / 60) }
+    XCTAssertTrue(session.dispensing)
+    XCTAssertEqual(session.scene.player.position.x, QuarterSession.servingStance.x, accuracy: 0.012)
+  }
   func testLookSprintCrouchClearanceAndFocus() throws {
     var s = QuarterSession(try DistrictLayout.loadQuarter())
     s.look(dx: 0, dy: 3000)
@@ -430,7 +488,7 @@ final class MotionControlTests: XCTestCase {
     s.input.shift = true
     s.input.key(13, pressed: true)
     for _ in 0..<60 { s.advance(1 / 60) }
-    XCTAssertEqual(s.scene.player.position.x, 4.5, accuracy: 0.002)
+    XCTAssertEqual(s.scene.player.position.x, 3.3417, accuracy: 0.002)
     s.focusLost()
     let pos = s.scene.player.position
     for _ in 0..<30 { s.advance(1 / 60) }

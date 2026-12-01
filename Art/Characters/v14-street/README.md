@@ -36,7 +36,7 @@ Compare the packaged `--district-frames` captures at `face-close`, `face-blink`,
 
 Kavya’s walking, running, sprinting and crouch-walking clips use separate stance and swing paths. The bake solves the knee from the original thigh and shin lengths, brings the shoe tracks inward, and rolls each foot from heel contact toward toe-off. The foot rises and the knee folds during swing. In crouch, squat and landing compression, the knees bend over planted soles. The airborne pose points the toes at takeoff and lifts them as Kavya prepares to land.
 
-Rebuild the paired body and outfit streams with the Kavya export commands above. Each gait uses 12 samples. The cycle distances are 1.28 m for walking, 1.87 m for running, 2.34 m for sprinting and 1.10 m for crouch-walking. The playable simulation advances the cycle by distance actually moved after collision.
+Rebuild the paired body and outfit streams with the Kavya export commands above. Each gait uses 12 samples. The cycle distances are 1.22 m for walking, 2.06 m for running, 2.60 m for sprinting and 1.10 m for crouch-walking. The playable simulation advances the cycle by distance actually moved after collision. The bake keeps the active heel or toe planted through ankle roll. The pelvis moves toward the supporting leg while the shoulders and hands follow through.
 
 The same export writes two `.feet` resources for the curb fit. The body pack records
 the hip, knee, ankle, heel and toe in each baked sample and the original leg weights.

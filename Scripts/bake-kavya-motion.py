@@ -8,9 +8,9 @@ from mathutils import Matrix, Vector, kdtree
 
 GAITS = {
     # Cycle distance, planted fraction, forward strike, swing clearance, toe-off pitch
-    'walk': (1.28, .58, .35, .115, .34),
-    'run': (1.87, .45, .38, .250, .40),
-    'sprint': (2.34, .37, .42, .290, .46),
+    'walk': (1.22, .62, .32, .115, .34),
+    'run': (2.06, .45, .41, .240, .42),
+    'sprint': (2.60, .37, .46, .285, .49),
     'creep': (1.10, .64, .30, .065, .23),
 }
 
@@ -20,15 +20,20 @@ def gait_foot(phase, mode):
     travel, support, strike, lift, push_pitch = GAITS[mode]
     if phase < support:
         progress = phase / support
-        pitch = -.16 * max(0., 1. - progress / .25) ** 2
-        pitch += push_pitch * max(0., (progress - .65) / .35) ** 2
+        # Ease through heel loading and the toe push so angular velocity agrees at lift-off.
+        load = max(0., 1. - progress / .25)
+        push = max(0., (progress - .63) / .37)
+        pitch = -.16 * load * load * (3. - 2. * load)
+        pitch += push_pitch * push * push * (3. - 2. * push)
         return True, strike - travel * phase, 0., pitch
     swing = (phase - support) / (1. - support)
     ease = swing * swing * (3. - 2. * swing)
     reverse = swing * (1. - swing) * (1. - 2. * swing)
     advance = strike - travel * support * (1. - ease) - travel * (1. - support) * reverse
     pitch = push_pitch * (1. - ease) - .16 * ease
-    return False, advance, lift * math.sin(math.pi * swing) ** 2, pitch
+    # Clear the trailing foot early, then reach forward already close to the road.
+    lift_phase = swing + .32 * swing * (1. - swing)
+    return False, advance, lift * math.sin(math.pi * lift_phase) ** 2, pitch
 
 
 def move_bone(source, destination, original_axis, posed_axis):
@@ -136,19 +141,29 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
         cycle = phase / (2 * math.pi)
         targets = []
         pivot = bind[pelvis].translation
-        twist = -{'walk':.065, 'run':.085, 'sprint':.102, 'creep':.025}.get(mode, 0.) * math.cos(phase)
-        turn = Matrix.Translation(pivot) @ Matrix.Rotation(twist, 4, 'Y') @ Matrix.Translation(-pivot)
+        clock_shift = .055 if mode == 'run' else 0.
+        clock_angle = phase + 2 * math.pi * clock_shift
+        twist = -{'walk':.075, 'run':.088, 'sprint':.103, 'creep':.025}.get(mode, 0.) * math.cos(clock_angle)
+        shift = 0.
+        roll = 0.
+        if mode in GAITS and mode != 'creep':
+            # Transfer the pelvis onto the supporting leg after strike, before the next step.
+            support_angle = clock_angle - 2 * math.pi * GAITS[mode][1] * .44
+            shift = {'walk':.030, 'run':.022, 'sprint':.017}[mode] * math.cos(support_angle)
+            roll = {'walk':.039, 'run':.032, 'sprint':.028}[mode] * math.cos(support_angle)
+        turn = (Matrix.Translation(pivot + Vector((shift,0,0))) @ Matrix.Rotation(twist, 4, 'Y')
+                @ Matrix.Rotation(roll, 4, 'Z') @ Matrix.Translation(-pivot))
         drop = {'walk':.045, 'run':.063, 'sprint':.078, 'low':.31, 'creep':.31,
                 'squat':.41, 'tuck':.06, 'land':.15}[mode]
         if mode in GAITS and mode != 'creep':
-            drop += .014 * math.cos(phase * 2)
+            drop += .016 * math.cos(2 * (clock_angle - .38))
         air = min(1., cycle * 12 / 11)
         fold = math.sin(math.pi * air) if mode == 'tuck' else 0.
-        for sign, joints, sole in legs:
+        for (sign, joints, sole), (heel, toe) in zip(legs, contact_sites):
             thigh, shin, foot, _ = joints
             if mode in GAITS:
                 # Place a sample inside each brief run flight interval at 12 samples per cycle.
-                clock = (cycle + (.055 if mode == 'run' else 0.) + (.5 if sign < 0 else 0.)) % 1.
+                clock = (cycle + clock_shift + (.5 if sign < 0 else 0.)) % 1.
                 stance, advance, clearance, pitch = gait_foot(clock, mode)
                 lateral = .125 + .035 * clearance
             elif mode == 'tuck':
@@ -163,6 +178,11 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
             hip = turn @ h
             ankle_rotation = Matrix.Rotation(pitch, 3, 'X')
             lowest = min((ankle_rotation @ point).y for point in sole)
+            if mode in GAITS:
+                # Roll around the sole contact patch. Rotating around the ankle
+                # alone drags the planted heel or toe fore and aft under the body.
+                contact = (heel if pitch < 0. else toe) - a
+                advance -= ((ankle_rotation @ contact) - contact).z
             target = Vector((sign * lateral, clearance - lowest, a.z + advance))
             upper, lower = (k - h).length, (a - k).length
             reach = upper + lower - .006
@@ -170,7 +190,10 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
             if horizontal >= reach:
                 raise ValueError("Kavya's foot target exceeds leg reach")
             # Lower the pelvis until the longest stance is reachable with a soft knee.
-            drop = max(drop, hip.y - target.y - math.sqrt(reach * reach - horizontal * horizontal))
+            needed = hip.y - target.y - math.sqrt(reach * reach - horizontal * horizontal)
+            # Round the transition between the weight trajectory and the reach limit.
+            blend = max(0., .018 - abs(drop - needed))
+            drop = max(drop, needed) + blend * blend / .072
             targets.append((joints, target, ankle_rotation, stance))
         return Matrix.Translation((0, -drop, 0)) @ turn, targets
     def matrices(mode, phase):
@@ -192,8 +215,9 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
             angles['shin'+suffix]=(1.75 if bend else .16)+amp*.72*max(0,-sign*math.cos(phase))
             angles['foot'+suffix]=-(angles['thigh'+suffix]+angles['shin'+suffix])*.82
             # The arm on the striking side goes back as that foot goes forward.
-            arm_swing = sign * math.cos(phase) if use_gait else swing
-            angles['upper_arm'+suffix]=(-.28 if bend else 0)+amp*.77*arm_swing
+            arm_swing = sign * math.cos(phase - .27) if use_gait else swing
+            arm_amp = .28 if lead and mode == 'walk' else amp * .77
+            angles['upper_arm'+suffix]=(-.28 if bend else 0)+arm_amp*arm_swing
             angles['forearm'+suffix]=-.28-(.75 if fast else .08)-amp*.11*arm_swing
         if mode in ('squat','tuck'):
             angles['lumbar']=.40

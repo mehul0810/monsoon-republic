@@ -17,6 +17,9 @@ final class GameArgumentsTests: XCTestCase {
         XCTAssertThrowsError(try GameArguments.parse(["--trace"]))
         XCTAssertThrowsError(try GameArguments.parse(["--camera-matrix", "--trace", "--output-dir", ""]))
         XCTAssertEqual(try GameArguments.parse(["--material-qa", "--output-dir", "frames"]), .materialQA(outputDirectory: "frames"))
+        XCTAssertEqual(try GameArguments.parse(["--locomotion-frames", "--output-dir", "frames"]),
+                       .districtFrames(outputDirectory: "frames", locomotionOnly: true))
+        XCTAssertThrowsError(try GameArguments.parse(["--locomotion-frames", "--output-dir", ""]))
         XCTAssertEqual(try GameArguments.parse(["--camera-matrix", "--output-dir", "frames"]), .cameraMatrix(outputDirectory: "frames", trace: false, coverage: false))
         XCTAssertEqual(try GameArguments.parse(["--doorway-qa", "--output-dir", "frames"]), .doorwayQA(outputDirectory: "frames"))
         XCTAssertEqual(try GameArguments.parse(["--benchmark-offscreen", "3840", "2160"]), .benchmark(width: 3840, height: 2160))

@@ -112,6 +112,7 @@ final class NeighborTests: XCTestCase {
       s.input.key(1, pressed: true)
       for _ in 0..<115 { s.advance(1 / 60) }
       s.input.key(1, pressed: false)
+      for _ in 0..<15 { s.advance(1 / 60) }
       let visitor = s.scene.player.position
       for _ in 0..<2600 where s.walkers[2].northbound == prior { s.advance(1 / 60) }
       XCTAssertEqual(s.walkers[2].position.y, prior ? -23.8 : -11.8, accuracy: 0.001)

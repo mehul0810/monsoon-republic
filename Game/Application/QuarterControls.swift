@@ -110,6 +110,9 @@ struct QuarterSession {
   static let shelf = Bounds([15.1, 2.1], [17.1, 3.3])
   static let shelfHeight: Float = 1.38
   private var lastWalkVelocity = SIMD2<Float>.zero
+  private static let walkSpeed: Float = 1.58
+  private static let runSpeed: Float = 3.35
+  private static let sprintSpeed: Float = 5.2
   var dev = TeaResident()
   var walkers = PavementWalker.initial
   var jumpHeight: Float = 0
@@ -243,12 +246,13 @@ struct QuarterSession {
   var teaFill: Float = 0
   var teaReach: Float = 0
   var dispensing = false
+  private var aligningToTap = false
   var canServeTea: Bool {
     let p = scene.player.position
     let handSide = Self.tap.y - 0.18
     return !scene.driving && jumpHeight == 0 && squat < 0.05 && !input.squat && transfer == nil
       && crouch < 0.05 && !input.crouch
-      && input.axes == .zero
+      && input.axes == .zero && (aligningToTap || simd_length_squared(lastWalkVelocity) < 0.0025)
       && p.x >= Self.tap.x - 0.90 && p.x <= Self.tap.x - 0.19
       && abs(p.y - handSide) < 0.55
   }
@@ -297,6 +301,8 @@ struct QuarterSession {
   }
   mutating func focusLost() {
     input.loseFocus()
+    lastWalkVelocity = .zero
+    aligningToTap = false
     dispensing = false
     teaReach = 0
     clock = FixedStepClock()
@@ -420,6 +426,7 @@ struct QuarterSession {
       transfer = DriverTransfer(entering: false, outside: point, heading: facing)
       scene.driving = false
       scene.speed = 0
+      lastWalkVelocity = .zero
       facing = scene.car.heading
       yaw = facing
       input.clear()
@@ -435,6 +442,7 @@ struct QuarterSession {
         entering: true, outside: scene.player.position, heading: facing, entry: entry)
       scene.driving = true
       scene.speed = 0
+      lastWalkVelocity = .zero
       crouch = 0
       squat = 0
       landingRecovery = 0
@@ -509,33 +517,52 @@ struct QuarterSession {
       squatting || input.crouch || Self.shelf.contains(scene.player.position, margin: 0.28)
     let target: Float = wantsLow ? 1 : 0
     crouch += min(dt * 5, max(-dt * 5, target - crouch))
-    let pace: Float = input.shift ? 2 : (input.option ? 1 : 0)
-    let speed: Float = crouch > 0.05 ? 1.30 : (input.shift ? 5.5 : (input.option ? 3.65 : 2.25))
+    let speed: Float = crouch > 0.05 ? 1.30
+      : (input.shift ? Self.sprintSpeed : (input.option ? Self.runSpeed : Self.walkSpeed))
     let forward = Pose(position: .zero, heading: yaw).forward
-    var wish =
-      (forward * axes.y + SIMD2(-forward.y, forward.x) * axes.x) / max(1, simd_length(axes))
-    if canServeTea && input.serveTea && teaFill < 1 {
+    let wish = (forward * axes.y + SIMD2(-forward.y, forward.x) * axes.x)
+      / max(1, simd_length(axes))
+    let requested = wish * speed
+    let motion: SIMD2<Float>
+    aligningToTap = canServeTea && input.serveTea && teaFill < 1
+    if aligningToTap {
       let delta = Self.servingStance - scene.player.position
-      // An explicit pour takes a short step to the handle via normal collision and gait.
-      wish = delta / max(speed * dt, simd_length(delta) * speed / 0.84)
+      // The interaction must stop exactly at the handle alignment point.
+      motion = delta / max(dt, simd_length(delta) / 0.84)
+    } else if squatting {
+      motion = .zero
+    } else {
+      let previousSpeed = simd_length(lastWalkVelocity)
+      let targetSpeed = simd_length(requested)
+      // Retain responsive direction changes while loading and unloading the stride.
+      let easedSpeed = previousSpeed + min(15 * dt, max(-32 * dt, targetSpeed - previousSpeed))
+      if targetSpeed > 0.001 {
+        motion = requested * (easedSpeed / targetSpeed)
+      } else if previousSpeed > 0.001 {
+        motion = lastWalkVelocity * (easedSpeed / previousSpeed)
+      } else {
+        motion = .zero
+      }
     }
     let start = scene.player.position
     var p = start
     let height = 1.66 - 0.295 * crouch + jumpHeight
     for axis in 0..<2 {
       var next = p
-      next[axis] += wish[axis] * speed * dt
+      next[axis] += motion[axis] * dt
       if clearWalk(next, height: height) { p = next }
     }
     let d = p - start
     lastWalkVelocity = d / dt
     let velocity = simd_length(d) / dt
     // Cycle distances in the authored stance curves. Advance by actual movement after collision.
-    let targetGait: Float = velocity > 2.8 && crouch <= 0.05 ? pace : 0
+    let runWeight = (velocity - Self.walkSpeed) / (Self.runSpeed - Self.walkSpeed)
+    let sprintWeight = (velocity - Self.runSpeed) / (Self.sprintSpeed - Self.runSpeed)
+    let targetGait = max(0, min(1, runWeight)) + max(0, min(1, sprintWeight))
     gaitBlend += min(dt * 8, max(-dt * 8, targetGait - gaitBlend))
     let uprightCycleDistance: Float = gaitBlend <= 1
-      ? 1.28 + (1.87 - 1.28) * gaitBlend
-      : 1.87 + (2.34 - 1.87) * (gaitBlend - 1)
+      ? 1.22 + (2.06 - 1.22) * gaitBlend
+      : 2.06 + (2.60 - 2.06) * (gaitBlend - 1)
     let strideLength: Float = crouch > 0.1 ? 1.10 : uprightCycleDistance
     gait = (gait + simd_length(d) * 2 * .pi / strideLength).remainder(dividingBy: 2 * .pi)
     stride += (min(1, velocity / 1.2) - stride) * min(1, dt * 13)

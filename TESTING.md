@@ -269,6 +269,10 @@ heel contact, ankle roll and knee bend. Check `crouch-side-swing`, `squat`, `jum
 `landing-compression` for toe clearance and knee compression. The side views sample
 controlled phases on copies of the playable state.
 
+For an eight-second side-view sequence, use `--locomotion-frames --output-dir NEW_DIRECTORY`.
+The 240 numbered PNGs represent 30 frames per second. Read them in order to see idle,
+walk, run, sprint, braking, crouch-walk, jump and landing on the same dry stretch of road.
+
 Compare the `curb-up-root-height` and `curb-up-fitted` images, then the corresponding
 `curb-down-*` pair. Each pair uses the same camera, stride phase and lighting. In live play,
 walk from the road toward Varsha Tea and back across both slopes. Check the raised shoe,
