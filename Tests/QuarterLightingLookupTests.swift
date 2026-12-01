@@ -1,3 +1,4 @@
+import AegisMetal
 import Metal
 import MonsoonAssets
 @testable import MonsoonApplication
@@ -77,11 +78,9 @@ final class QuarterLightingLookupTests: XCTestCase {
           error[id]=max(delta.x,max(delta.y,delta.z))*smoothstep(-.05,.33,y);
       }
       """)
-    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.rgba16Float,width:512,height:128,mipmapped:false)
-    descriptor.usage = [.shaderRead,.shaderWrite]
-    descriptor.storageMode = .private
-    let sky = try XCTUnwrap(device.makeTexture(descriptor:descriptor))
-    let bake = try device.makeComputePipelineState(function:XCTUnwrap(library.makeFunction(name:"quarterReflectedSky")))
+    let kernel = try XCTUnwrap(library.makeFunction(name:"quarterReflectedSky"))
+    let bake = try HDRLightingLookupPass(queue:queue,kernel:kernel,width:512,height:128,
+                                         maximumTextureBytes:512 * 1024)
     let sample = try device.makeComputePipelineState(function:XCTUnwrap(library.makeFunction(name:"lookupTestSky")))
     let count = 113*80
     let errors = try XCTUnwrap(device.makeBuffer(length:count*MemoryLayout<Float>.stride,options:.storageModeShared))
@@ -90,13 +89,7 @@ final class QuarterLightingLookupTests: XCTestCase {
       state.weather = [cover,0,0,elapsed]
       state.sunlight.w = dusk
       let command = try XCTUnwrap(queue.makeCommandBuffer())
-      let encode = try XCTUnwrap(command.makeComputeCommandEncoder())
-      encode.setComputePipelineState(bake)
-      encode.setTexture(sky,index:0)
-      encode.setBytes(&state,length:MemoryLayout<PlayUniform>.stride,index:1)
-      encode.dispatchThreads(.init(width:sky.width,height:sky.height,depth:1),
-                             threadsPerThreadgroup:.init(width:16,height:8,depth:1))
-      encode.endEncoding()
+      let sky = try XCTUnwrap(bake.encode(parameters:[cover,dusk,elapsed,0],command:command))
       let verify = try XCTUnwrap(command.makeComputeCommandEncoder())
       verify.setComputePipelineState(sample)
       verify.setTexture(sky,index:0)

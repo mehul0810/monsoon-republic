@@ -609,3 +609,17 @@ mean per-channel RGB difference was at most 0.010 on an 8-bit scale.
 The separate signed regional survey completed its drive, on-foot visits
 and 38 timed captures. At Kesar Pass it measured 5.855 ms GPU p95 driving
 and 4.709 ms on foot, each from 24 warm 4K commands at a fixed view.
+
+## Queued engine lighting lookup in 1.4.30 (44)
+
+The game now uses AegisMetal's `HDRLightingLookupPass` for the same 512 × 128
+RGBA16Float reflection field. The pass budgets 524,288 logical texture bytes
+and scopes each update and subsequent reads to one command on its queue.
+The sky kernel takes cloud cover, dusk and weather time as packed floats.
+
+All 257 district replay PNGs and five Patil window replay PNGs matched
+build 43 byte for byte. Three alternating runs of the 265-command shop and
+driving replay at 3840 × 2160 on the M1 Max measured GPU command p95 of
+5.824–5.950 ms in build 43 and 5.693–5.831 ms in build 44. The slowest
+command was 14.307 ms in build 43 and 12.864 ms in build 44. These serial
+offscreen timings do not measure presentation.

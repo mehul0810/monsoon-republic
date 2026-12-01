@@ -235,13 +235,15 @@ float3 weatherSky(float3 dir, float4 weather, float dusk) {
 constant float skyLow = -.0625;
 constant float skyTau = 6.28318530718;
 kernel void quarterReflectedSky(texture2d<half,access::write> target [[texture(0)]],
-                               constant Uniforms &u [[buffer(1)]], uint2 id [[thread_position_in_grid]]) {
+                               constant float4 &parameters [[buffer(0)]], uint2 id [[thread_position_in_grid]]) {
     float2 uv=(float2(id)+.5)/float2(target.get_width(),target.get_height());
     float y=mix(skyLow,1.,uv.y);
     float angle=(uv.x-.5)*skyTau;
     float radius=sqrt(max(0.,1.-y*y));
     float3 dir=float3(cos(angle)*radius,y,sin(angle)*radius);
-    target.write(half4(half3(weatherSky(dir,u.weather,u.sunlight.w)),1.),id);
+    // Cloud cover, dusk blend and weather seconds are supplied by the game.
+    float4 weather=float4(parameters.x,0.,0.,parameters.z);
+    target.write(half4(half3(weatherSky(dir,weather,parameters.y)),1.),id);
 }
 float3 reflectedSky(texture2d<half> sky, float3 dir) {
     constexpr sampler lookup(coord::normalized,s_address::repeat,t_address::clamp_to_edge,filter::linear);

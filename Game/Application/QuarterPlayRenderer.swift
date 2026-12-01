@@ -171,8 +171,7 @@ final class QuarterPlayRenderer {
   private let rainShelters: [RainShelter]
   private let glass: any MTLRenderPipelineState
   private let air: any MTLRenderPipelineState
-  private let skyLight: any MTLTexture
-  private let skyLightPipeline: any MTLComputePipelineState
+  private let reflectedSky: HDRLightingLookupPass
   private let shadowPass: any MTLRenderPipelineState
   private let contactDepthPass: any MTLRenderPipelineState
   private let contactOcclusion: ScreenSpaceContactOcclusionPass
@@ -271,16 +270,9 @@ final class QuarterPlayRenderer {
     let shader = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
     let library = try dev.makeLibrary(
       source: String(contentsOf: shader, encoding: .utf8), options: nil)
-    let skyDescriptor = MTLTextureDescriptor.texture2DDescriptor(
-      pixelFormat:.rgba16Float,width:512,height:128,mipmapped:false)
-    skyDescriptor.storageMode = .private
-    skyDescriptor.usage = [.shaderRead,.shaderWrite]
-    guard let sky = dev.makeTexture(descriptor:skyDescriptor),
-          let bake = library.makeFunction(name:"quarterReflectedSky") else {
-      throw QuarterDrawError.resource
-    }
-    skyLight = sky
-    skyLightPipeline = try dev.makeComputePipelineState(function:bake)
+    guard let skyKernel = library.makeFunction(name:"quarterReflectedSky") else { throw QuarterDrawError.resource }
+    reflectedSky = try HDRLightingLookupPass(queue:queue,kernel:skyKernel,width:512,height:128,
+                                             maximumTextureBytes:512 * 1024)
     func pipeline(_ vertex: String, _ fragment: String?, blend: Bool = false) throws
       -> any MTLRenderPipelineState
     {
@@ -894,14 +886,8 @@ final class QuarterPlayRenderer {
       contact = targets.visibility
     }
     // Both the mirrored view and the main view use this one sky field.
-    guard let skyEncoder = command.makeComputeCommandEncoder() else { throw QuarterDrawError.command }
-    skyEncoder.label = "Varsha reflected sky"
-    skyEncoder.setComputePipelineState(skyLightPipeline)
-    skyEncoder.setTexture(skyLight,index:0)
-    skyEncoder.setBytes(&u,length:MemoryLayout<PlayUniform>.stride,index:1)
-    skyEncoder.dispatchThreads(MTLSize(width:skyLight.width,height:skyLight.height,depth:1),
-      threadsPerThreadgroup:MTLSize(width:16,height:8,depth:1))
-    skyEncoder.endEncoding()
+    guard let skyLight = reflectedSky.encode(parameters:[u.weather.x,u.sunlight.w,u.weather.w,0],
+                                            command:command) else { throw QuarterDrawError.command }
     func encodeColor(
       _ targets: Targets, _ uniforms: PlayUniform, road: (any MTLTexture)? = nil,
       contact: (any MTLTexture)? = nil, scissor: MTLScissorRect? = nil
