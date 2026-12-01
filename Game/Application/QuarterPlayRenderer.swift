@@ -134,6 +134,7 @@ final class QuarterPlayRenderer {
     let poses: any MTLBuffer
     let count: Int
   }
+  private let regionalPeople: [WalkingMesh]
   private let pedestrians: [[WalkingMesh]]
   private let outfitPoses: any MTLBuffer
   private let outfitCount: Int
@@ -320,6 +321,10 @@ final class QuarterPlayRenderer {
         })
       else { throw QuarterDrawError.invalidPose }
       return buf
+    }
+    regionalPeople = try (layout.footprint == RegionalAtlas.bounds ? RegionalResident.roster : []).map { person in
+      let name=person.name.lowercased(), mesh=try DistrictDecoration.authoredMesh(name)
+      return WalkingMesh(parts:try draws(mesh),poses:try readPoses(name,count:mesh.vertices.count,clips:2),count:mesh.vertices.count)
     }
     pedestrians = try PavementWalker.initial.map { walker in
       try (walker.adult == .ritu ? [""] : ["", "-outfit"]).map { suffix in
@@ -610,7 +615,7 @@ final class QuarterPlayRenderer {
     func scene(_ enc: any MTLRenderCommandEncoder, depthOnly: Bool, uniforms: PlayUniform) {
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
-        transparent: Bool = false, residentPose: Bool = false, walker: PavementWalker? = nil
+        transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil
       ) {
         var material = uniforms
         if residentPose {
@@ -682,8 +687,14 @@ final class QuarterPlayRenderer {
           * rotate(.pi - walker.heading, [0, 1, 0])
         for mesh in meshes {
           enc.setVertexBuffer(mesh.poses, offset: 0, index: 2)
-          draw(mesh.parts, model, mesh.count, walker: walker)
+          draw(mesh.parts, model, mesh.count, walker: (walker.pace,walker.cycle))
         }
+      }
+      for actor in s.regionalLife.local {
+        let p=actor.pose.position, mesh=regionalPeople[actor.index]
+        let model=translate([p.x,QuarterSession.floor(at:p),p.y])*rotate(.pi-actor.pose.heading,[0,1,0])
+        enc.setVertexBuffer(mesh.poses,offset:0,index:2)
+        draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,actor.pose.cycle))
       }
       draw(body, modelCar, 0)
       draw(door, modelDoor, 0)

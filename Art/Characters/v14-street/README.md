@@ -61,3 +61,5 @@ right, up or down turns the head about its current neck position. The rib cage
 follows part of the turn, and acceleration and braking shift the upper body
 over the hips. The player mesh, fitted clothing, shadow and reflected image all
 use the same deformation.
+
+The regional roster uses seven additional derivatives of the same original clothed V14 source, with bounded idle/walk vertex poses. Run the existing background Blender exporter with `-- Idris Elena Mahesh Lin Bisi Omar Sofia`. The exporter checks the original workbench SHA before reading the actors. The private game stores only the baked runtime meshes, poses and original generator. Role equipment is bound to the chest or pelvis before pose baking. No new body master or reference image is packaged. Regional roles draw on the approved City & Heritage and Coast, Rail & Highlands concepts. Kavya and Dev retain their existing identities.

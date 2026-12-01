@@ -98,6 +98,34 @@ enum RegionalSurvey {
     return total
   }
 
+  /// Reproducible close checks at the resident's own destination. These seed Kavya
+  /// beside each errand independently; the continuous harbour drive remains separate.
+  static func meetResidents(_ layout:StreetLayout, sample:(QuarterSession,String)throws->Void)throws {
+    for (i,person) in RegionalResident.roster.enumerated() {
+      var visitor=QuarterSession(layout)
+      let period=2*(simd_distance(person.start,person.end)/person.speed+person.dwell)
+      visitor.time=period-person.phase+0.7
+      let pose=person.scheduled(visitor.time), front=SIMD2(sin(pose.heading),-cos(pose.heading))
+      visitor.scene.player.position=pose.position+front*1.59
+      // Keep Kavya facing the resident and use the normal player-controlled orbit
+      // from the side so their head and work clothes stay visible beside her.
+      visitor.facing=atan2(-front.x,front.y)
+      visitor.yaw=visitor.facing+0.94
+      visitor.pitch=0.18
+      visitor.advance(StreetSimulation.fixedStep)
+      guard case .greetRegional(let who)=visitor.interaction,who==i else {
+        throw Interrupted(description:"missing greeting for \(person.name)")
+      }
+      let prefix="resident-"+person.name.lowercased()
+      try sample(visitor,prefix+"-approach")
+      visitor.input.key(14,pressed:true);visitor.advance(StreetSimulation.fixedStep)
+      visitor.input.key(14,pressed:false)
+      for _ in 0..<22 { visitor.advance(StreetSimulation.fixedStep) }
+      guard visitor.event.hasPrefix(person.name+":") else { throw Interrupted(description:"missing reply for \(person.name)") }
+      print("\(person.name) · \(person.job) · \(person.goal) · \(visitor.event)")
+      try sample(visitor,prefix+"-reply")
+    }
+  }
   static func overview(_ export:SmokeFrameExport) throws {
     let w=1152,h=768
     var pixels=[UInt32](repeating:0,count:w*h)

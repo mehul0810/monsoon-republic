@@ -12,6 +12,9 @@ SOURCE_SHA = "106009be56edbf8358895d6bada4192a5320a85f97707e45148677f09f1ad633"
 ROOT = Path(__file__).resolve().parents[1]
 
 
+REGIONAL = ("Idris", "Elena", "Mahesh", "Lin", "Bisi", "Omar", "Sofia")
+
+
 def texture(body, size=128):
     # Bake only the delivered final clothed base-color socket; no illumination or raw maps.
     mat = body.material_slots[0].material
@@ -57,7 +60,7 @@ def extract(actor):
             mod.show_render = mod.show_viewport = False
     hero = actor == "Kavya"
     shopkeeper = actor == "Dev"
-    pedestrian = actor in ("Mei", "Amara", "Ritu")
+    pedestrian = actor in ("Mei", "Amara", "Ritu") + REGIONAL
     detailed = hero or shopkeeper or pedestrian
     tex = texture(body, 256 if detailed else 128)
     vertices, indices, materials, submeshes = [], [], [], []
@@ -189,7 +192,14 @@ def extract(actor):
         import runpy
         out = ROOT/"Assets"/"District"/(actor.lower()+".mesh.json")
         bake = runpy.run_path(str(ROOT/"Scripts"/"bake-kavya-motion.py"))["bake"]
-        bake(scene, body, vertices, body_vertices, floor, out.with_name(actor.lower()+".poses"), shop_resident=shopkeeper, pedestrian=pedestrian)
+        attachments = {}
+        if actor in REGIONAL:
+            fit = runpy.run_path(str(ROOT/"Scripts"/"regional-workwear.py"))["fit_workwear"]
+            attachments = fit(actor,vertices,indices,materials,submeshes)
+            if len(indices)>12288:
+                raise ValueError(f"{actor} exceeds the gameplay triangle budget")
+        bake(scene, body, vertices, body_vertices, floor, out.with_name(actor.lower()+".poses"),
+             shop_resident=shopkeeper, pedestrian=pedestrian, accessory_bones=attachments)
     out.write_text(json.dumps(dict(version=5,vertices=vertices,indices=indices,
                                    materials=materials,submeshes=submeshes),separators=(",",":"))+"\n")
     print(actor, "height", height, "triangles",len(indices)//3, "vertices",len(vertices),flush=True)
@@ -199,6 +209,6 @@ if hashlib.sha256(Path(bpy.data.filepath).read_bytes()).hexdigest() != SOURCE_SH
     raise ValueError("Expected the delivered V14 workbench")
 requested = sys.argv[sys.argv.index("--")+1:]
 for name in requested:
-    if name not in ("Dev","Ritu","Kavya","Mei","Amara"):
+    if name not in ("Dev","Ritu","Kavya","Mei","Amara") + REGIONAL:
         raise ValueError(name)
     extract(name)
