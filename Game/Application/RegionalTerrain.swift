@@ -4,7 +4,7 @@ import simd
 
 /// Cell faces share one shaded vertex at each world lattice point. A one-sample
 /// border lets adjacent sectors calculate identical derivatives independently.
-private struct RegionalTerrainGrid {
+struct RegionalTerrainGrid {
   private let width: Int
   private let vertices: [QuarterVertex]
 
@@ -36,7 +36,7 @@ private struct RegionalTerrainGrid {
 
   subscript(_ x: Int, _ z: Int) -> QuarterVertex { vertices[z * width + x] }
 
-  private static func material(at p: SIMD2<Float>, height: Float, normal: V3)
+  static func material(at p: SIMD2<Float>, height: Float, normal: V3)
     -> (color: V3, coverage: SIMD2<Float>) {
     // Broad bands of exposed rock cross the slope at an oblique angle. Evaluate
     // the same geology at both resolutions and before lowering the distant mesh.

@@ -18,8 +18,14 @@ final class KesarRoadSurfaceTests: XCTestCase {
     let asphalt = roadVertices.filter {
       simd_distance(SIMD2($0.p.x,$0.p.z),target)<18
     }
-    let gravel = try XCTUnwrap(kit.batches[.regionalGround]).filter {
-      $0.tint.x == 0.30 && $0.tint.y == 0.28 && $0.tint.z == 0.24
+    let ground = try XCTUnwrap(kit.batches[.regionalGround])
+    let gravel = stride(from:0,to:ground.count,by:3).flatMap { index -> [QuarterVertex] in
+      let triangle=Array(ground[index..<index+3])
+      return triangle.allSatisfy { vertex in
+        let p=SIMD2(vertex.p.x,vertex.p.z), road=RegionalAtlas.carriageway(p)
+        return road.distance <= 5.501 && simd_distance(p,target)<20
+          && abs(vertex.p.y-road.height-0.061)<0.02
+      } ? triangle : []
     }
     XCTAssertFalse(asphalt.isEmpty)
     XCTAssertGreaterThanOrEqual(gravel.count, 12)
@@ -78,6 +84,65 @@ final class KesarRoadSurfaceTests: XCTestCase {
           XCTAssertEqual(low,high,accuracy:0.00001)
         }
       }
+    }
+  }
+
+  func testCapAndShoulderCoverTheCollisionSurfaceWithMatchingNormals() throws {
+    let end=try XCTUnwrap(RegionalAtlas.road.last)
+    let previous=RegionalAtlas.road[RegionalAtlas.road.count-2]
+    let center=SIMD2(end.x,end.z), axis=simd_normalize(center-SIMD2(previous.x,previous.z))
+    let side=SIMD2(-axis.y,axis.x)
+    let nearby=RegionalAtlas.nearby(center)
+    let sector=try XCTUnwrap(nearby.first { center.x >= $0.lower.x && center.x < $0.lower.x+RegionalAtlas.sectorSize
+      && center.y >= $0.lower.y && center.y < $0.lower.y+RegionalAtlas.sectorSize })
+    let vertices=try XCTUnwrap(QuarterStreetscape(region:sector).batches[.regionalGround])
+    let faces=stride(from:0,to:vertices.count,by:3).compactMap { index -> [QuarterVertex]? in
+      let triangle=Array(vertices[index..<index+3])
+      return triangle.allSatisfy { vertex in
+        let p=SIMD2(vertex.p.x,vertex.p.z)
+        return simd_distance(p,center)<7.401 && abs(vertex.p.y-RegionalAtlas.surface(p))<0.02
+      } ? triangle : nil
+    }
+    XCTAssertGreaterThanOrEqual(faces.count,96)
+    for face in faces {
+      let a=V3(face[0].p.x,face[0].p.y,face[0].p.z)
+      let b=V3(face[1].p.x,face[1].p.y,face[1].p.z)
+      let c=V3(face[2].p.x,face[2].p.y,face[2].p.z)
+      XCTAssertGreaterThan(simd_cross(b-a,c-a).y,0)
+    }
+    var normals: [V3:V3] = [:]
+    for vertex in faces.flatMap({ $0 }) {
+      let p=V3(vertex.p.x,vertex.p.y,vertex.p.z), n=V3(vertex.n.x,vertex.n.y,vertex.n.z)
+      if let previous=normals[p] { XCTAssertEqual(simd_distance(previous,n),0,accuracy:0.00001) }
+      else { normals[p]=n }
+    }
+    func cross(_ a:SIMD2<Float>,_ b:SIMD2<Float>) -> Float { a.x*b.y-a.y*b.x }
+    var maximumError:Float=0
+    for radius:Float in [1,3,5,6,6.8] {
+      for j in 0..<32 {
+        let angle = -Float.pi/2 + Float.pi*(Float(j)+0.5)/32
+        let p=center+(axis*cos(angle)+side*sin(angle))*radius
+        let matches=faces.compactMap { face -> Float? in
+          let points=face.map { SIMD2($0.p.x,$0.p.z) }
+          let total=cross(points[1]-points[0],points[2]-points[0])
+          guard abs(total)>0.000001 else { return nil }
+          let a=cross(points[1]-p,points[2]-p)/total
+          let b=cross(points[2]-p,points[0]-p)/total
+          let c=1-a-b
+          guard min(a,b,c) >= -0.0001 else { return nil }
+          return a*face[0].p.y+b*face[1].p.y+c*face[2].p.y
+        }
+        XCTAssertEqual(matches.count,1,"cap coverage radius \(radius) angle \(j)")
+        if let height=matches.first {
+          maximumError=max(maximumError,abs(height-RegionalAtlas.surface(p)))
+        }
+      }
+    }
+    print("Kesar cap and shoulder maximum sampled height error: \(maximumError) m")
+    XCTAssertLessThan(maximumError,0.02)
+    for other in nearby where other != sector {
+      let otherVertices=QuarterStreetscape(region:other).batches[.regionalGround] ?? []
+      XCTAssertFalse(otherVertices.contains { simd_distance(SIMD2($0.p.x,$0.p.z),center)<1 })
     }
   }
 }

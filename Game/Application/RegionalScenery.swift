@@ -1,3 +1,4 @@
+import AegisCore
 import MonsoonWorld
 import simd
 
@@ -10,6 +11,7 @@ extension QuarterStreetscape {
     }
     appendTerrain(sector)
     let road=RegionalAtlas.road
+    var terminalVertices: [V3:QuarterVertex] = [:]
     func direction(_ i: Int) -> SIMD2<Float> {
       simd_normalize([road[i+1].x-road[i].x,road[i+1].z-road[i].z])
     }
@@ -40,7 +42,7 @@ extension QuarterStreetscape {
         if !owns(center) || CityPlan.bounds.contains(center) { continue }
         let terminal = i == road.count-1 && (1-hi)*segmentLength < 15
         if terminal {
-          wornTerminalRoad(lo:lo,hi:hi,segmentLength:segmentLength,point:point)
+          wornTerminalRoad(lo:lo,hi:hi,segmentLength:segmentLength,point:point,cache:&terminalVertices)
         } else {
           quad(point(lo,-5.5,0.061), point(lo,5.5,0.061),point(hi,5.5,0.061),point(hi,-5.5,0.061),.asphalt,[0.105,0.104,0.094])
           quad(point(lo,-0.065,0.069),point(lo,0.065,0.069),point(mid,0.065,0.069),point(mid,-0.065,0.069),.marking,[0.72,0.64,0.46])
@@ -48,9 +50,21 @@ extension QuarterStreetscape {
         if RegionalAtlas.bank(center)>=44 {
           for sign:Float in [-1,1] {
             let a=point(lo,sign*7.4,0), b=point(hi,sign*7.4,0)
-            let outerA=V3(a.x,RegionalAtlas.meshGround([a.x,a.z])+0.018,a.z)
-            let outerB=V3(b.x,RegionalAtlas.meshGround([b.x,b.z])+0.018,b.z)
-            quad(point(lo,sign*5.5,0.06),point(hi,sign*5.5,0.06),outerB,outerA,.cement,[0.38,0.35,0.28])
+            let outerA=V3(a.x,RegionalAtlas.meshGround([a.x,a.z])+(terminal ? 0 : 0.018),a.z)
+            let outerB=V3(b.x,RegionalAtlas.meshGround([b.x,b.z])+(terminal ? 0 : 0.018),b.z)
+            let innerA=point(lo,sign*5.5,terminal ? 0.061 : 0.06)
+            let innerB=point(hi,sign*5.5,terminal ? 0.061 : 0.06)
+            if terminal {
+              if sign < 0 {
+                terrainRoadTriangle(innerA,innerB,outerB,cache:&terminalVertices)
+                terrainRoadTriangle(innerA,outerB,outerA,cache:&terminalVertices)
+              } else {
+                terrainRoadTriangle(innerA,outerB,innerB,cache:&terminalVertices)
+                terrainRoadTriangle(innerA,outerA,outerB,cache:&terminalVertices)
+              }
+            } else {
+              quad(innerA,innerB,outerB,outerA,.cement,[0.38,0.35,0.28])
+            }
           }
         }
         if RegionalAtlas.bank(center)<44 {
@@ -65,6 +79,9 @@ extension QuarterStreetscape {
             if top>y { box([center.x,(y+top)/2,center.y],[3.2,top-y,3.8],.castConcrete,[0.38,0.37,0.29]) }
           }
         }
+      }
+      if i == road.count-1 && owns(bv) {
+        terminalCap(center:bv,altitude:b.y,axis:direction(i-1),cache:&terminalVertices)
       }
     }
     for site in RegionalAtlas.sites where owns(site.center) { regionalSite(site) }
@@ -87,7 +104,7 @@ extension QuarterStreetscape {
   }
   /// The pavement and gravel meet at a shared edge on the existing road plane.
   private mutating func wornTerminalRoad(lo:Float, hi:Float, segmentLength:Float,
-                                         point:(Float,Float,Float)->V3) {
+                                         point:(Float,Float,Float)->V3,cache:inout [V3:QuarterVertex]) {
     let a = point(lo,-5.5,0.061), b = point(lo,5.5,0.061), c = point(hi,5.5,0.061)
     let normal = simd_normalize(simd_cross(b-a,c-a))
     func asphaltEnd(_ offset:Float) -> Float {
@@ -110,9 +127,47 @@ extension QuarterStreetscape {
           QuarterVertex(p,normal,[p.x*0.5,p.z*0.5],[0.105,0.104,0.094]))
       }
       for p in gravel {
-        batches[.regionalGround,default:[]].append(
-          QuarterVertex(p,normal,[1,0],[0.30,0.28,0.24]))
+        let vertex=terrainRoadVertex(p,cache:&cache)
+        batches[.regionalGround,default:[]].append(vertex)
       }
+    }
+  }
+  private func terrainRoadVertex(_ p:V3,cache:inout [V3:QuarterVertex]) -> QuarterVertex {
+    if let vertex=cache[p] { return vertex }
+    let xz=SIMD2(p.x,p.z), step:Float=10
+    let normal=HeightfieldNormal.sample(west:RegionalAtlas.ground(xz-[step,0]),
+      east:RegionalAtlas.ground(xz+[step,0]), north:RegionalAtlas.ground(xz-[0,step]),
+      south:RegionalAtlas.ground(xz+[0,step]), spacing:[step,step]) ?? V3(0,1,0)
+    let material=RegionalTerrainGrid.material(at:xz,height:RegionalAtlas.ground(xz),normal:normal)
+    let vertex=QuarterVertex(p,normal,material.coverage,material.color)
+    cache[p]=vertex
+    return vertex
+  }
+  private mutating func terrainRoadTriangle(_ a:V3,_ b:V3,_ c:V3,cache:inout [V3:QuarterVertex]) {
+    let vertices=[terrainRoadVertex(a,cache:&cache),terrainRoadVertex(b,cache:&cache),
+                  terrainRoadVertex(c,cache:&cache)]
+    batches[.regionalGround,default:[]] += vertices
+  }
+  private mutating func terminalCap(center:SIMD2<Float>,altitude:Float,axis:SIMD2<Float>,
+                                    cache:inout [V3:QuarterVertex]) {
+    let side=SIMD2(-axis.y,axis.x), count=32
+    func p(_ radius:Float,_ angle:Float,_ y:Float) -> V3 {
+      let q=center+(axis*cos(angle)+side*sin(angle))*radius
+      return [q.x,y,q.y]
+    }
+    let middle=V3(center.x,altitude+0.061,center.y)
+    for i in 0..<count {
+      let a = -Float.pi/2+Float.pi*Float(i)/Float(count)
+      let b = -Float.pi/2+Float.pi*Float(i+1)/Float(count)
+      let innerA=p(5.5,a,altitude+0.061), innerB=p(5.5,b,altitude+0.061)
+      func outer(_ angle:Float) -> V3 {
+        let q=center+(axis*cos(angle)+side*sin(angle))*7.4
+        return [q.x,RegionalAtlas.surface(q),q.y]
+      }
+      let outerA=outer(a), outerB=outer(b)
+      terrainRoadTriangle(middle,innerB,innerA,cache:&cache)
+      terrainRoadTriangle(innerA,innerB,outerB,cache:&cache)
+      terrainRoadTriangle(innerA,outerB,outerA,cache:&cache)
     }
   }
   private mutating func nativeTree(_ g:RegionalAtlas.Grove) {
