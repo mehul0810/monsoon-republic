@@ -83,7 +83,7 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
         if mode == 'seat':
             return seated
         bend = mode in ('low','creep','squat','tuck')
-        amp = {'idle':0,'walk':.55,'run':.92,'low':0,'creep':.32,'pour':0,'welcome':0,'squat':0,'tuck':0}[mode]
+        amp = {'idle':0,'walk':.55,'run':.92,'low':0,'creep':.32,'pour':0,'welcome':0,'squat':0,'tuck':0,'latch':0}[mode]
         a = math.sin(phase)
         angles = {'lumbar':(.30 if bend else (.13 if mode=='run' else .025))+.013*math.cos(phase),
                   'chest':-.07 if bend else .012*math.sin(phase),
@@ -103,6 +103,13 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                 angles['foot'+side]=-.69
                 angles['upper_arm'+side]=-.85 if mode=='squat' else -.42
                 angles['forearm'+side]=-.60
+        if mode == 'latch':
+            angles.update({'lumbar':.18,'chest':.09,'neck':-.09,
+                           'upper_arm.R':-.64,'forearm.R':-.36,'hand.R':-.06})
+            for side in ('.L','.R'):
+                angles['thigh'+side]=-.36
+                angles['shin'+side]=.68
+                angles['foot'+side]=-.29
         if mode == 'welcome':
             angles.update({'upper_arm.R':-.52,'forearm.R':-.91,'neck':.16,'head':.11})
         if mode == 'pour':
@@ -120,7 +127,7 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
         return palette
     # Absolute positions in millimetres and unit normals in signed 16-bit storage.
     # Cyclic phase samples are blended in the playable render path.
-    modes=['idle','walk','run','low','creep','seat','pour','squat','tuck']
+    modes=['idle','walk','run','low','creep','seat','pour','squat','tuck','latch']
     if shop_resident:
         modes=['idle','walk','seat','welcome']
     if pedestrian:

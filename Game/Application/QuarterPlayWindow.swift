@@ -209,8 +209,9 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
           ? "Pouring chai · Hold F to fill · G counter view"
           : "Hold F to pour cutting chai · Hold G for counter view") : nil
     let contextAction = s.interaction.prompt
+    let boarding = s.transfer.map { $0.entering ? "Boarding the hatchback" : "Stepping out of the hatchback" }
     let text =
-      service ?? contextAction
+      boarding ?? service ?? contextAction
       ?? ((s.eventTime > 0 ? s.event + "   ·   " : "")
         + (visitingCounter && s.teaFill < 1
           ? "Try the brass tea urn, or return to the car" : title))
@@ -222,7 +223,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       : s.layout.interiors[QuarterLandmarks.tickets]?.bounds.contains(
         s.scene.player.position, margin: -0.28) == true ? "City Tickets" : nil
     let controls =
-      (place.map { $0 + " · " } ?? "") + help
+      (place.map { $0 + " · " } ?? "") + (boarding == nil ? help : "Mouse to look")
       + (view.captured ? " · Esc release" : " · Click street to look") + " · R reset"
     if hint.stringValue != controls { hint.stringValue = controls }
     guard slots.wait(timeout: .now()) == .success else { return }

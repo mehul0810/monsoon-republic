@@ -31,9 +31,9 @@ the right-hand door to step out. The lower-left guide tracks the objective.
 | Restart | R |
 | Release mouse / close | Escape releases captured input. A second Escape closes the window. |
 
-Kavya uses baked V14 vertex poses for standing, walking, running, crouching, sitting and working the tea tap.
+Kavya uses baked V14 vertex poses for standing, walking, running, crouching, squatting, jumping, sitting, reaching for the door handle and working the tea tap.
 A separate original canvas overshirt, twill trousers and shoes follow the same baked motion. Dev gets up from his stool to meet an arriving visitor, yields in the doorway and returns to his seat. Mei and Amara pass on the shop pavement in separately fitted berry and ochre outfits. They yield to visitors and wait before turning. Ritu holds her original standing pose across the district. The car has an articulated right-hand
-door, curved shell, laminated glazing, wrapped lamps, steered front wheels and a fitted driver seat.
+door, curved shell, laminated glazing, wrapped lamps, steered front wheels and a fitted driver seat. On entry Kavya walks to the driver’s door, grips the handle as the door cracks open, releases it and takes her seat. Mouse look stays available throughout.
 The unbranded body, rims and fictional VQ 204 plates are authored locally with
 `python3 Scripts/build-quarter-car.py`. Varsha Tea has two divided display cabinets and
 a glazed tile base. Nearby gallery apartments and workshops have different frontages. North of Varsha Tea, Nira Hospital has a walk-in reception and waiting room. City Tickets has a separate public counter across the street. An original parked auto and delivery van stand at the kerbs. Two rooftop cell installations are fixed scenery. Daylight moves into evening over a twelve-minute cycle. A three-minute weather cycle brings cloud cover, a passing shower and a drying road. The shop, pavements and surrounding

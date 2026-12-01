@@ -48,6 +48,7 @@ struct DriverTransfer {
   let entering: Bool
   let outside: SIMD2<Float>
   let heading: Float
+  var entry: DriverEntry? = nil
   var progress: Float = 0
 }
 
@@ -287,10 +288,12 @@ struct QuarterSession {
       rollLoad = 0
       message("On foot")
     case .enter:
-      transfer = DriverTransfer(entering: true, outside: scene.player.position, heading: facing)
+      let entry = DriverEntry(
+        car: scene.car, outside: scene.player.position, facing: facing, yaw: yaw)
+      transfer = DriverTransfer(
+        entering: true, outside: scene.player.position, heading: facing, entry: entry)
       scene.driving = true
       scene.speed = 0
-      yaw = scene.car.heading
       crouch = 0
       squat = 0
       input.clear()
@@ -328,7 +331,11 @@ struct QuarterSession {
     time += dt
     eventTime = max(0, eventTime - dt)
     if var active = transfer {
-      active.progress = min(1, active.progress + dt / 0.82)
+      let previous = active.progress
+      active.progress = min(1, active.progress + dt / (active.entry?.duration ?? 0.82))
+      if let entry = active.entry {
+        yaw += entry.cameraTurn * (entry.frame(active.progress).chase - entry.frame(previous).chase)
+      }
       transfer = active.progress < 1 ? active : nil
       input.interact = false
       return

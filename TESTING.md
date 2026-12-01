@@ -243,7 +243,7 @@ Keep inputs and results private; this check does not measure motion or presentat
 ## Varsha Quarter acceptance
 
 The packaged executable is `Monsoon Republic.app/Contents/MacOS/monsoon-republic`. Run
-`--district-frames --output-dir NEW_DIRECTORY` for 58 PNGs at 1024 × 576. The scripted
+`--district-frames --output-dir NEW_DIRECTORY` for 61 PNGs at 1024 × 576. The scripted
 keys and mouse deltas flow through the playable simulation. The native window and image
 export use the same actor deformation, shadows, materials, camera and HDR resolve.
 The native objective and controls panel is an AppKit overlay and appears only in the window.
@@ -275,7 +275,11 @@ scene and sampling schedule.
    waist-up view. Compare the normal pour, counter-study and chai-ready captures for hand contact,
    garment stretch and a level glass. The driving objective also accepts a visit without pouring.
 3. Return to the hatch, try E from too far away, then approach the rear or right-hand door and
-   press E. Check the door travel and seat alignment. Re-press W to pull away, steer in each
+   press E. Watch Kavya approach the closed door. Compare `driver-latch` to `latch-release`
+   for right-hand contact during the first few degrees of opening. The optional replay image
+   `driver-latch-study` observes the same instant from the front quarter. Inspect `enter` and
+   `seated` for release, seat alignment and the handoff to the chase view. Pan during boarding
+   and check that your input carries through. Re-press W to pull away, steer in each
    direction, release to coast, and hold S to brake through zero into reverse. E at speed should
    keep the driver seated. Drive north across the marked goal, stop and press E with space on the
    driver's side. Re-enter, then use R to check spawn, objective and held keys.

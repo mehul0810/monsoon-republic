@@ -139,12 +139,30 @@ enum QuarterMotionQA {
     s.look(dx: -Float.pi / 2 / 0.0028, dy: 0)
     try hold(13, 70, "car-approach")
     try hold(14, 1)
-    try steps(27, "enter")
+    guard let entry = s.transfer?.entry else { throw Failure.route }
+    for _ in 0..<300 where (s.transfer?.progress ?? 1) * entry.duration < entry.approachTime + 0.36
+    { try steps(1) }
+    try sample(s, "driver-latch")
+    if visitResident {
+      var observer = s
+      observer.look(dx: (-2.49 - observer.yaw) / 0.0028, dy: (0.02 - observer.pitch) / 0.0025)
+      observer.zoom(5)
+      try sample(observer, "driver-latch-study")
+    }
+    for _ in 0..<60 where (s.transfer?.progress ?? 1) * entry.duration < entry.approachTime + 0.58 {
+      try steps(1)
+    }
+    try sample(s, "latch-release")
+    for _ in 0..<90 where (s.transfer?.progress ?? 1) * entry.duration < entry.approachTime + 1.16 {
+      try steps(1)
+    }
+    try sample(s, "enter")
     var beside = s
     beside.look(dx: -1.38 / 0.0028, dy: -79)
     beside.zoom(4)
     try sample(beside, "door-side-study")
-    try steps(25, "seated")
+    for _ in 0..<150 where s.transfer != nil { try steps(1) }
+    try steps(1, "seated")
     guard s.scene.driving else { throw Failure.route }
     var parked = s
     parked.zoom(6)

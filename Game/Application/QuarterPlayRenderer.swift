@@ -55,9 +55,17 @@ struct QuarterViewpoint {
     var drive: Float = s.scene.driving ? 1 : 0
     var anchor = s.scene.controlledPose.position
     if let transfer = s.transfer {
-      let t = transfer.entering ? transfer.progress : 1 - transfer.progress
-      drive = t * t * (3 - 2 * t)
-      anchor = transfer.outside + (car - transfer.outside) * drive
+      if let entry = transfer.entry {
+        let pose = entry.frame(transfer.progress)
+        drive = pose.chase
+        let f = s.scene.car.forward
+        let pos = car + SIMD2(-f.y, f.x) * pose.root.x - f * pose.root.z
+        anchor = pos + (car - pos) * drive
+      } else {
+        let t = 1 - transfer.progress
+        drive = t * t * (3 - 2 * t)
+        anchor = transfer.outside + (car - transfer.outside) * drive
+      }
     }
     let near: Float = s.shoulderView ? 1 - drive : 0
     let ground = QuarterSession.floor(at: anchor)
@@ -251,7 +259,7 @@ final class QuarterPlayRenderer {
     }
     let player = try DistrictDecoration.authoredMesh("kavya")
     poseCount = player.vertices.count
-    func readPoses(_ name: String, count: Int, clips: Int = 9) throws -> any MTLBuffer {
+    func readPoses(_ name: String, count: Int, clips: Int = 10) throws -> any MTLBuffer {
       let url = try DistrictDecoration.quarterResource(name, extension: "poses")
       let data = try Data(contentsOf: url, options: .mappedIfSafe)
       let header = data.prefix(16)
@@ -375,7 +383,7 @@ final class QuarterPlayRenderer {
       flatCar * translate([0, rise, 0]) * attitude * rotate(s.rollLoad, [0, 0, 1])
       * rotate(s.pitchLoad, [1, 0, 0])
     var seatBlend: Float = s.scene.driving ? 1 : 0
-    let driverAnchor = V3(0.365, 0.56, 0.20)
+    let driverAnchor = DriverEntry.seat
     var modelPlayer =
       s.scene.driving
       ? modelCar * translate(driverAnchor) * rotate(.pi, [0, 1, 0])
@@ -384,8 +392,16 @@ final class QuarterPlayRenderer {
         s.scene.player.position.y,
       ]) * rotate(.pi - s.facing, [0, 1, 0])
     var doorAngle: Float = 0
-    if let t = s.transfer {
-      let progress = t.entering ? t.progress : 1 - t.progress
+    if let t = s.transfer, let entry = t.entry {
+      let pose = entry.frame(t.progress)
+      seatBlend = pose.seat
+      doorAngle = pose.door
+      modelPlayer = modelCar * translate(pose.root) * rotate(pose.turn, [0, 1, 0])
+      u.motion = [0, pose.walk, 0, pose.seat]
+      u.phase.y = pose.cycle
+      u.posture.z = pose.reach
+    } else if let t = s.transfer {
+      let progress = 1 - t.progress
       let actual =
         modelCar.inverse * V4(t.outside.x, QuarterSession.floor(at: t.outside), t.outside.y, 1)
       let start = V3(actual.x, actual.y, actual.z)
@@ -407,7 +423,7 @@ final class QuarterPlayRenderer {
       doorAngle = 1.04 * ease(progress / 0.35) * (1 - ease((progress - 0.76) / 0.24))
     }
     u.motion.w = seatBlend
-    let hinge = V3(0.843, 0.78, -0.70)
+    let hinge = DriverEntry.hinge
     let modelDoor = modelCar * translate(hinge) * rotate(doorAngle, [0, 1, 0]) * translate(-hinge)
     func draw(
       _ enc: any MTLRenderCommandEncoder, _ items: [PlayDraw], _ model: simd_float4x4,

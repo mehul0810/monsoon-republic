@@ -46,7 +46,7 @@ final class PavementTests: XCTestCase {
     s.advance(1 / 60)
     XCTAssertTrue(s.scene.driving)
     XCTAssertNil(s.interaction.prompt)
-    for _ in 0..<60 { s.advance(1 / 60) }
+    for _ in 0..<300 where s.transfer != nil { s.advance(1 / 60) }
     XCTAssertEqual(s.interaction.prompt, "E · Leave hatchback")
     s.scene.speed = 1
     XCTAssertNil(s.interaction.prompt)

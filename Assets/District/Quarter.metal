@@ -45,6 +45,7 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         float3x2 low=poseSample(poses,id,count,3,u.phase.x), creep=poseSample(poses,id,count,4,u.phase.y);
         float3x2 upright=idle+(walk+(run-walk)*u.motion.z-idle)*u.motion.y;
         float3x2 result=upright+(low+(creep-low)*u.motion.y-upright)*u.motion.x;
+        if(u.posture.z>0) result+=(poseSample(poses,id,count,9,0)-result)*u.posture.z;
         if(u.posture.x>0) result+=(poseSample(poses,id,count,7,u.phase.x)-result)*u.posture.x;
         if(u.posture.y>0) result+=(poseSample(poses,id,count,8,u.phase.x)-result)*u.posture.y;
         if(u.interaction.x>0) result+=(poseSample(poses,id,count,6,u.phase.x)-result)*u.interaction.x;
