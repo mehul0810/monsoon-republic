@@ -68,6 +68,7 @@ struct QuarterSession {
   var gait: Float = 0
   var stride: Float = 0
   var sprint: Float = 0
+  var weather = QuarterWeather()
   var time: Float = 0
   var transfer: DriverTransfer?
   var wheelAngle: Float = 0
@@ -314,6 +315,7 @@ struct QuarterSession {
     }
     let jumpPressed = input.jump
     input.jump = false
+    weather.advance(dt)
     time += dt
     eventTime = max(0, eventTime - dt)
     if var active = transfer {

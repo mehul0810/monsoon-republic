@@ -25,7 +25,7 @@ private func look(_ eye: V3, _ target: V3) -> simd_float4x4 {
 private struct PlayUniform {
   var vp = identity, light = identity, model = identity, inverseVP = identity
   var eye = V4.zero, color = V4(repeating: 1), surface = V4.zero, motion = V4.zero, phase = V4.zero,
-    interaction = V4.zero, posture = V4.zero
+    interaction = V4.zero, posture = V4.zero, weather = V4.zero
 }
 private struct PlayDraw {
   let vertices: any MTLBuffer
@@ -97,6 +97,8 @@ final class QuarterPlayRenderer {
   let device: any MTLDevice
   let queue: any MTLCommandQueue
   private let shading: any MTLRenderPipelineState
+  private let showers: any MTLRenderPipelineState
+  private let rainShelters: [V4]
   private let glass: any MTLRenderPipelineState
   private let air: any MTLRenderPipelineState
   private let shadowPass: any MTLRenderPipelineState
@@ -133,6 +135,12 @@ final class QuarterPlayRenderer {
     layout: StreetLayout, art: SceneMesh, appearance: QuarterAppearance, occluders: CameraOccluders
   ) throws {
     self.layout = layout
+    let awning = try DistrictDecoration.roomAwningCameraVolume(for: DistrictDecoration.roomAwning())
+    rainShelters =
+      layout.interiors.sorted { $0.key < $1.key }.map {
+        let b = $0.value.bounds
+        return V4(b.lower.x, b.lower.y, b.upper.x, b.upper.y)
+      } + [V4(awning.lower.x, awning.lower.z, awning.upper.x, awning.upper.z)]
     self.occluders = occluders
     guard let dev = MTLCreateSystemDefaultDevice(), let queue = dev.makeCommandQueue() else {
       throw QuarterDrawError.unavailable
@@ -161,6 +169,7 @@ final class QuarterPlayRenderer {
       }
       return try dev.makeRenderPipelineState(descriptor: d)
     }
+    showers = try pipeline("quarterRain", "rainDrop", blend: true)
     shading = try pipeline("quarterVertex", "quarterSurface")
     glass = try pipeline("quarterVertex", "quarterSurface", blend: true)
     air = try pipeline("quarterSky", "quarterAir")
@@ -328,6 +337,7 @@ final class QuarterPlayRenderer {
     u.vp = projection * look(eye, target)
     u.inverseVP = u.vp.inverse
     u.eye = V4(eye, 1)
+    u.weather = [s.weather.cover, s.weather.rain, s.weather.wetness, s.weather.seconds]
     let lightTarget = V3(round(target.x * 16) / 16, 2, round(target.z * 16) / 16)
     let lightView = look(lightTarget + simd_normalize(V3(-0.54, 0.80, -0.28)) * 46, lightTarget)
     u.light = simd_float4x4(diagonal: [1 / 26, 1 / 26, -1 / 92, 1]) * lightView
@@ -504,6 +514,18 @@ final class QuarterPlayRenderer {
       enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
     }
     scene(enc, false)
+    if s.weather.rain > 0.01 {
+      var droplets = u
+      droplets.phase.w = Float(rainShelters.count)
+      enc.setRenderPipelineState(showers)
+      enc.setDepthStencilState(readDepth)
+      enc.setVertexBytes(&droplets, length: MemoryLayout<PlayUniform>.stride, index: 1)
+      rainShelters.withUnsafeBytes { bytes in
+        enc.setVertexBytes(bytes.baseAddress!, length: bytes.count, index: 3)
+      }
+      enc.drawPrimitives(
+        type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: Int(1200 * s.weather.rain))
+    }
     enc.endEncoding()
     guard resolve.encode(source: hdr, output: output, command: command) else {
       throw QuarterDrawError.command

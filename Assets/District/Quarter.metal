@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct VertexOut { float4 position [[position]]; float3 world, normal; float2 uv; float3 color; float4 light; };
 
@@ -75,10 +75,42 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
 vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]]) {return placed(id,v,u,poses);}
 vertex float4 quarterShadow(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]]) {return placed(id,v,u,poses).light;}
 vertex float4 quarterSky(uint id [[vertex_id]]) {return float4(id==1?3.:-1.,id==2?3.:-1.,.99999,1.);}
+float3 weatherSky(float3 dir, float4 weather) {
+    float3 fair = atmosphere(dir);
+    if(weather.x<=0.)return fair;
+    float h=max(.0,dir.y);
+    float cloudMass=cloud(dir.xz/(.22+h)*1.4+float2(weather.w*.012,weather.w*.003));
+    float3 deck=mix(float3(.16,.20,.234),float3(.43,.48,.50),cloudMass);
+    return mix(fair,deck,weather.x*.90);
+}
+struct RainVertex { float4 position [[position]]; float alpha; };
+vertex RainVertex quarterRain(uint id [[vertex_id]],uint drop [[instance_id]],
+    constant Uniforms &u [[buffer(1)]],constant float4 *shelters [[buffer(3)]]) {
+    constexpr float2 corners[6]={{-1,0},{1,0},{1,1},{-1,0},{1,1},{-1,1}};
+    float k=float(drop);
+    float2 seed=float2(hash2(float2(k,19)),hash2(float2(k,71)))*21.;
+    // A repeating world-space rain field avoids drops sticking to the follow camera.
+    float height=fract(hash2(float2(12,k))-u.weather.w*(.85+.23*hash2(float2(k,1))))*8.;
+    float2 drift=float2(-.13,.045)*height;
+    float2 xz=u.eye.xz+fract((seed+drift-u.eye.xz)/21.+.5)*21.-10.5;
+    float2 c=corners[id%6];
+    float3 p=float3(xz.x,height,xz.y);
+    float2 view=normalize(u.eye.xz-xz+float2(.0001,0));
+    p.xz+=float2(-view.y,view.x)*c.x*.005;
+    p+=float3(-.026,.165,.008)*c.y;
+    float distance=length(xz-u.eye.xz);
+    float a=.32*smoothstep(1.15,2.65,distance)*(1.-smoothstep(6.,10.3,distance))*smoothstep(.34,.58,height);
+    for(int i=0;i<int(u.phase.w);i++){
+        float4 b=shelters[i];
+        if(all(xz>=b.xy)&&all(xz<=b.zw)&&height<3.6)a=0.;
+    }
+    RainVertex o;o.position=u.vp*float4(p,1);o.alpha=a;return o;
+}
+fragment half4 rainDrop(RainVertex in [[stage_in]]) {return half4(.59,.69,.73,in.alpha);}
 fragment half4 quarterAir(float4 p [[position]],constant Uniforms &u [[buffer(1)]]) {
     float2 ndc=p.xy/u.phase.zw*2.-1.; ndc.y=-ndc.y;
     float4 far=u.inverseVP*float4(ndc,1,1);
-    return half4(half3(atmosphere(normalize(far.xyz/far.w-u.eye.xyz))),1);
+    return half4(half3(weatherSky(normalize(far.xyz/far.w-u.eye.xyz),u.weather)),1);
 }
 struct RouteFace { float4 extent, pigmentAndBay; };
 float3 streetReflection(float3 world, float3 ray, float roughness, float3 sky,
@@ -146,9 +178,17 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     } else if(kind==0) {
         base*=albedo.sample(tile,i.uv).rgb;
     }
+    float wetRoad=(kind==2 || kind==8) ? u.weather.z : 0.;
+    float pool=0.;
+    if(wetRoad>0.) {
+        float wear=noise2(i.world.xz*float2(.85,.36))*.7+.3*noise2(i.world.xz*2.2);
+        pool=smoothstep(.50,.76,wear+.10*smoothstep(4.7,7.5,abs(i.world.x)));
+        base*=1.-(.19+.20*pool)*wetRoad;
+        rough=mix(rough,.16+.16*noise2(i.world.xz*.58),wetRoad);
+    }
     if(dot(v,n)<0)n=-n;
     float3 r=reflect(-v,n);
-    float3 env=mix(float3(.115,.13,.111),atmosphere(r),smoothstep(-.05,.33,r.y));
+    float3 env=mix(float3(.115,.13,.111),weatherSky(r,u.weather),smoothstep(-.05,.33,r.y));
     if(kind==4 || kind==10 || alpha<.9) {
         float skyline=.07+.16*noise2(float2(atan2(r.z,r.x)*15.,2));
         env*=mix(.27,1.,smoothstep(skyline-.01,skyline+.025,r.y));
@@ -169,8 +209,9 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++)shade+=shadow.sample_compare(cmp,uv+float2(x,y)/float(shadow.get_width()),q.z-bias)/9.;
     }
     float3 amb=mix(float3(.23,.214,.18),float3(.51,.56,.58),n.y*.5+.5);
-    float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*float3(1.32,1.27,1.13);
+    float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*(1.-.79*u.weather.x)*float3(1.32,1.27,1.13);
     rgb+=env*(f0+(1.-f0)*pow(1.-ndv,5.))*(1.-rough*.60);
+    if(wetRoad>0.) rgb=mix(rgb,env,wetRoad*(.02+.09*pool+.16*pool*pow(1.-ndv,3.)));
     if(kind==4) rgb=mix(rgb,env,.49);
     // A second dielectric interface sits above the pigmented automotive finish.
     if(kind==10) {

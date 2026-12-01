@@ -31,6 +31,13 @@ enum QuarterMotionQA {
       s.input.key(key, pressed: false)
     }
     try steps(1, "idle")
+    if visitResident {
+      var shower = s
+      shower.weather.advance(60)
+      try sample(shower, "street-shower")
+      shower.weather.advance(48)
+      try sample(shower, "after-shower")
+    }
     var wide = s
     wide.input.key(9, pressed: true)
     wide.advance(StreetSimulation.fixedStep)
@@ -106,6 +113,12 @@ enum QuarterMotionQA {
     for _ in 0..<240 where s.scene.player.position.x < 19.16 { try hold(13, 1) }
     for _ in 0..<110 where s.scene.player.position.y > 4.12 { try hold(0, 1) }
     try steps(16, "counter-approach")
+    if visitResident {
+      var shelter = s
+      shelter.weather = QuarterWeather()
+      shelter.weather.advance(60)
+      try sample(shelter, "sheltered-counter")
+    }
     guard s.canServeTea else { throw Failure.route }
     s.input.key(3, pressed: true)
     for _ in 0..<140 where s.teaFill < 0.28 { try steps(1) }

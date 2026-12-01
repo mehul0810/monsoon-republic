@@ -36,7 +36,7 @@ A separate original canvas overshirt, twill trousers and shoes follow the same b
 door, curved shell, laminated glazing, wrapped lamps, steered front wheels and a fitted driver seat.
 The unbranded body, rims and fictional VQ 204 plates are authored locally with
 `python3 Scripts/build-quarter-car.py`. Varsha Tea has two divided display cabinets and
-a glazed tile base. Nearby gallery apartments and workshops have different frontages. The shop, pavements and surrounding
+a glazed tile base. Nearby gallery apartments and workshops have different frontages. A three-minute weather cycle brings cloud cover, a passing shower and a drying road. The shop, pavements and surrounding
 facades share the game-owned Metal play pass. AEGIS supplies the district data, mesh
 validation, simulation clock, camera intersection helpers and HDR output transform.
 

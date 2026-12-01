@@ -243,12 +243,12 @@ Keep inputs and results private; this check does not measure motion or presentat
 ## Varsha Quarter acceptance
 
 The packaged executable is `Monsoon Republic.app/Contents/MacOS/monsoon-republic`. Run
-`--district-frames --output-dir NEW_DIRECTORY` for 41 PNGs at 1024 × 576. The scripted
+`--district-frames --output-dir NEW_DIRECTORY` for 44 PNGs at 1024 × 576. The scripted
 keys and mouse deltas flow through the playable simulation. The native window and image
 export use the same actor deformation, shadows, materials, camera and HDR resolve.
 The native objective and controls panel is an AppKit overlay and appears only in the window.
 
-Compare idle and idle-wide at spawn. Inspect the optional door-side study and the normal entry and exit separately. Inspect the front and close views of Kavya, alternating walking phases, sprint, threshold,
+Compare idle, street-shower and after-shower at a fixed pose for precipitation and retained road sheen. Inspect sheltered-counter for rain leakage. Compare idle and idle-wide at spawn. Inspect the optional door-side study and the normal entry and exit separately. Inspect the front and close views of Kavya, alternating walking phases, sprint, threshold,
 crouch and car transfer. Inspect the stationary front-quarter and rear-quarter car views for lamp, seal and panel continuity, and compare the oblique storefront view at the threshold. Check the coast, brake and reverse samples for the rear lamps and parked grip. Compare the front and rear tires with the road in the parked
 side view. Check end walls and street openings at the intersection. The straight intersection
 sample branches from the completed drive before the parking turn.
