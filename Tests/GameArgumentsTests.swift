@@ -33,6 +33,8 @@ final class GameArgumentsTests: XCTestCase {
         for args in [["--material-qa"], ["--material-qa", "--output-dir", ""], ["--material-qa", "extra"], ["--camera-matrix", "--output-dir", ""], ["--doorway-qa", "--output-dir", ""], ["--doorway-qa", "extra"],
                      ["--benchmark-offscreen", "3841", "2160"], ["--benchmark-offscreen", "320", "nope"], ["--record-presentation"], ["--record-presentation", ""],
                      ["--smoke", "--record-presentation", "capture.txt"],
+                     ["--replay-presentation-4k"], ["--replay-presentation-4k", ""],
+                     ["--replay-presentation-4k", "capture.txt", "extra"],
                      ["--window-smoke", "--record-presentation", "capture.txt", "extra"]] {
             XCTAssertThrowsError(try GameArguments.parse(args))
         }
@@ -45,6 +47,8 @@ final class GameArgumentsTests: XCTestCase {
         defer { try? fm.removeItem(at: parent) }
         let output = parent.appendingPathComponent("capture.txt")
         XCTAssertEqual(try GameArguments.parse(["--record-presentation", output.path]), .play(intervalsURL: output))
+        XCTAssertEqual(try GameArguments.parse(["--replay-presentation-4k", output.path]),
+                       .presentationReplay(intervalsURL: output))
         XCTAssertEqual(try GameArguments.parse(["--window-smoke", "--record-presentation", output.path]),
                        .windowSmoke(intervalsURL: output))
         XCTAssertFalse(fm.fileExists(atPath: output.path))
@@ -52,6 +56,7 @@ final class GameArgumentsTests: XCTestCase {
         XCTAssertThrowsError(try PresentationOutput.validate(parent.path + "/"))
         try Data("keep".utf8).write(to: output)
         XCTAssertThrowsError(try PresentationOutput.validate(output.path))
+        XCTAssertThrowsError(try GameArguments.parse(["--replay-presentation-4k", output.path]))
         let link = parent.appendingPathComponent("dangling")
         try fm.createSymbolicLink(atPath: link.path, withDestinationPath: parent.appendingPathComponent("absent").path)
         XCTAssertThrowsError(try PresentationOutput.validate(link.path))

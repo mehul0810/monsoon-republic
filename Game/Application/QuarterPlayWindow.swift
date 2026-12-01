@@ -4,6 +4,7 @@ import AppKit
 import MetalKit
 import MonsoonMissions
 import MonsoonWorld
+import os
 import QuartzCore
 
 extension QuarterInput {
@@ -23,6 +24,7 @@ extension QuarterInput {
 final class QuarterPlayView: MTKView {
   var session: QuarterSession
   private(set) var captured = false
+  var replaysRoute = false
   init(device: any MTLDevice, layout: StreetLayout) {
     session = QuarterSession(layout)
     super.init(frame: .zero, device: device)
@@ -30,6 +32,7 @@ final class QuarterPlayView: MTKView {
   required init(coder: NSCoder) { fatalError("QuarterPlayView requires a district") }
   override var acceptsFirstResponder: Bool { true }
   override func mouseDown(with event: NSEvent) {
+    guard !replaysRoute else { return }
     window?.makeFirstResponder(self)
     guard window?.isKeyWindow == true, !captured else { return }
     if CGAssociateMouseAndMouseCursorPosition(0) == .success {
@@ -49,7 +52,7 @@ final class QuarterPlayView: MTKView {
     if captured { session.look(dx: Float(event.deltaX), dy: Float(event.deltaY)) }
   }
   override func scrollWheel(with event: NSEvent) {
-    guard window?.isKeyWindow == true else { return }
+    guard !replaysRoute, window?.isKeyWindow == true else { return }
     session.zoom(Float(event.scrollingDeltaY) * (event.hasPreciseScrollingDeltas ? 0.12 : 1))
   }
   override func mouseDragged(with event: NSEvent) { mouseMoved(with: event) }
@@ -62,7 +65,7 @@ final class QuarterPlayView: MTKView {
       super.keyDown(with: event)
       return
     }
-    session.input.receive(event)
+    if !replaysRoute { session.input.receive(event) }
   }
   override func keyUp(with event: NSEvent) { session.input.receive(event) }
   override func flagsChanged(with event: NSEvent) {
@@ -85,16 +88,26 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   let summary = NSTextField(labelWithString: "")
   let hint = NSTextField(labelWithString: "")
   let recordURL: URL?
+  let replay: QuarterPresentationReplay?
   private var capture: NativePresentationCapture?
   private var startsPresentationSegment = false
   private var previous: Double?
   private let slots = DispatchSemaphore(value: 3)
-  init(_ renderer: QuarterPlayRenderer, layout: StreetLayout, room: StreetInterior, output: URL?) {
+  private let replayCommands = DispatchGroup()
+  private let replayCommandFailed = OSAllocatedUnfairLock(initialState: false)
+  private var replaySubmitted = 0
+  private var replayFinished = false
+  init(_ renderer: QuarterPlayRenderer, layout: StreetLayout, room: StreetInterior, output: URL?,
+       replay: QuarterPresentationReplay?) {
     self.renderer = renderer
+    self.replay = replay
     view = QuarterPlayView(device: renderer.device, layout: layout)
+    view.replaysRoute = replay != nil
     window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 1100, height: 680),
-      styleMask: [.titled, .resizable, .closable, .miniaturizable], backing: .buffered, defer: false
+      contentRect: NSRect(x: 0, y: 0, width: replay == nil ? 1100 : 1120,
+                          height: replay == nil ? 680 : 630),
+      styleMask: replay == nil ? [.titled, .resizable, .closable, .miniaturizable] : [.titled, .closable],
+      backing: .buffered, defer: false
     )
     objective = StreetRouteObjective(room: room, marker: layout.goal)
     recordURL = output
@@ -117,8 +130,17 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     view.colorPixelFormat = .bgra8Unorm_srgb
     view.framebufferOnly = true
     view.preferredFramesPerSecond = 60
-    if recordURL != nil { capture = NativePresentationCapture(device: renderer.device) }
+    if recordURL != nil, replay == nil { capture = NativePresentationCapture(device: renderer.device) }
     window.contentView = view
+    if let replay {
+      view.autoResizeDrawable = false
+      view.drawableSize = CGSize(width: QuarterPresentationReplay.width, height: QuarterPresentationReplay.height)
+      print("Varsha 4K presentation replay | \(renderer.device.name) | \(replay.frames.count) steps per lap")
+      DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(240)) { [weak self] in
+        guard let self, !replayFinished else { return }
+        failReplay("replay timed out")
+      }
+    }
     let panel = NSVisualEffectView()
     panel.material = .hudWindow
     panel.blendingMode = .withinWindow
@@ -155,6 +177,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     NSApp.activate()
   }
   func windowDidResignKey(_ note: Notification) {
+    if replay != nil, replaySubmitted > 0, !replayFinished { failReplay("window lost focus") }
     if capture != nil { startsPresentationSegment = true }
     view.releaseLook()
     previous = nil
@@ -164,29 +187,51 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     previous = nil
     view.isPaused = false
   }
+  func windowDidChangeOcclusionState(_ note: Notification) {
+    if replay != nil, replaySubmitted > 0, !replayFinished,
+       !window.occlusionState.contains(.visible) {
+      failReplay("window was fully obscured")
+    }
+  }
+  func windowDidChangeScreen(_ note: Notification) {
+    if replay != nil, replaySubmitted > 0, !replayFinished { failReplay("window changed displays") }
+  }
   func applicationDidResignActive(_ note: Notification) {
+    if replay != nil, replaySubmitted > 0, !replayFinished { failReplay("app lost focus") }
     view.releaseLook()
     previous = nil
   }
   func windowWillClose(_ note: Notification) {
+    if replay != nil, !replayFinished { failReplay("window closed early") }
     view.releaseLook()
     save()
     NSApp.terminate(nil)
   }
   func applicationWillTerminate(_ note: Notification) {
+    if replay != nil, !replayFinished { failReplay("app quit early") }
     view.releaseLook()
     save()
   }
   func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
   func draw(in _: MTKView) {
-    guard window.isKeyWindow else { return }
-    let now = CACurrentMediaTime()
-    let before = view.session.restartCount
-    view.session.advance(min(0.1, max(0, now - (previous ?? now))))
-    previous = now
+    guard window.isKeyWindow, replay.map({ replaySubmitted < $0.totalSubmissions }) ?? true else { return }
+    if let replay {
+      guard NSApp.isActive, window.occlusionState.contains(.visible), window.screen != nil else {
+        return
+      }
+      if replayCommandFailed.withLock({ $0 }) { failReplay("a Metal command failed") }
+      let frame = replay.frames[replaySubmitted % replay.frames.count]
+      view.session = frame.session
+      objective = frame.objective
+    } else {
+      let now = CACurrentMediaTime()
+      let before = view.session.restartCount
+      view.session.advance(min(0.1, max(0, now - (previous ?? now))))
+      previous = now
+      if view.session.restartCount != before { objective.reset() }
+      objective.advance(view.session.scene)
+    }
     let s = view.session
-    if s.restartCount != before { objective.reset() }
-    objective.advance(s.scene)
     let title =
       objective.stage == .visitRoom && !s.scene.driving
       ? "Enter Varsha Tea under the teal awning"
@@ -230,28 +275,87 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       s.cityClock.display + " · " + (place.map { $0 + " · " } ?? "")
       + (boarding == nil ? help : "Mouse to look")
       + (view.captured ? " · Esc release" : " · Click street to look") + " · R reset"
-    if hint.stringValue != controls { hint.stringValue = controls }
+    let visibleHint = replay == nil ? controls : "4K presentation replay · " + s.cityClock.display
+    if hint.stringValue != visibleHint { hint.stringValue = visibleHint }
     guard slots.wait(timeout: .now()) == .success else { return }
     guard let drawable = view.currentDrawable, let command = renderer.queue.makeCommandBuffer()
     else {
       slots.signal()
       return
     }
+    if replay != nil,
+       (drawable.texture.width != QuarterPresentationReplay.width
+        || drawable.texture.height != QuarterPresentationReplay.height) {
+      failReplay("drawable size changed from 3840 × 2160")
+    }
     do { try renderer.encode(s, into: drawable.texture, command: command) } catch {
       slots.signal()
+      if replay != nil { failReplay("rendering stopped: \(error)") }
       view.isPaused = true
       view.releaseLook()
       summary.stringValue = "Rendering stopped: \(error)"
       return
+    }
+    if let replay, replaySubmitted == replay.frames.count, capture == nil {
+      capture = NativePresentationCapture(device: renderer.device)
     }
     if let capture {
       capture.observe(drawable, startsSegment: startsPresentationSegment)
       startsPresentationSegment = false
     }
     let semaphore = slots
-    command.addCompletedHandler { _ in semaphore.signal() }
+    if replay != nil {
+      let commands = replayCommands
+      let failed = replayCommandFailed
+      commands.enter()
+      command.addCompletedHandler { buffer in
+        if buffer.status != .completed { failed.withLock { $0 = true } }
+        commands.leave()
+        semaphore.signal()
+      }
+    } else {
+      command.addCompletedHandler { _ in semaphore.signal() }
+    }
     command.present(drawable)
     command.commit()
+    if let replay {
+      replaySubmitted += 1
+      if replaySubmitted == replay.totalSubmissions {
+        view.isPaused = true
+        finishReplay(replay, deadline: .now() + .seconds(2))
+      }
+    }
+  }
+  private func finishReplay(_ replay: QuarterPresentationReplay, deadline: DispatchTime) {
+    guard let capture, let recordURL else { failReplay("capture was not started") }
+    let gpuDrained = replayCommands.wait(timeout: .now()) == .success
+    if (!gpuDrained || capture.pendingCallbacks > 0), DispatchTime.now() < deadline {
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(20)) { [weak self] in
+        self?.finishReplay(replay, deadline: deadline)
+      }
+      return
+    }
+    guard gpuDrained else { failReplay("Metal commands did not complete") }
+    guard !replayCommandFailed.withLock({ $0 }) else { failReplay("a Metal command failed") }
+    guard let report = capture.finish() else { failReplay("capture was already closed") }
+    print(report.summary)
+    guard report.isCompleteAtFixedSize, report.intervalCount == replay.recordedSubmissions - 1 else {
+      failReplay("presentation data is incomplete")
+    }
+    do { try report.writeIntervals(to: recordURL) } catch {
+      failReplay("could not save presentation capture: \(error)")
+    }
+    replayFinished = true
+    print("Completed one warm-up lap and \(QuarterPresentationReplay.recordedLaps) recorded laps.")
+    NSApp.terminate(nil)
+  }
+
+  private func failReplay(_ reason: String) -> Never {
+    view.isPaused = true
+    view.releaseLook()
+    if let report = capture?.finish() { print(report.summary) }
+    FileHandle.standardError.write(Data("4K presentation replay failed: \(reason)\n".utf8))
+    exit(1)
   }
   private func save() {
     guard let recordURL, let report = capture?.finish() else { return }
@@ -267,10 +371,11 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
 @MainActor
 enum QuarterPlayWindow {
   static func run(
-    renderer: QuarterPlayRenderer, layout: StreetLayout, room: StreetInterior, output: URL?
+    renderer: QuarterPlayRenderer, layout: StreetLayout, room: StreetInterior, output: URL?,
+    replay: QuarterPresentationReplay? = nil
   ) {
     let app = NSApplication.shared
-    let host = QuarterPlayHost(renderer, layout: layout, room: room, output: output)
+    let host = QuarterPlayHost(renderer, layout: layout, room: room, output: output, replay: replay)
     app.setActivationPolicy(.regular)
     app.delegate = host
     withExtendedLifetime(host) { app.run() }

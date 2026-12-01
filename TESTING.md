@@ -331,6 +331,18 @@ submissions beyond the limit, sampled process footprint and Metal allocation, an
 The two memory readings can overlap. Short peaks between samples may be missed. Missing
 callbacks and a size change limit interpretation, and an empty file has no cadence evidence.
 
+For a repeatable comparison, run the packaged executable on an unlocked Mac with
+`--replay-presentation-4k NEW_FILE`. Keep the window in front until it closes. The app
+plays the continuous shop, chai, car, objective, exit and restart route at one simulation
+step per submitted drawable. It presents one warm-up lap, then records three laps and
+waits up to two seconds for outstanding presentation callbacks. The benchmark exits
+with an error if interrupted, timed out, or missing valid fixed-size presentation data.
+It writes the interval file only after a complete capture and refuses existing files.
+The window renders a 3840 × 2160 Metal drawable, which macOS can scale to the display.
+Record the panel mode separately and use a 4K-capable display for a 4K display claim.
+The replay prepares simulation states before the first lap. Run the hands-on route
+separately to include live simulation and input in the workload.
+
 Run `python3 .build/checkouts/aegis-engine/Scripts/analyze-frame-intervals.py --fps 60 NEW_FILE`
 to compare the measured intervals against 16.67 ms. The built-in M1 Max display previously
 reported 3456 × 2234 physical pixels. Record the actual drawable size. The legacy

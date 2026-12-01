@@ -50,3 +50,11 @@ For 3840 × 2160 internal rendering, the private reflection color and depth targ
 On the M1 Max, three alternating packaged runs of the 219-command native 4K route had GPU p95 values of 5.034–5.142 ms before and 5.431–5.563 ms with contact occlusion. The profiled pass reported 0.177 ms vertex p95 for opaque contact depth and 0.287 ms fragment p95 for the visibility mask. The stage windows can overlap.
 
 The 4K path uses 1280 × 720 for the depth and visibility targets. Together they use 7,372,800 logical bytes before driver padding. The game samples the mask with depth guidance and applies it to the main scene’s diffuse ambient light. The offscreen comparison also completed 219 native and reconstructed 4K pairs and all route commands at both 3840 × 200 and 320 × 2160.
+
+## Warm native presentation replay
+
+On 2026-12-01, the packaged app presented one warm-up lap and three recorded laps on an Apple M1 Max with 32 GB unified memory on macOS 27.0.1. The built-in panel reported 3456 × 2234 pixels. The window scaled the fixed 3840 × 2160 drawable to the desktop.
+
+All 6,789 recorded submissions presented at that size. The 6,788 intervals covered 113.12 seconds, with zero missing callbacks, invalid samples, pause boundaries or excluded submissions. Sampled average cadence was 60.00 intervals/s. The median was 16.67 ms, p95 and p99 were 25.00 ms, and the maximum was 33.33 ms. Rounded to 0.1 ms, the interval counts were 459 at 8.3 ms, 5,893 at 16.7 ms, 414 at 25.0 ms and 22 at 33.3 ms. P95 exceeded the 16.67 ms budget.
+
+The highest sampled process footprint was 415,040,544 bytes and the highest sampled Metal allocation was 284,229,632 bytes. These can overlap in unified memory. Thermal state stayed nominal in all 114 samples. The same packaged build measured 5.79 ms GPU p95 in the separate serial 4K offscreen benchmark. The native replay measures renderer and window delivery with prepared route states. Sustained frame pacing during live input on a 4K-capable display remains open.

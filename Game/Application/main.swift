@@ -18,7 +18,7 @@ do {
 }
 let isQuarter: Bool
 switch arguments {
-case .play, .benchmark, .districtFrames, .spatialComparison, .windowSmoke: isQuarter = true
+case .play, .presentationReplay, .benchmark, .districtFrames, .spatialComparison, .windowSmoke: isQuarter = true
 default: isQuarter = false
 }
 let layout = try isQuarter ? DistrictLayout.loadQuarter() : DistrictLayout.loadBootstrap()
@@ -103,7 +103,7 @@ case .windowSmoke(let intervalsURL):
         print("Monsoon Republic window smoke failed: \(error). Use an unlocked Mac desktop session.")
         exit(1)
     }
-case .play(let intervalsURL):
+case .play, .presentationReplay:
     guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else {
         print("The bootstrap district is missing its objective room.")
         exit(1)
@@ -111,7 +111,15 @@ case .play(let intervalsURL):
     do {
         guard let appearance else { throw QuarterAppearance.Failure.invalidMaterial }
         let renderer = try QuarterPlayRenderer(layout: layout, art: decoration, appearance: appearance, occluders: cameraOccluders)
-        QuarterPlayWindow.run(renderer: renderer, layout: layout, room: room, output: intervalsURL)
+        switch arguments {
+        case .play(let intervalsURL):
+            QuarterPlayWindow.run(renderer: renderer, layout: layout, room: room, output: intervalsURL)
+        case .presentationReplay(let intervalsURL):
+            let replay = try QuarterPresentationReplay(layout: layout)
+            QuarterPlayWindow.run(renderer: renderer, layout: layout, room: room, output: intervalsURL,
+                                  replay: replay)
+        default: break
+        }
     } catch {
         FileHandle.standardError.write(Data("Monsoon Republic could not start: \(error)\n".utf8))
         exit(1)

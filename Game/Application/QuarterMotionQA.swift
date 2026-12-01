@@ -8,6 +8,7 @@ enum QuarterMotionQA {
   enum Failure: Error { case route, image, gpu }
   static func replay(
     layout: StreetLayout, visitResident: Bool = true,
+    eachStep: ((QuarterSession, StreetRouteObjective) throws -> Void)? = nil,
     sample: (QuarterSession, String?) throws -> Void
   ) throws {
     var s = QuarterSession(layout)
@@ -16,8 +17,11 @@ enum QuarterMotionQA {
     var frame = 0
     func steps(_ count: Int, _ name: String? = nil) throws {
       for i in 1...count {
+        let before = s.restartCount
         s.advance(StreetSimulation.fixedStep)
+        if s.restartCount != before { objective.reset() }
         objective.advance(s.scene)
+        try eachStep?(s, objective)
         frame += 1
         if i == count && name != nil {
           try sample(s, name)
@@ -213,7 +217,8 @@ enum QuarterMotionQA {
     try steps(30, "on-foot-again")
     guard !s.scene.driving else { throw Failure.route }
     try hold(15, 1, "restart")
-    guard s.scene.player.position == layout.playerStart, !s.scene.goalReached else {
+    guard s.scene.player.position == layout.playerStart, !s.scene.goalReached,
+          objective.stage == .visitRoom else {
       throw Failure.route
     }
   }
