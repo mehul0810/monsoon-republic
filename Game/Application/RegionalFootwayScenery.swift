@@ -1,0 +1,51 @@
+import MonsoonWorld
+import simd
+
+extension QuarterStreetscape {
+  /// Narrow, terrain-following pedestrian paving; the existing collision surface
+  /// remains authoritative. Midpoint ownership emits each small strip once.
+  mutating func appendFootways(_ sector: RegionalAtlas.Sector) {
+    let origin = sector.lower, size = RegionalAtlas.sectorSize
+    for route in RegionalFootways.routes {
+      let points = route.points
+      func normal(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> SIMD2<Float> {
+        let d = simd_normalize(b - a)
+        return [-d.y, d.x]
+      }
+      func join(_ index: Int) -> SIMD2<Float> {
+        if index == 0 { return normal(points[0], points[1]) * 0.80 }
+        if index == points.count - 1 { return normal(points[index - 1], points[index]) * 0.80 }
+        let before = normal(points[index - 1], points[index])
+        let after = normal(points[index], points[index + 1])
+        let sum = before + after
+        guard simd_length_squared(sum) > 0.001 else { return after * 0.80 }
+        let miter = simd_normalize(sum)
+        return miter * (0.80 / max(0.4, simd_dot(miter, after)))
+      }
+      for i in 0..<(points.count - 1) {
+        let a = points[i], b = points[i + 1], delta = b - a
+        // Midpoints outside this sector cannot own a strip.
+        guard max(a.x, b.x) >= origin.x, min(a.x, b.x) < origin.x + size,
+          max(a.y, b.y) >= origin.y, min(a.y, b.y) < origin.y + size else { continue }
+        let length = simd_length(delta)
+        guard length > 0.001 else { continue }
+        let firstSide = join(i), lastSide = join(i + 1)
+        let pieces = Int(ceil(length / 1.0))
+        for j in 0..<pieces {
+          let lo = Float(j) / Float(pieces), hi = Float(j + 1) / Float(pieces)
+          let mid = a + delta * ((lo + hi) * 0.5)
+          guard mid.x >= origin.x, mid.x < origin.x + size,
+            mid.y >= origin.y, mid.y < origin.y + size else { continue }
+          func vertex(_ p: SIMD2<Float>) -> V3 {
+            [p.x, RegionalAtlas.surface(p) + 0.028, p.y]
+          }
+          let start = a + delta * lo, end = a + delta * hi
+          let startSide = simd_mix(firstSide, lastSide, SIMD2<Float>(repeating: lo))
+          let endSide = simd_mix(firstSide, lastSide, SIMD2<Float>(repeating: hi))
+          quad(vertex(start + startSide), vertex(end + endSide),
+               vertex(end - endSide), vertex(start - startSide), .cement, [0.38, 0.35, 0.29])
+        }
+      }
+    }
+  }
+}

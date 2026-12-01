@@ -1,0 +1,123 @@
+import AegisCore
+import AppKit
+import MonsoonWorld
+import simd
+
+@MainActor
+final class TravelMapPanel: NSView {
+  let canvas: TravelMapCanvas
+  private let scope = NSSegmentedControl(labels: ["Region", "Varsha city"], trackingMode: .selectOne, target: nil, action: nil)
+  private let picker = NSPopUpButton()
+  private let detail = NSTextField(labelWithString: "")
+  private let follow = NSButton(title: "Set destination", target: nil, action: nil)
+  private let clear = NSButton(title: "Clear destination", target: nil, action: nil)
+  private let close = NSButton(title: "Close", target: nil, action: nil)
+  private let footways: CityFootways?
+  private let driving: Bool
+  private let onClose: () -> Void
+  private let onPin: (TravelGuidance?) -> Void
+  private var locations: [TravelDestination] = []
+  private var selected: TravelDestination? { locations.indices.contains(picker.indexOfSelectedItem) ? locations[picker.indexOfSelectedItem] : nil }
+
+  init(session: QuarterSession, guidance: TravelGuidance?, footways: CityFootways?,
+       onClose: @escaping () -> Void, onPin: @escaping (TravelGuidance?) -> Void) {
+    let origin = session.scene.controlledPose.position
+    canvas = TravelMapCanvas(origin: origin, buildings: session.layout.buildings)
+    self.footways = footways
+    driving = session.scene.driving
+    self.onClose = onClose
+    self.onPin = onPin
+    super.init(frame:.zero)
+    wantsLayer = true
+    layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+    let title = NSTextField(labelWithString: "Travel map")
+    title.font = .systemFont(ofSize: 21, weight: .semibold)
+    let spacer = NSView()
+    spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+    let top = NSStackView(views: [title, spacer, scope, close])
+    let bottom = NSStackView(views: [picker, follow, clear])
+    picker.setAccessibilityLabel("Destination")
+    picker.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
+    detail.lineBreakMode = .byTruncatingTail
+    detail.font = .systemFont(ofSize: 12)
+    detail.textColor = .secondaryLabelColor
+    scope.target = self; scope.action = #selector(changeScope)
+    picker.target = self; picker.action = #selector(updateSelection)
+    follow.target = self; follow.action = #selector(setTarget)
+    clear.target = self; clear.action = #selector(clearTarget)
+    close.target = self; close.action = #selector(dismiss)
+    clear.isEnabled = guidance != nil
+    canvas.onSelect = { [weak self] location in
+      guard let self, let i = locations.firstIndex(of:location) else { return }
+      picker.selectItem(at:i)
+      updateSelection()
+    }
+    for child in [top, canvas, bottom, detail] {
+      child.translatesAutoresizingMaskIntoConstraints = false
+      addSubview(child)
+      NSLayoutConstraint.activate([
+        child.leadingAnchor.constraint(equalTo:leadingAnchor,constant:16),
+        child.trailingAnchor.constraint(equalTo:trailingAnchor,constant:-16)])
+    }
+    NSLayoutConstraint.activate([
+      top.topAnchor.constraint(equalTo:topAnchor,constant:14),
+      canvas.topAnchor.constraint(equalTo:top.bottomAnchor,constant:10),
+      canvas.bottomAnchor.constraint(equalTo:bottom.topAnchor,constant:-10),
+      bottom.bottomAnchor.constraint(equalTo:detail.topAnchor,constant:-5),
+      detail.bottomAnchor.constraint(equalTo:bottomAnchor,constant:-12)])
+    scope.selectedSegment = (guidance?.destination.scale ?? (CityPlan.bounds.contains(origin) ? .city : .region)).rawValue
+    changeScope()
+    if let d = guidance?.destination, let i = locations.firstIndex(of:d) {
+      picker.selectItem(at:i)
+      updateSelection()
+    }
+  }
+  required init?(coder: NSCoder) { nil }
+  override var acceptsFirstResponder: Bool { true }
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.modifierFlags.intersection([.command,.control,.option]).isEmpty,
+       event.keyCode == 53 || event.keyCode == 46 {
+      dismiss()
+      return true
+    }
+    return super.performKeyEquivalent(with:event)
+  }
+  override func keyDown(with event: NSEvent) {
+    if event.keyCode == 53 || event.keyCode == 46 { dismiss() }
+    else { super.keyDown(with:event) }
+  }
+  @objc private func dismiss() { onClose() }
+  @objc private func clearTarget() { onPin(nil); onClose() }
+  @objc private func setTarget() {
+    guard let target = selected else { return }
+    onPin(TravelGuidance(destination:target,path:canvas.route))
+    onClose()
+  }
+  @objc private func changeScope() {
+    canvas.scale = TravelMapScale(rawValue:scope.selectedSegment) ?? .region
+    locations = canvas.scale == .region ? TravelDestination.region : TravelDestination.city
+    picker.removeAllItems()
+    picker.addItems(withTitles: locations.map(\.name))
+    if let nearest = locations.indices.min(by:{ simd_distance_squared(canvas.origin,locations[$0].point) < simd_distance_squared(canvas.origin,locations[$1].point) }) {
+      picker.selectItem(at:nearest)
+    }
+    updateSelection()
+  }
+  @objc private func updateSelection() {
+    guard let location = selected else { return }
+    canvas.destination = location
+    canvas.route = []
+    var travel: String
+    if location.scale == .city, !driving, CityPlan.bounds.contains(canvas.origin),
+       let path = footways?.route(from:canvas.origin,to:location.point), !path.isEmpty {
+      canvas.route = path
+      let length = zip(path,path.dropFirst()).reduce(Float(0)) { $0 + simd_distance($1.0,$1.1) }
+      travel = "Walking route · \(Int(length.rounded())) m"
+    } else {
+      let d = simd_distance(canvas.origin,location.point)
+      travel = String(format:"Direct distance · %.2f km",d/1000)
+    }
+    detail.stringValue = location.kind + " · " + travel + "     ● You · ◆ Destination · N ↑"
+    canvas.needsDisplay = true
+  }
+}

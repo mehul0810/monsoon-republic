@@ -842,6 +842,11 @@ enum QuarterMotionQA {
           width,height,stats.count,stats.medianMilliseconds,stats.p95Milliseconds,stats.maxMilliseconds,
           Double(renderer.device.currentAllocatedSize)/1048576))
       }
+      if environment["MONSOON_FOOTWAYS_QA"] == "1" {
+        try RegionalSurvey.walkFootways(layout) { state, name in
+          try render(state, name, recordTiming: false)
+        }
+      }
       return
     }
     try replay(layout: layout, route: export == nil ? .through : .captureStudies,

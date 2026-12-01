@@ -555,3 +555,16 @@ during parked steering. With the approved V14 workbench, append
 `-- --steering` to the Blender invocation for
 `Scripts/check-gait-hand-clearance.py` to check the hand, skin, outfit
 and wheel triangles across the turn and the hands during the seating blend.
+
+### Travel map and address access
+
+Press M on foot or in the car. Select Tamarind court in the city view,
+set the destination and follow its waypoints. Reopen the map to clear or
+change it. Switch to Region to find the road from Sagar Harbour to Kesar
+Pass and the approaches to the rail station, courtyards and foothill homes.
+Esc closes the map. During a scripted presentation replay the map is disabled.
+
+`CityFootwaysTests` checks routes and pedestrian clearance against the actual city
+layout. `RegionalFootwayTests` walks each regional path both ways through the
+game controller. Run `TravelMapTests` with `MR_MAP_REVIEW` set to a fresh
+directory to export the native city and regional map views.

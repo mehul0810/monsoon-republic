@@ -29,6 +29,7 @@ extension QuarterStreetscape {
         }
       }
     }
+    cityFootwayScenery()
     for (i, lot) in CityPlan.lots.enumerated() { frontage(lot, index: i) }
     for tree in CityPlan.trees { shadeTree(tree) }
   }

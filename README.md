@@ -75,3 +75,9 @@ Run its executable with `--district-frames --output-dir NEW_DIRECTORY` to export
 playable character, shop, intersection and driving views without displaying a window.
 `--benchmark-offscreen 1280 720` times the same shop-to-car route. The original
 `--smoke`, camera matrix and material checks continue to use the small reference fixture.
+
+Press **M** to open the travel map. Choose the region or Varsha city, click a
+marker or select a named destination, then choose **Set destination**. The
+map pauses play. The city view can plot a pedestrian route to a frontage.
+The HUD gives the remaining direct distance and the direction of the next
+walking waypoint. The regional view shows the highway and local footpaths.

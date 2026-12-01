@@ -10,6 +10,7 @@ extension QuarterStreetscape {
       p.x>=origin.x && p.x<origin.x+size && p.y>=origin.y && p.y<origin.y+size
     }
     appendTerrain(sector)
+    appendFootways(sector)
     let road=RegionalAtlas.road
     var terminalVertices: [V3:QuarterVertex] = [:]
     func direction(_ i: Int) -> SIMD2<Float> {

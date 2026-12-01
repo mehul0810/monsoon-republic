@@ -492,3 +492,19 @@ outside the measurement.
 | --- | --- | --- |
 | 1.4.23 (37) | 8.567–12.614 ms | 21.241 ms |
 | 1.4.24 (38) | 10.066–11.736 ms | 22.026 ms |
+
+## Varsha and regional footways in 1.4.25 (39)
+
+The city map covers 57 addresses, including all 52 outer lots. Walking from
+Tamarind Court to the Municipal School follows a 90.1 m route. The route from
+the school to the dispensary is 109.7 m. The game shares its city pedestrian
+graph between map queries and scenery. Moving pedestrians and cars can still
+obstruct a route. The six regional footpath replays use ordinary walking
+controls from their individual starting points.
+
+Three alternating signed-app replays of the 265-command route at 3840 × 2160
+offscreen on the M1 Max measured GPU p95 of 8.326–8.491 ms in build 38 and
+8.640–9.379 ms in build 39. The slowest commands were 14.989 ms and 19.363 ms
+respectively. The separate 1024 × 576 regional survey recorded 38 timed GPU
+samples with a 4.274 ms p95. Footpath inspection captures run outside those
+38 samples. These measurements exclude display presentation.

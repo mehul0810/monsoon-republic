@@ -26,6 +26,7 @@ final class QuarterPlayView: MTKView {
   var session: QuarterSession
   private(set) var captured = false
   var replaysRoute = false
+  var openMap: (() -> Void)?
   init(device: any MTLDevice, layout: StreetLayout) {
     session = QuarterSession(layout)
     super.init(frame: .zero, device: device)
@@ -58,6 +59,10 @@ final class QuarterPlayView: MTKView {
   }
   override func mouseDragged(with event: NSEvent) { mouseMoved(with: event) }
   override func keyDown(with event: NSEvent) {
+    if event.keyCode == 46, !replaysRoute, !event.isARepeat, event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
+      openMap?()
+      return
+    }
     if event.keyCode == 53 {
       if captured { releaseLook() } else { window?.performClose(nil) }
       return
@@ -85,9 +90,12 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   let renderer: QuarterPlayRenderer
   let view: QuarterPlayView
   let window: NSWindow
+  private var map: TravelMapPanel?
+  private var guidance: TravelGuidance?
   var objective: StreetRouteObjective
   let summary = NSTextField(labelWithString: "")
   let hint = NSTextField(labelWithString: "")
+  let directions = NSTextField(labelWithString: "")
   let recordURL: URL?
   let replay: QuarterPresentationReplay?
   private var capture: NativePresentationCapture?
@@ -156,7 +164,10 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     hint.textColor = .white
     hint.lineBreakMode = .byWordWrapping
     hint.maximumNumberOfLines = 2
-    let stack = NSStackView(views: [summary, hint])
+    directions.font = .systemFont(ofSize: 13, weight: .medium)
+    directions.textColor = .white
+    directions.isHidden = true
+    let stack = NSStackView(views: [summary, directions, hint])
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 4
@@ -171,6 +182,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       stack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 8),
       stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
     ])
+    view.openMap = { [weak self] in self?.showTravelMap() }
     window.center()
     if replay != nil {
       view.layoutSubtreeIfNeeded()
@@ -190,6 +202,30 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     window.makeKeyAndOrderFront(nil)
     window.makeFirstResponder(view)
     NSApp.activate()
+  }
+  private func showTravelMap() {
+    guard replay == nil, map == nil else { return }
+    view.releaseLook()
+    let panel = TravelMapPanel(session:view.session, guidance:guidance, footways:CityFootways.shared,
+      onClose:{ [weak self] in self?.closeTravelMap() },
+      onPin:{ [weak self] target in self?.guidance = target })
+    map = panel
+    panel.translatesAutoresizingMaskIntoConstraints = false
+    view.addSubview(panel)
+    NSLayoutConstraint.activate([
+      panel.leadingAnchor.constraint(equalTo:view.leadingAnchor,constant:12),
+      panel.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-12),
+      panel.topAnchor.constraint(equalTo:view.topAnchor,constant:12),
+      panel.bottomAnchor.constraint(equalTo:view.bottomAnchor,constant:-12)])
+    window.makeFirstResponder(panel)
+    setRenderingPaused(true)
+  }
+  private func closeTravelMap() {
+    map?.removeFromSuperview()
+    map = nil
+    previous = nil
+    window.makeFirstResponder(view)
+    if window.isKeyWindow { setRenderingPaused(false) }
   }
   func windowDidResignKey(_ note: Notification) {
     if replay != nil, replaySubmitted > 0, !replayFinished { failReplay("window lost focus") }
@@ -275,7 +311,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     renderFrame(timedByDisplayLink: true) { update.drawable }
   }
   private func renderFrame(timedByDisplayLink: Bool, _ nextDrawable: () -> (any CAMetalDrawable)?) {
-    guard window.isKeyWindow, replay.map({ replaySubmitted < $0.totalSubmissions }) ?? true else { return }
+    guard map == nil, window.isKeyWindow, replay.map({ replaySubmitted < $0.totalSubmissions }) ?? true else { return }
     if let replay {
       guard NSApp.isActive, window.occlusionState.contains(.visible), window.screen != nil else {
         return
@@ -289,7 +325,10 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       let before = view.session.restartCount
       view.session.advance(min(0.1, max(0, now - (previous ?? now))))
       previous = now
-      if view.session.restartCount != before { objective.reset() }
+      if view.session.restartCount != before {
+        objective.reset()
+        guidance = nil
+      }
       objective.advance(view.session.scene)
     }
     let s = view.session
@@ -336,7 +375,12 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       s.cityClock.display + " · " + place + " · "
       + (boarding == nil ? help : "Mouse to look")
       + (view.captured ? " · Esc release" : " · Click street to look") + " · R reset"
-    let visibleHint = replay == nil ? controls : "4K presentation replay · " + s.cityClock.display
+    let observer = s.scene.controlledPose.position
+    if !s.scene.driving { guidance?.update(at:observer) }
+    let routeHint = guidance?.hint(at:observer,driving:s.scene.driving) ?? ""
+    if directions.stringValue != routeHint { directions.stringValue = routeHint }
+    directions.isHidden = routeHint.isEmpty
+    let visibleHint = replay == nil ? controls + " · M map" : "4K presentation replay · " + s.cityClock.display
     if hint.stringValue != visibleHint { hint.stringValue = visibleHint }
     guard slots.wait(timeout: .now()) == .success else { return }
     guard let drawable = nextDrawable(), let command = renderer.queue.makeCommandBuffer()
