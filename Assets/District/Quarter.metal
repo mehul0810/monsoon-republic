@@ -185,32 +185,33 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         // and contracts into it during stow, avoiding fingers through glass.
         float grip=smoothstep(0.,.20,weight);
         if(u.phonePose.y>.5) {
-            float3 center=phoneSkin[2].xyz+float3(.0023477,-.0922368,.1169055);
+            float3 center=phoneSkin[2].xyz+float3(.0253477,-.1142368,.0999055);
             p=center+(p-center)*smoothstep(.20,.30,weight);
         }
         if(hand>0. && u.phonePose.y<.5) {
-            float3 axis=normalize(float3(.02,-.74,.67));
-            float3 base=phoneSkin[2].xyz+axis*.060;
+            float3 axis=normalize(float3(-.32,-.947,0.));
+            float3 base=phoneSkin[2].xyz+axis*.100;
             float depth=dot(p-base,axis);
             if(depth>0.) {
-                float3 hinge=float3(1.,0.,0.);
-                float angle=1.20*grip*hand*saturate(depth/.105);
+                float3 hinge=float3(0.,0.,1.);
+                float angle=0.75*grip*hand*saturate(depth/.055);
                 float c=cos(angle), sn=sin(angle);
                 float3 d=p-base;
                 p=base+d*c+cross(hinge,d)*sn+hinge*dot(hinge,d)*(1.-c);
                 n=n*c+cross(hinge,n)*sn+hinge*dot(hinge,n)*(1.-c);
             }
-            // Fit the near side of the curled hand to the back of the handset.
-            // The smooth support fades at its edges and is bounded to 25 mm,
-            // preserving the rest of the hand and the finger webbing.
-            float2 center=phoneSkin[2].xy+float2(.0023477,-.0922368);
-            float2 delta=abs(p.xy-center);
-            float edgeX=1.-smoothstep(.028,.0365,delta.x);
-            float edgeY=1.-smoothstep(.065,.073,delta.y);
-            float rear=phoneSkin[2].z+.1119055;
-            float nearBack=smoothstep(rear-.055,rear-.035,p.z);
-            float lift=min(.025,max(0.,rear-.002-p.z))*edgeX*edgeY*nearBack*grip*hand;
-            p.z+=lift;
+            // Fit the palm to the rear plane in its lengthwise/across basis.
+            float3 center=phoneSkin[2].xyz+float3(.0253477,-.1142368,.0999055);
+            float3 across=axis;
+            float3 lengthwise=float3(0.,0.,-1.);
+            float3 facing=normalize(cross(across,lengthwise));
+            float3 d=p-center;
+            float edgeX=1.-smoothstep(.028,.040,abs(dot(d,across)));
+            float edgeY=1.-smoothstep(.065,.080,abs(dot(d,lengthwise)));
+            float distance=dot(d,facing);
+            float nearBack=smoothstep(-.065,-.035,distance);
+            float lift=min(.035,max(0.,-.007-distance))*edgeX*edgeY*nearBack*grip*hand;
+            p+=facing*lift;
         }
         if(shoulder>0.) {
             float3 originalP=p,originalN=n,upperP=p,upperN=n;
@@ -232,11 +233,50 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
                     rotateJoint(wristPivot,scratch,phoneSkin[0].xyz,shoulderAngles);
                     rotateJoint(wristPivot,scratch,pivot,float3(0.,-1.0*weight,0.));
                     float3 turnedP=bentP,turnedN=bentN;
-                    rotateJoint(turnedP,turnedN,wristPivot,float3(0.,-.70,.40)*weight);
+                    rotateJoint(turnedP,turnedN,wristPivot,float3(1.40,-.70,.40)*weight);
                     p+=wrist*(turnedP-bentP);
                     n+=wrist*(turnedN-bentN);
                 }
             }
+        }
+        if(hand>0. && u.phonePose.y<.5 && weight>.20) {
+            float3 side=normalize(float3(-.32,-.947,0.));
+            float3 axis=float3(0.,0.,-1.);
+            float3 face=normalize(cross(side,axis));
+            float3 center=phoneSkin[2].xyz+float3(.0253477,-.1142368,.0999055);
+            float3 a=center, b=center+side, c=center+axis, d=center+face;
+            float3 dummy=float3(0.,1.,0.);
+            float3 shoulderAngles=float3(0.,-.50,.12)*weight;
+            rotateJoint(a,dummy,phoneSkin[0].xyz,shoulderAngles);
+            rotateJoint(b,dummy,phoneSkin[0].xyz,shoulderAngles);
+            rotateJoint(c,dummy,phoneSkin[0].xyz,shoulderAngles);
+            rotateJoint(d,dummy,phoneSkin[0].xyz,shoulderAngles);
+            float3 pivot=phoneSkin[1].xyz;
+            rotateJoint(pivot,dummy,phoneSkin[0].xyz,shoulderAngles);
+            float3 elbowAngles=float3(0.,-1.0*weight,0.);
+            rotateJoint(a,dummy,pivot,elbowAngles);
+            rotateJoint(b,dummy,pivot,elbowAngles);
+            rotateJoint(c,dummy,pivot,elbowAngles);
+            rotateJoint(d,dummy,pivot,elbowAngles);
+            float3 wrist=phoneSkin[2].xyz;
+            rotateJoint(wrist,dummy,phoneSkin[0].xyz,shoulderAngles);
+            rotateJoint(wrist,dummy,pivot,elbowAngles);
+            float3 wristAngles=float3(1.40,-.70,.40)*weight;
+            rotateJoint(a,dummy,wrist,wristAngles);
+            rotateJoint(b,dummy,wrist,wristAngles);
+            rotateJoint(c,dummy,wrist,wristAngles);
+            rotateJoint(d,dummy,wrist,wristAngles);
+            side=normalize(b-a); axis=normalize(c-a); face=normalize(d-a);
+            float3 rel=p-a;
+            float factor=smoothstep(.20,.30,weight);
+            float x=abs(dot(rel,side));
+            float y=abs(dot(rel,axis));
+            float mask=(1.-smoothstep(.0365*factor+.045,.0365*factor+.065,x))
+                *(1.-smoothstep(.073*factor+.045,.073*factor+.065,y));
+            float back=-.005*factor-.006;
+            // Keep the fitted hand behind the handset as it rotates.
+            float penetration=min(.060,max(0.,dot(rel,face)-back));
+            p-=face*penetration*mask;
         }
     }
     if(fit.enabled.x>0.) {

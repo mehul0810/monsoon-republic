@@ -83,9 +83,9 @@ final class PhoneGripRenderingTests: XCTestCase {
     let actor = try place(mesh.vertices.map { QuarterVertex($0.position,$0.normal,$0.uv,[1,1,1]) },
                           skin:actorSkin,isProp:false)
     let center = PhoneProp.center
-    let front = center.z+PhoneProp.bodySize.z/2+0.0005
-    let local = [V3(center.x,center.y,front),V3(center.x+0.01,center.y,front),
-                 V3(center.x,center.y+0.01,front),V3(center.x,center.y,front+0.01)]
+    let front = center + PhoneProp.facing*(PhoneProp.bodySize.z/2+0.0005)
+    let local = [front, front+PhoneProp.across*0.01,
+                 front+PhoneProp.lengthwise*0.01, front+PhoneProp.facing*0.01]
     let points = local.map { QuarterVertex($0,[0,0,1],[0,0],[1,1,1]) }
     var rigid = Data(skin[8..<56])
     for _ in points { rigid.append(contentsOf:[255,255,0]) }
