@@ -284,6 +284,52 @@ float ambientVisibility(float4 pixel, float4 projection, texture2d<float, access
     return 1.0 - loss;
 }
 
+// A two-metre gravel scan is projected in the world axes. Blend the sampled
+// slopes in the geometric tangent plane so neutral texels preserve the hillside normal.
+void regionalRock(thread float3 &base, thread float3 &n, thread float &rough,
+                  float3 world, float2 coverage, float wetness,
+                  texture2d<float> albedo, texture2d<float> normalMap) {
+    constexpr sampler ground(coord::normalized,address::repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
+    float3 p = world*.5, dx = dfdx(p), dy = dfdy(p);
+    float revealed = coverage.x * (1. - coverage.y);
+    if (revealed < .001) return;
+    float3 weights = pow(abs(n),float3(4.));
+    weights /= dot(weights,float3(1.));
+    float3 slope = 0.;
+    float4 pigment = 0.;
+    float mixture = smoothstep(.25,.75,noise2(world.xz*.16));
+    // U and B point toward increasing U and decreasing image row respectively.
+    for (int axis=0;axis<3;axis++) {
+        float w=weights[axis];
+        float side=n[axis]<0. ? -1. : 1.;
+        float3 u = axis==0 ? float3(0,0,-side) : axis==1 ? float3(1,0,0) : float3(side,0,0);
+        float3 b = axis==1 ? float3(0,0,-1) : float3(0,1,0);
+        if (w<.0005) continue;
+        float2 uv=float2(dot(p,u),-dot(p,b));
+        float2 gx=float2(dot(dx,u),-dot(dx,b)), gy=float2(dot(dy,u),-dot(dy,b));
+        float4 color=albedo.sample(ground,uv,gradient2d(gx,gy));
+        float3 relief=normalMap.sample(ground,uv,gradient2d(gx,gy)).rgb*2.-1.;
+        if (axis==1) {
+            // A second orientation breaks up rows of identical stones on the open track.
+            const float2x2 turn=float2x2(float2(.8,-.6),float2(.6,.8));
+            float2 shifted=turn*uv+float2(.37,.61);
+            float4 other=albedo.sample(ground,shifted,gradient2d(turn*gx,turn*gy));
+            float3 detail=normalMap.sample(ground,shifted,gradient2d(turn*gx,turn*gy)).rgb*2.-1.;
+            detail.xy=turn*detail.xy;
+            color=mix(color,other,mixture);
+            relief=mix(relief,detail,mixture);
+        }
+        pigment+=w*color;
+        slope+=w*(relief.x*u+relief.y*b)/max(.35,relief.z);
+    }
+    float variation=noise2(world.xz*.041+world.y*.012);
+    float3 relative=pigment.rgb/float3(.269565,.230422,.180390);
+    base*=mix(float3(1.),relative*(.74+.38*variation),revealed);
+    base*=1.-.18*wetness*revealed;
+    n=normalize(n+revealed*(.74-.15*wetness)*(slope-n*dot(n,slope)));
+    rough=mix(rough,clamp(pigment.a-.17*wetness,.38,.97),revealed);
+}
+
 fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[buffer(1)]],
                              texture2d<float> albedo [[texture(0)]], depth2d<float> shadow [[texture(1)]],
                              texture2d<float> roughMap [[texture(2)]], texture2d<float> complexion [[texture(3)]],
@@ -291,6 +337,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                              texture2d<float, access::read> contact [[texture(5)]],
                              texture2d<float> lime [[texture(6)]],
                              texture2d<float> asphaltNormal [[texture(7)]],
+                             texture2d<float> terrainNormal [[texture(8)]],
                              constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     constexpr sampler cmp(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
@@ -300,7 +347,9 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float3 base=i.color;int kind=int(u.surface.z);
     if(kind==28 && distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
-    if(kind==29) {
+    if(kind==32) {
+        regionalRock(base,n,rough,i.world,i.uv,u.weather.z,albedo,terrainNormal);
+    } else if(kind==29) {
         // Four-metre pour bays with worn joints and coarse exposed aggregate.
         float2 bay=i.world.xz/float2(4.,6.);
         float2 edges=(.5-abs(fract(bay)-.5))*float2(4.,6.);
@@ -420,7 +469,10 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rough=mix(rough,.16+.16*noise2(i.world.xz*.58),wetRoad);
         if(kind==2) n=normalize(mix(n,geometricNormal,wetRoad*(.25+.72*pool)));
     }
-    if(dot(v,n)<0)n=-n;
+    // Ground is an opaque upper surface. At a grazing angle a bump can face
+    // away from the camera without exposing the underside of the hillside.
+    bool terrain=kind==32 || kind==28;
+    if(!terrain && dot(v,n)<0)n=-n;
     float3 r=reflect(-v,n);
     float3 env=mix(float3(.115,.13,.111),weatherSky(r,u.weather,u.sunlight.w),smoothstep(-.05,.33,r.y));
     if(kind==4 || kind==10 || alpha<.9) {
@@ -448,7 +500,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         amb *= ambientVisibility(i.position, u.ambientContact, contact);
     }
     float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*(1.-.79*u.weather.x)*mix(float3(1.32,1.27,1.13),float3(.91,.48,.25),u.sunlight.w);
-    rgb+=env*(f0+(1.-f0)*pow(1.-ndv,5.))*(1.-rough*.60);
+    float3 grazingReflectance=terrain ? max(f0,float3(1.-rough)) : float3(1.);
+    rgb+=env*(f0+(grazingReflectance-f0)*pow(1.-ndv,5.))*(1.-rough*.60);
     if(wetRoad>0.) {
         float grazing=pow(1.-ndv,3.);
         float sheen=wetRoad*(.02+.09*pool+.16*pool*grazing);
@@ -564,8 +617,15 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(kind==12) rgb+=base*1.65;
     if(kind==14 && u.color.w>.5) rgb+=float3(1.68,.035,.013);
     if(kind==15 && u.color.w>.5) rgb+=float3(1.22,1.17,.97);
-    float fog=1.-exp(-length(i.world-u.eye.xyz)*(kind==28 ? .00036 : .0033));
-    return half4(half3(mix(rgb,mix(float3(.53,.59,.60),float3(.24,.21,.23),u.sunlight.w),fog)),half(alpha));
+    // A tree, a streamed slope and the coarse ridge behind it share the same air.
+    float highlands=smoothstep(760.,1500.,-u.eye.z);
+    float extinction=mix(.0033,mix(.00063,.00145,u.weather.x),highlands);
+    float fog=1.-exp(-length(i.world-u.eye.xyz)*extinction);
+    float3 air=mix(float3(.53,.59,.60),float3(.24,.21,.23),u.sunlight.w);
+    // Use the mean overcast horizon from weatherSky for light scattered into
+    // the mountain view. A bright fair-weather veil makes a rainy ridge glow.
+    air=mix(air,float3(.295,.34,.367)*(1.-.64*u.sunlight.w),highlands*u.weather.x*.90);
+    return half4(half3(mix(rgb,air,fog)),half(alpha));
 }
 
 // Deterministic, periodic masonry recipes baked once into linear R8 mip chains.

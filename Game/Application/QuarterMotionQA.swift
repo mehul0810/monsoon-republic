@@ -499,6 +499,8 @@ enum QuarterMotionQA {
     var timings = [Double]()
     var turnEncodeTimes = [Double]()
     var turnGPUTimes = [Double]()
+    var regionalEncodeTimes = [Double]()
+    var measureRegionalEncode = false
     let passNames = ["Sun shadow", "Contact depth", "Contact occlusion", "Road reflection", "HDR scene", "SDR resolve"]
     let profiler = profileRenderPasses
       ? try SerialRenderPassProfiler(device: renderer.device, maximumPasses: passNames.count)
@@ -506,13 +508,15 @@ enum QuarterMotionQA {
     var vertexTimings = [[Double]](repeating: [], count: passNames.count)
     var fragmentTimings = [[Double]](repeating: [], count: passNames.count)
     var expectedPassSamples = [Int](repeating: 0, count: passNames.count)
-    func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true, timingOnly: Bool = false) throws {
+    func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true,
+                timingOnly: Bool = false, timingTarget: (any MTLTexture)? = nil) throws {
       guard export == nil || name != nil || timingOnly else { return }
       guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
       let encodeStart = ProcessInfo.processInfo.systemUptime
-      let reflected = try renderer.encode(state, into: image, command: cmd, profiler: profiler,
+      let reflected = try renderer.encode(state, into: timingTarget ?? image, command: cmd, profiler: profiler,
                                           fitTerrainFeet: fittedFeet)
       let encodeMilliseconds = (ProcessInfo.processInfo.systemUptime - encodeStart) * 1000
+      if measureRegionalEncode { regionalEncodeTimes.append(encodeMilliseconds) }
       cmd.commit()
       cmd.waitUntilCompleted()
       guard cmd.status == .completed else { throw Failure.gpu }
@@ -558,10 +562,37 @@ enum QuarterMotionQA {
       return
     }
     if regionalSurvey, let export {
+      let full = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: .bgra8Unorm_srgb, width: 3840, height: 2160, mipmapped: false)
+      full.usage = .renderTarget
+      full.storageMode = .private
+      guard let fullResolution = renderer.device.makeTexture(descriptor: full) else { throw Failure.gpu }
       try RegionalSurvey.overview(export)
       try RegionalSurvey.drive(layout) { state, name in
         try render(state,name)
         print("\(name) · \(renderer.regionalBudget.sectors) resident sectors · \(renderer.regionalBudget.bytes) geometry bytes")
+        if name == "kesar-pass" || name == "pass-on-foot" {
+          for target in [image, fullResolution] {
+            let start = timings.count
+            // Prepare resolution-dependent resources before timing the same pose.
+            try render(state,nil,timingOnly:true,timingTarget:target)
+            timings.removeSubrange(start...)
+            measureRegionalEncode = true
+            for _ in 0..<24 { try render(state,nil,timingOnly:true,timingTarget:target) }
+            measureRegionalEncode = false
+            let warm = Array(timings[start...])
+            timings.removeSubrange(start...)
+            guard warm.count == 24, regionalEncodeTimes.count == 24,
+                  let gpu = FrameStatistics(milliseconds:warm,budget:1000/60),
+                  let cpu = FrameStatistics(milliseconds:regionalEncodeTimes,budget:1000/60) else {
+              throw Failure.gpu
+            }
+            print(String(format:"%@ · %d×%d · 24 warm commands · GPU p50 %.3f, p95 %.3f, max %.3f ms · encode p50 %.3f, p95 %.3f, max %.3f ms · %d sector geometry bytes",
+                         name,target.width,target.height,gpu.medianMilliseconds,gpu.p95Milliseconds,gpu.maxMilliseconds,
+                         cpu.medianMilliseconds,cpu.p95Milliseconds,cpu.maxMilliseconds,renderer.regionalBudget.bytes))
+            regionalEncodeTimes.removeAll(keepingCapacity:true)
+          }
+        }
       }
       try RegionalSurvey.harbourArrival(layout) { state, name in
         try render(state,name)

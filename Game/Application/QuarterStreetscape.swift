@@ -29,7 +29,7 @@ struct QuarterStreetscape {
     case lampDiffuser
     case cupGlass = 16
     case tea, stream, tapLever, displayGlass, streetLamp
-    case limeRender = 25, castConcrete, firedBrick, distantLand, quaySlab, harbourWater, cabinGlass
+    case limeRender = 25, castConcrete, firedBrick, distantLand, quaySlab, harbourWater, cabinGlass, regionalGround
   }
   // Only the near street-facing planes contribute to the hatch's local reflection.
   // Bounds, height, bay spacing and pigment come from the same visible facade.

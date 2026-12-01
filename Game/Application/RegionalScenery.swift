@@ -8,43 +8,7 @@ extension QuarterStreetscape {
     func owns(_ p: SIMD2<Float>) -> Bool {
       p.x>=origin.x && p.x<origin.x+size && p.y>=origin.y && p.y<origin.y+size
     }
-    let step: Float=10, count=Int(size/step)
-    func vertex(_ p: SIMD2<Float>) -> V3 { [p.x,RegionalAtlas.ground(p),p.y] }
-    let grid=(0...count).map { z in (0...count).map { x in vertex(origin+[Float(x)*step,Float(z)*step]) } }
-    for z in 0..<count { for x in 0..<count {
-      let a=grid[z][x], b=grid[z+1][x], c=grid[z+1][x+1], d=grid[z][x+1]
-      let center=SIMD2(a.x+step/2,a.z+step/2)
-      if CityPlan.bounds.contains(center) { continue }
-      let bank=RegionalAtlas.bank(center)
-      let green: V3
-      if a.y>530 { green = a.y>690+40*sin(a.x/66) ? [0.86,0.89,0.88] : [0.35,0.38,0.36] }
-      else if bank<22 { green = [0.41,0.37,0.26] }
-      else if center.y < -700 && center.x < 1300 {
-        let band=Int(floor((a.y+2*sin(center.x/79))/3.6)) & 3
-        green = [V3(0.30,0.38,0.17),V3(0.37,0.40,0.21),V3(0.25,0.32,0.14),V3(0.40,0.37,0.20)][band]
-      } else { green = center.x < -1350 ? [0.21,0.31,0.16] : [0.35,0.36,0.24] }
-      let onApron = (2110..<2230).contains(center.x) && (370..<440).contains(center.y)
-      let finish: Finish = onApron ? .quaySlab : .cement
-      let tint: V3 = onApron ? [0.33,0.315,0.28] : green
-      if center.y == RegionalAtlas.berthLip.upper.y+step/2 &&
-          center.x > RegionalAtlas.berthLip.lower.x && center.x < RegionalAtlas.berthLip.upper.x {
-        let bed = RegionalAtlas.waterLevel(center)-0.65
-        let lowA=V3(a.x,bed,a.z), lowD=V3(d.x,bed,d.z)
-        terrainTriangle(lowA,b,c,tint,finish)
-        terrainTriangle(lowA,c,lowD,tint,finish)
-      } else {
-        terrainTriangle(a,b,c,tint,finish)
-        terrainTriangle(a,c,d,tint,finish)
-      }
-      // Only emit water where a local bank touches this cell. The underlying bank
-      // intersects the water surface, trimming it to the shoreline in the depth pass.
-      if bank<8 {
-        func water(_ p: V3) -> V3 { [p.x,RegionalAtlas.waterLevel([p.x,p.z]),p.z] }
-        let port = (1660...2450).contains(center.x) && center.y > 400
-        quad(water(a),water(b),water(c),water(d),port ? .harbourWater : .window,
-             port ? [0.044,0.129,0.122] : [0.075,0.29,0.29])
-      }
-    }}
+    appendTerrain(sector)
     let road=RegionalAtlas.road
     func direction(_ i: Int) -> SIMD2<Float> {
       simd_normalize([road[i+1].x-road[i].x,road[i+1].z-road[i].z])
@@ -57,17 +21,30 @@ extension QuarterStreetscape {
       let a=road[i-1], b=road[i], av=SIMD2(a.x,a.z), bv=SIMD2(b.x,b.z)
       if min(av.x,bv.x)>origin.x+size+8 || max(av.x,bv.x)<origin.x-8 ||
           min(av.y,bv.y)>origin.y+size+8 || max(av.y,bv.y)<origin.y-8 { continue }
-      let n=Int(ceil(simd_distance(av,bv)/6)), sa=shoulder(i-1), sb=shoulder(i)
+      let segmentLength=simd_distance(av,bv)
+      let n=Int(ceil(segmentLength/6)), sa=shoulder(i-1), sb=shoulder(i)
       func point(_ t:Float,_ offset:Float,_ lift:Float) -> V3 {
         let p=av+(bv-av)*t+(sa+(sb-sa)*t)*offset
-        return [p.x,a.y+(b.y-a.y)*t+lift,p.y]
+        let original=a.y+(b.y-a.y)*t
+        // The old mitered ribbon interpolates height along its centreline. Near
+        // the terminal, ease its slight skew onto the collision surface so the
+        // player, gravel and asphalt meet at the same height across the width.
+        let remaining=(1-t)*segmentLength
+        let blend=i == road.count-1 ? 1-simd_smoothstep(18,30,remaining) : 0
+        let height=blend > 0 ? original+(RegionalAtlas.carriageway(p).height-original)*blend : original
+        return [p.x,height+lift,p.y]
       }
       for j in 0..<n {
         let lo=Float(j)/Float(n), hi=Float(j+1)/Float(n), mid=(lo+hi)/2
         let center=av+(bv-av)*mid
         if !owns(center) || CityPlan.bounds.contains(center) { continue }
-        quad(point(lo,-5.5,0.061), point(lo,5.5,0.061),point(hi,5.5,0.061),point(hi,-5.5,0.061),.asphalt,[0.105,0.104,0.094])
-        quad(point(lo,-0.065,0.069),point(lo,0.065,0.069),point(mid,0.065,0.069),point(mid,-0.065,0.069),.marking,[0.72,0.64,0.46])
+        let terminal = i == road.count-1 && (1-hi)*segmentLength < 15
+        if terminal {
+          wornTerminalRoad(lo:lo,hi:hi,segmentLength:segmentLength,point:point)
+        } else {
+          quad(point(lo,-5.5,0.061), point(lo,5.5,0.061),point(hi,5.5,0.061),point(hi,-5.5,0.061),.asphalt,[0.105,0.104,0.094])
+          quad(point(lo,-0.065,0.069),point(lo,0.065,0.069),point(mid,0.065,0.069),point(mid,-0.065,0.069),.marking,[0.72,0.64,0.46])
+        }
         if RegionalAtlas.bank(center)>=44 {
           for sign:Float in [-1,1] {
             let a=point(lo,sign*7.4,0), b=point(hi,sign*7.4,0)
@@ -108,6 +85,36 @@ extension QuarterStreetscape {
       }
     }
   }
+  /// The pavement and gravel meet at a shared edge on the existing road plane.
+  private mutating func wornTerminalRoad(lo:Float, hi:Float, segmentLength:Float,
+                                         point:(Float,Float,Float)->V3) {
+    let a = point(lo,-5.5,0.061), b = point(lo,5.5,0.061), c = point(hi,5.5,0.061)
+    let normal = simd_normalize(simd_cross(b-a,c-a))
+    func asphaltEnd(_ offset:Float) -> Float {
+      let remaining = 7.5 + 2.4*sin(offset*1.7) + 1.1*sin(offset*4.1)
+      return min(hi,max(lo,1-remaining/segmentLength))
+    }
+    for strip in 0..<11 {
+      let left = -5.5 + Float(strip), right = left + 1
+      let endLeft = asphaltEnd(left), endRight = asphaltEnd(right)
+      let startLeft = point(lo,left,0.061), startRight = point(lo,right,0.061)
+      let tipLeft = point(endLeft,left,0.061), tipRight = point(endRight,right,0.061)
+      let finalLeft = point(hi,left,0.061), finalRight = point(hi,right,0.061)
+      var pavement: [V3] = [], gravel: [V3] = []
+      if endRight > lo { pavement += [startLeft,startRight,tipRight] }
+      if endLeft > lo { pavement += [startLeft,tipRight,tipLeft] }
+      if endRight < hi { gravel += [tipLeft,tipRight,finalRight] }
+      if endLeft < hi { gravel += [tipLeft,finalRight,finalLeft] }
+      for p in pavement {
+        batches[.asphalt,default:[]].append(
+          QuarterVertex(p,normal,[p.x*0.5,p.z*0.5],[0.105,0.104,0.094]))
+      }
+      for p in gravel {
+        batches[.regionalGround,default:[]].append(
+          QuarterVertex(p,normal,[1,0],[0.30,0.28,0.24]))
+      }
+    }
+  }
   private mutating func nativeTree(_ g:RegionalAtlas.Grove) {
     let root=V3(g.center.x,RegionalAtlas.meshGround(g.center),g.center.y)
     let height:Float=(g.mangrove ? 4.0 : 9.0)+Float(g.seed%5)*0.38
@@ -136,16 +143,6 @@ extension QuarterStreetscape {
         taper(root+[0,h,0],root+[0,h+height*0.37,0],height*(0.24-Float(tier)*0.039),0.09,.painted,
               [0.13+Float(tier)*0.008,0.23+Float(tier)*0.01,0.15])
       }
-    }
-  }
-  private mutating func terrainTriangle(_ a: V3,_ b: V3,_ c: V3,_ color: V3, _ finish: Finish) {
-    let normal=simd_normalize(simd_cross(b-a,c-a))
-    for p in [a,b,c] {
-      let lamp = RegionalAtlas.transitShedCenter + SIMD2(Self.shedLampOffset.x,Self.shedLampOffset.z)
-      let uv = finish == .quaySlab
-        ? SIMD2(p.x-lamp.x,(p.z-lamp.y)/Self.shedBaySpacing)
-        : SIMD2(p.x/3,p.z/3)
-      batches[finish,default:[]].append(QuarterVertex(p,normal,uv,color))
     }
   }
   private mutating func regionalSite(_ site: RegionalAtlas.Site) {
@@ -216,27 +213,5 @@ extension QuarterStreetscape {
       block(0,h+0.12,0,size.x+0.6,0.24,size.y+0.7,.metal,[0.36,0.36,0.31])
       if site.kind == .station { block(0,3.07,size.y/2+1.8,size.x,0.21,5.2,.metal,teal) }
     }
-  }
-}
-
-extension QuarterStreetscape {
-  /// A coarse underlay establishes the mountain horizon beyond the active sector ring.
-  /// The near mesh sits above the underlay throughout the playable part of the valley.
-  static func regionalHorizon() -> Self {
-    var kit=Self()
-    for z in stride(from:-3000,to:-900,by:100) {
-      for x in stride(from:-3000,to:3000,by:100) {
-        func p(_ dx:Int,_ dz:Int)->V3 {
-          let q=SIMD2(Float(x+dx),Float(z+dz))
-          return [q.x,RegionalAtlas.ground(q)-135,q.y]
-        }
-        let a=p(0,0),b=p(0,100),c=p(100,100),d=p(100,0)
-        let altitude=(a.y+b.y+c.y+d.y)/4
-        if altitude>0 {
-          kit.quad(a,b,c,d,.distantLand,altitude>455 ? [0.81,0.85,0.86] : [0.28,0.36,0.31])
-        }
-      }
-    }
-    return kit
   }
 }

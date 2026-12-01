@@ -35,13 +35,9 @@ def decode(path: Path, expected: str) -> bytes:
     return raw
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source_directory", type=Path)
-    parser.add_argument("output_directory", type=Path)
-    args = parser.parse_args()
-    maps = {key: decode(args.source_directory / f"asphalt_04_{key}_1k.jpg", digest)
-            for key, digest in SOURCES.items()}
+def pack(source_directory, output_directory, source_name, sources, output_name):
+    maps = {key: decode(source_directory / f"{source_name}_{key}_1k.jpg", digest)
+            for key, digest in sources.items()}
     color = bytearray(PIXELS * 4)
     normal = bytearray(PIXELS * 4)
     for lane in range(3):
@@ -49,11 +45,19 @@ def main():
         normal[lane::4] = maps["nor_gl"][lane::3]
     color[3::4] = maps["rough"][0::3]
     normal[3::4] = bytes([255]) * PIXELS
-    for name, data in (("asphalt-color-roughness.rgba", color),
-                       ("asphalt-normal.rgba", normal)):
-        destination = args.output_directory / name
+    for name, data in ((f"{output_name}-color-roughness.rgba", color),
+                       (f"{output_name}-normal.rgba", normal)):
+        destination = output_directory / name
         destination.write_bytes(data)
         print(f"{name} {len(data)} bytes sha256 {hashlib.sha256(data).hexdigest()}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source_directory", type=Path)
+    parser.add_argument("output_directory", type=Path)
+    args = parser.parse_args()
+    pack(args.source_directory, args.output_directory, "asphalt_04", SOURCES, "asphalt")
 
 
 if __name__ == "__main__":

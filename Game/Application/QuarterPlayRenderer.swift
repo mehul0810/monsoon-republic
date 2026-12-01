@@ -153,6 +153,7 @@ final class QuarterPlayRenderer {
   private let plaster: any MTLTexture
   private let roughness: any MTLTexture
   private let asphaltNormal: any MTLTexture
+  private let terrainNormal: any MTLTexture
   private let reflectedFacades: [QuarterStreetscape.ReflectedFacade]
   private struct Targets {
     let hdr: any MTLTexture
@@ -264,6 +265,8 @@ final class QuarterPlayRenderer {
     white = try texture(1, 1, [UInt8](repeating: 255, count: 4), true)
     var materials = try CityMaterials.bake(device: dev, queue: queue, library: library)
     materials[.asphalt] = try texture(1024, 1024, DistrictDecoration.quarterRaster("asphalt-color-roughness", size: 1024), true)
+    materials[.regionalGround] = try texture(1024, 1024, DistrictDecoration.quarterRaster("terrain-rock-color-roughness", size: 1024), true)
+    terrainNormal = try texture(1024, 1024, DistrictDecoration.quarterRaster("terrain-rock-normal", size: 1024), false)
     cityMaterials = materials
     asphaltNormal = try texture(1024, 1024, DistrictDecoration.quarterRaster("asphalt-normal", size: 1024), false)
     let b = appearance.frontage.baseColor
@@ -795,6 +798,7 @@ final class QuarterPlayRenderer {
       enc.setFragmentTexture(contact ?? white, index: 5)
       enc.setFragmentTexture(cityMaterials[.limeRender], index: 6)
       enc.setFragmentTexture(asphaltNormal, index: 7)
+      enc.setFragmentTexture(terrainNormal, index: 8)
       reflectedFacades.withUnsafeBytes { data in
         enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
       }
