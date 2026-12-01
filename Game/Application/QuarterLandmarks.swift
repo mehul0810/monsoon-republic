@@ -19,9 +19,7 @@ enum QuarterLandmarks {
 }
 
 extension QuarterStreetscape {
-  // Single-colour cut enamel lettering on the two public entrances.
-  mutating func letters(_ text: String, x: Float, y: Float, z: Float, side: Float, pitch: Float) {
-    let alphabet: [Character: [Int]] = [
+  static let alphabet: [Character: [Int]] = [
       "N": [17, 25, 21, 19, 17, 17, 17], "I": [14, 4, 4, 4, 4, 4, 14],
       "R": [30, 17, 17, 30, 20, 18, 17],
       "A": [14, 17, 17, 31, 17, 17, 17], "H": [17, 17, 17, 31, 17, 17, 17],
@@ -31,10 +29,18 @@ extension QuarterStreetscape {
       "L": [16, 16, 16, 16, 16, 16, 31], "C": [15, 16, 16, 16, 16, 16, 15],
       "K": [17, 18, 20, 24, 20, 18, 17],
       "E": [31, 16, 16, 30, 16, 16, 31], "Y": [17, 17, 10, 4, 4, 4, 4],
+      "B": [30,17,17,30,17,17,30], "D": [30,17,17,17,17,17,30],
+      "F": [31,16,16,30,16,16,16], "G": [15,16,16,23,17,17,15],
+      "J": [7,2,2,2,2,18,12], "M": [17,27,21,21,17,17,17],
+      "U": [17,17,17,17,17,17,14], "V": [17,17,17,17,10,10,4],
+      "W": [17,17,17,21,21,27,17], "X": [17,17,10,4,10,17,17],
+      "Z": [31,1,2,4,8,16,31],
     ]
+  // Single-colour cut enamel lettering on the two public entrances.
+  mutating func letters(_ text: String, x: Float, y: Float, z: Float, side: Float, pitch: Float) {
     let width = Float(text.count * 6 - 1) * pitch
     for (i, char) in text.enumerated() {
-      for (row, bits) in (alphabet[char] ?? []).enumerated() {
+      for (row, bits) in (Self.alphabet[char] ?? []).enumerated() {
         for col in 0..<5 where bits & (16 >> col) != 0 {
           let along = (Float(i * 6 + col) + 0.5) * pitch - width / 2
           box(

@@ -67,4 +67,4 @@ Live window resizing switches back to MetalKit scheduling. A packaged zoom and r
 
 ### Curb contact correction
 
-Three alternating packaged 219-command offscreen 4K runs on the M1 Max measured GPU p95 of 5.558–5.631 ms in 1.4.2 and 5.611–5.632 ms in 1.4.3 with the curb fit. The median of the three p95 values was 5.576 ms and 5.624 ms respectively. These serial measurements include the same shop and driving route.
+Before the city expansion, three alternating packaged 219-command offscreen 4K runs on the M1 Max measured GPU p95 of 5.558–5.631 ms in 1.4.2 and 5.611–5.632 ms with the curb fit. The median of the three p95 values was 5.576 ms and 5.624 ms respectively. These serial measurements include the same shop and driving route.

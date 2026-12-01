@@ -142,6 +142,7 @@ final class QuarterPlayRenderer {
   private let bodyLegWeights: any MTLBuffer
   private let outfitLegWeights: any MTLBuffer
   private let white: any MTLTexture
+  private let cityMaterials: [QuarterStreetscape.Finish: MTLTexture]
   private let plaster: any MTLTexture
   private let roughness: any MTLTexture
   private let reflectedFacades: [QuarterStreetscape.ReflectedFacade]
@@ -184,6 +185,7 @@ final class QuarterPlayRenderer {
     let shader = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
     let library = try dev.makeLibrary(
       source: String(contentsOf: shader, encoding: .utf8), options: nil)
+    cityMaterials = try CityMaterials.bake(device: dev, queue: queue, library: library)
     func pipeline(_ vertex: String, _ fragment: String?, blend: Bool = false) throws
       -> any MTLRenderPipelineState
     {
@@ -373,7 +375,7 @@ final class QuarterPlayRenderer {
             rough, metal, Float(finish.rawValue),
             finish == .cupGlass ? 0.27 : finish == .displayGlass ? 0.13 : 1,
           ],
-          texture: finish == .plaster ? plaster : nil))
+          texture: finish == .plaster ? plaster : cityMaterials[finish]))
     }
   }
 
@@ -723,6 +725,7 @@ final class QuarterPlayRenderer {
       enc.setFragmentTexture(complexion, index: 3)
       enc.setFragmentTexture(road ?? white, index: 4)
       enc.setFragmentTexture(contact ?? white, index: 5)
+      enc.setFragmentTexture(cityMaterials[.limeRender], index: 6)
       reflectedFacades.withUnsafeBytes { data in
         enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
       }

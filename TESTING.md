@@ -259,7 +259,7 @@ including rain, an evening doorway, interior and driving views. This mode saves 
 only and does not change the game's display path.
 
 The packaged executable is `Monsoon Republic.app/Contents/MacOS/monsoon-republic`. Run
-`--district-frames --output-dir NEW_DIRECTORY` for 89 PNGs at 1024 × 576. The scripted
+`--district-frames --output-dir NEW_DIRECTORY` for 93 PNGs at 1024 × 576. The scripted
 keys and mouse deltas flow through the playable simulation. The native window and image
 export use the same actor deformation, shadows, materials, camera and HDR resolve.
 The native objective and controls panel is an AppKit overlay and appears only in the window.
@@ -393,3 +393,11 @@ to compare the measured intervals against 16.67 ms. The built-in M1 Max display 
 reported 3456 × 2234 physical pixels. Record the actual drawable size. The legacy
 `--window-smoke` probes AEGIS's stock native window. The active Varsha play host needs a
 hands-on run to verify cursor capture, camera comfort, keyboard feel and displayed pacing.
+
+## Expanded city and package identity
+
+The district spans −250 to +250 metres on both axes. Run `swift test --force-resolved-versions --filter QuarterTests` to check boundary travel, road setbacks, all three texture sizes, the shop objective and the cross-town walking tour. The packaged `--district-frames --output-dir NEW_DIRECTORY` adds east housing, the loom hall, the flower exchange and the public green. Each capture comes from walking from spawn; the capture sets daylight and dry weather for comparison. Use `--benchmark-offscreen 3840 2160` for the existing shop and car performance control.
+
+Three original facade recipes bake linear R8 detail maps on Metal. Lime render uses 4096² over 4 metres, formed concrete 8192² over 8 metres and fired brick 16384² over 8 metres. The full mip chains total 448 MiB of logical texels. Tint, windows, trim and other existing materials use the play renderer's own shading.
+
+Regenerate the application icon with `Scripts/build-app-icon.sh` on macOS. It scales the approved square PNG at `Art/Identity/MonsoonRepublic.png` to Apple's standard icon sizes, preserving the canvas. The packager embeds the resulting ICNS before signing.

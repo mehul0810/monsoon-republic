@@ -8,12 +8,20 @@ import simd
 
 final class QuarterFootContactTests: XCTestCase {
   func testCurbCorrectionsReduceSolePenetrationAndPreserveFlatGround() throws {
+    let gaits: [(String, Float)] = [("walk", 0), ("run", 1), ("sprint", 2)]
+    for (name, pace) in gaits {
+      try checkCurbCorrections(pace: pace, name: name)
+    }
+  }
+
+  private func checkCurbCorrections(pace: Float, name: String) throws {
     let mesh = try DistrictDecoration.authoredMesh("kavya")
     let url = try DistrictDecoration.quarterResource("kavya", extension: "feet")
     let rig = try XCTUnwrap(QuarterFootContact(
       data: Data(contentsOf: url), vertices: mesh.vertices.count, hasSamples: true))
     var session = QuarterSession(try DistrictLayout.loadQuarter())
     session.stride = 1
+    session.gaitBlend = pace
     func model(_ height: Float) -> simd_float4x4 {
       var result = simd_float4x4(simd_quatf(angle: .pi - session.facing, axis: [0, 1, 0]))
       let p = session.scene.player.position
@@ -46,7 +54,7 @@ final class QuarterFootContactTests: XCTestCase {
             let reach = simd_normalize(V3(fitAnkle.x, fitAnkle.y, fitAnkle.z) - stance.hip)
             let forward = V3(0, 0, 1) - reach * reach.z
             let knee = V3(fitKnee.x, fitKnee.y, fitKnee.z) - stance.hip
-            XCTAssertGreaterThanOrEqual(simd_dot(knee, forward), -0.002)
+            XCTAssertGreaterThanOrEqual(simd_dot(knee, forward), -0.002, "\(name) knee at \(x), phase \(cycle)")
             for sole in [stance.heel, stance.toe] {
               let fit = shoe * V4(sole, 1)
               before += penetration(sole, model: reference)
@@ -56,15 +64,16 @@ final class QuarterFootContactTests: XCTestCase {
         }
       }
     }
-    XCTAssertGreaterThan(corrected, 120)
-    XCTAssertGreaterThan(before, 3)
-    XCTAssertLessThan(after, before * 0.25)
+    XCTAssertGreaterThan(corrected, 120, name)
+    XCTAssertGreaterThan(before, 3, name)
+    XCTAssertLessThan(after, before * 0.25, name)
     session.scene.player.position = [4, 4.3]
     let ground = QuarterSession.floor(at: session.scene.player.position)
-    XCTAssertEqual(rig.solve(session, model: model(ground), floorHeight: ground).fit.enabled, .zero)
+    XCTAssertEqual(rig.solve(session, model: model(ground), floorHeight: ground).fit.enabled, .zero, name)
     session.scene.player.position = [7.65, 4.3]
+    let curb = QuarterSession.floor(at: session.scene.player.position)
     session.jumpHeight = 0.15
-    XCTAssertEqual(rig.solve(session, model: model(ground), floorHeight: ground).fit.enabled, .zero)
+    XCTAssertEqual(rig.solve(session, model: model(curb), floorHeight: curb).fit.enabled, .zero, name)
   }
 
   func testRejectsTruncationAndOverweightVertices() throws {

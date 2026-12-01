@@ -1,4 +1,5 @@
 import AegisCore
+import MonsoonWorld
 import simd
 
 typealias V3 = SIMD3<Float>
@@ -20,7 +21,7 @@ struct QuarterVertex {
 // Game-owned kit for the existing 43 surveyed lots. Sizes and recesses are metres.
 struct QuarterStreetscape {
   static let roadSurfaceY: Float = 0.036
-  static let roadHalfExtent: SIMD2<Float> = [7.9, 125]
+  static let roadHalfExtent: SIMD2<Float> = [7.9, 250]
   enum Finish: Int, CaseIterable {
     case plaster = 1
     case asphalt, cement, window, painted, metal, wood, marking, glazedTile
@@ -28,6 +29,7 @@ struct QuarterStreetscape {
     case lampDiffuser
     case cupGlass = 16
     case tea, stream, tapLever, displayGlass, streetLamp
+    case limeRender = 25, castConcrete, firedBrick
   }
   // Only the near street-facing planes contribute to the hatch's local reflection.
   // Bounds, height, bay spacing and pigment come from the same visible facade.
@@ -183,8 +185,8 @@ struct QuarterStreetscape {
     for side: Float in [-1, 1] {
       // Lower the pavement at side streets. Sample the same bevel and curb cuts as the wheels and feet.
       let knots = Set(
-        stride(from: -125, through: 125, by: 2).map(Float.init)
-          + [-95, -63, 26, 80].flatMap { z in [-4, -3.2, 3.2, 4].map { Float(z) + $0 } }
+        stride(from: -250, through: 250, by: 2).map(Float.init)
+          + CityPlan.avenueCrossings.flatMap { z in [-4, -3.2, 3.2, 4].map { Float(z) + $0 } }
       ).sorted()
       for (lo, hi) in zip(knots, knots.dropFirst()) {
         func corner(_ x: Float, _ z: Float) -> V3 {
@@ -198,7 +200,7 @@ struct QuarterStreetscape {
         }
       }
     }
-    for z in stride(from: -122, through: 122, by: 5) {
+    for z in stride(from: -247, through: 247, by: 5) {
       box([0, 0.039, Float(z)], [0.088, 0.006, 2.2], .marking, [0.61, 0.49, 0.21])
     }
     for x in stride(from: -6, through: 6, by: 2) {
@@ -210,7 +212,10 @@ struct QuarterStreetscape {
       [0.58, 0.476, 0.35], [0.43, 0.49, 0.47], [0.58, 0.37, 0.281], [0.49, 0.481, 0.408],
       [0.54, 0.53, 0.45],
     ]
-    for (i, b) in layout.buildings.enumerated() {
+    let expanded = layout.footprint == CityPlan.bounds
+    if expanded { outerDistrict() }
+    let coreCount = layout.buildings.count - (expanded ? CityPlan.lots.count + CityPlan.trees.count : 0)
+    for (i, b) in layout.buildings.prefix(coreCount).enumerated() {
       if let room = layout.interiors[i] {
         if i == QuarterLandmarks.hospital || i == QuarterLandmarks.tickets {
           publicRoom(room, hospital: i == QuarterLandmarks.hospital)

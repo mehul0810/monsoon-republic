@@ -1,4 +1,5 @@
 import AegisCore
+import MonsoonWorld
 import Foundation
 import simd
 
@@ -303,7 +304,7 @@ struct QuarterSession {
   static func floor(at p: SIMD2<Float>) -> Float {
     // Pedestrian pavements have short sloped kerbs at both edges.
     let distance = abs(abs(p.x) - 8.5)
-    let crossDistance = [-95, -63, 26, 80].map { abs(p.y - Float($0)) }.min()!
+    let crossDistance = CityPlan.avenueCrossings.map { abs(p.y - $0) }.min()!
     let ramp = min(1, max(0, (crossDistance - 3.2) / 0.8))
     return 0.038 + 0.307 * min(1, max(0, (0.96 - distance) / 0.22)) * ramp
   }
