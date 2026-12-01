@@ -259,7 +259,7 @@ including rain, an evening doorway, interior and driving views. This mode saves 
 only and does not change the game's display path.
 
 The packaged executable is `Monsoon Republic.app/Contents/MacOS/monsoon-republic`. Run
-`--district-frames --output-dir NEW_DIRECTORY` for 71 PNGs at 1024 × 576. The scripted
+`--district-frames --output-dir NEW_DIRECTORY` for 77 PNGs at 1024 × 576. The scripted
 keys and mouse deltas flow through the playable simulation. The native window and image
 export use the same actor deformation, shadows, materials, camera and HDR resolve.
 The native objective and controls panel is an AppKit overlay and appears only in the window.
@@ -306,7 +306,7 @@ scene and sampling schedule.
    appears, pass him, and check that he returns and sits. Inspect dev-seated, dev-rising, both
    dev-walk frames, dev-welcome and dev-sitting from the ordinary follow camera. Approach the tall workbench along its centre while crouched. Release
    crouch underneath it, then walk clear and check standing clearance.
-   At the brass urn, stand facing the counter and hold F. Release midway and verify the stream stops
+   At the copper urn, stand facing the counter and hold F. Release midway and verify the stream stops
    while the glass keeps its level. Hold F again to finish. Hold and release G for the optional
    waist-up view. Compare the normal pour, counter-study and chai-ready captures for hand contact,
    garment stretch and a level glass. The driving objective also accepts a visit without pouring.
@@ -331,6 +331,19 @@ submissions beyond the limit, sampled process footprint and Metal allocation, an
 The two memory readings can overlap. Short peaks between samples may be missed. Missing
 callbacks and a size change limit interpretation, and an empty file has no cadence evidence.
 
+#### One-minute Dev greeting on the installed game
+
+Start on foot at spawn in the default shoulder view. Leave the mouse, scroll and V alone for the greeting.
+
+1. **0–15 s.** Hold W toward Varsha Tea’s open doorway under the teal awning. When Dev starts to rise from the stool, back up about a metre with S. Take a short step toward him with W and stop on the pavement just outside the opening.
+2. **15–25 s.** Wait for **E · Greet Dev**. Tap E once. Look for Dev’s raised hand and head turn above the canvas apron, the copper-urn reply in the HUD, and any moment when Kavya obscures his face.
+3. **25–40 s.** Walk inside. Check the objective changes to the drive task. Face the copper urn, stand close and hold F for chai.
+4. **40–60 s.** Return through the same doorway, approach the hatchback’s driver door, then press E when the enter prompt appears. Check the greeting prompt has given way to the car action and the chase view settles. The full replay continues to the marker, exits and resets.
+
+A hands-on check needs a coordinated minute on an unlocked desktop with the game in front. The AppKit HUD, mouse capture and keyboard focus require that session. To include live intervals, launch with the existing `--record-presentation NEW_FILE` option before playing and close normally afterward.
+
+#### Prepared presentation and offscreen interaction evidence
+
 For a repeatable comparison, run the packaged executable on an unlocked Mac with
 `--replay-presentation-4k NEW_FILE`. Keep the window in front until it closes. The app
 plays the continuous shop, chai, car, objective, exit and restart route at one simulation
@@ -342,6 +355,20 @@ The window renders a 3840 × 2160 Metal drawable, which macOS can scale to the d
 Record the panel mode separately and use a 4K-capable display for a 4K display claim.
 The replay prepares simulation states before the first lap. Run the hands-on route
 separately to include live simulation and input in the workload.
+
+For the prepared lap that greets Dev outside before entering, append `--visit-dev` to
+`--replay-presentation-4k NEW_FILE`. Keep its measurements separate from the original
+through-route. The recorded 4K results in PERFORMANCE.md used the through-route. Both
+modes discard the first lap before recording, so neither produces a cold-lap distribution.
+
+For a windowless check on the same Dev route, run `--district-frames --output-dir NEW_DIRECTORY`.
+Compare `door-greet-noticed.png`, `door-greet-prompt.png`, `door-greet-gesture.png`, `door-greet-reply.png`,
+`door-greet-threshold.png` and `door-greet-seated.png`. These are game-camera images
+from the approach, eligible pause, early and established greeting, walk inside and subsequent car boarding.
+Watch the right-hand side of the doorway as a pedestrian crosses between the camera and Dev.
+The prompt and reply are printed from the session. The AppKit HUD is separate from
+these images. The `QuarterPresentationReplayTests` report the eligible step count and
+verify that E reaches Dev before the room objective advances and boarding begins.
 
 Run `python3 .build/checkouts/aegis-engine/Scripts/analyze-frame-intervals.py --fps 60 NEW_FILE`
 to compare the measured intervals against 16.67 ms. The built-in M1 Max display previously

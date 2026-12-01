@@ -3,7 +3,7 @@ import Foundation
 
 enum GameArguments: Equatable {
     case play(intervalsURL: URL?)
-    case presentationReplay(intervalsURL: URL)
+    case presentationReplay(intervalsURL: URL, visitDev: Bool = false)
     case windowSmoke(intervalsURL: URL?)
     case smoke(outputDirectory: String?)
     case benchmark(width: Int, height: Int, profileRenderPasses: Bool = false)
@@ -13,7 +13,7 @@ enum GameArguments: Equatable {
     case districtFrames(outputDirectory: String)
     case materialQA(outputDirectory: String)
 
-    static let usage = "Usage: monsoon-republic [--record-presentation NEW_FILE | --replay-presentation-4k NEW_FILE | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT [--profile-render-passes] | --compare-spatial-4k [--output-dir NEW_DIRECTORY] | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--trace | --coverage] [--output-dir NEW_DIRECTORY] | --district-frames --output-dir NEW_DIRECTORY | --material-qa --output-dir NEW_DIRECTORY]"
+    static let usage = "Usage: monsoon-republic [--record-presentation NEW_FILE | --replay-presentation-4k NEW_FILE [--visit-dev] | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT [--profile-render-passes] | --compare-spatial-4k [--output-dir NEW_DIRECTORY] | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--trace | --coverage] [--output-dir NEW_DIRECTORY] | --district-frames --output-dir NEW_DIRECTORY | --material-qa --output-dir NEW_DIRECTORY]"
 
     static func parse(_ args: [String]) throws -> GameArguments {
         switch args {
@@ -48,8 +48,10 @@ enum GameArguments: Equatable {
             return .smoke(outputDirectory: a[2])
         case let a where a.count == 2 && a[0] == "--record-presentation":
             return .play(intervalsURL: try PresentationOutput.validate(a[1]))
-        case let a where a.count == 2 && a[0] == "--replay-presentation-4k":
-            return .presentationReplay(intervalsURL: try PresentationOutput.validate(a[1]))
+        case let a where a.first == "--replay-presentation-4k":
+            let visitDev = a.count == 3 && a[2] == "--visit-dev"
+            guard (a.count == 2 || visitDev), a[1] != "--visit-dev" else { throw ArgumentError.usage }
+            return .presentationReplay(intervalsURL: try PresentationOutput.validate(a[1]), visitDev: visitDev)
         case let a where a.count == 3 && a[0] == "--window-smoke" && a[1] == "--record-presentation":
             return .windowSmoke(intervalsURL: try PresentationOutput.validate(a[2]))
         default: throw ArgumentError.usage

@@ -17,10 +17,10 @@ struct QuarterPresentationReplay {
   var recordedSubmissions: Int { frames.count * Self.recordedLaps }
   var totalSubmissions: Int { frames.count + recordedSubmissions }
 
-  init(layout: StreetLayout) throws {
+  init(layout: StreetLayout, visitDev: Bool = false) throws {
     var frames = [Frame]()
     let maximumSteps = NativePresentationCapture.maximumSubmissions / Self.recordedLaps
-    try QuarterMotionQA.replay(layout: layout, visitResident: false, eachStep: { session, objective in
+    try QuarterMotionQA.replay(layout: layout, route: visitDev ? .doorwayGreeting : .through, eachStep: { session, objective in
       guard frames.count < maximumSteps else { throw QuarterMotionQA.Failure.route }
       frames.append(Frame(session: session, objective: objective))
     }, sample: { _, _ in })

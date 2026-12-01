@@ -6,11 +6,13 @@ import MonsoonMissions
 
 enum QuarterMotionQA {
   enum Failure: Error { case route, image, gpu }
+  enum Route { case through, captureStudies, doorwayGreeting }
   static func replay(
-    layout: StreetLayout, visitResident: Bool = true,
+    layout: StreetLayout, route: Route = .captureStudies,
     eachStep: ((QuarterSession, StreetRouteObjective) throws -> Void)? = nil,
     sample: (QuarterSession, String?) throws -> Void
   ) throws {
+    let captureStudies = route == .captureStudies
     var s = QuarterSession(layout)
     guard let room = layout.interiors[4] else { throw Failure.route }
     var objective = StreetRouteObjective(room: room, marker: layout.goal)
@@ -36,78 +38,106 @@ enum QuarterMotionQA {
       s.input.key(key, pressed: false)
     }
     try steps(1, "idle")
-    if visitResident {
-      var shower = s
-      shower.weather.advance(60)
-      try sample(shower, "street-shower")
-      shower.weather.advance(48)
-      try sample(shower, "after-shower")
-    }
-    var wide = s
-    wide.input.key(9, pressed: true)
-    wide.advance(StreetSimulation.fixedStep)
-    try sample(wide, "idle-wide")
-    s.look(dx: Float.pi / 0.0028, dy: -18)
-    try steps(1, "idle-front")
-    s.zoom(20)
-    try steps(1, "face-close")
-    if visitResident {
-      var portrait = s
-      for _ in 0..<180 where QuarterExpression.eyelid(at: portrait.time) < 0.98 {
-        portrait.advance(StreetSimulation.fixedStep)
+    if route == .doorwayGreeting {
+      // Walk straight from spawn using the default shoulder camera. Once Dev sees
+      // Kavya at the sill, step back onto the pavement and let him come to her.
+      s.input.key(13, pressed: true)
+      for _ in 0..<480 where s.dev.phase == .seated { try steps(1) }
+      s.input.key(13, pressed: false)
+      guard s.dev.phase == .rising else { throw Failure.route }
+      try sample(s, "noticed")
+      s.input.key(1, pressed: true)
+      for _ in 0..<60 where s.scene.player.position.x > room.bounds.lower.x - 1.15 { try steps(1) }
+      s.input.key(1, pressed: false)
+      // Face Dev again with a real forward step, stopping outside the entrance.
+      s.input.key(13, pressed: true)
+      for _ in 0..<40 where s.scene.player.position.x < room.bounds.lower.x - 0.25 { try steps(1) }
+      s.input.key(13, pressed: false)
+      for _ in 0..<300 {
+        if case .greet(.dev) = s.interaction { break }
+        try steps(1)
       }
-      guard QuarterExpression.eyelid(at: portrait.time) >= 0.98 else { throw Failure.route }
-      try sample(portrait, "face-blink")
-      for _ in 0..<14 { portrait.advance(StreetSimulation.fixedStep) }
-      guard QuarterExpression.eyelid(at: portrait.time) == 0 else { throw Failure.route }
-      try sample(portrait, "face-reopened")
-    }
-    s.zoomScale = 1
-    s.look(dx: -1.5 * Float.pi / 0.0028, dy: 18)
-    try hold(2, 68, "walk-a")
-    try hold(2, 9, "walk-b")
-    s.input.shift = true
-    try hold(2, 48, "sprint")
-    s.input.shift = false
-    if visitResident {
-      var motion = s
-      motion.look(dx: 1.6 / 0.0028, dy: 0)
-      motion.input.key(49, pressed: true)
-      for _ in 0..<22 { motion.advance(StreetSimulation.fixedStep) }
-      guard motion.jumpHeight > 0.55 else { throw Failure.route }
-      try sample(motion, "jump")
-      for _ in 0..<45 { motion.advance(StreetSimulation.fixedStep) }
-      guard motion.jumpHeight == 0 else { throw Failure.route }
-      motion.input.key(6, pressed: true)
-      for _ in 0..<30 { motion.advance(StreetSimulation.fixedStep) }
-      try sample(motion, "squat")
-      motion.input.key(6, pressed: false)
-      for _ in 0..<240 { motion.advance(StreetSimulation.fixedStep) }
-      try sample(motion, "pavement-pass")
-    }
-    if visitResident {
-      try hold(2, 84)
-      guard s.dev.phase == .seated else { throw Failure.route }
-      var observer = s
-      observer.look(dx: Float.pi / 2 / 0.0028, dy: 0)
-      try sample(observer, "dev-seated")
-      try hold(2, 32, "shop-approach")
-    } else {
-      try hold(2, 116, "shop-approach")
-    }
-    var frontage = s
-    frontage.look(dx: 0.91 / 0.0028, dy: 0)
-    try sample(frontage, "shop-oblique")
-    s.look(dx: Float.pi / 2 / 0.0028, dy: 0)
-    if visitResident {
-      try steps(8, "dev-rising")
-      for _ in 0..<160 where s.dev.stride < 0.72 { try steps(1) }
-      try sample(s, "dev-walk-a")
-      try steps(27, "dev-walk-b")
-      guard s.canGreetDev else { throw Failure.route }
+      try steps(36, "prompt")
+      guard case .greet(.dev) = s.interaction, objective.stage == .visitRoom,
+        s.scene.player.position.x < room.bounds.lower.x else { throw Failure.route }
       try hold(14, 1)
-      try steps(43, "dev-welcome")
+      try steps(15, "gesture")
+      try steps(28, "reply")
       guard s.dev.acknowledged && s.dev.gesture > 0.9 else { throw Failure.route }
+    } else {
+      if captureStudies {
+        var shower = s
+        shower.weather.advance(60)
+        try sample(shower, "street-shower")
+        shower.weather.advance(48)
+        try sample(shower, "after-shower")
+      }
+      var wide = s
+      wide.input.key(9, pressed: true)
+      wide.advance(StreetSimulation.fixedStep)
+      try sample(wide, "idle-wide")
+      s.look(dx: Float.pi / 0.0028, dy: -18)
+      try steps(1, "idle-front")
+      s.zoom(20)
+      try steps(1, "face-close")
+      if captureStudies {
+        var portrait = s
+        for _ in 0..<180 where QuarterExpression.eyelid(at: portrait.time) < 0.98 {
+          portrait.advance(StreetSimulation.fixedStep)
+        }
+        guard QuarterExpression.eyelid(at: portrait.time) >= 0.98 else { throw Failure.route }
+        try sample(portrait, "face-blink")
+        for _ in 0..<14 { portrait.advance(StreetSimulation.fixedStep) }
+        guard QuarterExpression.eyelid(at: portrait.time) == 0 else { throw Failure.route }
+        try sample(portrait, "face-reopened")
+      }
+      s.zoomScale = 1
+      s.look(dx: -1.5 * Float.pi / 0.0028, dy: 18)
+      try hold(2, 68, "walk-a")
+      try hold(2, 9, "walk-b")
+      s.input.shift = true
+      try hold(2, 48, "sprint")
+      s.input.shift = false
+      if captureStudies {
+        var motion = s
+        motion.look(dx: 1.6 / 0.0028, dy: 0)
+        motion.input.key(49, pressed: true)
+        for _ in 0..<22 { motion.advance(StreetSimulation.fixedStep) }
+        guard motion.jumpHeight > 0.55 else { throw Failure.route }
+        try sample(motion, "jump")
+        for _ in 0..<45 { motion.advance(StreetSimulation.fixedStep) }
+        guard motion.jumpHeight == 0 else { throw Failure.route }
+        motion.input.key(6, pressed: true)
+        for _ in 0..<30 { motion.advance(StreetSimulation.fixedStep) }
+        try sample(motion, "squat")
+        motion.input.key(6, pressed: false)
+        for _ in 0..<240 { motion.advance(StreetSimulation.fixedStep) }
+        try sample(motion, "pavement-pass")
+      }
+      if captureStudies {
+        try hold(2, 84)
+        guard s.dev.phase == .seated else { throw Failure.route }
+        var observer = s
+        observer.look(dx: Float.pi / 2 / 0.0028, dy: 0)
+        try sample(observer, "dev-seated")
+        try hold(2, 32, "shop-approach")
+      } else {
+        try hold(2, 116, "shop-approach")
+      }
+      var frontage = s
+      frontage.look(dx: 0.91 / 0.0028, dy: 0)
+      try sample(frontage, "shop-oblique")
+      s.look(dx: Float.pi / 2 / 0.0028, dy: 0)
+      if captureStudies {
+        try steps(8, "dev-rising")
+        for _ in 0..<160 where s.dev.stride < 0.72 { try steps(1) }
+        try sample(s, "dev-walk-a")
+        try steps(27, "dev-walk-b")
+        guard case .greet(.dev) = s.interaction else { throw Failure.route }
+        try hold(14, 1)
+        try steps(43, "dev-welcome")
+        guard s.dev.acknowledged && s.dev.gesture > 0.9 else { throw Failure.route }
+      }
     }
     try hold(13, 68, "threshold")
     guard objective.stage == .driveToMarker else { throw Failure.route }
@@ -116,7 +146,7 @@ enum QuarterMotionQA {
     try hold(13, 28, "crouch-walk")
     s.input.key(8, pressed: false)
     try steps(38)
-    if visitResident {
+    if captureStudies {
       for _ in 0..<350 where s.dev.phase != .sitting { try steps(1) }
       guard s.dev.phase == .sitting else { throw Failure.route }
       try steps(28)
@@ -129,7 +159,7 @@ enum QuarterMotionQA {
     for _ in 0..<240 where s.scene.player.position.x < 19.16 { try hold(13, 1) }
     for _ in 0..<110 where s.scene.player.position.y > 4.12 { try hold(0, 1) }
     try steps(16, "counter-approach")
-    if visitResident {
+    if captureStudies {
       var shelter = s
       shelter.weather = QuarterWeather()
       shelter.weather.advance(60)
@@ -159,7 +189,7 @@ enum QuarterMotionQA {
     for _ in 0..<300 where (s.transfer?.progress ?? 1) * entry.duration < entry.approachTime + 0.36
     { try steps(1) }
     try sample(s, "driver-latch")
-    if visitResident {
+    if captureStudies {
       var observer = s
       observer.look(dx: (-2.49 - observer.yaw) / 0.0028, dy: (0.02 - observer.pitch) / 0.0025)
       observer.zoom(5)
@@ -324,7 +354,7 @@ enum QuarterMotionQA {
         try export.write(p, width: width, height: height, name: name + ".png")
       }
     }
-    try replay(layout: layout, visitResident: export != nil) { state, name in
+    try replay(layout: layout, route: export == nil ? .through : .captureStudies) { state, name in
       try render(state, name)
       if export != nil, let name, ["walk-b", "threshold", "pour", "drive"].contains(name) {
         var day = state
@@ -336,6 +366,15 @@ enum QuarterMotionQA {
       }
     }
     if export != nil {
+      // Sample the same continuous route used by the optional presentation lap.
+      try replay(layout: layout, route: .doorwayGreeting) { state, name in
+        guard let name, ["noticed", "prompt", "gesture", "reply", "threshold", "seated"].contains(name) else { return }
+        try render(state, "door-greet-" + name)
+        if name == "prompt" || name == "reply" {
+          let cue = name == "prompt" ? state.interaction.prompt ?? "" : state.event
+          print("Automated doorway interaction · " + name + " · " + cue)
+        }
+      }
       try visitLandmarks(layout, sample: render)
       try visitNeighbors(layout) { s, label in
         try render(s, label)

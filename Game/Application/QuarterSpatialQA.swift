@@ -46,7 +46,7 @@ enum QuarterSpatialQA {
     var native: [Double] = []
     var spatial: [Double] = []
     var views: [(name: String, state: QuarterSession)] = []
-    try QuarterMotionQA.replay(layout: layout, visitResident: false) { state, name in
+    try QuarterMotionQA.replay(layout: layout, route: .through) { state, name in
       if native.count.isMultiple(of: 2) {
         native.append(try render(state, output, nil))
         spatial.append(try render(state, output, scaler))

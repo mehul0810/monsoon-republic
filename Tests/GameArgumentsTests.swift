@@ -49,6 +49,10 @@ final class GameArgumentsTests: XCTestCase {
         XCTAssertEqual(try GameArguments.parse(["--record-presentation", output.path]), .play(intervalsURL: output))
         XCTAssertEqual(try GameArguments.parse(["--replay-presentation-4k", output.path]),
                        .presentationReplay(intervalsURL: output))
+        XCTAssertEqual(try GameArguments.parse(["--replay-presentation-4k", output.path, "--visit-dev"]),
+                       .presentationReplay(intervalsURL: output, visitDev: true))
+        XCTAssertThrowsError(try GameArguments.parse(["--replay-presentation-4k", output.path, "--unknown"]))
+        XCTAssertThrowsError(try GameArguments.parse(["--replay-presentation-4k", "--visit-dev"]))
         XCTAssertEqual(try GameArguments.parse(["--window-smoke", "--record-presentation", output.path]),
                        .windowSmoke(intervalsURL: output))
         XCTAssertFalse(fm.fileExists(atPath: output.path))

@@ -114,8 +114,9 @@ case .play, .presentationReplay:
         switch arguments {
         case .play(let intervalsURL):
             QuarterPlayWindow.run(renderer: renderer, layout: layout, room: room, output: intervalsURL)
-        case .presentationReplay(let intervalsURL):
-            let replay = try QuarterPresentationReplay(layout: layout)
+        case .presentationReplay(let intervalsURL, let visitDev):
+            let replay = try QuarterPresentationReplay(layout: layout, visitDev: visitDev)
+            print(visitDev ? "Prepared route: Dev greeting and shop visit" : "Prepared route: shop through-route")
             QuarterPlayWindow.run(renderer: renderer, layout: layout, room: room, output: intervalsURL,
                                   replay: replay)
         default: break
