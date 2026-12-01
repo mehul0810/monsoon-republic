@@ -136,7 +136,6 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     window.contentView = view
     if let replay {
       view.autoResizeDrawable = false
-      view.drawableSize = CGSize(width: QuarterPresentationReplay.width, height: QuarterPresentationReplay.height)
       print("Varsha 4K presentation replay | \(renderer.device.name) | \(replay.frames.count) steps per lap")
       DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(240)) { [weak self] in
         guard let self, !replayFinished else { return }
@@ -173,6 +172,10 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
     ])
     window.center()
+    if replay != nil {
+      view.layoutSubtreeIfNeeded()
+      view.drawableSize = CGSize(width: QuarterPresentationReplay.width, height: QuarterPresentationReplay.height)
+    }
     view.delegate = self
     if let layer = view.layer as? CAMetalLayer {
       view.isPaused = true
@@ -344,7 +347,14 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     if replay != nil,
        (drawable.texture.width != QuarterPresentationReplay.width
         || drawable.texture.height != QuarterPresentationReplay.height) {
-      failReplay("drawable size changed from 3840 × 2160")
+      // MetalKit can lend a drawable allocated during the initial window layout.
+      // Start the first warm-up step only once the requested pool is available.
+      if replaySubmitted == 0 {
+        slots.signal()
+        view.drawableSize = CGSize(width: QuarterPresentationReplay.width, height: QuarterPresentationReplay.height)
+        return
+      }
+      failReplay("drawable size changed from 3840 × 2160 to \(drawable.texture.width) × \(drawable.texture.height) after \(replaySubmitted) submissions")
     }
     do { try renderer.encode(s, into: drawable.texture, command: command) } catch {
       slots.signal()
