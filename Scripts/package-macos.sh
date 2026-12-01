@@ -35,6 +35,7 @@ mkdir -m 700 "$destination"
 app="$destination/Monsoon Republic.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$products/monsoon-republic" "$app/Contents/MacOS/monsoon-republic"
+install -m 644 "$(dirname "$0")/../Configuration/MonsoonRepublic.icns" "$app/Contents/Resources/MonsoonRepublic.icns"
 for name in MonsoonRepublic_MonsoonAssets MonsoonRepublic_MonsoonWorld AegisEngine_AegisAssets AegisEngine_AegisMetal; do
     ditto "$products/$name.bundle" "$app/Contents/Resources/$name.bundle"
 done
@@ -43,6 +44,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>com.monsoonrepublic.varsha.arrival</string>
+<key>CFBundleIconFile</key><string>MonsoonRepublic.icns</string>
 <key>CFBundleExecutable</key><string>monsoon-republic</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleName</key><string>Monsoon Republic</string>
