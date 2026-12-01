@@ -128,12 +128,50 @@ def extract(actor):
     remesh.mode = "VOXEL"
     remesh.voxel_size = .006 if shopkeeper else .008
     graph.update()
-    part(groom, 380 if shopkeeper else 310 if hero else 160, hair_color)
+    part(groom, 270 if shopkeeper else 182 if hero else 160, hair_color)
+    if hero or shopkeeper:
+        import runpy
+        add_locks = runpy.run_path(str(ROOT/"Scripts"/"build-v14-hair.py"))["add_locks"]
+        add_locks(groom, hair, hero, vertices, indices, materials, submeshes, graph)
+    def iris_disc(obj):
+        # Decimation left holes in the tiny iris caps. Span the actual authored iris
+        # outline with one shallow intact disc just in front of the eyeball.
+        evaluated = obj.evaluated_get(graph)
+        mesh = evaluated.to_mesh()
+        pts = [obj.matrix_world @ v.co for v in mesh.vertices]
+        evaluated.to_mesh_clear()
+        lo = [min(p[k] for p in pts) for k in range(3)]
+        hi = [max(p[k] for p in pts) for k in range(3)]
+        cx, height = (lo[0]+hi[0])/2, (lo[2]+hi[2])/2
+        rx, ry = (hi[0]-lo[0])/2, (hi[2]-lo[2])/2
+        front = -lo[1]+.0013
+        first, start = len(vertices), len(indices)
+        vertices.append([round(cx,5),round(height,5),round(front,5),0,0,1,.5,.5])
+        for k in range(9):
+            c,s = math.cos(2*math.pi*k/9),math.sin(2*math.pi*k/9)
+            vertices.append([round(cx+rx*c,5),round(height+ry*s,5),round(front-.0007,5),
+                             round(.18*c,5),round(.18*s,5),.98367,.5+.5*c,.5+.5*s])
+        for k in range(9):
+            indices.extend((first,first+1+k,first+1+(k+1)%9))
+        pixels=bytearray()
+        for y in range(32):
+            for x in range(32):
+                radius=math.hypot(x-15.5,y-15.5)/16
+                ring=max(0,min(1,(radius-.40)*7,(1-radius)*5))
+                pixels.extend((round(27+41*ring),round(22+25*ring),round(19+15*ring),255))
+        mat=dict(linearColor=[1,1,1],metallicRoughness=dict(metallic=0,roughness=.36),
+                 baseColor=dict(width=32,height=32,srgbRGBA=base64.b64encode(pixels).decode()))
+        if mat not in materials: materials.append(mat)
+        submeshes.append(dict(indexStart=start,indexCount=27,material=materials.index(mat)))
+
     for obj in objects:
         if "sclera" in obj.name:
-            part(obj, 64 if shopkeeper else 26, (.65,.61,.54))
+            part(obj, 64 if shopkeeper else 26, (.44,.40,.35) if hero or shopkeeper else (.65,.61,.54))
         elif "Iris" in obj.name:
-            part(obj, 48 if shopkeeper else 22, (.032,.020,.014))
+            if hero or shopkeeper:
+                iris_disc(obj)
+            else:
+                part(obj, 22, (.032,.020,.014))
         elif detailed and "brow" in obj.name.lower() and obj.type == "CURVE":
             # Preserve the actual character's brows at gameplay distance.
             obj.data.bevel_depth = max(obj.data.bevel_depth, .0014)

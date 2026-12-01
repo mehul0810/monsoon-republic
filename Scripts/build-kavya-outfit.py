@@ -39,7 +39,7 @@ arm = [sum(w for name,w in groups if name.startswith(("upper_arm", "forearm", "h
        for groups in bindings] + [0.] * (len(vertices)-body_count)
 
 # Cut the panels on the actual triangulated bind surface. Each cut point retains its
-# barycentric coordinates so the same fabric follows all 84 shipped deformation samples.
+# barycentric coordinates so the same fabric follows every shipped deformation sample.
 x,y,z,nx,ny,nz = vertices[:,:6].T
 arm = np.asarray(arm)
 if actor!="Kavya": y=y*1.65938/y.max()
@@ -74,6 +74,12 @@ def fold(center,width):
 shirt_ease = .013 + .009*(1-arm) + .005*np.cos(x*58+z*8)**2*(1-arm)
 # Let the back hem fall away from the waist. Gentle folds converge at the armhole.
 shirt_ease += .009*fold(.86,.07) + .006*np.sin(y*82+z*22)*arm*fold(1.095,.079)
+if actor=="Kavya":
+    # The overshirt hangs from a sewn yoke. Two sides of the inverted box pleat
+    # release gradually below the seam rather than stretching the waist sideways.
+    back = np.maximum(-nz,0)*(1-arm)
+    length = np.clip((1.25-y)/.055,0,1)*np.clip((y-.85)/.085,0,1)
+    shirt_ease += back*length*(.013*np.exp(-((np.abs(x)-.029)/.014)**2)+.005)
 pant_ease = .014 + .012*fold(.225,.13)+.004*np.sin(120*y+14*z)*fold(.126,.045) + .007*fold(.70,.15) + .005*np.cos(64*x+z*17)**2
 pant_ease += .008*(.5+.5*np.sin(121*y+32*z+19*np.abs(x)))*fold(.48,.081)
 shoe_ease = .009 + .010*(1-np.abs(ny)) + .008*np.maximum(nz,0)
@@ -91,6 +97,10 @@ layer(canvas,shirt+pocket,shirt_ease+.009,"patch pocket")
 layer(rib,shirt+pocket+[y-1.217],shirt_ease+.011,"pocket welt")
 layer(rib,shirt+[y-1.241+.13*np.abs(x),1.257-y-.13*np.abs(x), -nz-.32,.46-arm],
       shirt_ease+.003,"back yoke seam")
+if actor=="Kavya":
+    yoke = shirt+[y-1.251+.13*np.abs(x),-nz-.30,.49-arm]
+    layer(canvas,yoke,shirt_ease+.008,"double shoulder yoke")
+    layer(canvas,shirt+pocket+[y-1.197],shirt_ease+.014,"folded pocket flap")
 # Two collar leaves turn over from the stand at the front neckline.
 for side in (-1,1):
     along=x*side

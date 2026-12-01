@@ -120,7 +120,8 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
         for i,b in enumerate(bones):
             pivot=bind[i].translation
             local=Matrix.Translation(pivot) @ Matrix.Rotation(angles.get(b.name,0),4,'X') @ Matrix.Translation(-pivot)
-            if mode in ('walk','run') and b.name in ('pelvis','chest'):
+            # Dev's doorway gait was fitted before the pavement walk's counter-rotation.
+            if not shop_resident and mode in ('walk','run') and b.name in ('pelvis','chest'):
                 twist=(.065 if mode=='walk' else .102)*a*(1 if b.name=='pelvis' else -1.65)
                 local=local @ Matrix.Translation(pivot) @ Matrix.Rotation(twist,4,'Y') @ Matrix.Translation(-pivot)
             palette.append(palette[parents[i]] @ local if parents[i]>=0 else local)
