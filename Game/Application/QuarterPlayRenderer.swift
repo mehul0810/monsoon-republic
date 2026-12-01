@@ -230,6 +230,7 @@ final class QuarterPlayRenderer {
   private var outfit: [PlayDraw] = []
   private let poseBuffer: any MTLBuffer
   private let poseCount: Int
+  private(set) var sampledSkeletalJointCount = 0
   private var skeletalPlayer: KavyaSkeletalPlayer?
   private var skeletalInfluences: (any MTLBuffer)?
   private let footContact: QuarterFootContact
@@ -905,6 +906,7 @@ final class QuarterPlayRenderer {
     } else {
       skeletalFrame = nil
     }
+    sampledSkeletalJointCount = skeletalFrame?.palette.count ?? 0
     func scene(_ enc: any MTLRenderCommandEncoder, depthOnly: Bool, uniforms: PlayUniform, rockDepth: simd_float4x4? = nil) {
       enc.setVertexBytes(&joints, length: MemoryLayout<PlayerJointUniform>.stride, index: 5)
       var defaultPalette = identity

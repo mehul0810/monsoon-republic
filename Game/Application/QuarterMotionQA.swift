@@ -818,9 +818,9 @@ enum QuarterMotionQA {
         let samples = Array(timings[start...])
         guard samples.count == 24, let stats = FrameStatistics(milliseconds: samples, budget: 1000/60)
         else { throw Failure.gpu }
-        print(String(format: "%@ · 3840×2160 · 24 warm GPU commands · p50 %.3f, p95 %.3f, max %.3f ms · Metal allocated %.1f MiB",
+        print(String(format: "%@ · 3840×2160 · 24 warm GPU commands · p50 %.3f, p95 %.3f, max %.3f ms · Metal allocated %.1f MiB · %d palette joints",
                      name, stats.medianMilliseconds, stats.p95Milliseconds, stats.maxMilliseconds,
-                     Double(renderer.device.currentAllocatedSize) / 1_048_576))
+                     Double(renderer.device.currentAllocatedSize) / 1_048_576, renderer.sampledSkeletalJointCount))
       }
       if phoneSurvey { try PhoneSurvey.run(layout, sample: capture) }
       else { try PhotoCastSurvey.run(layout) { try capture($0, $1, $2) } }
