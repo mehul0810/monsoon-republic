@@ -7,13 +7,15 @@ struct HouseholdLife {
     let routine: HouseholdRoutine
     let pose: HouseholdRoutine.Pose
     let homeName: String
-    let workName: String?
+    let destinationName: String?
     var greeting: String {
       let who = routine.person.name
       switch pose.activity {
-      case .goingToWork: return "\(who): I'm on my way to \(workName ?? "work"). See you there."
+      case .goingToWork: return "\(who): I'm on my way to \(destinationName ?? "work"). See you there."
+      case .goingOnErrand: return "\(who): I’m on my way to \(destinationName ?? "town")."
+      case .atErrand: return "\(who): " + (routine.errand?.activity ?? "Good to see you.")
       case .goingHome: return "\(who): I'm heading back to \(homeName)."
-      case .atWork: return "\(who): Welcome to \(workName ?? "the shop"). What can I get for you?"
+      case .atWork: return "\(who): Welcome to \(destinationName ?? "the shop"). What can I get for you?"
       case .atHome:
         return "\(who): " + routine.family.introduction(by:routine.person)
       }
@@ -23,7 +25,7 @@ struct HouseholdLife {
     let routine: HouseholdRoutine
     let coverage: Bounds
     let homeName: String
-    let workName: String?
+    let destinationName: String?
   }
   private(set) var local: [Actor] = []
   private(set) var devAtWork = true
@@ -46,36 +48,41 @@ struct HouseholdLife {
         guard room.household.indices.contains(slot) else { continue }
         let home = room.household[slot]
         let direction = center - home
-        let workplace = person.workplace.flatMap { addresses[$0] }
+        let errand = CityHouseholds.errands[person.id]
+        let destination = (person.workplace ?? errand?.destination).flatMap { addresses[$0] }
         var path: [SIMD2<Float>] = []
         var workHeading: Float = 0
-        if let workplace, let street = streets.route(from:homeAddress.approach,to:workplace.approach) {
-          var behindCounter: [SIMD2<Float>] = []
-          if person.usesTeaPerformance {
-            behindCounter = [[9.85,7], [10.3,TeaResident.home.y], TeaResident.home]
+        if let destination, let street = streets.route(from:homeAddress.approach,to:destination.approach) {
+          var insideDestination: [SIMD2<Float>] = []
+          if errand != nil, let room = rooms[destination.id] {
+            insideDestination = [room.entry,room.aisle]
             workHeading = -.pi/2
-          } else if let job = rooms[workplace.id], let seller = job.seller, let shopper = job.shopper {
-            behindCounter = [job.entry] + job.sellerPath
+          } else if person.usesTeaPerformance {
+            insideDestination = [[9.85,7], [10.3,TeaResident.home.y], TeaResident.home]
+            workHeading = -.pi/2
+          } else if let job = rooms[destination.id], let seller = job.seller, let shopper = job.shopper {
+            insideDestination = [job.entry] + job.sellerPath
             let sight = shopper-seller
             workHeading = atan2(sight.x,-sight.y)
           }
-          if !behindCounter.isEmpty {
+          if !insideDestination.isEmpty {
             let insideHome = Array(room.householdPaths[slot].reversed()) + [room.entry]
-            for p in insideHome + street + behindCounter where path.last != p { path.append(p) }
+            for p in insideHome + street + insideDestination where path.last != p { path.append(p) }
           }
         }
         // Longer walking routes need more of the compressed day for travel.
         // Leave at least an hour of the local clock at home between shifts.
         let length = zip(path,path.dropFirst()).reduce(Float(0)) { $0 + simd_distance($1.0,$1.1) }
         let speed = HouseholdRoutine.walkingSpeed(age:person.age)
-        let opening: Float = person.id == "tara" ? 14*30 : (person.usesTeaPerformance ? 7.5 : 8.5)*30
-        let shift = min(8*30, max(0,720 - 30 - 2*length/speed))
+        let shopOpening: Float = person.id == "tara" ? 14*30 : (person.usesTeaPerformance ? 7.5 : 8.5)*30
+        let opening = errand?.arrival ?? shopOpening
+        let shift = min(errand?.stay ?? 8*30, max(0,720 - 30 - 2*length/speed))
         let routine = HouseholdRoutine(person:person,family:family,home:home,
           homeHeading:atan2(direction.x,-direction.y),workHeading:workHeading,route:path,
-          opens:opening,closes:opening+shift)
+          opens:opening,closes:opening+shift,errand:errand)
         let low = path.reduce(home,simd_min), high = path.reduce(home,simd_max)
         residents.append(Resident(routine:routine,coverage:Bounds(low,high),
-          homeName:homeAddress.name,workName:workplace?.name))
+          homeName:homeAddress.name,destinationName:destination?.name))
       }
     }
     return residents
@@ -91,7 +98,7 @@ struct HouseholdLife {
         let routine = HouseholdRoutine(person:person,family:family,home:point,
           homeHeading:atan2(delta.x,-delta.y),workHeading:0,route:[],opens:0,closes:0)
         return Resident(routine:routine,coverage:room.interior.bounds,
-          homeName:family.surname+" home",workName:nil)
+          homeName:family.surname+" home",destinationName:nil)
       }
     }
   }()
@@ -110,8 +117,7 @@ struct HouseholdLife {
       let delay = commuteDelay[id] ?? 0
       let clock = (base - delay + 720).truncatingRemainder(dividingBy: 720)
       var pose = routine.pose(daylightSeconds:clock)
-      if let player, let old = previous[id], step > 0, step.isFinite,
-         pose.activity == .goingToWork || pose.activity == .goingHome {
+      if let player, let old = previous[id], step > 0, step.isFinite {
         let before = simd_distance_squared(old.point, player)
         let after = simd_distance_squared(pose.point, player)
         let movement = simd_distance(old.point, pose.point)
@@ -126,9 +132,9 @@ struct HouseholdLife {
       }
       if routine.person.usesTeaPerformance { devAtWork = pose.activity == .atWork }
       let distance = simd_distance_squared(observer,pose.point)
-      let indoor = pose.activity == .atHome || pose.activity == .atWork
+      let indoor = pose.activity == .atHome || pose.activity == .atWork || pose.activity == .atErrand
       if distance <= (indoor ? 32*32 : 65*65) {
-        local.append(Actor(routine:routine,pose:pose,homeName:resident.homeName,workName:resident.workName))
+        local.append(Actor(routine:routine,pose:pose,homeName:resident.homeName,destinationName:resident.destinationName))
       }
     }
   }

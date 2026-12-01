@@ -53,6 +53,33 @@ enum CityHouseholds {
       return "Welcome to the \(surname) home."
     }
   }
+  struct Errand {
+    let destination: String
+    let arrival, stay: Float
+    let activity: String
+
+    init(_ destination: String, hour: Float, stay: Float, activity: String) {
+      self.destination = destination
+      arrival = hour * 30
+      self.stay = stay
+      self.activity = activity
+    }
+  }
+
+  static let errands: [String:Errand] = [
+    "ashwin": Errand("city.north-produce-market",hour:11,stay:24,activity:"I came for vegetables. Aarti is at the iron market today."),
+    "rhea": Errand("city.reading-rooms",hour:10.5,stay:30,activity:"I come here to read in the mornings. It is quieter than the court."),
+    "ravi": Errand("city.primary-care",hour:11.5,stay:21,activity:"I’m here to ask about my next checkup. Anita is back at the court."),
+    "tanya": Errand("city.east-pavilion",hour:16,stay:30,activity:"I take a walk out here most afternoons."),
+    "salim": Errand("city.north-ward-office",hour:13,stay:22,activity:"I brought a form to the ward office. I’ll head home soon."),
+    "asha": Errand("city.north-training-centre",hour:10,stay:26,activity:"I’m checking the training schedule before I head home."),
+    "clara": Errand("city.north-arts-school",hour:14,stay:24,activity:"I came to ask when the next evening class starts."),
+    "ajay": Errand("city.south-library",hour:11.5,stay:36,activity:"I make a library stop while Tara gets ready for her shift."),
+    "ira": Errand("city.south-cricket-pavilion",hour:16,stay:28,activity:"I like to walk by the cricket grounds in the afternoon."),
+    "ayaz": Errand("city.south-sports-club",hour:15.5,stay:24,activity:"I’m here to check when the court is free."),
+    "leela": Errand("city.south-health-centre",hour:10,stay:24,activity:"I’m checking the clinic hours before I bring Narayan."),
+  ]
+
   static let families: [Family] = {
     func member(_ id: String, _ name: String, _ age: Int, _ relation: Relation, _ appearance: Appearance,
                 _ job: String? = nil) -> Person {
@@ -98,7 +125,7 @@ enum CityHouseholds {
 }
 
 struct HouseholdRoutine {
-  enum Activity { case atHome, goingToWork, atWork, goingHome }
+  enum Activity { case atHome, goingToWork, atWork, goingOnErrand, atErrand, goingHome }
   struct Pose {
     let point: SIMD2<Float>
     let heading, speed, cycle: Float
@@ -109,6 +136,7 @@ struct HouseholdRoutine {
   let home: SIMD2<Float>
   let homeHeading: Float
   let workHeading: Float
+  let errand: CityHouseholds.Errand?
   private let path: [SIMD2<Float>]
   private let cumulative: [Float]
   let opens, closes: Float
@@ -118,12 +146,14 @@ struct HouseholdRoutine {
   static func walkingSpeed(age: Int) -> Float { age >= 65 ? 1.10 : 1.48 }
 
   init(person: CityHouseholds.Person, family: CityHouseholds.Family, home: SIMD2<Float>,
-       homeHeading: Float, workHeading: Float, route: [SIMD2<Float>], opens: Float, closes: Float) {
+       homeHeading: Float, workHeading: Float, route: [SIMD2<Float>], opens: Float, closes: Float,
+       errand: CityHouseholds.Errand? = nil) {
     self.person = person
     self.family = family
     self.home = home
     self.homeHeading = homeHeading
     self.workHeading = workHeading
+    self.errand = errand
     path = route
     var sums: [Float] = []
     for (i,p) in route.enumerated() {
@@ -146,22 +176,40 @@ struct HouseholdRoutine {
       .truncatingRemainder(dividingBy:720)
     let shiftEnd = duration + closes-opens
     if sinceDeparture >= duration, sinceDeparture < shiftEnd {
-      return Pose(point:end,heading:workHeading,speed:0,cycle:0,activity:.atWork)
+      return Pose(point:end,heading:workHeading,speed:0,cycle:0,activity:errand == nil ? .atWork : .atErrand)
     }
     if sinceDeparture >= shiftEnd + duration {
       return Pose(point:home,heading:homeHeading,speed:0,cycle:0,activity:.atHome)
     }
     let outward = sinceDeparture < duration
-    let distance = (outward ? sinceDeparture : duration - (sinceDeparture-shiftEnd))*walkingSpeed
+    let elapsed = min(duration,max(0,outward ? sinceDeparture : sinceDeparture-shiftEnd))
     let total = cumulative[cumulative.count-1]
+    let ramp = min(0.48,duration/2)
+    let edge = min(elapsed,duration-elapsed)
+    var travelled = elapsed*walkingSpeed
+    var stride: Float = 1
+    if errand != nil && edge < ramp {
+      let t = edge/ramp
+      let eased = walkingSpeed * edge*t*(2-t)
+      travelled = elapsed < ramp ? eased : total-eased
+      stride = min(1,t*(4-3*t))
+    }
+    let distance = outward ? travelled : total-travelled
     let before = point(at: max(0,distance-0.35))
     let after = point(at: min(total,distance+0.35))
     let direction = outward ? after-before : before-after
-    let travelled = outward ? distance : total-distance
+    var heading = atan2(direction.x,-direction.y)
+    if errand != nil && edge < ramp {
+      let facingHome = (elapsed < ramp) == outward
+      let restHeading = facingHome ? homeHeading : workHeading
+      let delta = atan2(sin(heading-restHeading),cos(heading-restHeading))
+      let t = edge/ramp
+      heading = restHeading + delta*t*t*(3-2*t)
+    }
     // One full left/right stride covers the same 1.32 m as the pavement actors.
-    return Pose(point:point(at:distance), heading:atan2(direction.x,-direction.y),
-                speed:1,cycle:(travelled / 1.32).truncatingRemainder(dividingBy:1),
-                activity:outward ? .goingToWork : .goingHome)
+    let activity: Activity = outward ? (errand == nil ? .goingToWork : .goingOnErrand) : .goingHome
+    return Pose(point:point(at:distance),heading:heading,speed:stride,
+                cycle:(travelled / 1.32).truncatingRemainder(dividingBy:1),activity:activity)
   }
 
   private func point(at distance: Float) -> SIMD2<Float> {

@@ -606,3 +606,11 @@ Use `--benchmark-offscreen 3840 2160 --profile-render-passes` for the same
 shop and driving route before and after shader changes. The command timing
 includes the sky texture update. The individual render-stage timings cover
 render encoders and do not sum to the command timing.
+
+### Varsha household outings
+
+Set `MONSOON_ERRANDS_QA=1` and use `--regional-survey --output-dir NEW_DIRECTORY`.
+The replay enters North produce market with ordinary movement, greets Ashwin,
+waits through his departure, and checks the same identity at the Patil home.
+The automated route checks also sample a complete day for all eleven outings,
+including entrances and furniture clearance.

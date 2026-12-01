@@ -47,6 +47,46 @@ final class HouseholdLifeTests: XCTestCase {
     XCTAssertTrue(try greeting("city.north-workers-court","asha").contains("brother, Arun"))
   }
 
+  func testOutingsFollowRealDoorsAndReturnToTheSameHome() throws {
+    let layout = try DistrictLayout.loadRegion()
+    let residents = HouseholdLife.cityResidents.filter { $0.routine.errand != nil }
+    XCTAssertEqual(Set(residents.map { $0.routine.person.id }),Set(CityHouseholds.errands.keys))
+    XCTAssertEqual(Set(residents.compactMap { $0.routine.errand?.destination }).count,residents.count)
+    for resident in residents {
+      let routine = resident.routine, id = routine.person.id
+      let errand = try XCTUnwrap(routine.errand)
+      XCTAssertNil(routine.person.workplace,id)
+      XCTAssertGreaterThan(routine.duration,0,id)
+      XCTAssertEqual(routine.closes-routine.opens,errand.stay,accuracy:0.002,id)
+      let destination = try XCTUnwrap(CityInteriors.rooms.first { $0.id == errand.destination })
+      var last = routine.pose(daylightSeconds:719.75)
+      var activities = Set<HouseholdRoutine.Activity>()
+      for tick in 0..<2880 {
+        let pose = routine.pose(daylightSeconds:Float(tick)*0.25)
+        let delta = simd_distance(last.point,pose.point)
+        XCTAssertLessThanOrEqual(delta,routine.walkingSpeed/3+0.002,id)
+        activities.insert(pose.activity)
+        XCTAssertFalse(layout.pedestrianObstacles.contains { $0.contains(pose.point,margin:0.27) },id)
+        XCTAssertFalse(InhabitedRooms.at(pose.point)?.furniture.contains {
+          $0.contains(pose.point,margin:0.27)
+        } ?? false,id)
+        if pose.activity == .atHome { XCTAssertEqual(pose.point,routine.home,id) }
+        if pose.activity == .atErrand {
+          XCTAssertEqual(pose.point,destination.aisle,id)
+          XCTAssertEqual(pose.speed,0,id)
+        }
+        last = pose
+      }
+      XCTAssertEqual(activities,[.atHome,.goingOnErrand,.atErrand,.goingHome],id)
+    }
+  }
+
+  func testGreetingAtTheMarketAndReturnReplay() throws {
+    var frames = [String]()
+    try HouseholdErrandSurvey.run(DistrictLayout.loadRegion()) { _,frame in frames.append(frame) }
+    XCTAssertEqual(frames,["ashwin-at-market","ashwin-back-home"])
+  }
+
   func testWorkersWalkContinuouslyThroughTheWorldAndReturnToTheirOwnHome() throws {
     let layout = try DistrictLayout.loadRegion()
     for person in HouseholdLife.cityResidents where person.routine.person.workplace != nil {
