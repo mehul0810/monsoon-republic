@@ -21,7 +21,10 @@ switch arguments {
 case .play, .presentationReplay, .benchmark, .districtFrames, .regionalSurvey, .spatialComparison, .windowSmoke: isQuarter = true
 default: isQuarter = false
 }
-let layout = try isQuarter ? DistrictLayout.loadRegion() : DistrictLayout.loadBootstrap()
+let layout = switch arguments {
+case .windowSmoke: try DistrictLayout.loadQuarterFixture()
+default: try isQuarter ? DistrictLayout.loadRegion() : DistrictLayout.loadBootstrap()
+}
 let pointLight = DistrictLayout.bootstrapPointLight(in: layout)
 let awning = try DistrictDecoration.roomAwning()
 let cameraOccluders = try DistrictDecoration.roomAwningCameraOccluders(for: awning)

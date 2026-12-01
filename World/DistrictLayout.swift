@@ -15,8 +15,12 @@ public enum DistrictLayout {
         try load("bootstrap-v2")
     }
 
+    package static func loadQuarterFixture() throws -> StreetLayout {
+        try load("varsha-quarter")
+    }
+
     public static func loadQuarter() throws -> StreetLayout {
-        let core = try load("varsha-quarter")
+        let core = try loadQuarterFixture()
         return StreetLayout(footprint: CityPlan.bounds, buildings: core.buildings + CityPlan.lots.map(\.bounds) + CityPlan.trees.map(\.bed),
                             playerStart: core.playerStart, carStart: core.carStart, goal: core.goal,
                             interiors: core.interiors)

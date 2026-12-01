@@ -421,7 +421,7 @@ verify that E reaches Dev before the room objective advances and boarding begins
 Run `python3 .build/checkouts/aegis-engine/Scripts/analyze-frame-intervals.py --fps 60 NEW_FILE`
 to compare the measured intervals against 16.67 ms. The built-in M1 Max display previously
 reported 3456 × 2234 physical pixels. Record the actual drawable size. The legacy
-`--window-smoke` probes AEGIS's stock native window. The active Varsha play host needs a
+`--window-smoke` probes AEGIS's stock native window with the original 250 m Varsha fixture. The active Varsha play host needs a
 hands-on run to verify cursor capture, camera comfort, keyboard feel and displayed pacing.
 
 ## Expanded city and package identity
