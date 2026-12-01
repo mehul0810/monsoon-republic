@@ -208,6 +208,8 @@ for lid,edges in main_edges.items():
 ids=np.stack([v[0] for v in bindings])
 weights=np.stack([v[1] for v in bindings])
 offsets=np.array([v[1]@layers[v[2]][2][v[0]] for v in bindings])
+sleeve_weight = np.einsum('ij,ij->i', weights, arm[ids])
+sleeve_bind = np.einsum('ij,ijk->ik', weights, vertices[ids,:3])
 is_shoe=np.array([layers[v[2]][0] in (leather,sole) for v in bindings])
 faces=np.array([i for part in indices for i in part]).reshape(-1,3)
 def wrap(p,n,seated=False):
@@ -215,6 +217,16 @@ def wrap(p,n,seated=False):
     normals=np.einsum('ij,ijk->ik',weights,n[ids])
     normals/=np.maximum(np.linalg.norm(normals,axis=1,keepdims=True),1e-8)
     delta=normals*offsets[:,None]
+    if seated and actor == "Kavya":
+        # Her steering pose bends the fitted sleeves across adjacent skin
+        # triangles; preserve a small, smooth arm-weighted clearance.
+        clearance=np.clip((sleeve_weight-.45)/.45,0,1)
+        clearance=clearance*clearance*(3-2*clearance)
+        # A compact easing region on the original front sleeve prevents a
+        # coarse fitted panel from crossing the forearm in the driving pose.
+        sleeve_delta=(sleeve_bind-np.array([-.183,1.164,-.146]))/np.array([.025,.035,.025])
+        clearance*=np.exp(-np.sum(sleeve_delta*sleeve_delta,axis=1))
+        delta+=normals*(.007*clearance)[:,None]
     # The upper wraps the toes and heel; preserve the parent shoe's floor contact.
     delta[is_shoe,1]=np.maximum(-.001,delta[is_shoe,1])
     pp=positions+delta

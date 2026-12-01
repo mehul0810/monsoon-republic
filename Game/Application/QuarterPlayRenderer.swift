@@ -395,6 +395,7 @@ final class QuarterPlayRenderer {
                             poses: readPoses("dev-apron", count: apronMesh.vertices.count, clips: 4),
                             count: apronMesh.vertices.count)
     body = try draws(DistrictDecoration.authoredMesh("quarter-hatch"), car: true)
+      + draws(DistrictDecoration.authoredMesh("quarter-steering"), car: true)
     door = try draws(DistrictDecoration.authoredMesh("quarter-door"), car: true)
     wheels = try draws(DistrictDecoration.authoredMesh("quarter-wheel"))
     district = try draws(art)

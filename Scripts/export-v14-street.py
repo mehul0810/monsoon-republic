@@ -198,8 +198,11 @@ def extract(actor):
             attachments = fit(actor,vertices,indices,materials,submeshes)
             if len(indices)>12288:
                 raise ValueError(f"{actor} exceeds the gameplay triangle budget")
+        body_triangles = indices[submeshes[0]['indexStart']:
+                                 submeshes[0]['indexStart'] + submeshes[0]['indexCount']]
         bake(scene, body, vertices, body_vertices, floor, out.with_name(actor.lower()+".poses"),
-             shop_resident=shopkeeper, pedestrian=pedestrian, accessory_bones=attachments)
+             shop_resident=shopkeeper, pedestrian=pedestrian, accessory_bones=attachments,
+             body_triangles=body_triangles if hero else None)
     out.write_text(json.dumps(dict(version=5,vertices=vertices,indices=indices,
                                    materials=materials,submeshes=submeshes),separators=(",",":"))+"\n")
     print(actor, "height", height, "triangles",len(indices)//3, "vertices",len(vertices),flush=True)

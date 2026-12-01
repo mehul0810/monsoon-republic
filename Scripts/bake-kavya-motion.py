@@ -149,7 +149,7 @@ def body_weights(scene, body, vertices, triangle_budget=3000):
         bpy.data.meshes.remove(mesh)
 
 
-def bake(scene, body, vertices, body_count, floor, destination, shop_resident=False, pedestrian=False, accessory_bones=None):
+def bake(scene, body, vertices, body_count, floor, destination, shop_resident=False, pedestrian=False, accessory_bones=None, body_triangles=None):
     rig = body.parent
     skin = body_weights(scene, body, vertices[:body_count], 1150 if pedestrian else 2450 if shop_resident else 3000)
     bones = list(rig.pose.bones)
@@ -401,6 +401,7 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
     if pedestrian:
         modes=['idle','walk']
     samples=12
+    cached_grip = None
     contact_frames = array.array('h')
     look_frames = bytearray()
     with destination.open('wb') as out:
@@ -440,6 +441,27 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                 elif mode=='seat':
                     j=names.index('pelvis')
                     offset=mats[j] @ bind[j].translation
+                if mode == 'seat' and lead and body_triangles is not None:
+                    if cached_grip is None:
+                        import numpy as np
+                        import runpy
+                        from pathlib import Path
+                        fit_grip = runpy.run_path(str(Path(__file__).with_name('seat-grip-fit.py')))['fit']
+                        influence = {}
+                        pivots = {}
+                        for side in ('L','R'):
+                            for part in ('hand','forearm','upper_arm'):
+                                name = part + '.' + side
+                                influence[part + '_' + side] = np.array([
+                                    sum(w for n,w in row if n == name) for row in skin
+                                ] + [0.] * (len(vertices)-body_count))
+                                bone = names.index(name)
+                                pivots[part + '_' + side] = np.array(mats[bone] @ bind[bone].translation - offset)
+                        cached_grip = fit_grip(vertices, [p-offset for p in pp], nn,
+                                               body_triangles, influence, pivots)
+                    fitted, fitted_normals = cached_grip
+                    pp = [Vector(p) + offset for p in fitted]
+                    nn = [Vector(n) for n in fitted_normals]
                 packed=array.array('h')
                 for v,n in zip(pp,nn):
                     packed.extend(round(x*1000) for x in v-offset)

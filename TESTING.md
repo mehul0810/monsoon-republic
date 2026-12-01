@@ -520,7 +520,11 @@ The 64 Tamarind images are excluded from the original district timing sample.
 both steering directions, then checks that a held glance relaxes on exit.
 `SeatedLookRenderingTests` runs the game's Metal vertex placement on the
 bundled body and outfit. It checks the face, neck skin, shirt collar and
-both palm positions relative to their original seated pose.
+both palm positions during a glance. The seated grip check measures four
+finger pads and an opposing palm pad on each hand against the triangles of
+the rounded rim. Each must be within 6 mm of the surface, with the fingers
+and palm on opposite sides of the wheel plane. It also checks that
+vertices split at a texture seam stay together.
 
 For a visual comparison, set `MONSOON_DRIVER_GLANCE_QA=1` when running
 the packaged `--district-frames --output-dir NEW_DIRECTORY` route. After
@@ -529,3 +533,9 @@ returns to center in dry daylight. Each of the 180 `driver-glance-normal-*`
 frames has a matching `driver-glance-front-*` frame looking through the
 windshield at the same instant. Play them at 30 fps. The ordinary shop,
 driving and exit replay continues from its original seated state.
+
+Set `MONSOON_DRIVER_GRIP_ONLY_QA=1` on the same district export to save just
+three seated views from the route. Compare the passenger-side cabin view
+for wrist and finger shape, then inspect the driver-side and exterior views
+for visibility through the cabin and windshield. The full glance export also
+includes these three images.

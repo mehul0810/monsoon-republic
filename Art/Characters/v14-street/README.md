@@ -57,9 +57,15 @@ and has no independent opposition control on this mesh.
 
 The upper arm swings opposite the foot on the same side. Elbow and wrist
 rotations follow it at different times, and the ankle relaxes during swing.
-The serving, seated, squat, airborne, latch and landing samples retain their
-authored hand shapes. To reproduce the playable poses from the approved V14
-workbench, run the export command above with `-- Kavya`.
+The serving, squat, airborne, latch and landing samples retain their authored
+hand shapes. Kavya's seated sample fits her original arm and hand geometry to
+the hatch steering rim, using a wheel-relative offline fit and a small seated
+sleeve clearance. Split skin vertices share one fitted position and normal.
+The reduced source has one hand bone and no independently controlled thumb.
+To reproduce the body and outfit from the approved V14 workbench, run the
+export commands above with `-- Kavya`. The seat fit is tied to the dimensions
+in `Scripts/build-quarter-car.py` and the driver anchor in `DriverEntry.swift`.
+Recheck the grip and sleeves if either changes.
 
 The bake records the current lumbar, neck and skull pivots in `kavya.look`.
 The final two lanes of each eight-byte `.feet` skin row carry the original

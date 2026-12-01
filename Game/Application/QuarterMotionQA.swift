@@ -628,6 +628,10 @@ enum QuarterMotionQA {
     guard let image = renderer.device.makeTexture(descriptor: d) else {
       throw QuarterDrawError.allocation
     }
+    let environment = ProcessInfo.processInfo.environment
+    let districtExport = export != nil && study == .district && !regionalSurvey
+    let gripOnly = districtExport && environment["MONSOON_DRIVER_GRIP_ONLY_QA"] == "1"
+    let driverStudies = districtExport && (gripOnly || environment["MONSOON_DRIVER_GLANCE_QA"] == "1")
     var timings = [Double]()
     var turnEncodeTimes = [Double]()
     var turnGPUTimes = [Double]()
@@ -644,6 +648,7 @@ enum QuarterMotionQA {
                 timingOnly: Bool = false, timingTarget: (any MTLTexture)? = nil, recordTiming: Bool = true,
                 observation: QuarterViewpoint? = nil) throws {
       guard export == nil || name != nil || timingOnly else { return }
+      if gripOnly, name?.hasPrefix("driver-grip-") != true { return }
       guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
       let encodeStart = ProcessInfo.processInfo.systemUptime
       let reflected = try renderer.encode(state, into: timingTarget ?? image, command: cmd, profiler: profiler,
@@ -770,10 +775,30 @@ enum QuarterMotionQA {
       return
     }
     try replay(layout: layout, route: export == nil ? .through : .captureStudies,
-               driverSample: export == nil || ProcessInfo.processInfo.environment["MONSOON_DRIVER_GLANCE_QA"] != "1" ? nil : { state, frame, observer in
+               driverSample: !driverStudies ? nil : { state, frame, observer in
       try render(state, String(format: "driver-glance-normal-%04d", frame), recordTiming: false)
       try render(state, String(format: "driver-glance-front-%04d", frame), recordTiming: false,
                  observation: observer)
+      if frame == 0 {
+        // Fixed, seat-height studies of the actual wheel and seated hands.
+        // The windshield study remains outside; the two cabin studies use the
+        // unchanged cabin geometry and can reveal real occlusion.
+        let car = state.scene.car
+        let forward = car.forward
+        let side = SIMD2(-forward.y, forward.x)
+        let wheel = car.position + side * 0.365 + forward * 0.165
+        let floor = QuarterSession.floor(at: car.position)
+        let target = V3(wheel.x, floor + 0.87, wheel.y)
+        for (label, offset, height) in [
+          ("driver-grip-cabin-driver", side * 0.24 + forward * 0.40, Float(1.28)),
+          ("driver-grip-cabin-passenger", -side * 0.24 + forward * 0.40, Float(1.28)),
+          ("driver-grip-through-windshield", forward * 1.30, Float(1.26)),
+        ] {
+          let p = wheel + offset
+          try render(state, label, recordTiming: false,
+                     observation: QuarterViewpoint(eye: V3(p.x, floor + height, p.y), target: target))
+        }
+      }
     }) { state, name in
       try render(state, name)
       if export != nil, let name, ["walk-b", "threshold", "pour", "drive"].contains(name) {
@@ -785,6 +810,7 @@ enum QuarterMotionQA {
         try render(evening, name + "-evening")
       }
     }
+    if gripOnly { return }
     if export != nil {
       for (label, x, facing) in [("curb-up", Float(7.60), Float.pi / 2), ("curb-down", 7.68, -.pi / 2)] {
         var study = QuarterSession(layout)

@@ -434,3 +434,36 @@ Three alternating runs of each signed build on an M1 Max replayed the
 
 These route timings include individual commands above 16.67 ms. They
 exclude display presentation.
+
+## Driver grip, 1.4.23 (37)
+
+The seated pose uses the existing vertex stream. The rounded steering rim,
+hub and spokes add two material batches to the hatchback. Across the hull
+and steering meshes combined, the net change is 400 vertices and 684 triangles.
+The arm and finger fitting runs during the private art bake.
+
+A Metal regression measures four finger pads and the opposing palm pad on
+each hand against the rounded rim in car space. With the previous pose on
+the same rim, the ten distances ranged from 82 to 135 mm. The fitted pose
+brings all ten within 5 mm. A separate check measured the nearest
+point on each of eight finger flanks at 1.82 to 4.06 mm from the rim. No hand triangles
+crossed the rim in the seated pose. The body and outfit streams for the other
+eleven clips reproduced byte-for-byte.
+
+Five samples of the blend into the seat showed zero hand crossings with
+another part of the hand, the body or the outfit. A separate forearm check
+found 12 arm–sleeve triangle pairs at the original standing endpoint in both
+builds. In the fitted build it found zero at 25%, 50%, 75% and fully seated.
+These samples do not measure continuous contact or pressure.
+
+Three alternating runs of each signed build replayed the 265-command shop
+and driving route at 3840 × 2160 offscreen on an M1 Max.
+
+| Build | GPU p95 range | Slowest sampled command |
+| --- | --- | --- |
+| 1.4.22 (36) | 8.101–15.065 ms | 26.057 ms |
+| 1.4.23 (37) | 8.257–12.738 ms | 58.540 ms |
+
+Run-to-run variation was substantial in both builds. The slowest command in
+1.4.23 exceeded the 16.67 ms frame budget. These offscreen samples exclude
+display presentation.

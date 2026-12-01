@@ -250,17 +250,74 @@ def body():
     panel(car,[[tuple(v+d for v,d in zip(roof(1.18,t),(0,.02,offset))) for t in ts]
                for offset in [0,.105]],PAINT)
     car.box(0,.185,.33,1.52,.055,2.4,LINER)
-    # Right-hand driver. The rim is canted toward the baked hands.
-    for j in range(24):
-        a=j*2*math.pi/24;b=(j+1)*2*math.pi/24
-        def rim(t,r):
-            return (.365+math.cos(t)*r,.87+math.sin(t)*r,-.165-.055*math.sin(t))
-        car.face([rim(a,.188),rim(b,.188),rim(b,.159),rim(a,.159)],TRIM)
-    car.box(.365,.85,-.167,.25,.045,.042,TRIM)
     car.box(0,.775,-.58,1.48,.19,.30,TRIM)
     car.save("quarter-hatch")
     door.save("quarter-door")
     return car
+
+def steering_wheel():
+    """Right-hand driver's wheel, in the same car coordinates as the seated hands."""
+    mesh = Shell()
+    radius, tilt = 0.1735, 0.055
+    axis_length = math.hypot(radius, tilt)
+    up, back = radius / axis_length, tilt / axis_length
+    axis = (0, back, up)
+
+    def wheel_point(x, height, depth):
+        return (.365 + x, .87 + up * height + back * depth,
+                -.165 - back * height + up * depth)
+
+    # Elliptical, rounded rubber grip. Wrap shared vertices at both seams.
+    around, section = 32, 10
+    for ring in range(around):
+        theta = math.tau * ring / around
+        c, s = math.cos(theta), math.sin(theta)
+        center = wheel_point(radius * c, axis_length * s, 0)
+        radial_x, radial_up = axis_length * c, radius * s
+        length = math.hypot(radial_x, radial_up)
+        outward = (radial_x / length, up * radial_up / length, -back * radial_up / length)
+        for sample in range(section):
+            phi = math.tau * sample / section
+            a, b = math.cos(phi), math.sin(phi)
+            position = [center[k] + .0145 * a * outward[k] + .014 * b * axis[k] for k in range(3)]
+            normal = [a * outward[k] / .0145 + b * axis[k] / .014 for k in range(3)]
+            norm = math.hypot(*normal)
+            mesh.vertices.append([*(round(v, 5) for v in position), *(round(v / norm, 6) for v in normal), 0, 0])
+    indices = mesh.faces.setdefault(TRIM, [])
+    for ring in range(around):
+        first, next_ring = ring * section, ((ring + 1) % around) * section
+        for sample in range(section):
+            following = (sample + 1) % section
+            a, b = first + sample, next_ring + sample
+            c, d = next_ring + following, first + following
+            indices.extend([a, b, c, a, c, d])
+
+    def padded_piece(outline, front, rear, bevel, material):
+        # Outlines run counterclockwise from the driver's seat. Inset the
+        # driver-facing cap around the polygon centre to catch light at its edge.
+        cx = sum(p[0] for p in outline) / len(outline)
+        cy = sum(p[1] for p in outline) / len(outline)
+        rim = [wheel_point(x, y, front - .006) for x, y in outline]
+        cap = [wheel_point(x + (cx-x)*bevel, y + (cy-y)*bevel, front) for x, y in outline]
+        base = [wheel_point(x, y, rear) for x, y in outline]
+        mesh.face(cap, material)
+        mesh.face(base[::-1], material)
+        for i in range(len(outline)):
+            j = (i + 1) % len(outline)
+            mesh.face([base[i], base[j], rim[j], rim[i]], material)
+            mesh.face([rim[i], rim[j], cap[j], cap[i]], material)
+
+    for sign in (-1, 1):
+        spoke = [(sign*.045, -.025), (sign*.167, -.048),
+                 (sign*.170, -.025), (sign*.058, .003)]
+        padded_piece(spoke if sign == 1 else spoke[::-1], -.002, -.023, .08, LINER)
+    padded_piece([(-.025, -.053), (-.014, -.174), (.014, -.174), (.025, -.053)],
+                 -.003, -.023, .08, LINER)
+    padded_piece([(-.065, -.022), (-.035, -.063), (.035, -.063), (.065, -.022),
+                  (.067, .013), (.044, .034), (-.044, .034), (-.067, .013)],
+                 .012, -.035, .12, TRIM)
+    mesh.save("quarter-steering")
+
 
 def wheel():
     mesh=Shell()
@@ -286,4 +343,5 @@ def wheel():
     mesh.save("quarter-wheel")
 
 body()
+steering_wheel()
 wheel()

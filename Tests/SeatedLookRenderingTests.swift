@@ -95,9 +95,7 @@ final class SeatedLookRenderingTests: XCTestCase {
     func displacement(_ pair: (base: [SIMD3<Float>], turned: [SIMD3<Float>]), _ i: Int) -> Float {
       simd_distance(pair.base[i], pair.turned[i])
     }
-    // Face, cervical skin, and the two distinct palm landmarks in clip 5.
-    XCTAssertLessThan(simd_distance(body.base[1277], [-0.187, 0.300, -0.433]), 0.002)
-    XCTAssertLessThan(simd_distance(body.base[440], [0.186, 0.345, -0.431]), 0.002)
+    try checkSeatedGrip(body.base)
     XCTAssertGreaterThan(displacement(body, 0), 0.025)
     // Positive camera yaw turns the face toward +X after the driver's π turn.
     XCTAssertGreaterThan(body.turned[0].x - body.base[0].x, 0.015)
@@ -106,5 +104,64 @@ final class SeatedLookRenderingTests: XCTestCase {
     XCTAssertLessThan(displacement(body, 440), 0.00001)
     XCTAssertGreaterThan(displacement(outfit, 761), 0.003)
     print("Seated look displacement metres: face \(displacement(body, 0)), neck \(displacement(body, 140)), collar \(displacement(outfit, 761)), palms \(displacement(body, 1277)), \(displacement(body, 440))")
+  }
+
+  private func checkSeatedGrip(_ pose: [V3]) throws {
+    let wheel = try DistrictDecoration.authoredMesh("quarter-steering")
+    let trim = try XCTUnwrap(wheel.submeshes.first { $0.material.rawValue == 1 })
+    let center = V3(0.365, 0.87, -0.165)
+    let axial = simd_normalize(V3(0, 0.055, 0.1735))
+    let indices = Array(wheel.indices[trim.indexRange])
+    var rim: [(V3, V3, V3)] = []
+    for i in stride(from: 0, to: indices.count, by: 3) {
+      let p = indices[i..<(i + 3)].map { wheel.vertices[Int($0)].position }
+      // Exclude the hub, which uses the same trim material.
+      if p.allSatisfy({ hypot($0.x - center.x, $0.y - center.y) > 0.15 }) {
+        rim.append((p[0], p[1], p[2]))
+      }
+    }
+    XCTAssertFalse(rim.isEmpty)
+    func edgeDistance(_ p: V3, _ a: V3, _ b: V3) -> Float {
+      let d = b - a
+      let u = min(1, max(0, simd_dot(p - a, d) / simd_length_squared(d)))
+      return simd_distance(p, a + u * d)
+    }
+    func distance(_ p: V3, _ face: (V3, V3, V3)) -> Float {
+      let (a, b, c) = face
+      let n = simd_normalize(simd_cross(b - a, c - a))
+      if simd_dot(simd_cross(b - a, p - a), n) >= 0,
+         simd_dot(simd_cross(c - b, p - b), n) >= 0,
+         simd_dot(simd_cross(a - c, p - c), n) >= 0 {
+        return abs(simd_dot(p - a, n))
+      }
+      return min(edgeDistance(p, a, b), edgeDistance(p, b, c), edgeDistance(p, c, a))
+    }
+    // Four distal digit pads and one opposing palm-side pad on each hand.
+    // The GPU probe includes the 180° facing transform; add the seat origin.
+    for ids in [[1171, 1164, 1138, 1119, 1116], [317, 302, 284, 263, 351]] {
+      for (i, vertex) in ids.enumerated() {
+        let p = DriverEntry.seat + pose[vertex]
+        let separation = try XCTUnwrap(rim.lazy.map { distance(p, $0) }.min())
+        XCTAssertLessThan(separation, 0.006, "Steering pad \(vertex) lost the grip")
+        let side = simd_dot(p - center, axial)
+        if i == ids.count - 1 {
+          XCTAssertGreaterThan(side, 0)
+        } else {
+          XCTAssertLessThan(side, 0)
+        }
+      }
+    }
+    let skin = try DistrictDecoration.authoredMesh("kavya")
+    struct Seam: Hashable {
+      let position: V3
+      let normal: V3
+    }
+    var first: [Seam: Int] = [:]
+    for (i, v) in skin.vertices.enumerated() {
+      let seam = Seam(position: v.position, normal: v.normal)
+      if let j = first[seam] {
+        XCTAssertEqual(pose[i], pose[j], "The seated pose split a UV seam at \(i)")
+      } else { first[seam] = i }
+    }
   }
 }
