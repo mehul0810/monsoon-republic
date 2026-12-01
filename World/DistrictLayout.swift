@@ -16,7 +16,10 @@ public enum DistrictLayout {
     }
 
     public static func loadQuarter() throws -> StreetLayout {
-        try load("varsha-quarter")
+        let core = try load("varsha-quarter")
+        return StreetLayout(footprint: CityPlan.bounds, buildings: core.buildings + CityPlan.lots.map(\.bounds) + CityPlan.trees.map(\.bed),
+                            playerStart: core.playerStart, carStart: core.carStart, goal: core.goal,
+                            interiors: core.interiors)
     }
 
     private static func load(_ resource: String) throws -> StreetLayout {

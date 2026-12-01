@@ -1,6 +1,6 @@
 # Monsoon Republic
 
-Native macOS game project built on [AEGIS Engine](https://github.com/mehul0810/aegis-engine). The current playable prototype is Varsha Quarter, a fictional 250 × 250 metre district. The original bootstrap district remains available for regression tests.
+Native macOS game project built on [AEGIS Engine](https://github.com/mehul0810/aegis-engine). The current playable prototype is Varsha Quarter, a fictional 500 × 500 metre district. The original bootstrap district remains available for regression tests.
 
 On Apple Silicon with macOS 14+ and Xcode/Swift 6:
 
@@ -12,10 +12,12 @@ The engine dependency is pinned to an exact remote revision in Package.swift; no
 
 ## Varsha Quarter on Mac
 
-Play as Kavya in the 250 × 250 metre Varsha Quarter. From spawn, walk toward Varsha Tea
+Play as Kavya in the 500 × 500 metre Varsha district. From spawn, walk toward Varsha Tea
 under the teal awning, enter the shop and return to the hatchback. Approach the driver's
 side or rear, press E and drive north to the turquoise road markings. Stop with room at
 the right-hand door to step out. The lower-left guide tracks the objective.
+
+From the tea shop, follow the cross street at z = 26 east to the homes and school in East Gardens, or west to the mill and bus station in Mill Exchange. The outer ring connects North Works and South Maidan. Names on the facades and the area beside the clock identify your location. Varsha Tea, Nira Hospital and City Tickets have interiors. The 52 new sites are exterior destinations.
 
 | Action | Control |
 |---|---|

@@ -1,4 +1,5 @@
 import AegisCore
+import Metal
 import MonsoonMissions
 import MonsoonAssets
 import MonsoonWorld
@@ -8,26 +9,75 @@ import XCTest
 final class QuarterTests: XCTestCase {
     func testPerimeterReachedWithWalkingInputFromSpawn() throws {
         let layout = try DistrictLayout.loadQuarter()
-        XCTAssertEqual(layout.footprint.upper - layout.footprint.lower, [250, 250])
+        XCTAssertEqual(layout.footprint.upper - layout.footprint.lower, [500, 500])
         var sim = StreetSimulation(layout: layout)
         func walk(_ steps: Int, _ controls: Controls) {
             for _ in 0..<steps { sim.advance(elapsed: StreetSimulation.fixedStep, controls: controls) }
         }
         // Turn exactly 90 degrees over 45 fixed updates, using ordinary analog input.
         let quarterTurn = Float.pi / 2 / (45 * 2.1 * Float(StreetSimulation.fixedStep))
-        walk(2400, Controls(throttle: -1))
-        XCTAssertEqual(sim.snapshot.player.position.y, 124.65, accuracy: 0.02)
+        walk(5000, Controls(throttle: -1))
+        XCTAssertEqual(sim.snapshot.player.position.y, 249.65, accuracy: 0.02)
         walk(45, Controls(steer: quarterTurn))
-        walk(2500, Controls(throttle: 1))
-        XCTAssertEqual(sim.snapshot.player.position.x, 124.65, accuracy: 0.02)
+        walk(5000, Controls(throttle: 1))
+        XCTAssertEqual(sim.snapshot.player.position.x, 249.65, accuracy: 0.02)
         walk(45, Controls(steer: -quarterTurn))
-        walk(4700, Controls(throttle: 1))
-        XCTAssertEqual(sim.snapshot.player.position.y, -124.65, accuracy: 0.02)
+        walk(9600, Controls(throttle: 1))
+        XCTAssertEqual(sim.snapshot.player.position.y, -249.65, accuracy: 0.02)
         walk(45, Controls(steer: -quarterTurn))
-        walk(4700, Controls(throttle: 1))
-        XCTAssertEqual(sim.snapshot.player.position.x, -124.65, accuracy: 0.02)
+        walk(9600, Controls(throttle: 1))
+        XCTAssertEqual(sim.snapshot.player.position.x, -249.65, accuracy: 0.02)
         let route = try DistrictBenchmark.route(layout: layout)
         XCTAssertTrue(try XCTUnwrap(route.last).goalReached)
+    }
+
+    func testCitySurveyAndPlayableCrossTownTour() throws {
+        let layout = try DistrictLayout.loadQuarter()
+        XCTAssertEqual(Set(CityPlan.lots.map(\.name)).count, CityPlan.lots.count)
+        XCTAssertEqual(Set(CityPlan.lots.map(\.use)), Set(CityPlan.Use.allCases))
+        for (i, lot) in CityPlan.lots.enumerated() {
+            let b = lot.bounds
+            XCTAssertTrue(layout.footprint.contains(b.lower) && layout.footprint.contains(b.upper), lot.name)
+            for road in CityPlan.ringRoads {
+                XCTAssertTrue(b.upper.x < road-4 || b.lower.x > road+4, lot.name)
+                XCTAssertTrue(b.upper.y < road-3.5 || b.lower.y > road+3.5, lot.name)
+            }
+            if abs((b.lower.y + b.upper.y)/2) > 125 {
+                for road: Float in [-65,65] {
+                    XCTAssertTrue(b.upper.x < road-3.1 || b.lower.x > road+3.1, lot.name)
+                }
+            }
+            for other in layout.buildings.dropLast(CityPlan.lots.count+CityPlan.trees.count-i) {
+                XCTAssertTrue(b.upper.x < other.lower.x || b.lower.x > other.upper.x ||
+                              b.upper.y < other.lower.y || b.lower.y > other.upper.y, lot.name)
+            }
+        }
+        for tree in CityPlan.trees {
+            XCTAssertTrue(layout.pedestrianObstacles.contains(tree.bed))
+            for road in CityPlan.ringRoads {
+                XCTAssertTrue(tree.bed.upper.x < road-4 || tree.bed.lower.x > road+4)
+                XCTAssertTrue(tree.bed.upper.y < road-3.5 || tree.bed.lower.y > road+3.5)
+            }
+        }
+        var stops = [String]()
+        try QuarterMotionQA.tourCity(layout) { _, label in stops.append(label) }
+        XCTAssertEqual(stops, ["city-east-housing","city-loom-hall","city-flower-exchange","city-east-green"])
+    }
+
+    func testBakedFacadeMapsHaveFullLinearMipPyramids() throws {
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue()
+        else { throw XCTSkip("Metal unavailable") }
+        let shader = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
+        let library = try device.makeLibrary(source: String(contentsOf: shader, encoding: .utf8), options: nil)
+        let maps = try CityMaterials.bake(device: device, queue: queue, library: library)
+        for (finish, size, levels): (QuarterStreetscape.Finish, Int, Int) in
+            [(.limeRender,4096,13), (.castConcrete,8192,14), (.firedBrick,16384,15)] {
+            let map = try XCTUnwrap(maps[finish])
+            XCTAssertEqual(map.width, size)
+            XCTAssertEqual(map.height, size)
+            XCTAssertEqual(map.pixelFormat, .r8Unorm)
+            XCTAssertEqual(map.mipmapLevelCount, levels)
+        }
     }
 
     func testReturnFromMarkerToShopAndRestart() throws {

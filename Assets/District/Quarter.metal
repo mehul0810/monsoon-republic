@@ -183,6 +183,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                              texture2d<float> roughMap [[texture(2)]], texture2d<float> complexion [[texture(3)]],
                              texture2d<float> road [[texture(4)]],
                              texture2d<float, access::read> contact [[texture(5)]],
+                             texture2d<float> lime [[texture(6)]],
                              constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     constexpr sampler cmp(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
@@ -193,9 +194,21 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(kind==1) {
         float3 grain=albedo.sample(tile,i.uv).rgb;
         float weather=noise2(i.world.xz*.54+i.world.y*.03);
-        base*=grain*2.0*(.82+.25*weather);
+        base*=mix(.88,1.12,lime.sample(tile,i.uv*.5).r)*grain*2.0*(.82+.25*weather);
         float lower=1.-smoothstep(.10,1.12,i.world.y+.40*noise2(i.world.xz));
         base*=1.-.17*lower;rough=roughMap.sample(tile,i.uv).g;
+    } else if(kind>=25 && kind<=27) {
+        float2 mapped=i.uv*(kind==25 ? .5 : .25);
+        float relief=albedo.sample(tile,mapped).r;
+        base *= (.50+.80*relief) * (.94+.10*noise2(i.world.xz*.32+i.world.y*.09));
+        rough=clamp(.95-.22*relief,.65,.98);
+        // Use the metric height gradient from the filtered map. A recessed mortar joint
+        // changes directional response at walking distance and flattens in distant mips.
+        float depth = kind==27 ? .012 : kind==26 ? .006 : .002;
+        float3 tx=dfdx(i.world), ty=dfdy(i.world), rx=cross(ty,n), ry=cross(n,tx);
+        float det=dot(tx,rx);
+        float3 slope=sign(det)*(dfdx(relief)*rx+dfdy(relief)*ry)*depth/max(abs(det),1e-7);
+        n=normalize(n-slope/max(1.,length(slope)*1.5));
     } else if(kind==2 || kind==3 || kind==7 || kind==8) {
         float fleck=noise2(i.uv*(kind==7?float2(4,42):float2(94)));
         float patch=cloud(i.uv*.65);
@@ -386,4 +399,35 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(kind==15 && u.color.w>.5) rgb+=float3(1.22,1.17,.97);
     float fog=1.-exp(-length(i.world-u.eye.xyz)*.0033);
     return half4(half3(mix(rgb,mix(float3(.53,.59,.60),float3(.24,.21,.23),u.sunlight.w),fog)),half(alpha));
+}
+
+// Deterministic, periodic masonry recipes baked once into linear R8 mip chains.
+// One repeat measures 4 m (lime), 8 m (formed concrete), or 8 m (brick).
+static float masonryHash(uint2 p) {
+    uint h = p.x * 0x9e3779b9u + p.y * 0x85ebca77u;
+    h ^= h >> 15; h *= 0xc2b2ae3du; h ^= h >> 16;
+    return float(h & 65535u) / 65535.;
+}
+kernel void cityMasonry(texture2d<float, access::write> out [[texture(0)]],
+                        constant uint &kind [[buffer(0)]], uint2 p [[thread_position_in_grid]]) {
+    float grit = masonryHash(p), clump = masonryHash(p >> 3);
+    float value = .56 + .09*(grit-.5) + .06*(clump-.5);
+    if (kind == 27u) {
+        // 32 stretchers and 96 courses in 8 m, with alternating half-brick offsets.
+        uint row = (p.y * 96u) >> 14;
+        uint sx = p.x + (row & 1u)*256u;
+        float2 cell = float2(float(sx & 511u)/512., float((p.y*96u) & 16383u)/16384.);
+        float2 edge = min(cell,1.-cell)*float2(0.25,8./96.);
+        float fired = smoothstep(.003,.0065,min(edge.x,edge.y)+.0018*(clump-.5));
+        value = mix(.28+.07*grit,.65+.18*(masonryHash(uint2((sx>>9)&31u,row))-.5)+.09*(clump-.5)+.08*(grit-.5),fired);
+    } else if (kind == 26u) {
+        uint row = p.y >> 8;
+        uint sx = p.x + (row & 1u)*1024u;
+        float seam = min(float(min(p.y & 255u,255u-(p.y & 255u))),float(min(sx & 2047u,2047u-(sx & 2047u))));
+        float2 hole = float2(p % uint2(1024)) - 512.;
+        value += .055*(masonryHash(uint2((sx>>11)&3u,row))-.5)-.18*(1.-smoothstep(0.,4.,seam))-.22*(1.-smoothstep(7.,12.,length(hole)));
+    } else {
+        value += .08*(masonryHash(p>>5)-.5) - .12*step(.954,clump)*smoothstep(.35,.75,grit);
+    }
+    out.write(float4(value,0,0,1),p);
 }

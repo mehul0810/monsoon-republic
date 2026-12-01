@@ -284,6 +284,44 @@ enum QuarterMotionQA {
       throw Failure.route
     }
   }
+  /// Tour on the ordinary movement path. Use the east service street to cross the
+  /// old district; the exterior captures are taken from the player-controlled camera.
+  static func tourCity(_ layout: StreetLayout, sample: (QuarterSession, String) throws -> Void) throws {
+    var visitor = QuarterSession(layout)
+    func leg(_ axis: Int, _ target: Float) throws {
+      let direction: Float = target >= visitor.scene.player.position[axis] ? 1 : -1
+      let key: UInt16 = axis == 0 ? (direction > 0 ? 13 : 1) : (direction > 0 ? 2 : 0)
+      visitor.input.key(key, pressed: true)
+      for _ in 0..<12000 where direction*(target-visitor.scene.player.position[axis]) > 0.025 {
+        visitor.advance(StreetSimulation.fixedStep)
+      }
+      visitor.input.key(key, pressed: false)
+      guard abs(visitor.scene.player.position[axis]-target)<0.08 else { throw Failure.route }
+    }
+    func observe(_ name: String, yaw: Float) throws {
+      var view = visitor
+      view.look(dx: (yaw-view.yaw)/0.0028, dy: (0.08-view.pitch)/0.0025)
+      view.daylightSeconds = 0
+      view.weather = QuarterWeather()
+      try sample(view,name)
+    }
+    try leg(1,26)
+    try leg(0,177)
+    try leg(1,-63)
+    try leg(0,160)
+    try observe("city-east-housing", yaw: -0.56)
+    try leg(0,-188)
+    try observe("city-loom-hall", yaw: -0.68)
+    try leg(0,-177)
+    try leg(1,177)
+    try leg(0,-188)
+    try observe("city-flower-exchange", yaw: -0.62)
+    try leg(0,177)
+    try leg(1,61)
+    try leg(0,158)
+    try observe("city-east-green", yaw: -0.49)
+  }
+
   /// Both public interiors are reached on foot, including a real detour around the parked auto.
   static func visitLandmarks(
     _ layout: StreetLayout, sample: (QuarterSession, String?) throws -> Void
@@ -407,6 +445,7 @@ enum QuarterMotionQA {
           print("Automated doorway interaction · " + name + " · " + cue)
         }
       }
+      try tourCity(layout) { try render($0, $1) }
       try visitLandmarks(layout, sample: render)
       try visitNeighbors(layout) { s, label in
         try render(s, label)
