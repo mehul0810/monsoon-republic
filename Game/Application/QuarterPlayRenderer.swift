@@ -134,8 +134,12 @@ final class QuarterPlayRenderer {
   private let plaster: any MTLTexture
   private let roughness: any MTLTexture
   private let reflectedFacades: [QuarterStreetscape.ReflectedFacade]
-  private var hdr: (any MTLTexture)?
-  private var depth: (any MTLTexture)?
+  private struct Targets {
+    let hdr: any MTLTexture
+    let depth: any MTLTexture
+  }
+  private var nativeTargets: Targets?
+  private var spatialTargets: Targets?
   private var district: [PlayDraw] = [], avatar: [PlayDraw] = [], body: [PlayDraw] = [],
     door: [PlayDraw] = [], wheels: [PlayDraw] = []
   private let layout: StreetLayout
@@ -321,27 +325,39 @@ final class QuarterPlayRenderer {
 
   func encode(
     _ s: QuarterSession, into output: any MTLTexture, command: any MTLCommandBuffer,
-    profiler: SerialRenderPassProfiler? = nil
+    profiler: SerialRenderPassProfiler? = nil, upscale: HDRSpatialUpscalePass? = nil
   ) throws {
-    let w = output.width
-    let h = output.height
-    guard w > 0, h > 0, w <= 8192, h <= 8192 else { throw QuarterDrawError.allocation }
-    if hdr?.width != w || hdr?.height != h || depth == nil {
+    let w = upscale?.inputWidth ?? output.width
+    let h = upscale?.inputHeight ?? output.height
+    guard (1...8192).contains(w), (1...8192).contains(h) else { throw QuarterDrawError.allocation }
+    if let upscale {
+      guard upscale.outputWidth == output.width, upscale.outputHeight == output.height
+      else { throw QuarterDrawError.allocation }
+    }
+    let inputUsage: MTLTextureUsage = [.renderTarget, .shaderRead, upscale?.requiredInputUsage ?? []]
+    let cached = upscale == nil ? nativeTargets : spatialTargets
+    let targets: Targets
+    if let cached, cached.hdr.width == w, cached.hdr.height == h, cached.hdr.usage.contains(inputUsage) {
+      targets = cached
+    } else {
       let d = MTLTextureDescriptor.texture2DDescriptor(
         pixelFormat: ToneMapPass.sceneFormat, width: w, height: h, mipmapped: false)
       d.storageMode = .private
-      d.usage = [.renderTarget, .shaderRead]
-      hdr = device.makeTexture(descriptor: d)
+      d.usage = inputUsage
+      guard let hdr = device.makeTexture(descriptor: d) else { throw QuarterDrawError.allocation }
       d.pixelFormat = .depth32Float
       d.usage = .renderTarget
-      depth = device.makeTexture(descriptor: d)
+      guard let depth = device.makeTexture(descriptor: d) else { throw QuarterDrawError.allocation }
+      targets = Targets(hdr: hdr, depth: depth)
+      if upscale == nil { nativeTargets = targets } else { spatialTargets = targets }
     }
-    guard let hdr, let depth else { throw QuarterDrawError.allocation }
+    let hdr = targets.hdr
+    let depth = targets.depth
     let view = QuarterViewpoint.follow(s, occluders: occluders)
     let target = view.target
     let eye = view.eye
     var u = PlayUniform()
-    let aspect = Float(w) / Float(h)
+    let aspect = Float(output.width) / Float(output.height)
     let sy: Float = 1 / tan(0.50)
     let near: Float = 0.045
     let far: Float = 290
@@ -562,7 +578,16 @@ final class QuarterPlayRenderer {
         type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: Int(1200 * s.weather.rain))
     }
     enc.endEncoding()
-    guard resolve.encode(source: hdr, output: output, command: command, profiler: profiler) else {
+    let source: any MTLTexture
+    if let upscale {
+      guard let reconstructed = upscale.encode(source: hdr, command: command) else {
+        throw QuarterDrawError.command
+      }
+      source = reconstructed
+    } else {
+      source = hdr
+    }
+    guard resolve.encode(source: source, output: output, command: command, profiler: profiler) else {
       throw QuarterDrawError.command
     }
   }

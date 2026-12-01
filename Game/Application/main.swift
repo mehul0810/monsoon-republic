@@ -18,7 +18,7 @@ do {
 }
 let isQuarter: Bool
 switch arguments {
-case .play, .benchmark, .districtFrames, .windowSmoke: isQuarter = true
+case .play, .benchmark, .districtFrames, .spatialComparison, .windowSmoke: isQuarter = true
 default: isQuarter = false
 }
 let layout = try isQuarter ? DistrictLayout.loadQuarter() : DistrictLayout.loadBootstrap()
@@ -71,6 +71,15 @@ case .benchmark(let width, let height, let profileRenderPasses):
         try QuarterMotionQA.run(renderer: renderer, layout: layout, width: width, height: height, export: nil, profileRenderPasses: profileRenderPasses)
     } catch {
         FileHandle.standardError.write(Data("Offscreen benchmark failed: \(error)\n".utf8))
+        exit(1)
+    }
+case .spatialComparison(let outputDirectory):
+    do {
+        guard let appearance else { throw QuarterAppearance.Failure.invalidMaterial }
+        let renderer = try QuarterPlayRenderer(layout: layout, art: decoration, appearance: appearance, occluders: cameraOccluders)
+        try QuarterSpatialQA.run(renderer: renderer, layout: layout, outputDirectory: outputDirectory)
+    } catch {
+        FileHandle.standardError.write(Data("Spatial comparison failed: \(error)\n".utf8))
         exit(1)
     }
 case .smoke(let outputDirectory):

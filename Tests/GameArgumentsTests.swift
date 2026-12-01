@@ -24,6 +24,10 @@ final class GameArgumentsTests: XCTestCase {
                        .benchmark(width: 3840, height: 2160, profileRenderPasses: true))
         XCTAssertThrowsError(try GameArguments.parse(["--benchmark-offscreen", "3840", "2160", "--profile"]))
         XCTAssertThrowsError(try GameArguments.parse(["--profile-render-passes"]))
+        XCTAssertEqual(try GameArguments.parse(["--compare-spatial-4k"]), .spatialComparison(outputDirectory: nil))
+        XCTAssertEqual(try GameArguments.parse(["--compare-spatial-4k", "--output-dir", "frames"]),
+                       .spatialComparison(outputDirectory: "frames"))
+        XCTAssertThrowsError(try GameArguments.parse(["--compare-spatial-4k", "--output-dir", ""]))
         XCTAssertEqual(try GameArguments.parse(["--window-smoke"]), .windowSmoke(intervalsURL: nil))
         XCTAssertEqual(try GameArguments.parse(["--smoke", "--output-dir", "frames"]), .smoke(outputDirectory: "frames"))
         for args in [["--material-qa"], ["--material-qa", "--output-dir", ""], ["--material-qa", "extra"], ["--camera-matrix", "--output-dir", ""], ["--doorway-qa", "--output-dir", ""], ["--doorway-qa", "extra"],

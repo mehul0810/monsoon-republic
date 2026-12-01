@@ -249,6 +249,14 @@ SDR resolve. Run the same command without the flag to measure the uninstrumented
 distribution. Metal stages can overlap, so their percentiles cannot be added to estimate frame
 time. These runs are serial offscreen and exclude real display presentation.
 
+Use `--compare-spatial-4k` to pair native 4K against 1440p reconstructed to 4K by HDR MetalFX.
+Both paths use the same simulation state, camera and SDR resolve for each timed pair.
+The command warms both paths and alternates their order. It requires a compatible GPU and
+reports separate GPU distributions. The two target sets are resident during the run.
+Add `--output-dir NEW_DIRECTORY` to export eight full-resolution image pairs after timing,
+including rain, an evening doorway, interior and driving views. This mode saves local files
+only and does not change the game's display path.
+
 The packaged executable is `Monsoon Republic.app/Contents/MacOS/monsoon-republic`. Run
 `--district-frames --output-dir NEW_DIRECTORY` for 67 PNGs at 1024 × 576. The scripted
 keys and mouse deltas flow through the playable simulation. The native window and image

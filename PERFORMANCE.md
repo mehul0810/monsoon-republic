@@ -15,3 +15,20 @@ The serial 219-command shop and driving route on the reference M1 Max reported t
 | SDR resolve fragment | 0.117 ms |
 
 The release built against the exact engine pin repeated the full route with all six stage readings present on every command. It measured 4.49 ms whole-command p95 and 4.08 ms HDR fragment p95. The previously published game binary also returned 4.45 ms p95 on a repeat. Earlier runs of that binary measured 34.3–36.6 ms p95. The cause of that variation is still unknown. HDR fragment work was the largest measured cost in both profiles. Stage windows can overlap. These captures exclude display pacing, sustained thermal load and unvisited gameplay paths.
+
+## 1440p reconstruction at 4K output
+
+Four paired runs on the M1 Max replayed the same 219 states with eight warmup pairs and alternating encode order. Both paths output 3840 × 2160. The spatial path reconstructs HDR from 2560 × 1440 before the same SDR resolve. The first three runs used a local engine checkout. The fourth used this game's exact engine pin.
+
+| Run | Native GPU p95 | Spatial GPU p95 |
+| --- | ---: | ---: |
+| 1 | 4.190 ms | 3.233 ms |
+| 2 | 4.216 ms | 3.359 ms |
+| 3 | 4.591 ms | 3.540 ms |
+| Pinned release | 4.330 ms | 3.264 ms |
+
+Across eight fixed image pairs, mean absolute differences were 0.43–0.98 per 8-bit RGB channel. Per-image p99 differences were 6–14. At full pixel size, some rain, lettering and window trim show stronger outlines with spatial reconstruction. The logical color and depth targets plus the spatial HDR output use 110,592,000 bytes for spatial and 99,532,800 bytes for native. These sizes exclude the common output, driver padding and MetalFX scratch. The paired run holds both target sets, so it cannot establish memory residency for either path alone.
+
+The pinned release reproduced all 16 comparison PNGs byte for byte. Its 67 default native route PNGs also matched the previous published game revision byte for byte.
+
+The spatial path stays in the offscreen diagnostic. A playable quality decision requires motion review, separate residency measurements and warm presentation measurements at a matched output size.

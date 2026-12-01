@@ -6,18 +6,22 @@ enum GameArguments: Equatable {
     case windowSmoke(intervalsURL: URL?)
     case smoke(outputDirectory: String?)
     case benchmark(width: Int, height: Int, profileRenderPasses: Bool = false)
+    case spatialComparison(outputDirectory: String?)
     case doorwayQA(outputDirectory: String?)
     case cameraMatrix(outputDirectory: String?, trace: Bool, coverage: Bool)
     case districtFrames(outputDirectory: String)
     case materialQA(outputDirectory: String)
 
-    static let usage = "Usage: monsoon-republic [--record-presentation NEW_FILE | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT [--profile-render-passes] | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--trace | --coverage] [--output-dir NEW_DIRECTORY] | --district-frames --output-dir NEW_DIRECTORY | --material-qa --output-dir NEW_DIRECTORY]"
+    static let usage = "Usage: monsoon-republic [--record-presentation NEW_FILE | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT [--profile-render-passes] | --compare-spatial-4k [--output-dir NEW_DIRECTORY] | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--trace | --coverage] [--output-dir NEW_DIRECTORY] | --district-frames --output-dir NEW_DIRECTORY | --material-qa --output-dir NEW_DIRECTORY]"
 
     static func parse(_ args: [String]) throws -> GameArguments {
         switch args {
         case []: return .play(intervalsURL: nil)
         case ["--window-smoke"]: return .windowSmoke(intervalsURL: nil)
         case ["--smoke"]: return .smoke(outputDirectory: nil)
+        case ["--compare-spatial-4k"]: return .spatialComparison(outputDirectory: nil)
+        case let a where a.count == 3 && a[0] == "--compare-spatial-4k" && a[1] == "--output-dir" && !a[2].isEmpty:
+            return .spatialComparison(outputDirectory: a[2])
         case ["--doorway-qa"]: return .doorwayQA(outputDirectory: nil)
         case ["--camera-matrix"]: return .cameraMatrix(outputDirectory: nil, trace: false, coverage: false)
         case ["--camera-matrix", "--trace"]: return .cameraMatrix(outputDirectory: nil, trace: true, coverage: false)
