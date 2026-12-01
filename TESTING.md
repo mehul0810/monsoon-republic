@@ -295,11 +295,13 @@ scene and sampling schedule.
    the key there, and switch back. Check that movement resumes only on fresh input.
 
 To record display intervals, invoke the executable with `--record-presentation NEW_FILE`
-before starting a manual playtest. Close the window normally to save. The console reports
-valid presentation timestamps, submission count and the pixel dimensions observed for those
-callbacks. The recorder retains up to 8,193 submissions, writes positive intervals between
-adjacent submissions with valid callbacks, and skips intervals across focus changes. Missing
-callbacks and a size change limit interpretation. A new file is written only if intervals exist.
+before starting a manual playtest. Close the window normally to save. The shared AEGIS recorder
+retains up to 10,000 submissions and writes intervals between adjacent valid presentations,
+excluding the interval across each focus pause. Keep the console summary with the interval
+file. It reports drawable dimensions, missing or invalid callbacks, pause boundaries,
+submissions beyond the limit, sampled process footprint and Metal allocation, and thermal state.
+The two memory readings can overlap. Short peaks between samples may be missed. Missing
+callbacks and a size change limit interpretation, and an empty file has no cadence evidence.
 
 Run `python3 .build/checkouts/aegis-engine/Scripts/analyze-frame-intervals.py --fps 60 NEW_FILE`
 to compare the measured intervals against 16.67 ms. The built-in M1 Max display previously

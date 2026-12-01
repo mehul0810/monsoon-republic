@@ -1,4 +1,5 @@
 import AegisCore
+import AegisPlatform
 import AppKit
 import MetalKit
 import MonsoonMissions
@@ -84,12 +85,10 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   let summary = NSTextField(labelWithString: "")
   let hint = NSTextField(labelWithString: "")
   let recordURL: URL?
-  private var presented: [Double?] = []
-  private var sizes = Set<String>()
-  private var submittedAfterPause = Set<Int>()
+  private var capture: NativePresentationCapture?
+  private var startsPresentationSegment = false
   private var previous: Double?
   private let slots = DispatchSemaphore(value: 3)
-  private var saved = false
   init(_ renderer: QuarterPlayRenderer, layout: StreetLayout, room: StreetInterior, output: URL?) {
     self.renderer = renderer
     view = QuarterPlayView(device: renderer.device, layout: layout)
@@ -118,6 +117,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     view.colorPixelFormat = .bgra8Unorm_srgb
     view.framebufferOnly = true
     view.preferredFramesPerSecond = 60
+    if recordURL != nil { capture = NativePresentationCapture(device: renderer.device) }
     window.contentView = view
     let panel = NSVisualEffectView()
     panel.material = .hudWindow
@@ -154,7 +154,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     view.delegate = self
   }
   func windowDidResignKey(_ note: Notification) {
-    if recordURL != nil { submittedAfterPause.insert(presented.count) }
+    if capture != nil { startsPresentationSegment = true }
     view.releaseLook()
     previous = nil
     view.isPaused = true
@@ -243,18 +243,9 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       summary.stringValue = "Rendering stopped: \(error)"
       return
     }
-    if recordURL != nil, presented.count < 8193 {
-      let index = presented.count
-      presented.append(nil)
-      let size = "\(drawable.texture.width) × \(drawable.texture.height)"
-      drawable.addPresentedHandler { [weak self] display in
-        let time = display.presentedTime
-        Task { @MainActor in
-          guard let self, time.isFinite, time > 0 else { return }
-          self.presented[index] = time
-          self.sizes.insert(size)
-        }
-      }
+    if let capture {
+      capture.observe(drawable, startsSegment: startsPresentationSegment)
+      startsPresentationSegment = false
     }
     let semaphore = slots
     command.addCompletedHandler { _ in semaphore.signal() }
@@ -262,21 +253,13 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     command.commit()
   }
   private func save() {
-    guard let recordURL, !saved else { return }
-    saved = true
-    let intervals = presented.indices.dropFirst().compactMap { i -> String? in
-      guard !submittedAfterPause.contains(i), let a = presented[i - 1], let b = presented[i], b > a
-      else { return nil }
-      return String((b - a) * 1000)
-    }
-    print(
-      "Presentation callbacks \(presented.compactMap{$0}.count)/\(presented.count); dimensions \(sizes.sorted()); \(intervals.count) adjacent intervals"
-    )
-    guard !intervals.isEmpty else { return }
+    guard let recordURL, let report = capture?.finish() else { return }
+    print(report.summary)
     do {
-      try Data((intervals.joined(separator: "\n") + "\n").utf8).write(
-        to: recordURL, options: .withoutOverwriting)
-    } catch { print("Could not save intervals: \(error)") }
+      try report.writeIntervals(to: recordURL)
+    } catch {
+      FileHandle.standardError.write(Data("Presentation capture failed: \(error)\n".utf8))
+    }
   }
 }
 
