@@ -356,6 +356,11 @@ Record the panel mode separately and use a 4K-capable display for a 4K display c
 The replay prepares simulation states before the first lap. Run the hands-on route
 separately to include live simulation and input in the workload.
 
+The window starts with Metal display-link scheduling when its backing layer is available.
+During live play, resize or move the window to another display, then verify movement, camera
+changes, and restart. A size or display change switches to MetalKit scheduling for the rest
+of that session. A recording marks the scheduler switch as a segment boundary.
+
 For the prepared lap that greets Dev outside before entering, append `--visit-dev` to
 `--replay-presentation-4k NEW_FILE`. Keep its measurements separate from the original
 through-route. The recorded 4K results in PERFORMANCE.md used the through-route. Both

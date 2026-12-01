@@ -79,7 +79,7 @@ final class QuarterPlayView: MTKView {
 
 @MainActor
 private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDelegate,
-  MTKViewDelegate
+  MTKViewDelegate, @preconcurrency CAMetalDisplayLinkDelegate
 {
   let renderer: QuarterPlayRenderer
   let view: QuarterPlayView
@@ -92,6 +92,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   private var capture: NativePresentationCapture?
   private var startsPresentationSegment = false
   private var previous: Double?
+  private var displayLink: CAMetalDisplayLink?
   private let slots = DispatchSemaphore(value: 3)
   private let replayCommands = DispatchGroup()
   private let replayCommandFailed = OSAllocatedUnfairLock(initialState: false)
@@ -172,20 +173,27 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     ])
     window.center()
     view.delegate = self
+    if let layer = view.layer as? CAMetalLayer {
+      view.isPaused = true
+      let link = CAMetalDisplayLink(metalLayer: layer)
+      link.delegate = self
+      link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
+      link.preferredFrameLatency = 1
+      link.isPaused = true
+      displayLink = link
+      link.add(to: .main, forMode: .common)
+    }
     window.makeKeyAndOrderFront(nil)
     window.makeFirstResponder(view)
     NSApp.activate()
   }
   func windowDidResignKey(_ note: Notification) {
     if replay != nil, replaySubmitted > 0, !replayFinished { failReplay("window lost focus") }
-    if capture != nil { startsPresentationSegment = true }
-    view.releaseLook()
-    previous = nil
-    view.isPaused = true
+    pauseForFocusLoss()
   }
   func windowDidBecomeKey(_ note: Notification) {
     previous = nil
-    view.isPaused = false
+    setRenderingPaused(false)
   }
   func windowDidChangeOcclusionState(_ note: Notification) {
     if replay != nil, replaySubmitted > 0, !replayFinished,
@@ -195,11 +203,36 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   }
   func windowDidChangeScreen(_ note: Notification) {
     if replay != nil, replaySubmitted > 0, !replayFinished { failReplay("window changed displays") }
+    useMetalKitForResizing()
+  }
+  func windowWillStartLiveResize(_ note: Notification) {
+    useMetalKitForResizing()
+  }
+  func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
+    useMetalKitForResizing()
   }
   func applicationDidResignActive(_ note: Notification) {
     if replay != nil, replaySubmitted > 0, !replayFinished { failReplay("app lost focus") }
+    pauseForFocusLoss()
+  }
+  func applicationDidBecomeActive(_ note: Notification) {
+    if window.isKeyWindow { setRenderingPaused(false) }
+  }
+  private func pauseForFocusLoss() {
+    if capture != nil { startsPresentationSegment = true }
     view.releaseLook()
     previous = nil
+    setRenderingPaused(true)
+  }
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    if replay != nil, !replayFinished { failReplay("window closed early") }
+    invalidateDisplayLink()
+    return true
+  }
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    if replay != nil, !replayFinished { failReplay("app quit early") }
+    invalidateDisplayLink()
+    return .terminateNow
   }
   func windowWillClose(_ note: Notification) {
     if replay != nil, !replayFinished { failReplay("window closed early") }
@@ -212,8 +245,32 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     view.releaseLook()
     save()
   }
-  func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {}
+  private func setRenderingPaused(_ paused: Bool) {
+    if let displayLink { displayLink.isPaused = paused }
+    else { view.isPaused = paused }
+  }
+  private func invalidateDisplayLink() {
+    let link = displayLink
+    displayLink = nil
+    link?.invalidate()
+  }
+  private func useMetalKitForResizing() {
+    guard replay == nil, displayLink != nil else { return }
+    // A resized pool can drop display-link presentations. Keep MetalKit in charge after a resize.
+    invalidateDisplayLink()
+    previous = nil
+    if capture != nil { startsPresentationSegment = true }
+    view.isPaused = !(window.isKeyWindow && NSApp.isActive)
+  }
   func draw(in _: MTKView) {
+    guard displayLink == nil else { return }
+    renderFrame(timedByDisplayLink: false) { view.currentDrawable }
+  }
+  func metalDisplayLink(_ link: CAMetalDisplayLink, needsUpdate update: CAMetalDisplayLink.Update) {
+    guard link === displayLink else { return }
+    renderFrame(timedByDisplayLink: true) { update.drawable }
+  }
+  private func renderFrame(timedByDisplayLink: Bool, _ nextDrawable: () -> (any CAMetalDrawable)?) {
     guard window.isKeyWindow, replay.map({ replaySubmitted < $0.totalSubmissions }) ?? true else { return }
     if let replay {
       guard NSApp.isActive, window.occlusionState.contains(.visible), window.screen != nil else {
@@ -278,7 +335,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     let visibleHint = replay == nil ? controls : "4K presentation replay · " + s.cityClock.display
     if hint.stringValue != visibleHint { hint.stringValue = visibleHint }
     guard slots.wait(timeout: .now()) == .success else { return }
-    guard let drawable = view.currentDrawable, let command = renderer.queue.makeCommandBuffer()
+    guard let drawable = nextDrawable(), let command = renderer.queue.makeCommandBuffer()
     else {
       slots.signal()
       return
@@ -291,7 +348,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     do { try renderer.encode(s, into: drawable.texture, command: command) } catch {
       slots.signal()
       if replay != nil { failReplay("rendering stopped: \(error)") }
-      view.isPaused = true
+      setRenderingPaused(true)
       view.releaseLook()
       summary.stringValue = "Rendering stopped: \(error)"
       return
@@ -316,12 +373,18 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     } else {
       command.addCompletedHandler { _ in semaphore.signal() }
     }
-    command.present(drawable)
-    command.commit()
+    if timedByDisplayLink {
+      command.commit()
+      command.waitUntilScheduled()
+      drawable.present()
+    } else {
+      command.present(drawable)
+      command.commit()
+    }
     if let replay {
       replaySubmitted += 1
       if replaySubmitted == replay.totalSubmissions {
-        view.isPaused = true
+        setRenderingPaused(true)
         finishReplay(replay, deadline: .now() + .seconds(2))
       }
     }
@@ -346,12 +409,14 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       failReplay("could not save presentation capture: \(error)")
     }
     replayFinished = true
+    // Invalidate before AppKit tears down the window and its backing layer.
+    invalidateDisplayLink()
     print("Completed one warm-up lap and \(QuarterPresentationReplay.recordedLaps) recorded laps.")
     NSApp.terminate(nil)
   }
 
   private func failReplay(_ reason: String) -> Never {
-    view.isPaused = true
+    setRenderingPaused(true)
     view.releaseLook()
     if let report = capture?.finish() { print(report.summary) }
     FileHandle.standardError.write(Data("4K presentation replay failed: \(reason)\n".utf8))
