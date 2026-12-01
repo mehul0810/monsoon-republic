@@ -188,11 +188,15 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     objective.advance(s.scene)
     let title =
       objective.stage == .visitRoom && !s.scene.driving
-      ? "Enter Varsha Tea under the teal awning" : objective.instruction
+      ? "Enter Varsha Tea under the teal awning"
+      : objective.stage == .visitRoom
+        ? "Stop and return to Varsha Tea"
+        : (objective.stage == .driveToMarker && !s.scene.driving
+          ? "Return to the hatchback" : objective.instruction)
     let help =
       s.scene.driving
-      ? "\(s.scene.speed < -0.03 ? "R · " : "")\(Int((abs(s.scene.speed)*3.6).rounded())) km/h · W accelerate · S brake / reverse · A D steer · E exit stopped"
-      : "WASD move · Shift sprint · C / Ctrl crouch · E use car · V view"
+      ? "\(s.scene.speed < -0.03 ? "R · " : "")\(Int((abs(s.scene.speed)*3.6).rounded())) km/h · W accelerate · S brake / reverse · A D steer"
+      : "WASD move · Shift sprint · C / Ctrl crouch · Z squat · Space jump · V view"
     let visitingCounter =
       !s.scene.driving && objective.stage == .driveToMarker
       && s.layout.interiors[DistrictLayout.bootstrapRoomIndex]?.bounds.contains(
@@ -204,9 +208,9 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         : s.dispensing
           ? "Pouring chai · Hold F to fill · G counter view"
           : "Hold F to pour cutting chai · Hold G for counter view") : nil
-    let greeting = s.canGreetDev ? "E · Greet Dev" : nil
+    let contextAction = s.interaction.prompt
     let text =
-      service ?? greeting
+      service ?? contextAction
       ?? ((s.eventTime > 0 ? s.event + "   ·   " : "")
         + (visitingCounter && s.teaFill < 1
           ? "Try the brass tea urn, or return to the car" : title))

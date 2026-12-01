@@ -25,7 +25,7 @@ private func look(_ eye: V3, _ target: V3) -> simd_float4x4 {
 private struct PlayUniform {
   var vp = identity, light = identity, model = identity, inverseVP = identity
   var eye = V4.zero, color = V4(repeating: 1), surface = V4.zero, motion = V4.zero, phase = V4.zero,
-    interaction = V4.zero
+    interaction = V4.zero, posture = V4.zero
 }
 private struct PlayDraw {
   let vertices: any MTLBuffer
@@ -70,7 +70,8 @@ struct QuarterViewpoint {
         padding: 0.15))
     let aim = anchor + right * lateral
     let onFoot = 1.23 - 0.14 * near - 0.37 * s.crouch
-    let target = V3(aim.x, ground + onFoot * (1 - drive) + drive, aim.y)
+    let target = V3(
+      aim.x, ground + (onFoot + s.jumpHeight * 0.68 - s.squat * 0.18) * (1 - drive) + drive, aim.y)
     let distance = ((3.45 - 0.71 * near) * (1 - drive) + 6.6 * drive) * s.zoomScale
     let direction = V3(-f.x * cos(s.pitch), sin(s.pitch), -f.y * cos(s.pitch))
     let arm = FollowCamera.clearDistance(
@@ -106,6 +107,12 @@ final class QuarterPlayRenderer {
   private let devPoses: any MTLBuffer
   private let devCount: Int
   private let resident: [PlayDraw]
+  private struct WalkingMesh {
+    let parts: [PlayDraw]
+    let poses: any MTLBuffer
+    let count: Int
+  }
+  private let pedestrians: [[WalkingMesh]]
   private let outfitPoses: any MTLBuffer
   private let outfitCount: Int
   private var outfit: [PlayDraw] = []
@@ -232,7 +239,7 @@ final class QuarterPlayRenderer {
     }
     let player = try DistrictDecoration.authoredMesh("kavya")
     poseCount = player.vertices.count
-    func readPoses(_ name: String, count: Int, clips: Int = 7) throws -> any MTLBuffer {
+    func readPoses(_ name: String, count: Int, clips: Int = 9) throws -> any MTLBuffer {
       let url = try DistrictDecoration.quarterResource(name, extension: "poses")
       let data = try Data(contentsOf: url, options: .mappedIfSafe)
       let header = data.prefix(16)
@@ -245,6 +252,16 @@ final class QuarterPlayRenderer {
         })
       else { throw QuarterDrawError.invalidPose }
       return buf
+    }
+    pedestrians = try PavementWalker.initial.map { walker in
+      try ["", "-outfit"].map { suffix in
+        let name = walker.name + suffix
+        let mesh = try DistrictDecoration.authoredMesh(name)
+        return WalkingMesh(
+          parts: try draws(mesh, clothing: !suffix.isEmpty),
+          poses: try readPoses(name, count: mesh.vertices.count, clips: 2),
+          count: mesh.vertices.count)
+      }
     }
     let shopkeeper = try DistrictDecoration.authoredMesh("dev")
     devCount = shopkeeper.vertices.count
@@ -315,6 +332,7 @@ final class QuarterPlayRenderer {
     let lightView = look(lightTarget + simd_normalize(V3(-0.54, 0.80, -0.28)) * 46, lightTarget)
     u.light = simd_float4x4(diagonal: [1 / 26, 1 / 26, -1 / 92, 1]) * lightView
     u.interaction = [s.teaReach, s.teaFill, s.dispensing ? 1 : 0, 0]
+    u.posture = [s.squat, min(1, s.jumpHeight * 2.1), 0, 0]
     u.motion = [s.crouch, s.stride, s.sprint, s.scene.driving ? 1 : 0]
     u.phase = [s.time / 3.4, s.gait / (2 * Float.pi), 0, 0]
     let car = s.scene.car
@@ -340,7 +358,7 @@ final class QuarterPlayRenderer {
       s.scene.driving
       ? modelCar * translate(driverAnchor) * rotate(.pi, [0, 1, 0])
       : translate([
-        s.scene.player.position.x, QuarterSession.floor(at: s.scene.player.position),
+        s.scene.player.position.x, QuarterSession.floor(at: s.scene.player.position) + s.jumpHeight,
         s.scene.player.position.y,
       ]) * rotate(.pi - s.facing, [0, 1, 0])
     var doorAngle: Float = 0
@@ -372,13 +390,18 @@ final class QuarterPlayRenderer {
     func draw(
       _ enc: any MTLRenderCommandEncoder, _ items: [PlayDraw], _ model: simd_float4x4,
       _ animatedCount: Int, _ depthOnly: Bool, _ transparent: Bool = false,
-      residentPose: Bool = false
+      residentPose: Bool = false, walker: PavementWalker? = nil
     ) {
       var material = u
       if residentPose {
         material.interaction = [0, 0, 0, 1]
         material.motion = [0, s.dev.stride, s.dev.gesture, s.dev.seated]
         material.phase.y = s.dev.cycle
+      }
+      if let walker {
+        material.interaction = [0, 0, 0, 2]
+        material.motion = [0, walker.pace, 0, 0]
+        material.phase.y = walker.cycle
       }
       material.model = model
       material.phase.z = Float(animatedCount)
@@ -416,6 +439,16 @@ final class QuarterPlayRenderer {
         translate([pos.x, QuarterSession.floor(at: pos), pos.y])
         * rotate(.pi - s.dev.heading, [0, 1, 0])
       draw(enc, resident, residentModel, devCount, shadowing, residentPose: true)
+      for (walker, meshes) in zip(s.walkers, pedestrians) {
+        let pos = walker.position
+        let model =
+          translate([pos.x, QuarterSession.floor(at: pos), pos.y])
+          * rotate(.pi - walker.heading, [0, 1, 0])
+        for mesh in meshes {
+          enc.setVertexBuffer(mesh.poses, offset: 0, index: 2)
+          draw(enc, mesh.parts, model, mesh.count, shadowing, walker: walker)
+        }
+      }
       draw(enc, body, modelCar, 0, shadowing)
       draw(enc, door, modelDoor, 0, shadowing)
       for z: Float in [-1.26, 1.26] {

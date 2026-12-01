@@ -105,8 +105,8 @@ final class MotionControlTests: XCTestCase {
       contentsOf: DistrictDecoration.quarterResource("kavya-outfit", extension: "poses"))
     let count = mesh.vertices.count
     XCTAssertEqual(mesh.materials.count, 7)
-    XCTAssertEqual(data.count, 16 + 84 * count * 12)
-    guard data.count == 16 + 84 * count * 12 else { return }
+    XCTAssertEqual(data.count, 16 + 108 * count * 12)
+    guard data.count == 16 + 108 * count * 12 else { return }
     func heightRange(_ frame: Int) -> ClosedRange<Int> {
       let heights = (0..<count).map { i in
         Int(
@@ -132,8 +132,8 @@ final class MotionControlTests: XCTestCase {
       let mesh = try DistrictDecoration.authoredMesh(name)
       let data = try Data(contentsOf: DistrictDecoration.quarterResource(name, extension: "poses"))
       let count = mesh.vertices.count
-      XCTAssertEqual(data.count, 16 + 84 * count * 12)
-      guard data.count == 16 + 84 * count * 12 else { continue }
+      XCTAssertEqual(data.count, 16 + 108 * count * 12)
+      guard data.count == 16 + 108 * count * 12 else { continue }
       let pose = data.withUnsafeBytes { bytes in
         (0..<count).map { i -> SIMD3<Float> in
           let start = 16 + (72 * count + i) * 12
@@ -353,8 +353,8 @@ final class MotionControlTests: XCTestCase {
     let data = try Data(contentsOf: DistrictDecoration.quarterResource("kavya", extension: "poses"))
     let count = mesh.vertices.count
     XCTAssertEqual(data.prefix(4), Data("KVP1".utf8))
-    XCTAssertEqual(data.count, 16 + count * 12 * 84)
-    guard data.count == 16 + count * 12 * 84 else { return }
+    XCTAssertEqual(data.count, 16 + count * 12 * 108)
+    guard data.count == 16 + count * 12 * 108 else { return }
     func position(_ clip: Int, _ frame: Int, _ v: Int, _ axis: Int) -> Int {
       let offset = 16 + ((clip * 12 + frame) * count + v) * 12 + axis * 2
       return Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: Int16.self) })

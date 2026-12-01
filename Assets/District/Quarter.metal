@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct VertexOut { float4 position [[position]]; float3 world, normal; float2 uv; float3 color; float4 light; };
 
@@ -33,8 +33,10 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         int count=int(u.phase.z);
         float3x2 pose=poseSample(poses,id,count,0,u.phase.x);
         pose+=(poseSample(poses,id,count,1,u.phase.y)-pose)*u.motion.y;
-        pose+=(poseSample(poses,id,count,2,0)-pose)*u.motion.w;
-        pose+=(poseSample(poses,id,count,3,u.phase.x)-pose)*u.motion.z;
+        if(u.interaction.w<1.5) {
+            pose+=(poseSample(poses,id,count,2,0)-pose)*u.motion.w;
+            pose+=(poseSample(poses,id,count,3,u.phase.x)-pose)*u.motion.z;
+        }
         p=float3(pose[0].x,pose[1].x,pose[2].x);n=float3(pose[0].y,pose[1].y,pose[2].y);
     } else if(u.phase.z>0) {
         int count=int(u.phase.z);
@@ -43,6 +45,8 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         float3x2 low=poseSample(poses,id,count,3,u.phase.x), creep=poseSample(poses,id,count,4,u.phase.y);
         float3x2 upright=idle+(walk+(run-walk)*u.motion.z-idle)*u.motion.y;
         float3x2 result=upright+(low+(creep-low)*u.motion.y-upright)*u.motion.x;
+        if(u.posture.x>0) result+=(poseSample(poses,id,count,7,u.phase.x)-result)*u.posture.x;
+        if(u.posture.y>0) result+=(poseSample(poses,id,count,8,u.phase.x)-result)*u.posture.y;
         if(u.interaction.x>0) result+=(poseSample(poses,id,count,6,u.phase.x)-result)*u.interaction.x;
         if(u.motion.w>0) result+=(poseSample(poses,id,count,5,0)-result)*u.motion.w;
         p=float3(result[0].x,result[1].x,result[2].x);n=float3(result[0].y,result[1].y,result[2].y);

@@ -5,6 +5,7 @@ import simd
 struct QuarterInput {
   private var held = Set<UInt16>()
   private var suppressed = Set<UInt16>()
+  var jump = false
   var interact = false
   var changeView = false
   var reset = false
@@ -16,12 +17,14 @@ struct QuarterInput {
       held.remove(code)
       suppressed.remove(code)
     } else if !repeated, !suppressed.contains(code), held.insert(code).inserted {
+      if code == 49 { jump = true }
       if code == 9 { changeView = true }
       if code == 14 { interact = true }
       if code == 15 { reset = true }
     }
   }
   mutating func clear() {
+    jump = false
     suppressed.formUnion(held)
     held.removeAll()
     interact = false
@@ -37,6 +40,7 @@ struct QuarterInput {
   var serveTea: Bool { held.contains(3) }  // F
   var counterView: Bool { held.contains(5) }  // G
   var turn: Float { down(7) - down(12) }
+  var squat: Bool { held.contains(6) }  // Z
   var crouch: Bool { control || held.contains(8) }
 }
 
@@ -78,10 +82,15 @@ struct QuarterSession {
   private var clock = FixedStepClock()
   static let shelf = Bounds([15.1, 2.1], [17.1, 3.3])
   static let shelfHeight: Float = 1.38
+  private var lastWalkVelocity = SIMD2<Float>.zero
   var dev = TeaResident()
+  var walkers = PavementWalker.initial
+  var jumpHeight: Float = 0
+  var verticalSpeed: Float = 0
+  var squat: Float = 0
   static let ritu = SIMD2<Float>(-8.56, -23.8)
   var canGreetDev: Bool {
-    !scene.driving && transfer == nil && dev.canGreet(scene.player.position)
+    !scene.driving && jumpHeight == 0 && transfer == nil && dev.canGreet(scene.player.position)
       && FollowCamera.clearDistance(
         from: scene.player.position, toward: dev.position,
         blockers: layout.pedestrianObstacles, padding: 0.05) >= simd_distance(
@@ -97,7 +106,8 @@ struct QuarterSession {
   var canServeTea: Bool {
     let p = scene.player.position
     let handSide = Self.tap.y - 0.18
-    return !scene.driving && transfer == nil && crouch < 0.05 && !input.crouch
+    return !scene.driving && jumpHeight == 0 && squat < 0.05 && !input.squat && transfer == nil
+      && crouch < 0.05 && !input.crouch
       && input.axes == .zero
       && p.x >= Self.tap.x - 0.90 && p.x <= Self.tap.x - 0.19
       && abs(p.y - handSide) < 0.55
@@ -164,6 +174,7 @@ struct QuarterSession {
       !layout.pedestrianObstacles.contains(where: { $0.contains(p, margin: radius) }),
       simd_distance_squared(p, dev.position) >= 0.59 * 0.59,
       simd_distance_squared(p, Self.ritu) >= 0.48 * 0.48,
+      !walkers.contains(where: { simd_distance($0.position, p) < 0.64 }),
       !TeaResident.stool.contains(p, margin: radius),
       !Self.serviceCounter.contains(p, margin: radius),
       !Self.benchLegs.contains(where: { $0.contains(p, margin: radius) }),
@@ -193,7 +204,7 @@ struct QuarterSession {
         return false
       }
     }
-    for resident in [dev.position, Self.ritu] {
+    for resident in [dev.position, Self.ritu] + walkers.map(\.position) {
       let d = resident - pose.position
       if abs(simd_dot(d, f)) < 2.43 && abs(simd_dot(d, side)) < 1.15 { return false }
     }
@@ -203,68 +214,76 @@ struct QuarterSession {
     event = text
     eventTime = 1.6
   }
-  private mutating func interact() {
-    if canGreetDev {
-      dev.greet()
-      message("Dev raises a hand in welcome")
-      return
+  enum Interaction {
+    case greet, enter
+    case leave(SIMD2<Float>)
+    case unavailable(String)
+    var prompt: String? {
+      switch self {
+      case .greet: "E · Greet Dev"
+      case .enter: "E · Enter hatchback"
+      case .leave: "E · Leave hatchback"
+      case .unavailable: nil
+      }
     }
+  }
+  var interaction: Interaction {
+    guard transfer == nil && jumpHeight == 0 else { return .unavailable("") }
+    if canGreetDev { return .greet }
     let car = scene.car
     let side = SIMD2(-car.forward.y, car.forward.x)
+    let door = car.position + side * 1.48
     if scene.driving {
-      guard abs(scene.speed) < 0.4 else {
-        message("Stop before getting out")
-        return
-      }
-      let p = car.position + side * 1.48
-      let doorClear =
-        FollowCamera.clearDistance(
-          from: car.position, toward: p,
-          blockers: layout.pedestrianObstacles, padding: 0.28) >= 1.479
-      if doorClear && clearWalk(p, height: 1.66) {
-        scene.player = Pose(position: p, heading: car.heading)
-        transfer = DriverTransfer(entering: false, outside: p, heading: car.heading)
-        scene.driving = false
-        scene.speed = 0
-        facing = car.heading
-        yaw = car.heading
-        input.clear()
-        brakeLights = false
-        directionDelay = 0
-        pitchLoad = 0
-        rollLoad = 0
-        message("On foot")
-        return
-      }
-      message("Driver’s door is obstructed")
-    } else {
-      guard simd_distance(scene.player.position, car.position) < 2.7 else {
-        message("Move closer to the car")
-        return
-      }
-      // Interacting across the shop wall cannot board the car.
-      let span = simd_distance(car.position, scene.player.position)
+      guard abs(scene.speed) < 0.4 else { return .unavailable("Stop before getting out") }
       guard
         FollowCamera.clearDistance(
-          from: scene.player.position, toward: car.position, blockers: layout.pedestrianObstacles)
-          >= span - 0.001
-      else { return }
-      let door = car.position + side * 1.48
-      let approach =
-        car.position + side * 1.48 + car.forward
-        * simd_dot(scene.player.position - car.position, car.forward)
-      guard clearWalk(door, height: 1.66), clearWalk(approach, height: 1.66),
-        simd_dot(scene.player.position - car.position, side) >= 0
-          || abs(simd_dot(scene.player.position - car.position, car.forward)) >= 2.17
-      else {
-        message("Approach the driver’s door")
-        return
-      }
+          from: car.position, toward: door,
+          blockers: layout.pedestrianObstacles, padding: 0.28) >= 1.479,
+        clearWalk(door, height: 1.66)
+      else { return .unavailable("Driver’s door is obstructed") }
+      return .leave(door)
+    }
+    let p = scene.player.position
+    let span = simd_distance(p, car.position)
+    guard span < 2.7 else { return .unavailable("Move closer to the car") }
+    guard
+      FollowCamera.clearDistance(
+        from: p, toward: car.position, blockers: layout.pedestrianObstacles) >= span - 0.001
+    else { return .unavailable("Move into view of the car") }
+    let offset = p - car.position
+    guard clearWalk(door, height: 1.66),
+      clearWalk(door + car.forward * simd_dot(offset, car.forward), height: 1.66),
+      simd_dot(offset, side) >= 0 || abs(simd_dot(offset, car.forward)) >= 2.17
+    else { return .unavailable("Approach the driver’s door") }
+    return .enter
+  }
+  private mutating func interact() {
+    switch interaction {
+    case .unavailable(let reason):
+      if !reason.isEmpty { message(reason) }
+    case .greet:
+      dev.greet()
+      message("Dev raises a hand in welcome")
+    case .leave(let point):
+      scene.player = Pose(position: point, heading: scene.car.heading)
+      transfer = DriverTransfer(entering: false, outside: point, heading: facing)
+      scene.driving = false
+      scene.speed = 0
+      facing = scene.car.heading
+      yaw = facing
+      input.clear()
+      brakeLights = false
+      directionDelay = 0
+      pitchLoad = 0
+      rollLoad = 0
+      message("On foot")
+    case .enter:
       transfer = DriverTransfer(entering: true, outside: scene.player.position, heading: facing)
       scene.driving = true
       scene.speed = 0
-      yaw = car.heading
+      yaw = scene.car.heading
       crouch = 0
+      squat = 0
       input.clear()
       message("Driving")
     }
@@ -287,6 +306,14 @@ struct QuarterSession {
       if !scene.driving && transfer == nil { shoulderView.toggle() }
     }
     dev.advance(dt, player: scene.player.position, onFoot: !scene.driving && transfer == nil)
+    for i in walkers.indices {
+      let other = walkers[1 - i].position
+      walkers[i].advance(
+        dt, player: scene.driving ? nil : scene.player.position, car: scene.car, other: other,
+        playerVelocity: lastWalkVelocity)
+    }
+    let jumpPressed = input.jump
+    input.jump = false
     time += dt
     eventTime = max(0, eventTime - dt)
     if var active = transfer {
@@ -305,8 +332,22 @@ struct QuarterSession {
       drive(dt)
       return
     }
-    let axes = input.axes
-    let wantsLow = input.crouch || Self.shelf.contains(scene.player.position, margin: 0.28)
+    if jumpPressed && jumpHeight == 0 && crouch < 0.05 && squat < 0.05 && !input.crouch
+      && !input.squat
+      && !Self.shelf.contains(scene.player.position, margin: 0.28)
+    {
+      verticalSpeed = 3.75
+    }
+    if jumpHeight > 0 || verticalSpeed > 0 {
+      verticalSpeed -= 9.81 * dt
+      jumpHeight = max(0, jumpHeight + verticalSpeed * dt)
+      if jumpHeight == 0 { verticalSpeed = 0 }
+    }
+    let squatting = input.squat && jumpHeight == 0
+    squat += max(-dt * 4, min(dt * 3.4, (squatting ? 1 : 0) - squat))
+    let axes = squatting ? SIMD2<Float>.zero : input.axes
+    let wantsLow =
+      squatting || input.crouch || Self.shelf.contains(scene.player.position, margin: 0.28)
     let target: Float = wantsLow ? 1 : 0
     crouch += min(dt * 5, max(-dt * 5, target - crouch))
     let speed: Float = crouch > 0.05 ? 1.30 : (input.shift ? 5.5 : 2.25)
@@ -320,13 +361,14 @@ struct QuarterSession {
     }
     let start = scene.player.position
     var p = start
-    let height = 1.66 - 0.295 * crouch
+    let height = 1.66 - 0.295 * crouch + jumpHeight
     for axis in 0..<2 {
       var next = p
       next[axis] += wish[axis] * speed * dt
       if clearWalk(next, height: height) { p = next }
     }
     let d = p - start
+    lastWalkVelocity = d / dt
     let velocity = simd_length(d) / dt
     let strideLength: Float = crouch > 0.1 ? 1.10 : (input.shift ? 2.78 : 1.66)
     gait = (gait + simd_length(d) * 2 * .pi / strideLength).remainder(dividingBy: 2 * .pi)

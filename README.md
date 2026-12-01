@@ -22,6 +22,7 @@ the right-hand door to step out. The lower-left guide tracks the objective.
 | Walk forward, backward or sideways relative to the camera | WASD or arrow keys |
 | Look around | Click the scene, then move the mouse or trackpad. Q/X also rotate the view. |
 | Walking camera | V switches between shoulder and centered wide views. Scroll adjusts distance. |
+| Jump / stationary squat | Space jumps once. Hold Z to squat and release it to stand. |
 | Sprint / crouch | Hold Shift / hold C or Control |
 | Enter or leave the car | E, close to the car or nearly stopped |
 | Drive | W accelerates, S brakes to a short standstill then reverses, A/D steer about the rear axle |
@@ -31,7 +32,7 @@ the right-hand door to step out. The lower-left guide tracks the objective.
 | Release mouse / close | Escape releases captured input. A second Escape closes the window. |
 
 Kavya uses baked V14 vertex poses for standing, walking, running, crouching, sitting and working the tea tap.
-A separate original canvas overshirt, twill trousers and shoes follow the same baked motion. Dev gets up from his stool to meet an arriving visitor, yields in the doorway and returns to his seat. Ritu holds her original standing pose across the district. The car has an articulated right-hand
+A separate original canvas overshirt, twill trousers and shoes follow the same baked motion. Dev gets up from his stool to meet an arriving visitor, yields in the doorway and returns to his seat. Mei and Amara pass on the shop pavement in separately fitted berry and ochre outfits. They yield to visitors and wait before turning. Ritu holds her original standing pose across the district. The car has an articulated right-hand
 door, curved shell, laminated glazing, wrapped lamps, steered front wheels and a fitted driver seat.
 The unbranded body, rims and fictional VQ 204 plates are authored locally with
 `python3 Scripts/build-quarter-car.py`. Varsha Tea has two divided display cabinets and

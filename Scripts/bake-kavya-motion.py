@@ -40,9 +40,9 @@ def body_weights(scene, body, vertices, triangle_budget=3000):
         bpy.data.meshes.remove(mesh)
 
 
-def bake(scene, body, vertices, body_count, floor, destination, shop_resident=False):
+def bake(scene, body, vertices, body_count, floor, destination, shop_resident=False, pedestrian=False):
     rig = body.parent
-    skin = body_weights(scene, body, vertices[:body_count], 2450 if shop_resident else 3000)
+    skin = body_weights(scene, body, vertices[:body_count], 1150 if pedestrian else 2450 if shop_resident else 3000)
     bones = list(rig.pose.bones)
     names = [b.name for b in bones]
     parents = [names.index(b.parent.name) if b.parent else -1 for b in bones]
@@ -82,8 +82,8 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
     def matrices(mode, phase):
         if mode == 'seat':
             return seated
-        bend = mode in ('low','creep')
-        amp = {'idle':0,'walk':.55,'run':.92,'low':0,'creep':.32,'pour':0,'welcome':0}[mode]
+        bend = mode in ('low','creep','squat','tuck')
+        amp = {'idle':0,'walk':.55,'run':.92,'low':0,'creep':.32,'pour':0,'welcome':0,'squat':0,'tuck':0}[mode]
         a = math.sin(phase)
         angles = {'lumbar':(.30 if bend else (.13 if mode=='run' else .025))+.013*math.cos(phase),
                   'chest':-.07 if bend else .012*math.sin(phase),
@@ -95,6 +95,14 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
             angles['foot'+suffix]=-(angles['thigh'+suffix]+angles['shin'+suffix])*.82
             angles['upper_arm'+suffix]=(-.28 if bend else 0)+amp*.77*swing
             angles['forearm'+suffix]=-.28-(.75 if mode=='run' else .08)-amp*.11*swing
+        if mode in ('squat','tuck'):
+            angles['lumbar']=.40
+            for side in ('.L','.R'):
+                angles['thigh'+side]=-1.32 if mode=='squat' else -.95
+                angles['shin'+side]=2.08 if mode=='squat' else 1.48
+                angles['foot'+side]=-.69
+                angles['upper_arm'+side]=-.85 if mode=='squat' else -.42
+                angles['forearm'+side]=-.60
         if mode == 'welcome':
             angles.update({'upper_arm.R':-.52,'forearm.R':-.91,'neck':.16,'head':.11})
         if mode == 'pour':
@@ -105,13 +113,18 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
         for i,b in enumerate(bones):
             pivot=bind[i].translation
             local=Matrix.Translation(pivot) @ Matrix.Rotation(angles.get(b.name,0),4,'X') @ Matrix.Translation(-pivot)
+            if mode in ('walk','run') and b.name in ('pelvis','chest'):
+                twist=(.065 if mode=='walk' else .102)*a*(1 if b.name=='pelvis' else -1.65)
+                local=local @ Matrix.Translation(pivot) @ Matrix.Rotation(twist,4,'Y') @ Matrix.Translation(-pivot)
             palette.append(palette[parents[i]] @ local if parents[i]>=0 else local)
         return palette
     # Absolute positions in millimetres and unit normals in signed 16-bit storage.
     # Cyclic phase samples are blended in the playable render path.
-    modes=['idle','walk','run','low','creep','seat','pour']
+    modes=['idle','walk','run','low','creep','seat','pour','squat','tuck']
     if shop_resident:
         modes=['idle','walk','seat','welcome']
+    if pedestrian:
+        modes=['idle','walk']
     samples=12
     with destination.open('wb') as out:
         out.write(struct.pack('<4sIII',b'KVP1',len(vertices),len(modes),samples))

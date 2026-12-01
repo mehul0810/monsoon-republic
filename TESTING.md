@@ -243,7 +243,7 @@ Keep inputs and results private; this check does not measure motion or presentat
 ## Varsha Quarter acceptance
 
 The packaged executable is `Monsoon Republic.app/Contents/MacOS/monsoon-republic`. Run
-`--district-frames --output-dir NEW_DIRECTORY` for 38 PNGs at 1024 × 576. The scripted
+`--district-frames --output-dir NEW_DIRECTORY` for 41 PNGs at 1024 × 576. The scripted
 keys and mouse deltas flow through the playable simulation. The native window and image
 export use the same actor deformation, shadows, materials, camera and HDR resolve.
 The native objective and controls panel is an AppKit overlay and appears only in the window.
@@ -264,7 +264,7 @@ scene and sampling schedule.
 1. Open the app and click the street. Move the mouse without dragging, scroll closer and farther,
    and turn the camera roughly 90°. W/S should follow the new view, A/D should strafe, and W+D
    should cover the same distance per second as W. Arrows mirror WASD. Test Shift sprint and
-   C or Control crouch. Check feet, turning and the change of pace at ordinary camera distance.
+   C or Control crouch. Jump with Space, then hold Z to squat. Check that a held Space does not repeat and walking resumes after Z is released. Watch the two pedestrians pass on the pavement. Check feet, turning and the change of pace at ordinary camera distance.
 2. Cross to the teal awning and walk through the Varsha Tea opening. Read the objective before
    and after the threshold. Watch Dev rise and walk from his stool. Press E when the greeting
    appears, pass him, and check that he returns and sits. Inspect dev-seated, dev-rising, both

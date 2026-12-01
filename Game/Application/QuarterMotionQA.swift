@@ -47,6 +47,22 @@ enum QuarterMotionQA {
     try hold(2, 48, "sprint")
     s.input.shift = false
     if visitResident {
+      var motion = s
+      motion.look(dx: 1.6 / 0.0028, dy: 0)
+      motion.input.key(49, pressed: true)
+      for _ in 0..<22 { motion.advance(StreetSimulation.fixedStep) }
+      guard motion.jumpHeight > 0.55 else { throw Failure.route }
+      try sample(motion, "jump")
+      for _ in 0..<45 { motion.advance(StreetSimulation.fixedStep) }
+      guard motion.jumpHeight == 0 else { throw Failure.route }
+      motion.input.key(6, pressed: true)
+      for _ in 0..<30 { motion.advance(StreetSimulation.fixedStep) }
+      try sample(motion, "squat")
+      motion.input.key(6, pressed: false)
+      for _ in 0..<240 { motion.advance(StreetSimulation.fixedStep) }
+      try sample(motion, "pavement-pass")
+    }
+    if visitResident {
       try hold(2, 84)
       guard s.dev.phase == .seated else { throw Failure.route }
       var observer = s

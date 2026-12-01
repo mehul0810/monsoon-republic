@@ -57,7 +57,8 @@ def extract(actor):
             mod.show_render = mod.show_viewport = False
     hero = actor == "Kavya"
     shopkeeper = actor == "Dev"
-    detailed = hero or shopkeeper
+    pedestrian = actor in ("Mei", "Amara")
+    detailed = hero or shopkeeper or pedestrian
     tex = texture(body, 256 if detailed else 128)
     vertices, indices, materials, submeshes = [], [], [], []
     def part(obj, tri_budget, color, mapped=False):
@@ -109,7 +110,7 @@ def extract(actor):
         evaluated.to_mesh_clear()
         bpy.data.objects.remove(temp, do_unlink=True)
         bpy.data.meshes.remove(mesh)
-    part(body, 3000 if hero else 2450 if shopkeeper else 880, (1,1,1), True)
+    part(body, 3000 if hero else 2450 if shopkeeper else 1150 if pedestrian else 880, (1,1,1), True)
     objects = bpy.data.collections[prefix+" | actor"].objects
     scalp = next(o for o in objects if "scalp underlay" in o.name)
     hair = next(o for o in objects if o.type == "CURVE" and "brow" not in o.name)
@@ -146,11 +147,11 @@ def extract(actor):
     if not 1.5 <= height <= 1.95 or len(indices) > (12288 if detailed else 4050):
         raise ValueError((actor,height,len(indices)))
     out = ROOT/"Art"/"Characters"/"v14-street"/(actor+".mesh.json")
-    if hero or actor == "Dev":
+    if detailed:
         import runpy
         out = ROOT/"Assets"/"District"/(actor.lower()+".mesh.json")
         bake = runpy.run_path(str(ROOT/"Scripts"/"bake-kavya-motion.py"))["bake"]
-        bake(scene, body, vertices, body_vertices, floor, out.with_name(actor.lower()+".poses"), shop_resident=not hero)
+        bake(scene, body, vertices, body_vertices, floor, out.with_name(actor.lower()+".poses"), shop_resident=shopkeeper, pedestrian=pedestrian)
     out.write_text(json.dumps(dict(version=5,vertices=vertices,indices=indices,
                                    materials=materials,submeshes=submeshes),separators=(",",":"))+"\n")
     print(actor, "height", height, "triangles",len(indices)//3, "vertices",len(vertices),flush=True)
@@ -160,6 +161,6 @@ if hashlib.sha256(Path(bpy.data.filepath).read_bytes()).hexdigest() != SOURCE_SH
     raise ValueError("Expected the delivered V14 workbench")
 requested = sys.argv[sys.argv.index("--")+1:]
 for name in requested:
-    if name not in ("Dev","Ritu","Kavya"):
+    if name not in ("Dev","Ritu","Kavya","Mei","Amara"):
         raise ValueError(name)
     extract(name)

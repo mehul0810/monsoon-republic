@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import struct
+import sys
 
 import bpy
 import runpy
@@ -17,20 +18,23 @@ EXPECTED = "106009be56edbf8358895d6bada4192a5320a85f97707e45148677f09f1ad633"
 if hashlib.sha256(Path(bpy.data.filepath).read_bytes()).hexdigest() != EXPECTED:
     raise ValueError("Load the delivered V14 workbench before fitting Kavya.")
 
-scene = bpy.data.scenes["NPC V14 | Kavya"]
+actor = sys.argv[sys.argv.index("--")+1] if "--" in sys.argv else "Kavya"
+if actor not in ("Kavya","Mei","Amara"): raise ValueError(actor)
+prefix = actor.lower()
+scene = bpy.data.scenes["NPC V14 | "+actor]
 bpy.context.window.scene = scene
 scene.frame_set(1)
-body = bpy.data.objects["NPC V14 | Kavya | Skin"]
+body = bpy.data.objects["NPC V14 | "+actor+" | Skin"]
 for modifier in body.modifiers:
     if modifier.type == "SUBSURF":
         modifier.show_viewport = False
-base = json.loads((DISTRICT / "kavya.mesh.json").read_text())
+base = json.loads((DISTRICT / (prefix+".mesh.json")).read_text())
 vertices = np.array(base["vertices"], dtype=float)
 skin = base["submeshes"][0]
 tris = np.array(base["indices"][skin["indexStart"]:skin["indexStart"]+skin["indexCount"]]).reshape(-1,3)
 body_weights = runpy.run_path(str(Path(__file__).with_name("bake-kavya-motion.py")))["body_weights"]
 body_count = int(tris.max()) + 1
-bindings = body_weights(scene, body, vertices[:body_count])
+bindings = body_weights(scene, body, vertices[:body_count], 3000 if actor=="Kavya" else 1150)
 arm = [sum(w for name,w in groups if name.startswith(("upper_arm", "forearm", "hand")))
        for groups in bindings] + [0.] * (len(vertices)-body_count)
 
@@ -38,8 +42,10 @@ arm = [sum(w for name,w in groups if name.startswith(("upper_arm", "forearm", "h
 # barycentric coordinates so the same fabric follows all 84 shipped deformation samples.
 x,y,z,nx,ny,nz = vertices[:,:6].T
 arm = np.asarray(arm)
+if actor!="Kavya": y=y*1.65938/y.max()
 hem = .816 + .152*arm + .016*(np.abs(x)/.23)**2
 neckline = 1.361 - .052*np.maximum(0,nz)*np.exp(-(x/.061)**2)
+if actor=="Amara": hem=hem-.096*(1-arm)+.045*arm
 shirt = [y-hem, neckline-y]
 trousers = [y-.084, .895-y, .26-arm]
 shoes = [.109-y]
@@ -49,6 +55,12 @@ materials = [
     ([.108,.138,.147],.82), ([.106,.070,.045],.54), ([.054,.051,.042],.88),
     ([.39,.305,.177],.40),
 ]
+if actor=="Mei":
+    materials[canvas]=([.31,.058,.13],.84)
+    materials[twill]=([.15,.16,.16],.88)
+elif actor=="Amara":
+    materials[canvas]=([.53,.28,.08],.77)
+    materials[twill]=([.043,.088,.12],.82)
 bindings, indices, lookup = [], [[] for _ in materials], {}
 main_edges = {}
 layers = []
@@ -201,12 +213,12 @@ for material in mats:
     rgba=np.stack((rgb,rgb,rgb,np.full_like(rgb,255)),axis=-1)
     material["baseColor"]=dict(width=size,height=size,srgbRGBA=base64.b64encode(rgba.tobytes()).decode())
 mesh=dict(version=5,vertices=mesh_vertices,indices=all_indices,materials=mats,submeshes=subs)
-(DISTRICT/"kavya-outfit.mesh.json").write_text(json.dumps(mesh,separators=(',',':'))+'\n')
-raw=(DISTRICT/"kavya.poses").read_bytes()
+(DISTRICT/(prefix+"-outfit.mesh.json")).write_text(json.dumps(mesh,separators=(',',':'))+'\n')
+raw=(DISTRICT/(prefix+".poses")).read_bytes()
 magic,count,clips,frames=struct.unpack_from('<4sIII',raw)
 assert magic==b'KVP1' and count==len(vertices)
 poses=np.frombuffer(raw,offset=16,dtype='<i2').reshape(clips,frames,count,6)
-with (DISTRICT/"kavya-outfit.poses").open('wb') as out:
+with (DISTRICT/(prefix+"-outfit.poses")).open('wb') as out:
     out.write(struct.pack('<4sIII',magic,len(bindings),clips,frames))
     for clip in range(clips):
         for frame in poses[clip]:
