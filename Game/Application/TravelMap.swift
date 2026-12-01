@@ -21,9 +21,12 @@ struct TravelDestination: Equatable {
   } + RegionalHomes.homes.map { home in
     let family = CityHouseholds.regionalFamilies.first { $0.address == home.id }
     return Self(id:home.id,name:(family?.surname ?? "Courtyard") + " home",kind:"Home",point:home.outside,scale:.region)
-  } + RegionalFootways.routes.compactMap {
-    guard let point = $0.points.last else { return nil }
-    return Self(id: "footway/" + $0.name, name: $0.name, kind: "Footpath", point: point, scale: .region)
+  } + RegionalShops.shops.map { shop in
+    Self(id:shop.id,name:shop.name,kind:"Shop",point:shop.outside,scale:.region)
+  } + RegionalFootways.routes.compactMap { route in
+    guard !RegionalShops.shops.contains(where: { $0.name == route.name }),
+          let point = route.points.last else { return nil }
+    return Self(id: "footway/" + route.name, name: route.name, kind: "Footpath", point: point, scale: .region)
   }
 }
 

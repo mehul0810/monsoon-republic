@@ -93,12 +93,34 @@ struct HouseholdLife {
     return CityHouseholds.regionalFamilies.flatMap { family -> [Resident] in
       guard let room = homes[family.address] else { return [] }
       let center = room.household.reduce(SIMD2<Float>.zero,+) / Float(room.household.count)
-      return zip(family.members,room.household).map { person, point in
+      return family.members.enumerated().map { slot, person in
+        let point = room.household[slot]
         let delta = center-point
+        let homeHeading = atan2(delta.x,-delta.y)
+        let homeName = family.surname+" home"
+        guard let workplace = person.workplace else {
+          let routine = HouseholdRoutine(person:person,family:family,home:point,
+            homeHeading:homeHeading,workHeading:0,route:[],opens:0,closes:0)
+          return Resident(routine:routine,coverage:room.interior.bounds,homeName:homeName,destinationName:nil)
+        }
+        guard let shop = RegionalShops.shops.first(where: { $0.id == workplace }),
+              let junction = shop.approachPath.first,
+              let lane = RegionalFootways.routes.first(where: {
+                $0.points.last == room.outside && $0.points.contains(junction)
+              }), let join = lane.points.firstIndex(of:junction) else {
+          preconditionFailure("Missing authored commute from \(room.id) to \(workplace)")
+        }
+        // Follow the paved home lane back to the shop junction, then go
+        // around the end of the counter on the same floor as the player.
+        var path = Array(room.householdPaths[slot].reversed()) + [room.entry]
+        path.append(contentsOf:lane.points[join...].reversed())
+        path.append(contentsOf:shop.approachPath.dropFirst())
+        path.append(contentsOf:shop.sellerPath)
+        let facing = shop.shopper-shop.seller
         let routine = HouseholdRoutine(person:person,family:family,home:point,
-          homeHeading:atan2(delta.x,-delta.y),workHeading:0,route:[],opens:0,closes:0)
-        return Resident(routine:routine,coverage:room.interior.bounds,
-          homeName:family.surname+" home",destinationName:nil)
+          homeHeading:homeHeading,workHeading:atan2(facing.x,-facing.y),route:path,opens:8*30,closes:17*30)
+        return Resident(routine:routine,coverage:Bounds(path.reduce(point,simd_min),path.reduce(point,simd_max)),
+          homeName:homeName,destinationName:shop.name)
       }
     }
   }()

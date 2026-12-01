@@ -75,7 +75,8 @@ extension QuarterStreetscape {
     let step: Float = 10
     let count = Int(RegionalAtlas.sectorSize / step)
     let grid = RegionalTerrainGrid(origin: sector.lower, columns: count, rows: count, step: step)
-    let holes = RegionalHomes.homes.flatMap { [$0.interior.bounds, $0.ramp] }.filter {
+    let holes = (RegionalHomes.homes.flatMap { [$0.interior.bounds, $0.ramp] }
+      + RegionalShops.shops.flatMap { [$0.interior.bounds, $0.ramp] }).filter {
       $0.upper.x >= sector.lower.x && $0.lower.x <= sector.lower.x + RegionalAtlas.sectorSize
         && $0.upper.y >= sector.lower.y && $0.lower.y <= sector.lower.y + RegionalAtlas.sectorSize
     }

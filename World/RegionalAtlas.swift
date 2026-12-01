@@ -122,6 +122,10 @@ public enum RegionalAtlas {
     }
     let d=ground(o+[10,0]);return a+(d-a)*f.x+(c-d)*f.y
   }
+  /// Bounded paved pedestrian crossing over the Sangam siding.
+  public static let sangamCrossing = Bounds([764,-1282],[770,-1274])
+  public static let sangamRailZ: Float = -1278
+  public static let sangamRailOffsets: [Float] = [-0.8375,0.8375]
   public static func surface(_ p: Point) -> Float {
     if CityPlan.bounds.contains(p) { return 0 }
     let r=carriageway(p)

@@ -36,6 +36,7 @@ extension QuarterStreetscape {
           let mid = a + delta * ((lo + hi) * 0.5)
           guard mid.x >= origin.x, mid.x < origin.x + size,
             mid.y >= origin.y, mid.y < origin.y + size else { continue }
+          if RegionalAtlas.sangamCrossing.contains(mid) { continue }
           func vertex(_ p: SIMD2<Float>) -> V3 {
             [p.x, QuarterSession.floor(at: p) + 0.028, p.y]
           }

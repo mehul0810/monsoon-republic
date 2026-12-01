@@ -1,0 +1,109 @@
+import AegisCore
+import MonsoonWorld
+import simd
+
+/// A seeded day lets the native survey observe the same resident on her way
+/// to work, at the counter and back at her home. The shop visit uses movement
+/// and interaction input through the normal game controller.
+enum SangamShopSurvey {
+  static func run(_ layout: StreetLayout,
+                  sample: (QuarterSession, String, QuarterViewpoint?) throws -> Void) throws {
+    let id = "regional.sangam.courtyard-07.meera"
+    let shop = RegionalShops.sangam
+    guard let resident = HouseholdLife.regionalResidents.first(where: { $0.routine.person.id == id }),
+          let home = RegionalHomes.homes.first(where: { $0.id == resident.routine.family.address }),
+          resident.routine.person.workplace == shop.id else {
+      throw HouseholdSurvey.Failure(description: "Sangam seller or home is unavailable")
+    }
+    let routine = resident.routine
+    func clock(_ activity: HouseholdRoutine.Activity, outdoors: Bool = false) throws -> Float {
+      for tick in 0..<2880 {
+        let time = Float(tick) * 0.25
+        let pose = routine.pose(daylightSeconds: time)
+        guard pose.activity == activity else { continue }
+        if outdoors && layout.buildings.contains(where: { $0.contains(pose.point, margin: 2.0) }) { continue }
+        return time
+      }
+      throw HouseholdSurvey.Failure(description: "Meera does not reach \(activity)")
+    }
+    func seeded(_ point: SIMD2<Float>, _ time: Float) -> QuarterSession {
+      var state = QuarterSession(layout)
+      state.scene.player.position = point
+      state.daylightSeconds = time
+      state.weather = QuarterWeather()
+      state.advance(StreetSimulation.fixedStep)
+      return state
+    }
+    func walk(_ state: inout QuarterSession, to target: SIMD2<Float>) throws {
+      state.input.key(13, pressed: true)
+      for _ in 0..<1200 {
+        let delta = target - state.scene.player.position
+        if simd_length(delta) < 0.12 { break }
+        let heading = atan2(delta.x, -delta.y)
+        state.look(dx: atan2(sin(heading-state.yaw), cos(heading-state.yaw))/0.0028, dy: 0)
+        state.advance(StreetSimulation.fixedStep)
+      }
+      state.input.key(13, pressed: false)
+      guard simd_distance(state.scene.player.position, target) < 0.20 else {
+        throw HouseholdSurvey.Failure(description: "Sangam visit blocked at \(state.scene.player.position) toward \(target)")
+      }
+    }
+    func assertActor(_ state: QuarterSession, _ activity: HouseholdRoutine.Activity) throws {
+      guard state.householdLife.local.contains(where: { $0.routine.person.id == id && $0.pose.activity == activity }) else {
+        throw HouseholdSurvey.Failure(description: "Meera missing at \(activity)")
+      }
+    }
+
+    let walkingTime = try clock(.goingToWork, outdoors: true)
+    let walkingPose = routine.pose(daylightSeconds: walkingTime)
+    let offsets: [SIMD2<Float>] = [[3,0],[-3,0],[0,3],[0,-3]]
+    guard let observer = offsets.map({ walkingPose.point + $0 }).first(where: { point in
+      layout.footprint.contains(point, margin: -0.5)
+        && !layout.pedestrianObstacles.contains(where: { $0.contains(point, margin: 0.5) })
+    }) else { throw HouseholdSurvey.Failure(description: "No clear view of Meera's commute") }
+    let walking = seeded(observer, walkingTime)
+    try assertActor(walking, .goingToWork)
+    let floor = QuarterSession.floor(at: walkingPose.point)
+    let camera = QuarterViewpoint(eye: [observer.x, floor + 1.45, observer.y],
+                                  target: [walkingPose.point.x, floor + 0.90, walkingPose.point.y])
+    try sample(walking, "sangam-meera-walking", camera)
+
+    let workTime = try clock(.atWork)
+    guard let junction = shop.approachPath.first else {
+      throw HouseholdSurvey.Failure(description: "Missing station footpath to Sangam Provisions")
+    }
+    var customer = seeded(junction, workTime)
+    let doorway = shop.entry - junction
+    customer.yaw = atan2(doorway.x,-doorway.y)
+    customer.facing = customer.yaw
+    try sample(customer, "sangam-provisions-entrance", nil)
+    for point in shop.approachPath.dropFirst() { try walk(&customer, to: point) }
+    try walk(&customer, to: shop.entry)
+    guard shop.interior.bounds.contains(customer.scene.player.position) else {
+      throw HouseholdSurvey.Failure(description: "Sangam shop threshold was not crossed")
+    }
+    try walk(&customer, to: shop.aisle)
+    try walk(&customer, to: shop.shopper)
+    try assertActor(customer, .atWork)
+    guard case .greetHousehold(let found, _) = customer.interaction, found == id else {
+      throw HouseholdSurvey.Failure(description: "Sangam seller greeting unavailable at \(customer.scene.player.position): \(customer.interaction)")
+    }
+    customer.input.key(14, pressed: true)
+    customer.advance(StreetSimulation.fixedStep)
+    customer.input.key(14, pressed: false)
+    guard customer.event.contains("Meera"), customer.event.contains(shop.name) else {
+      throw HouseholdSurvey.Failure(description: "Sangam seller greeting was not delivered")
+    }
+    try sample(customer, "sangam-meera-at-counter", nil)
+
+    let homeTime = (routine.closes + routine.duration - 270 + 1).truncatingRemainder(dividingBy: 720)
+    guard routine.pose(daylightSeconds: homeTime).activity == .atHome else {
+      throw HouseholdSurvey.Failure(description: "Meera does not return home after her shift")
+    }
+    var visitor = seeded(home.outside, homeTime)
+    try walk(&visitor, to: home.entry)
+    try walk(&visitor, to: home.aisle)
+    try assertActor(visitor, .atHome)
+    try sample(visitor, "sangam-meera-home", nil)
+  }
+}

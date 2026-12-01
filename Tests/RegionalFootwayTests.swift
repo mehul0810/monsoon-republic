@@ -7,7 +7,7 @@ import simd
 final class RegionalFootwayTests: XCTestCase {
   func testPathsAreBoundedAndReachRoadAndFrontage() throws {
     XCTAssertEqual(Set(RegionalFootways.routes.map(\.name)).count, RegionalFootways.routes.count)
-    XCTAssertEqual(RegionalFootways.routes.count, 26)
+    XCTAssertEqual(RegionalFootways.routes.count, 27)
     for route in RegionalFootways.routes {
       XCTAssertGreaterThanOrEqual(route.points.count, 2, route.name)
       XCTAssertLessThanOrEqual(route.points.count, 8, route.name)

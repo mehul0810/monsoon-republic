@@ -382,7 +382,7 @@ struct QuarterSession {
     clock = FixedStepClock()
   }
   static func floor(at p: SIMD2<Float>) -> Float {
-    if !CityPlan.bounds.contains(p) { return RegionalHomes.floor(at: p) ?? RegionalAtlas.surface(p) }
+    if !CityPlan.bounds.contains(p) { return RegionalHomes.floor(at: p) ?? RegionalShops.floor(at: p) ?? RegionalAtlas.surface(p) }
     // Pedestrian pavements have short sloped kerbs at both edges.
     let distance = abs(abs(p.x) - 8.5)
     let crossDistance = CityPlan.avenueCrossings.map { abs(p.y - $0) }.min()!
@@ -489,13 +489,22 @@ struct QuarterSession {
       guard !(person.usesTeaPerformance && devAtWork),
         time >= (householdGreetingAfter[person.id] ?? 0) else { return false }
       let distance = simd_distance(player, actor.pose.point)
-      let atWork: Bool
-      switch actor.pose.activity { case .atWork: atWork = true; default: atWork = false }
-      let shop = CityInteriors.room(at: player)
-      let atAssignedCounter = atWork && shop?.id == person.workplace
-        && shop?.id == CityInteriors.room(at: actor.pose.point)?.id
-        && shop?.seller.map { simd_distance($0, actor.pose.point) < 0.45 } == true
-        && shop?.shopper.map { simd_distance($0, player) < 1.0 } == true
+      let atAssignedCounter: Bool
+      if actor.pose.activity == .atWork, let workplace = person.workplace {
+        if let region = RegionalShops.shop(at:player), region.id == workplace {
+          atAssignedCounter = region.interior.bounds.contains(player)
+            && simd_distance(region.seller, actor.pose.point) < 0.45
+            && simd_distance(region.shopper, player) < 1.0
+        } else {
+          let shop = CityInteriors.room(at: player)
+          atAssignedCounter = shop?.id == workplace
+            && shop?.id == CityInteriors.room(at: actor.pose.point)?.id
+            && shop?.seller.map { simd_distance($0, actor.pose.point) < 0.45 } == true
+            && shop?.shopper.map { simd_distance($0, player) < 1.0 } == true
+        }
+      } else {
+        atAssignedCounter = false
+      }
       let reach: Float = atAssignedCounter ? 2.35 : 1.7
       guard distance < reach,
         seesPlayer(at: actor.pose.point, heading: actor.pose.heading, range: reach) else { return false }

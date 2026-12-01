@@ -34,8 +34,13 @@ enum InhabitedRooms {
       return Space(name:(family?.surname ?? "Courtyard") + " home",bounds:h.interior.bounds,
         furniture:h.furniture,clearHeight:RegionalHomes.ceilingHeight,fixture:[p.x,h.floorY+RegionalHomes.ceilingHeight-0.12,p.y],floor:h.floorY,city:nil)
     }
+    let shops = RegionalShops.shops.map { shop -> Space in
+      let p = shop.aisle + simd_normalize(shop.aisle - shop.entry) * 2
+      return Space(name:shop.name,bounds:shop.interior.bounds,furniture:shop.furniture,
+        clearHeight:RegionalShops.ceilingHeight,fixture:[p.x,shop.floorY+RegionalShops.ceilingHeight-0.12,p.y],floor:shop.floorY,city:nil)
+    }
     var result: [SIMD2<Int>: [Space]] = [:]
-    for space in city + regional {
+    for space in city + regional + shops {
       let a = cell(space.bounds.lower - 8), b = cell(space.bounds.upper + 8)
       for z in a.y...b.y { for x in a.x...b.x { result[[x,z],default:[]].append(space) } }
     }

@@ -37,7 +37,8 @@ public enum RegionalFootways {
     Route(name: "Foothill Homes east", points: [[1555, -1814], [1580, -1814]]),
     Route(name: "Foothill Homes north", points: [[1530, -1814], [1523, -1814], [1523, -1844], [1555, -1844], [1580, -1844]]),
     ]
-    result.append(Route(name: "Sangam homes east", points: [[734,-1233],[768,-1233],[768,-1253],[768,-1275],east,e]))
+    result.append(Route(name: "Sangam homes east", points: [[734,-1233],[768,-1233],[768,-1253],[768,RegionalAtlas.sangamShopCenter.y],[768,-1275],east,e]))
+    result.append(Route(name: "Sangam Provisions", points: RegionalShops.sangam.approachPath))
     result.append(Route(name: "Sangam homes middle", points: [east,middle,m]))
     result.append(Route(name: "Sangam homes west", points: [middle,west,farWest,far]))
     result.append(Route(name: "Sangam courtyard 03", points: [west,w]))

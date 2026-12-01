@@ -11,6 +11,7 @@ extension QuarterStreetscape {
     }
     appendTerrain(sector)
     appendFootways(sector)
+    if owns([767,RegionalAtlas.sangamRailZ]) { appendSangamCrossing() }
     let road=RegionalAtlas.road
     var terminalVertices: [V3:QuarterVertex] = [:]
     func direction(_ i: Int) -> SIMD2<Float> {
@@ -96,10 +97,11 @@ extension QuarterStreetscape {
     if origin.x < 1190 && origin.x+size > 280 && origin.y <= -1278 && origin.y+size > -1278 {
       let start=max(280,Int(origin.x)), end=min(1190,Int(origin.x+size))
       for x in stride(from:start,to:end,by:2) {
-        let cx=Float(x)+1, z:Float = -1278, y=RegionalAtlas.meshGround([cx,z])
+        let cx=Float(x)+1, z = RegionalAtlas.sangamRailZ, y=RegionalAtlas.meshGround([cx,z])
+        if (762..<772).contains(cx) { continue }
         box([cx,y+0.035,z],[2,0.14,3.1],.cement,[0.30,0.28,0.24])
         box([cx,y+0.12,z],[0.24,0.16,2.55],.wood,[0.23,0.18,0.13])
-        for rail:Float in [-0.8375,0.8375] { box([cx,y+0.25,z+rail],[2,0.17,0.085],.metal,[0.34,0.31,0.27]) }
+        for rail in RegionalAtlas.sangamRailOffsets { box([cx,y+0.25,z+rail],[2,0.17,0.085],.metal,[0.34,0.31,0.27]) }
       }
     }
   }
@@ -257,6 +259,11 @@ extension QuarterStreetscape {
       }
     case .transitShed:
       sagarShed(site)
+    case .shop:
+      if let index = RegionalAtlas.sites.firstIndex(where: { $0.bounds == site.bounds }),
+         let shop = RegionalShops.shop(forSite: index) {
+        regionalShop(shop, site: site)
+      }
     case .freightStack:
       sagarFreight(site)
     case .crane:

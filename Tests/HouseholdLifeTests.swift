@@ -32,6 +32,33 @@ final class HouseholdLifeTests: XCTestCase {
     print("Living world: \(homes.count) homes, \(residents.count) named residents and \(retail.count) staffed retail addresses")
   }
 
+  func testSangamSellerHasOneIdentityAtHomeOnTheFootwayAndBehindTheCounter() throws {
+    let shop = RegionalShops.sangam
+    let workers = HouseholdLife.residents.filter { $0.routine.person.workplace == shop.id }
+    XCTAssertEqual(workers.count,1)
+    let worker = try XCTUnwrap(workers.first)
+    let routine = worker.routine
+    XCTAssertEqual(worker.homeName,"Nair home")
+    XCTAssertEqual(worker.destinationName,shop.name)
+    XCTAssertEqual(routine.person.name,"Meera")
+    XCTAssertEqual(routine.pose(daylightSeconds:300-270).point,shop.seller)
+    let layout = try DistrictLayout.loadRegion()
+    var previous = routine.home
+    for tick in 0..<2880 {
+      let pose = routine.pose(daylightSeconds:Float(tick)/4)
+      XCTAssertTrue(worker.coverage.contains(pose.point), "Seller culled along commute")
+      if pose.activity == .goingToWork || pose.activity == .goingHome {
+        XCTAssertTrue(RegionalAtlas.passable(pose.point,radius:0.28))
+        XCTAssertFalse(layout.pedestrianObstacles.contains { $0.contains(pose.point,margin:0.28) })
+        if tick > 0 {
+          let before = QuarterSession.floor(at:previous), after = QuarterSession.floor(at:pose.point)
+          XCTAssertLessThan(abs(before-after),0.18,"\(previous) @ \(before) → \(pose.point) @ \(after)")
+        }
+      }
+      previous = pose.point
+    }
+  }
+
   func testRelativesCanIntroduceTheirFamilyInPlay() throws {
     let families = CityHouseholds.families
     func greeting(_ address: String, _ id: String) throws -> String {
@@ -89,7 +116,7 @@ final class HouseholdLifeTests: XCTestCase {
 
   func testWorkersWalkContinuouslyThroughTheWorldAndReturnToTheirOwnHome() throws {
     let layout = try DistrictLayout.loadRegion()
-    for person in HouseholdLife.cityResidents where person.routine.person.workplace != nil {
+    for person in HouseholdLife.residents where person.routine.person.workplace != nil {
       let routine = person.routine
       let walkingTime = routine.opens-routine.duration/2-270+720
       let start = routine.pose(daylightSeconds:walkingTime)

@@ -815,7 +815,8 @@ enum QuarterMotionQA {
       try HouseholdErrandSurvey.run(layout) { try render($0,$1) }
       return
     }
-    if regionalSurvey && environment["MONSOON_HOUSEHOLDS_QA"] == "1", export != nil {
+    let sangamShop = environment["MONSOON_SANGAM_SHOP_QA"] == "1"
+    if regionalSurvey && (sangamShop || environment["MONSOON_HOUSEHOLDS_QA"] == "1"), export != nil {
       let profile = environment["MONSOON_HOUSEHOLD_PROFILE"] == "1"
       let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb,
         width: 3840, height: 2160, mipmapped: false)
@@ -823,16 +824,21 @@ enum QuarterMotionQA {
       descriptor.storageMode = .private
       let target = profile ? renderer.device.makeTexture(descriptor: descriptor) : nil
       if profile && target == nil { throw Failure.gpu }
-      try HouseholdSurvey.run(layout) { state, name in
-        try render(state, name)
-        guard let target, ["household-home-family", "household-worker-commute", "household-worker-at-counter"].contains(name) else { return }
-        try render(state, nil, timingOnly: true, timingTarget: target)
+      func sample(_ state: QuarterSession, _ name: String, _ view: QuarterViewpoint?) throws {
+        try render(state, name, observation: view)
+        guard let target, sangamShop || ["household-home-family", "household-worker-commute", "household-worker-at-counter"].contains(name) else { return }
+        try render(state, nil, timingOnly: true, timingTarget: target, observation: view)
         let start = timings.count
-        for _ in 0..<24 { try render(state, nil, timingOnly: true, timingTarget: target) }
+        for _ in 0..<24 { try render(state, nil, timingOnly: true, timingTarget: target, observation: view) }
         let samples = Array(timings[start...])
         guard samples.count == 24, let stats = FrameStatistics(milliseconds: samples, budget: 1000/60) else { throw Failure.gpu }
         print(String(format: "%@ · 3840×2160 · 24 warm GPU commands · %d nearby household residents · p50 %.3f, p95 %.3f, max %.3f ms",
                      name, state.householdLife.local.count, stats.medianMilliseconds, stats.p95Milliseconds, stats.maxMilliseconds))
+      }
+      if sangamShop {
+        try SangamShopSurvey.run(layout, sample: sample)
+      } else {
+        try HouseholdSurvey.run(layout) { try sample($0, $1, nil) }
       }
       return
     }

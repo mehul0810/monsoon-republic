@@ -40,6 +40,7 @@ public enum DistrictLayout {
         let city = try loadQuarter()
         var interiors = city.interiors
         for home in RegionalHomes.homes { interiors[city.buildings.count + home.siteIndex] = home.interior }
+        for shop in RegionalShops.shops { interiors[city.buildings.count + shop.siteIndex] = shop.interior }
         let furniture = RegionalHomes.homes.flatMap(\.furniture)
         return StreetLayout(footprint: RegionalAtlas.bounds,
                             buildings: city.buildings + RegionalAtlas.sites.map(\.bounds) + [RegionalAtlas.berthLip] + furniture,

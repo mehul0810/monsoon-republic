@@ -267,8 +267,9 @@ extension CityHouseholds {
         let age = slot > 1 ? 18 : (seniors ? 69 : 39)+index%8+slot
         let appearance: Appearance = slot == 0 ? parents[index%3] :
           slot == 1 ? partners[index%3] : (relation == .daughter || relation == .twinDaughter ? .lin : .omar)
-        return Person(id:address+"."+name.lowercased(),name:name,age:age,relation:relation,
-                      appearance:appearance,workplace:nil)
+        let id = address+"."+name.lowercased()
+        let workplace = id == "regional.sangam.courtyard-07.meera" ? RegionalShops.sangam.id : nil
+        return Person(id:id,name:name,age:age,relation:relation,appearance:appearance,workplace:workplace)
       }
       return Family(address:address,surname:surname,members:members)
     }
