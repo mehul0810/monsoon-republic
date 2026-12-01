@@ -83,75 +83,141 @@ struct QuarterFootContact {
     let phase = (cycle - floor(cycle)) * 12
     let index = min(11, Int(phase))
     let base = 24 * clip
-    return samples[base + 2 * index + leg].blended(
-      with: samples[base + 2 * ((index + 1) % 12) + leg], weight: phase - Float(index))
+    func key(_ delta: Int) -> Leg { samples[base + 2 * ((index + delta + 12) % 12) + leg] }
+    let fraction = phase - Float(index)
+    let start = key(0), end = key(1)
+    guard clip == 1 || clip == 10 || clip == 2 || clip == 4 else {
+      return start.blended(with: end, weight: fraction)
+    }
+    // The Metal skin pass samples the same bounded curve between gait keys.
+    let previous = key(-1), next = key(2)
+    func point(_ p: V3, _ a: V3, _ b: V3, _ n: V3) -> V3 {
+      MonotoneCubic.sample(previous: p, start: a, end: b, next: n, progress: fraction) ?? a
+    }
+    return Leg(hip: point(previous.hip, start.hip, end.hip, next.hip),
+               knee: point(previous.knee, start.knee, end.knee, next.knee),
+               ankle: point(previous.ankle, start.ankle, end.ankle, next.ankle),
+               heel: point(previous.heel, start.heel, end.heel, next.heel),
+               toe: point(previous.toe, start.toe, end.toe, next.toe))
   }
 
   func stance(_ leg: Int, _ session: QuarterSession) -> Leg {
-    let breath = session.time / 3.4
-    let cycle = session.gait / (2 * .pi)
-    let pace = session.gaitBlend
-    let from = pace <= 1 ? 1 : 10
-    let to = pace <= 1 ? 10 : 2
-    let fraction = pace <= 1 ? pace : pace - 1
-    var moving = sample(leg, from, cycle)
-    if fraction > 0 { moving = moving.blended(with: sample(leg, to, cycle), weight: fraction) }
-    var result = sample(leg, 0, breath).blended(with: moving, weight: session.stride)
-    if session.crouch > 0 {
-      let crouching = sample(leg, 3, breath).blended(
-        with: sample(leg, 4, cycle), weight: session.stride)
-      result = result.blended(with: crouching, weight: session.crouch)
-    }
-    if session.squat > 0 { result = result.blended(with: sample(leg, 7, breath), weight: session.squat) }
+    var result = stance(leg, QuarterGaitSample(session))
+    if session.squat > 0 { result = result.blended(with: sample(leg, 7, session.time / 3.4), weight: session.squat) }
     if session.legPosePhase < 0 {
       result = result.blended(with: sample(leg, 11, 0), weight: -session.legPosePhase)
     }
     return result
   }
 
-  /// Fit the visual legs to the authored pavement. Collision and input remain in simulation.
+  private func stance(_ leg: Int, _ gait: QuarterGaitSample) -> Leg {
+    let pace = gait.pace, cycle = gait.cycle, breath = gait.breath
+    let from = pace <= 1 ? 1 : 10
+    let to = pace <= 1 ? 10 : 2
+    let fraction = pace <= 1 ? pace : pace - 1
+    var moving = sample(leg, from, cycle)
+    if fraction > 0 { moving = moving.blended(with: sample(leg, to, cycle), weight: fraction) }
+    var result = sample(leg, 0, breath).blended(with: moving, weight: gait.stride)
+    if gait.crouch > 0 {
+      let crouching = sample(leg, 3, breath).blended(
+        with: sample(leg, 4, cycle), weight: gait.stride)
+      result = result.blended(with: crouching, weight: gait.crouch)
+    }
+    return result
+  }
+
+  private struct Turn {
+    var offset = V3.zero
+    var yaw: Float = 0
+
+    func sole(_ point: V3, about ankle: V3) -> V3 {
+      ankle + offset + simd_quatf(angle: yaw, axis: [0, 1, 0]).act(point - ankle)
+    }
+  }
+
+  private func turn(_ leg: Int, base: Leg, plant: QuarterFootPlant?, weight: Float,
+                    root: Pose, gait: QuarterGaitSample) -> Turn {
+    guard let plant, weight > 0.001 else { return Turn() }
+    let strike = stance(leg, plant.gait)
+    let heelToToe = min(1, max(0, (plant.lastPhase / gait.support - 0.25) / 0.20))
+    let mix = V3(repeating: heelToToe)
+    let reference = simd_mix(strike.heel, strike.toe, mix)
+    let pivot = simd_mix(base.heel, base.toe, mix)
+    let atStrike = plant.root.forward
+    let forward = root.forward
+    let across = SIMD2(forward.y, -forward.x)
+    let goal = plant.root.position - root.position + atStrike * reference.z
+      + SIMD2(atStrike.y, -atStrike.x) * reference.x
+    let angle = (root.heading - plant.root.heading).remainder(dividingBy: 2 * .pi)
+    var result = Turn()
+    result.yaw = max(-0.42, min(0.42, angle)) * weight
+    let rotated = result.sole(pivot, about: base.ankle)
+    var shift = SIMD2(simd_dot(goal, across) - rotated.x, simd_dot(goal, forward) - rotated.z)
+    shift *= weight * min(1, 0.15 / max(0.0001, simd_length(shift)))
+    // Let a boot release on a tight reversal before it crosses under the other leg.
+    let side: Float = base.ankle.x >= 0 ? 1 : -1
+    shift.x = side * max(0.055, side * (base.ankle.x + shift.x)) - base.ankle.x
+    result.offset = [shift.x, 0, shift.y]
+    return result
+  }
+
+  /// Fit both legs to their ground contacts. Collision and input remain in simulation.
   func solve(_ session: QuarterSession, model: simd_float4x4, floorHeight: Float)
     -> (fit: QuarterFootFit, hipOffset: Float)
   {
-    let position = session.scene.player.position
-    // The two curb bands are the only variable ground height in the current route.
-    guard abs(abs(position.x) - 8.5) < 1.90, session.jumpHeight == 0, session.transfer == nil,
-          !session.scene.driving, session.teaReach == 0 else { return (QuarterFootFit(), 0) }
+    let root = session.scene.player
+    guard session.jumpHeight == 0, session.transfer == nil, !session.scene.driving,
+          session.teaReach == 0 else { return (QuarterFootFit(), 0) }
+    let gait = QuarterGaitSample(session)
+    let leftWeight = session.leftPlant?.weight(at: root, gait: gait) ?? 0
+    let rightWeight = session.rightPlant?.weight(at: root, gait: gait) ?? 0
+    let turning = max(leftWeight, rightWeight) > 0.001
+    let nearCurb = abs(abs(root.position.x) - 8.5) < 1.90
+    guard nearCurb || turning else { return (QuarterFootFit(), 0) }
     let left = stance(0, session)
     let right = stance(1, session)
+    let leftTurn = turn(0, base: left, plant: session.leftPlant, weight: leftWeight, root: root, gait: gait)
+    let rightTurn = turn(1, base: right, plant: session.rightPlant, weight: rightWeight, root: root, gait: gait)
     func height(_ local: V3) -> Float {
+      guard nearCurb else { return floorHeight }
       let world = model * V4(local, 1)
       return QuarterSession.floor(at: [world.x, world.z])
     }
-    let lh = height(left.heel), lt = height(left.toe)
-    let rh = height(right.heel), rt = height(right.toe)
-    let minimum = min(lh, lt, rh, rt, floorHeight)
-    let maximum = max(lh, lt, rh, rt, floorHeight)
-    guard maximum - minimum > 0.003 else { return (QuarterFootFit(), 0) }
-    let hipOffset = min(0, min(max(lh, lt), max(rh, rt)) - floorHeight)
+    let leftHeel = height(leftTurn.sole(left.heel, about: left.ankle))
+    let leftToe = height(leftTurn.sole(left.toe, about: left.ankle))
+    let rightHeel = height(rightTurn.sole(right.heel, about: right.ankle))
+    let rightToe = height(rightTurn.sole(right.toe, about: right.ankle))
+    let high = max(leftHeel, leftToe, rightHeel, rightToe, floorHeight)
+    let low = min(leftHeel, leftToe, rightHeel, rightToe, floorHeight)
+    guard high - low > 0.003 || turning else { return (QuarterFootFit(), 0) }
+    let hipOffset = min(0, min(max(leftHeel, leftToe), max(rightHeel, rightToe)) - floorHeight)
     let rootHeight = floorHeight + hipOffset
-    let l = correction(left, heelHeight: lh - rootHeight, toeHeight: lt - rootHeight)
-    let r = correction(right, heelHeight: rh - rootHeight, toeHeight: rt - rootHeight)
+    let l = correction(left, turn: leftTurn, heelHeight: leftHeel - rootHeight, toeHeight: leftToe - rootHeight)
+    let r = correction(right, turn: rightTurn, heelHeight: rightHeel - rootHeight, toeHeight: rightToe - rootHeight)
     return (QuarterFootFit(
       leftThigh: l.0, leftShin: l.1, leftShoe: l.2,
       rightThigh: r.0, rightShin: r.1, rightShoe: r.2, enabled: [1, 0, 0, 0]), hipOffset)
   }
 
-  private func correction(_ base: Leg, heelHeight: Float, toeHeight: Float)
+  private func correction(_ base: Leg, turn: Turn, heelHeight: Float, toeHeight: Float)
     -> (simd_float4x4, simd_float4x4, simd_float4x4)
   {
     let identity = matrix_identity_float4x4
-    guard max(abs(heelHeight), abs(toeHeight)) > 0.003 else { return (identity, identity, identity) }
+    let onSlope = max(abs(heelHeight), abs(toeHeight)) > 0.003
+    guard onSlope || turn.offset != .zero || turn.yaw != 0 else { return (identity, identity, identity) }
     let length = max(0.10, simd_length(SIMD2(base.toe.x - base.heel.x, base.toe.z - base.heel.z)))
     // Let ankles follow shallow slopes without twisting the boot onto a steep curb face.
     let pitch = max(-0.28, min(0.28, -atan2(toeHeight - heelHeight, length)))
-    let shoe = simd_quatf(angle: pitch, axis: [1, 0, 0])
+    let shoe = simd_quatf(angle: turn.yaw, axis: [0, 1, 0]) * simd_quatf(angle: pitch, axis: [1, 0, 0])
     let heel = base.ankle + shoe.act(base.heel - base.ankle)
     let toe = base.ankle + shoe.act(base.toe - base.ankle)
     let lift = max(heelHeight - heel.y, toeHeight - toe.y) + min(base.heel.y, base.toe.y)
+    let axis = simd_normalize(base.ankle - base.hip)
+    let thigh = base.knee - base.hip
+    let kneePlane = thigh - axis * simd_dot(thigh, axis)
     guard let solved = TwoBoneReach.solve(
       root: base.hip, joint: base.knee, tip: base.ankle,
-      target: base.ankle + V3(0, lift, 0), bendDirection: [0, 0, 1])
+      target: base.ankle + turn.offset + V3(0, lift, 0), bendDirection: onSlope ? [0, 0, 1] : kneePlane)
     else { return (identity, identity, identity) }
     func delta(_ rotation: simd_quatf, from: V3, to: V3) -> simd_float4x4 {
       var matrix = simd_float4x4(rotation)

@@ -419,6 +419,38 @@ enum QuarterMotionQA {
         try sample(observer, String(format: "motion-%04d", step / 2))
       }
     }
+    // Each pace starts from the same open stretch. Turn right, reverse, then stop.
+    // Keep the camera offset and input timeline identical across compared builds.
+    for pace in ["walk", "run", "sprint"] {
+      var turning = QuarterSession(layout)
+      turning.scene.player.position = [-1, 34]
+      turning.yaw = .pi
+      turning.facing = turning.yaw
+      turning.pitch = 0.11
+      turning.zoomScale = 0.90
+      turning.shoulderView = false
+      turning.input.option = pace == "run"
+      turning.input.shift = pace == "sprint"
+      for step in 0..<210 {
+        switch step {
+        case 12: turning.input.key(13, pressed: true)
+        case 54:
+          turning.input.key(13, pressed: false)
+          turning.input.key(2, pressed: true)
+        case 108:
+          turning.input.key(2, pressed: false)
+          turning.input.key(0, pressed: true)
+        case 168: turning.input.key(0, pressed: false)
+        default: break
+        }
+        turning.advance(StreetSimulation.fixedStep)
+        if step.isMultiple(of: 2) {
+          var observer = turning
+          observer.yaw = .pi * 0.7
+          try sample(observer, String(format: "turn-%@-%04d", pace, step / 2))
+        }
+      }
+    }
   }
 
   static func run(
@@ -433,6 +465,8 @@ enum QuarterMotionQA {
       throw QuarterDrawError.allocation
     }
     var timings = [Double]()
+    var turnEncodeTimes = [Double]()
+    var turnGPUTimes = [Double]()
     let passNames = ["Sun shadow", "Contact depth", "Contact occlusion", "Road reflection", "HDR scene", "SDR resolve"]
     let profiler = profileRenderPasses
       ? try SerialRenderPassProfiler(device: renderer.device, maximumPasses: passNames.count)
@@ -443,13 +477,19 @@ enum QuarterMotionQA {
     func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true) throws {
       guard export == nil || name != nil else { return }
       guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
+      let encodeStart = ProcessInfo.processInfo.systemUptime
       let reflected = try renderer.encode(state, into: image, command: cmd, profiler: profiler,
                                           fitTerrainFeet: fittedFeet)
+      let encodeMilliseconds = (ProcessInfo.processInfo.systemUptime - encodeStart) * 1000
       cmd.commit()
       cmd.waitUntilCompleted()
       guard cmd.status == .completed else { throw Failure.gpu }
       let ms = (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
       if ms > 0 && ms.isFinite { timings.append(ms) }
+      if name?.hasPrefix("turn-") == true {
+        turnEncodeTimes.append(encodeMilliseconds)
+        if ms > 0 && ms.isFinite { turnGPUTimes.append(ms) }
+      }
       if let profiler {
         let measured = try profiler.readCompletedCommand()
         let indices = reflected ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 4, 5]
@@ -473,6 +513,16 @@ enum QuarterMotionQA {
     }
     if locomotionOnly {
       try locomotionFrames(layout: layout) { try render($0, $1) }
+      func report(_ label: String, _ samples: [Double]) {
+        guard !samples.isEmpty else { return }
+        let ordered = samples.sorted()
+        let median = ordered[(ordered.count - 1) / 2]
+        let p95 = ordered[(ordered.count - 1) * 95 / 100]
+        print(String(format: "%@ %d samples, median %.3f ms, p95 %.3f ms",
+                     label, ordered.count, median, p95))
+      }
+      report("Turn encode", turnEncodeTimes)
+      report("Turn GPU", turnGPUTimes)
       return
     }
     try replay(layout: layout, route: export == nil ? .through : .captureStudies) { state, name in

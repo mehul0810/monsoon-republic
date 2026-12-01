@@ -20,11 +20,30 @@ float3 atmosphere(float3 dir) {
     float3 horizon=float3(.55,.62,.65), upper=mix(float3(.34,.50,.63),float3(.68,.70,.69),c);
     return mix(horizon,upper, smoothstep(-.03,.46,h))*(.85+.28*smoothstep(.45,.84,cloud(uv*1.63-9.)));
 }
-float3x2 poseSample(device const PackedPose *poses,uint id,int count,int clip,float cycle) {
+// All keys here are signed 16-bit local positions. A zero slope at a reversal
+// keeps a planted sole or a relaxed fingertip inside its two authored poses.
+float3 gaitTangent(float3 before, float3 after) {
+    bool3 monotone = before * after > 0.;
+    float3 divisor = select(float3(1.), before + after, monotone);
+    return select(float3(0.), 2. * before * after / divisor, monotone);
+}
+float3x2 poseSample(device const PackedPose *poses,uint id,int count,int clip,float cycle,
+                    bool curvedGait = false) {
     float phase=fract(cycle)*12.;int k=int(phase);
     PackedPose a=poses[(clip*12+k)*count+id],b=poses[(clip*12+(k+1)%12)*count+id];
     float f=fract(phase);
-    float3 p=mix(float3(a.pos),float3(b.pos),f)*.001;
+    float3 start=float3(a.pos), end=float3(b.pos);
+    float3 p=mix(start,end,f);
+    if(curvedGait) {
+        float3 previous = float3(poses[(clip*12+(k+11)%12)*count+id].pos);
+        float3 next = float3(poses[(clip*12+(k+2)%12)*count+id].pos);
+        float3 step = end - start;
+        float3 enter = gaitTangent(start - previous, step);
+        float3 leave = gaitTangent(step, next - end);
+        float3 arc = start + f * (enter + f * ((3.*step - 2.*enter - leave) + f*(enter + leave - 2.*step)));
+        p=clamp(arc,min(start,end),max(start,end));
+    }
+    p*=.001;
     float3 n=mix(float3(a.norm),float3(b.norm),f)/32767.;
     return float3x2(float2(p.x,n.x),float2(p.y,n.y),float2(p.z,n.z));
 }
@@ -42,15 +61,20 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         p=float3(pose[0].x,pose[1].x,pose[2].x);n=float3(pose[0].y,pose[1].y,pose[2].y);
     } else if(u.phase.z>0) {
         int count=int(u.phase.z);
-        float3x2 idle=poseSample(poses,id,count,0,u.phase.x);
-        // Lead clips 1, 10 and 2 use the same phase for walk, run and sprint.
-        int from=u.motion.z<=1. ? 1 : 10, to=u.motion.z<=1. ? 10 : 2;
-        float blend=u.motion.z<=1. ? u.motion.z : u.motion.z-1.;
-        float3x2 stride=poseSample(poses,id,count,blend==1. ? to : from,u.phase.y);
-        if(blend>0. && blend<1.) stride+=(poseSample(poses,id,count,to,u.phase.y)-stride)*blend;
-        float3x2 low=poseSample(poses,id,count,3,u.phase.x), creep=poseSample(poses,id,count,4,u.phase.y);
-        float3x2 upright=idle+(stride-idle)*u.motion.y;
-        float3x2 result=upright+(low+(creep-low)*u.motion.y-upright)*u.motion.x;
+        float3x2 result=poseSample(poses,id,count,0,u.phase.x);
+        if(u.motion.y>0. && u.motion.x<1.) {
+            // Walk, run and sprint share a phase while their poses blend.
+            int from=u.motion.z<=1. ? 1 : 10, to=u.motion.z<=1. ? 10 : 2;
+            float blend=u.motion.z<=1. ? u.motion.z : u.motion.z-1.;
+            float3x2 stride=poseSample(poses,id,count,blend==1. ? to : from,u.phase.y,true);
+            if(blend>0. && blend<1.) stride+=(poseSample(poses,id,count,to,u.phase.y,true)-stride)*blend;
+            result+=(stride-result)*u.motion.y;
+        }
+        if(u.motion.x>0.) {
+            float3x2 low=poseSample(poses,id,count,3,u.phase.x);
+            if(u.motion.y>0.) low+=(poseSample(poses,id,count,4,u.phase.y,true)-low)*u.motion.y;
+            result+=(low-result)*u.motion.x;
+        }
         if(u.posture.z>0) result+=(poseSample(poses,id,count,9,0)-result)*u.posture.z;
         if(u.posture.x>0) result+=(poseSample(poses,id,count,7,u.phase.x)-result)*u.posture.x;
         if(u.posture.y>0) {

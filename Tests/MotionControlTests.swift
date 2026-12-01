@@ -463,6 +463,94 @@ final class MotionControlTests: XCTestCase {
     XCTAssertLessThan(session.stride, 0.02)
   }
 
+  func testRunningTurnsAndReversalsChangeVelocityContinuously() throws {
+    let layout = try DistrictLayout.loadQuarter()
+    func runningSession() -> QuarterSession {
+      var session = QuarterSession(layout)
+      session.scene.player.position = [-1, 34]
+      session.input.shift = true
+      session.input.key(13, pressed: true)
+      for _ in 0..<45 { session.advance(1 / 60) }
+      return session
+    }
+    func step(_ session: inout QuarterSession) -> SIMD2<Float> {
+      let start = session.scene.player.position
+      session.advance(1 / 60)
+      return (session.scene.player.position - start) * 60
+    }
+
+    var turn = runningSession()
+    let forward = step(&turn)
+    XCTAssertEqual(forward.x, 5.2, accuracy: 0.002)
+    turn.input.key(13, pressed: false)
+    turn.input.key(2, pressed: true)
+    let firstTurn = step(&turn)
+    XCTAssertGreaterThan(firstTurn.x, 4.7)
+    XCTAssertGreaterThan(firstTurn.y, 0)
+    XCTAssertLessThanOrEqual(simd_distance(firstTurn, forward), 0.535)
+    var turned = firstTurn
+    for _ in 0..<59 { turned = step(&turn) }
+    XCTAssertEqual(turned.x, 0, accuracy: 0.002)
+    XCTAssertEqual(turned.y, 5.2, accuracy: 0.002)
+
+    var reverse = runningSession()
+    let before = step(&reverse)
+    reverse.input.key(13, pressed: false)
+    reverse.input.key(1, pressed: true)
+    let firstReverse = step(&reverse)
+    XCTAssertGreaterThan(firstReverse.x, 4.6)
+    XCTAssertLessThanOrEqual(simd_distance(firstReverse, before), 0.535)
+    var reversed = firstReverse
+    for _ in 0..<59 { reversed = step(&reverse) }
+    XCTAssertEqual(reversed.x, -5.2, accuracy: 0.002)
+    XCTAssertEqual(reversed.y, 0, accuracy: 0.002)
+  }
+
+  func testTurnTravelRelativeToFacing() throws {
+    let layout = try DistrictLayout.loadQuarter()
+    for reverse in [false, true] {
+      var session = QuarterSession(layout)
+      session.scene.player.position = [-1, 34]
+      session.input.shift = true
+      session.input.key(13, pressed: true)
+      for _ in 0..<45 { session.advance(1 / 60) }
+      session.input.key(13, pressed: false)
+      session.input.key(reverse ? 1 : 2, pressed: true)
+      var backwards: Float = 0
+      var lateral: Float = 0
+      for frame in 0..<30 {
+        let before = session.scene.player.position
+        let previousFacing = session.facing
+        session.advance(1 / 60)
+        if reverse && frame == 0 {
+          XCTAssertGreaterThan(abs(session.facing - previousFacing), 0.12)
+        }
+        let delta = session.scene.player.position - before
+        let facing = Pose(position: .zero, heading: session.facing).forward
+        backwards += max(0, -simd_dot(delta, facing))
+        lateral += abs(simd_dot(delta, SIMD2(-facing.y, facing.x)))
+      }
+      print("pivot travel reverse=\(reverse) | backward=\(backwards) m lateral=\(lateral) m")
+      XCTAssertLessThan(backwards, 0.01)
+      XCTAssertLessThan(lateral, reverse ? 0.42 : 0.03)
+    }
+  }
+
+  func testBlockedInputDoesNotRotateAStationaryPlayer() throws {
+    var session = QuarterSession(try DistrictLayout.loadQuarter())
+    session.scene.player.position = [14.55, 2.6]
+    session.input.key(13, pressed: true)
+    for _ in 0..<120 { session.advance(1 / 60) }
+    session.focusLost()
+    let blocked = session.scene.player.position
+    session.facing = 0
+    session.scene.player.heading = 0
+    session.input.key(13, pressed: true)
+    for _ in 0..<60 { session.advance(1 / 60) }
+    XCTAssertEqual(session.scene.player.position, blocked)
+    XCTAssertEqual(session.facing, 0)
+  }
+
   func testTeaWaitsForBrakingBeforeAligningToTheTap() throws {
     var session = QuarterSession(try DistrictLayout.loadQuarter())
     session.scene.player.position = [18.60, QuarterSession.servingStance.y]

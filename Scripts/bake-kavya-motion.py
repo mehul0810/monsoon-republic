@@ -30,9 +30,10 @@ def gait_foot(phase, mode):
     ease = swing * swing * (3. - 2. * swing)
     reverse = swing * (1. - swing) * (1. - 2. * swing)
     advance = strike - travel * support * (1. - ease) - travel * (1. - support) * reverse
-    pitch = push_pitch * (1. - ease) - .16 * ease
-    # Clear the trailing foot early, then reach forward already close to the road.
-    lift_phase = swing + .32 * swing * (1. - swing)
+    # The ankle relaxes after push-off and lifts the toes during recovery.
+    pitch = push_pitch * (1. - ease) - .16 * ease - .09 * math.sin(math.pi * swing) ** 2
+    # Clear the trailing foot early, then lower the shoe gradually before contact.
+    lift_phase = swing + .40 * swing * (1. - swing)
     return False, advance, lift * math.sin(math.pi * lift_phase) ** 2, pitch
 
 
@@ -214,11 +215,23 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
             angles['thigh'+suffix]=(-.92 if bend else -.07)-amp*swing
             angles['shin'+suffix]=(1.75 if bend else .16)+amp*.72*max(0,-sign*math.cos(phase))
             angles['foot'+suffix]=-(angles['thigh'+suffix]+angles['shin'+suffix])*.82
-            # The arm on the striking side goes back as that foot goes forward.
-            arm_swing = sign * math.cos(phase - .27) if use_gait else swing
-            arm_amp = .28 if lead and mode == 'walk' else amp * .77
-            angles['upper_arm'+suffix]=(-.28 if bend else 0)+arm_amp*arm_swing
-            angles['forearm'+suffix]=-.28-(.75 if fast else .08)-amp*.11*arm_swing
+            if use_gait:
+                # The arm opposes the same-side foot. The elbow and wrist follow
+                # the upper arm with their own lag rather than moving as one rod.
+                clock = phase + (2 * math.pi * .055 if mode == 'run' else 0.)
+                arm_swing = sign * math.cos(clock - .22)
+                forearm_swing = sign * math.cos(clock - .72)
+                wrist_swing = sign * math.cos(clock - 1.04)
+                shoulder = {'walk':.30, 'run':.52, 'sprint':.68, 'creep':.23}[mode]
+                elbow = {'walk':-.34, 'run':-.76, 'sprint':-.98, 'creep':-.47}[mode]
+                follow = {'walk':.11, 'run':.17, 'sprint':.21, 'creep':.09}[mode]
+                angles['collar'+suffix] = .045 * arm_swing
+                angles['upper_arm'+suffix] = (-.18 if bend else 0) + shoulder * arm_swing
+                angles['forearm'+suffix] = elbow - follow * forearm_swing
+                angles['hand'+suffix] = .055 * wrist_swing
+            else:
+                angles['upper_arm'+suffix]=(-.28 if bend else 0)+amp*.77*swing
+                angles['forearm'+suffix]=-.28-(.75 if fast else .08)-amp*.11*swing
         if mode in ('squat','tuck'):
             angles['lumbar']=.40
             for side in ('.L','.R'):
@@ -311,6 +324,36 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                         curl = Matrix.Rotation(sway*fall*fall,3,'Z')
                         v = hair_pivot + curl @ (v-hair_pivot)
                         n = curl @ n
+                    if lead and mode in (*GAITS, 'idle', 'low') and index < body_count:
+                        # The source has one hand bone and straight, spread fingers.
+                        # Curve the tips gradually toward the palm in bind space,
+                        # so the forearm and wrist still drive the whole hand.
+                        hand_weight = sum(weight for j,weight in w if names[j] in ('hand.L','hand.R'))
+                        depth = max(0., .79-v.y)
+                        if depth > 0 and hand_weight > 0:
+                            side = 1 if v.x > 0 else -1
+                            # Four finger tracks are separate in this reduced hand.
+                            # Move each track as a unit, preserving its thickness.
+                            # The thumb sits outside this band and stays open.
+                            tracks = (-.040, -.013, .012, .043) if side > 0 else (-.063, -.040, -.013, .017)
+                            track = min(tracks, key=lambda z: abs(v.z-z))
+                            track_weight = max(0., min(1., (.022-abs(v.z-track))/.010))
+                            if track_weight > 0:
+                                strength = {'idle':.72, 'low':.72, 'walk':.88, 'run':1.10, 'sprint':1.20, 'creep':.90}[mode]
+                                spacing = {'idle':.13, 'low':.13, 'walk':.16, 'run':.28, 'sprint':.32, 'creep':.18}[mode]
+                                radius = .10 / strength
+                                angle = depth / radius
+                                radial = v.x - side*.20
+                                blend = max(0., min(1., (depth-.01)/.05))
+                                blend = blend*blend*(3-2*blend)
+                                compact = (sum(tracks)/4-track) * spacing * blend
+                                curved = Vector((
+                                    side*.20 - side*radius*(1-math.cos(angle)) + radial*math.cos(angle),
+                                    .79 - radius*math.sin(angle) - side*radial*math.sin(angle),
+                                    v.z + compact))
+                                influence = hand_weight * track_weight
+                                v = v.lerp(curved, influence)
+                                n = n.lerp(Matrix.Rotation(-side*angle, 3, 'Z') @ n, influence)
                     vp=Vector((0,0,0)); vn=Vector((0,0,0))
                     for j,weight in w:
                         vp+=(mats[j] @ v)*weight

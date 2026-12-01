@@ -269,9 +269,16 @@ heel contact, ankle roll and knee bend. Check `crouch-side-swing`, `squat`, `jum
 `landing-compression` for toe clearance and knee compression. The side views sample
 controlled phases on copies of the playable state.
 
-For an eight-second side-view sequence, use `--locomotion-frames --output-dir NEW_DIRECTORY`.
-The 240 numbered PNGs represent 30 frames per second. Read them in order to see idle,
-walk, run, sprint, braking, crouch-walk, jump and landing on the same dry stretch of road.
+For repeatable motion sequences, use `--locomotion-frames --output-dir NEW_DIRECTORY`.
+The 240 `motion-*` PNGs represent eight seconds at 30 frames per second. Read them in order
+to see idle, walk, run, sprint, braking, crouch-walk, jump and landing. The separate
+`turn-walk-*`, `turn-run-*` and `turn-sprint-*` sequences each contain 105 frames at the
+same rate. Each starts on the same dry stretch and follows the same inputs: move forward,
+turn 90 degrees, reverse direction, then release. Compare each sequence across builds to
+inspect foot contact and body orientation during turns and stops. The command reports
+median and p95 elapsed renderer encoding and GPU command time for those 315 frames. Encode
+timing excludes the command completion wait and PNG writing. These serial offscreen times
+do not measure native window presentation cadence.
 
 Compare the `curb-up-root-height` and `curb-up-fitted` images, then the corresponding
 `curb-down-*` pair. Each pair uses the same camera, stride phase and lighting. In live play,

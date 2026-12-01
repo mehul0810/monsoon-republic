@@ -7,6 +7,79 @@ import XCTest
 import simd
 
 final class QuarterFootContactTests: XCTestCase {
+  func testDirectionChangesReduceWorldSpaceSupportFootTravel() throws {
+    let mesh = try DistrictDecoration.authoredMesh("kavya")
+    let url = try DistrictDecoration.quarterResource("kavya", extension: "feet")
+    let rig = try XCTUnwrap(QuarterFootContact.read(from: url, vertices: mesh.vertices.count, hasSamples: true))
+    let layout = try DistrictLayout.loadQuarter()
+    struct Sole {
+      let heel, toe, fittedHeel, fittedToe: V3
+      let phase, support: Float
+    }
+    func soles(_ session: QuarterSession) -> [Sole] {
+      let p = session.scene.player.position
+      let floor = QuarterSession.floor(at: p)
+      var model = simd_float4x4(simd_quatf(angle: .pi - session.facing, axis: [0, 1, 0]))
+      model.columns.3 = [p.x, floor, p.y, 1]
+      let fit = rig.solve(session, model: model, floorHeight: floor)
+      XCTAssertEqual(fit.hipOffset, 0)
+      let gait = QuarterGaitSample(session)
+      return (0..<2).map { leg in
+        let base = rig.stance(leg, session)
+        let shoe = leg == 0 ? fit.fit.leftShoe : fit.fit.rightShoe
+        let shin = leg == 0 ? fit.fit.leftShin : fit.fit.rightShin
+        let thigh = leg == 0 ? fit.fit.leftThigh : fit.fit.rightThigh
+        func xyz(_ p: V4) -> V3 { V3(p.x, p.y, p.z) }
+        let knee = xyz(thigh * V4(base.knee, 1))
+        let ankle = xyz(shoe * V4(base.ankle, 1))
+        XCTAssertEqual(simd_distance(knee, base.hip), simd_distance(base.knee, base.hip), accuracy: 0.0001)
+        XCTAssertEqual(simd_distance(knee, ankle), simd_distance(base.knee, base.ankle), accuracy: 0.0001)
+        XCTAssertLessThan(simd_distance(ankle, xyz(shin * V4(base.ankle, 1))), 0.0001)
+        XCTAssertGreaterThan(ankle.x * (base.ankle.x < 0 ? -1 : 1), 0.043)
+        return Sole(heel: xyz(model * V4(base.heel, 1)), toe: xyz(model * V4(base.toe, 1)),
+                    fittedHeel: xyz(model * shoe * V4(base.heel, 1)),
+                    fittedToe: xyz(model * shoe * V4(base.toe, 1)),
+                    phase: gait.phase(of: leg), support: gait.support)
+      }
+    }
+    for pace in ["walk", "run", "sprint", "crouch"] {
+      for reverse in [false, true] {
+        var authored: Float = 0, corrected: Float = 0, count = 0
+        for warmup in [43, 51, 62, 70] {
+          var session = QuarterSession(layout)
+          session.scene.player.position = [0, 34]
+          session.yaw = 0
+          session.facing = 0
+          session.input.option = pace == "run"
+          session.input.shift = pace == "sprint"
+          session.input.control = pace == "crouch"
+          session.input.key(13, pressed: true)
+          for _ in 0..<warmup { session.advance(StreetSimulation.fixedStep) }
+          var previous = soles(session)
+          session.input.key(13, pressed: false)
+          session.input.key(reverse ? 1 : (warmup.isMultiple(of: 2) ? 0 : 2), pressed: true)
+          for _ in 0..<32 {
+            session.advance(StreetSimulation.fixedStep)
+            let current = soles(session)
+            for (a, b) in zip(previous, current) where a.phase <= a.support && b.phase <= b.support && b.phase >= a.phase {
+              let heel = a.phase < a.support * 0.4
+              authored += simd_distance(heel ? a.heel : a.toe, heel ? b.heel : b.toe)
+              corrected += simd_distance(heel ? a.fittedHeel : a.fittedToe, heel ? b.fittedHeel : b.fittedToe)
+              count += 1
+            }
+            previous = current
+          }
+          session.focusLost()
+          XCTAssertNil(session.leftPlant)
+          XCTAssertNil(session.rightPlant)
+        }
+        print("turn ground travel | \(pace) reverse=\(reverse) | \(count) intervals | raw=\(authored) fitted=\(corrected) metres")
+        XCTAssertGreaterThan(count, 55)
+        XCTAssertLessThan(corrected, authored * 0.90, "\(pace) reverse=\(reverse)")
+      }
+    }
+  }
+
   func testPlantedHeelAndToeTravelMatchesGroundSpeed() throws {
     let mesh = try DistrictDecoration.authoredMesh("kavya")
     let url = try DistrictDecoration.quarterResource("kavya", extension: "feet")

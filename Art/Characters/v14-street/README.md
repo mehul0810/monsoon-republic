@@ -42,5 +42,17 @@ The same export writes two `.feet` resources for the curb fit. The body pack rec
 the hip, knee, ankle, heel and toe in each baked sample and the original leg weights.
 The outfit pack uses its barycentric binding to carry those weights. The game probes
 the authored pavement under the heel and toe, bounds ankle pitch on the bevel and
-uses AEGIS's local two-bone solve to correct the leg. Flat ground uses the baked pose.
-Foot locking across frames and other terrain surfaces still need dedicated validation.
+uses AEGIS's local two-bone solve to correct the leg. Each support foot retains a
+ground reference through a turn. The correction eases out at toe-off and limits
+how far the leg reaches during a reversal. Straight travel on flat ground uses
+the baked pose. The skin and the foot solver sample the same bounded curves.
+Use the straight and turning sequences in `--locomotion-frames` to inspect the result.
+
+The source rig has a single bone for each hand and no separate finger bones.
+The bake adds a gradual finger curl and keeps the four finger tracks closer together
+at rest and at each locomotion pace. The thumb remains open. The upper arm swings
+opposite the foot on the same side. Elbow and wrist rotations follow it at
+different times, and the ankle
+relaxes during swing. The serving, seated, squat, airborne, latch and landing
+samples retain their separate authored hand shapes. The reduced mesh limits how
+closely these procedural deformations can represent individual finger joints.

@@ -87,6 +87,8 @@ struct QuarterSession {
   var gait: Float = 0
   var stride: Float = 0
   var gaitBlend: Float = 0
+  private(set) var leftPlant: QuarterFootPlant?
+  private(set) var rightPlant: QuarterFootPlant?
   var daylightSeconds: Float = 0
   var dusk: Float {
     let phase = daylightSeconds.truncatingRemainder(dividingBy: 720)
@@ -301,6 +303,8 @@ struct QuarterSession {
   }
   mutating func focusLost() {
     input.loseFocus()
+    leftPlant = nil
+    rightPlant = nil
     lastWalkVelocity = .zero
     aligningToTap = false
     dispensing = false
@@ -444,6 +448,8 @@ struct QuarterSession {
       scene.speed = 0
       lastWalkVelocity = .zero
       crouch = 0
+      leftPlant = nil
+      rightPlant = nil
       squat = 0
       landingRecovery = 0
       input.clear()
@@ -532,17 +538,17 @@ struct QuarterSession {
     } else if squatting {
       motion = .zero
     } else {
-      let previousSpeed = simd_length(lastWalkVelocity)
-      let targetSpeed = simd_length(requested)
-      // Retain responsive direction changes while loading and unloading the stride.
-      let easedSpeed = previousSpeed + min(15 * dt, max(-32 * dt, targetSpeed - previousSpeed))
-      if targetSpeed > 0.001 {
-        motion = requested * (easedSpeed / targetSpeed)
-      } else if previousSpeed > 0.001 {
-        motion = lastWalkVelocity * (easedSpeed / previousSpeed)
-      } else {
-        motion = .zero
-      }
+      let bodyForward = Pose(position: .zero, heading: facing).forward
+      let alignment = simd_dot(wish, bodyForward)
+      let pushingOff = simd_dot(requested, lastWalkVelocity) > 0
+      let pushOffScale = pushingOff && alignment < 0 ? max(0.15, 1 + alignment) : 1
+      let target = requested * pushOffScale
+      let change = target - lastWalkVelocity
+      let distance = simd_length(change)
+      // Apply braking to the whole velocity vector so a new direction cannot
+      // instantly redirect a moving body. Acceleration remains responsive.
+      let rate: Float = simd_dot(change, lastWalkVelocity) < 0 ? 32 : 15
+      motion = distance > 0 ? lastWalkVelocity + change * min(1, rate * dt / distance) : target
     }
     let start = scene.player.position
     var p = start
@@ -567,11 +573,24 @@ struct QuarterSession {
     gait = (gait + simd_length(d) * 2 * .pi / strideLength).remainder(dividingBy: 2 * .pi)
     stride += (min(1, velocity / 1.2) - stride) * min(1, dt * 13)
     if velocity > 0.01 {
-      let wanted = atan2(d.x, -d.y)
+      // Start rotating during deceleration when the player asks for a reversal.
+      // If collision constrained the movement, keep facing the actual path.
+      let wasBlocked = simd_distance_squared(d, motion * dt) > 0.00000001
+      let reversing = simd_dot(d, requested) < 0
+      let direction = reversing && !wasBlocked ? requested : d
+      let wanted = atan2(direction.x, -direction.y)
       let diff = atan2(sin(wanted - facing), cos(wanted - facing))
       facing += min(8 * dt, max(-8 * dt, diff))
     }
     scene.player = Pose(position: p, heading: facing)
+    if jumpHeight == 0 && landingRecovery == 0 && squat == 0 && !aligningToTap && teaReach == 0 {
+      let sample = QuarterGaitSample(self)
+      leftPlant = QuarterFootPlant.advance(leftPlant, root: scene.player, gait: sample, leg: 0)
+      rightPlant = QuarterFootPlant.advance(rightPlant, root: scene.player, gait: sample, leg: 1)
+    } else {
+      leftPlant = nil
+      rightPlant = nil
+    }
   }
   private mutating func drive(_ dt: Float) {
     let axes = input.axes
