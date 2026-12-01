@@ -54,6 +54,11 @@ extension DistrictDecoration {
         return url
     }
 
+    public static func quarterRaster(_ name: String, size: Int) throws -> Data {
+        let url = try quarterResource(name, extension: "rgba")
+        return try RawRGBA8Raster.read(from: url, width: size, height: size)
+    }
+
     public static func quarterArt() throws -> SceneMesh {
         try StaticMeshPack.read(from: quarterResource("varsha.mesh", extension: "json"))
     }

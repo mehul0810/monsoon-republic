@@ -58,6 +58,20 @@ final class QuarterReflectionTests: XCTestCase {
         let dry = try sample(state, into: output, mode: .bounded, expected: false)
         assertMatches(dry, try sample(state, into: output, mode: .disabled, expected: false))
 
+        // Bare asphalt in the lower left of the fixed spawn view, clear of lane paint,
+        // shadows and feet. A missing scan previously rendered this patch almost flat.
+        let roadX = (width * 15 / 100)..<(width * 34 / 100)
+        let roadY = (height * 81 / 100)..<(height * 96 / 100)
+        var adjacentDelta = 0
+        for y in roadY {
+            for x in roadX {
+                let i = y * width + x
+                let green = Int((dry[i] >> 8) & 255)
+                adjacentDelta += abs(green - Int((dry[i + 1] >> 8) & 255))
+            }
+        }
+        XCTAssertGreaterThan(Double(adjacentDelta) / Double(roadX.count * roadY.count), 1.45)
+
         state.weather.advance(60)
         let wet = try sample(state, into: output, mode: .bounded, expected: true)
         let wetControl = try sample(state, into: output, mode: .disabled, expected: false)

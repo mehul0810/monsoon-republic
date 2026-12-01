@@ -149,6 +149,7 @@ final class QuarterPlayRenderer {
   private let cityMaterials: [QuarterStreetscape.Finish: MTLTexture]
   private let plaster: any MTLTexture
   private let roughness: any MTLTexture
+  private let asphaltNormal: any MTLTexture
   private let reflectedFacades: [QuarterStreetscape.ReflectedFacade]
   private struct Targets {
     let hdr: any MTLTexture
@@ -196,7 +197,6 @@ final class QuarterPlayRenderer {
     let shader = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
     let library = try dev.makeLibrary(
       source: String(contentsOf: shader, encoding: .utf8), options: nil)
-    cityMaterials = try CityMaterials.bake(device: dev, queue: queue, library: library)
     func pipeline(_ vertex: String, _ fragment: String?, blend: Bool = false) throws
       -> any MTLRenderPipelineState
     {
@@ -234,7 +234,7 @@ final class QuarterPlayRenderer {
       throw QuarterDrawError.resource
     }
     readDepth = read
-    func texture(_ w: Int, _ h: Int, _ bytes: [UInt8], _ srgb: Bool) throws -> any MTLTexture {
+    func texture<Bytes: ContiguousBytes>(_ w: Int, _ h: Int, _ bytes: Bytes, _ srgb: Bool) throws -> any MTLTexture {
       let d = MTLTextureDescriptor.texture2DDescriptor(
         pixelFormat: srgb ? .rgba8Unorm_srgb : .rgba8Unorm, width: w, height: h, mipmapped: w > 1)
       d.usage = .shaderRead
@@ -257,10 +257,12 @@ final class QuarterPlayRenderer {
       }
       return tex
     }
-    let faceMap = try Data(contentsOf: DistrictDecoration.quarterResource("kavya-complexion", extension: "rgba"))
-    guard faceMap.count == 128 * 128 * 4 else { throw QuarterDrawError.resource }
-    complexion = try texture(128, 128, Array(faceMap), true)
-    white = try texture(1, 1, [255, 255, 255, 255], true)
+    complexion = try texture(128, 128, DistrictDecoration.quarterRaster("kavya-complexion", size: 128), true)
+    white = try texture(1, 1, [UInt8](repeating: 255, count: 4), true)
+    var materials = try CityMaterials.bake(device: dev, queue: queue, library: library)
+    materials[.asphalt] = try texture(1024, 1024, DistrictDecoration.quarterRaster("asphalt-color-roughness", size: 1024), true)
+    cityMaterials = materials
+    asphaltNormal = try texture(1024, 1024, DistrictDecoration.quarterRaster("asphalt-normal", size: 1024), false)
     let b = appearance.frontage.baseColor
     let r = appearance.frontage.metallicRoughnessMap
     plaster = try texture(b.width, b.height, b.rgba, true)
@@ -782,6 +784,7 @@ final class QuarterPlayRenderer {
       enc.setFragmentTexture(road ?? white, index: 4)
       enc.setFragmentTexture(contact ?? white, index: 5)
       enc.setFragmentTexture(cityMaterials[.limeRender], index: 6)
+      enc.setFragmentTexture(asphaltNormal, index: 7)
       reflectedFacades.withUnsafeBytes { data in
         enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
       }

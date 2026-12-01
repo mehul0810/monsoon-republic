@@ -68,3 +68,27 @@ Live window resizing switches back to MetalKit scheduling. A packaged zoom and r
 ### Curb contact correction
 
 Before the city expansion, three alternating packaged 219-command offscreen 4K runs on the M1 Max measured GPU p95 of 5.558–5.631 ms in 1.4.2 and 5.611–5.632 ms with the curb fit. The median of the three p95 values was 5.576 ms and 5.624 ms respectively. These serial measurements include the same shop and driving route.
+
+### Scanned asphalt
+
+On the M1 Max, both packaged builds completed the same 265-command shop and driving
+route at 3840 × 2160. These consecutive offscreen runs give the following GPU times.
+
+| Game build | Median | p95 | Maximum |
+| --- | ---: | ---: | ---: |
+| 1.4.9 (23) | 5.857 ms | 7.512 ms | 18.223 ms |
+| 1.4.10 (24) | 5.866 ms | 7.088 ms | 17.460 ms |
+
+At the end of the regional survey, reported Metal allocation rose from 579.4 to
+590.2 MiB. The new pair of 1024² RGBA8 maps occupies 8 MiB before mipmaps.
+The timing comparison consists of one run per build.
+
+The 1.4.10 native replay then presented one warm-up lap and three recorded laps
+with a fixed 3840 × 2160 drawable. All 8,367 submissions produced valid timestamps.
+Across 8,366 intervals, the median, p95 and p99 were 16.667 ms and the maximum
+was 16.683 ms. Thermal samples stayed nominal. Peak sampled process footprint
+was 1,153,090,760 bytes and peak Metal allocation was 869,236,736 bytes.
+Those memory figures may overlap. The replay prepares its simulation in advance,
+and macOS can scale the drawable to the panel. Input latency, physical 4K output
+and longer sessions remain unmeasured. The 1.4.9 native comparison stopped on a
+drawable-size change, so only the offscreen results above are paired.

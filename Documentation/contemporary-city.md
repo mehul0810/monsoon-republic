@@ -1,8 +1,10 @@
 # Contemporary city authoring brief
 
-**Playable build.** Varsha Quarter occupies exactly 250 × 250 m. Its native entry point,
-controls and two V14 street residents are documented in the [game README](../README.md).
-The earlier 500 m study below is historical and falls outside the current build.
+**Playable build.** Varsha Quarter is a 500 × 500 m district in the 6 × 4 km
+coastal region. Playable Kavya and eleven other V14 adults appear across the city
+and region. For the current native entry point, controls and residents, see the
+[game README](../README.md). The sections below preserve the earlier planning brief
+and its engine constraints at the time of writing.
 
 ## Earlier 500 m study
 

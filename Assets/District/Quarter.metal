@@ -264,10 +264,12 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                              texture2d<float> road [[texture(4)]],
                              texture2d<float, access::read> contact [[texture(5)]],
                              texture2d<float> lime [[texture(6)]],
+                             texture2d<float> asphaltNormal [[texture(7)]],
                              constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     constexpr sampler cmp(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
     float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
+    float3 geometricNormal=n;
     float3 sun=u.sunlight.xyz, h=normalize(sun+v);
     float3 base=i.color;int kind=int(u.surface.z);
     if(kind==28 && distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
@@ -290,12 +292,30 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float det=dot(tx,rx);
         float3 slope=sign(det)*(dfdx(relief)*rx+dfdy(relief)*ry)*depth/max(abs(det),1e-7);
         n=normalize(n-slope/max(1.,length(slope)*1.5));
-    } else if(kind==2 || kind==3 || kind==7 || kind==8) {
+    } else if(kind==2 && n.y>.5) {
+        // The four-metre scan follows world coordinates across sector boundaries.
+        // Mix two orientations slowly so the same crack does not repeat down a lane.
+        constexpr sampler ground(coord::normalized,address::repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
+        constexpr float c=.819152, s=.573576;
+        float2 uv=i.world.xz*.25;
+        float2 rotated=float2(c*uv.x+s*uv.y,-s*uv.x+c*uv.y)+float2(.31,.73);
+        float weight=smoothstep(.27,.73,noise2(i.world.xz*.23));
+        float4 surface=mix(albedo.sample(ground,uv),albedo.sample(ground,rotated),weight);
+        // Preserve the street kit's local pavement tint relative to the scan's mean linear luminance.
+        base*=surface.rgb/.227;
+        rough=surface.a;
+        float3 first=asphaltNormal.sample(ground,uv).rgb*2.-1.;
+        float3 second=asphaltNormal.sample(ground,rotated).rgb*2.-1.;
+        // Row zero is at v=0 in Metal; the OpenGL scan's +Y points toward decreasing v.
+        second.xy=float2(c*second.x+s*second.y,-s*second.x+c*second.y);
+        float3 bump=mix(first,second,weight);
+        float3 tangent=normalize(float3(n.y,-n.x,0.));
+        n=normalize(tangent*bump.x+cross(n,tangent)*bump.y+n*bump.z);
+    } else if(kind==3 || kind==7 || kind==8) {
         float fleck=noise2(i.uv*(kind==7?float2(4,42):float2(94)));
         float patch=cloud(i.uv*.65);
         float fade=1.-smoothstep(.018,.08,length(fwidth(i.uv)));
         base*=.82+.27*patch+.22*(fleck-.5)*fade;
-        if(kind==2){rough=clamp(.32+.56*patch,.2,.93);base*=.81+.22*patch;}
     } else if(kind==11) {
         // Square oxide-cement tiles, narrow flush joints and restrained mottling at walking scale.
         float2 tileUV=i.world.xz/.305;
@@ -347,6 +367,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         pool=smoothstep(.50,.76,wear+.10*smoothstep(4.7,7.5,abs(i.world.x)));
         base*=1.-(.19+.20*pool)*wetRoad;
         rough=mix(rough,.16+.16*noise2(i.world.xz*.58),wetRoad);
+        if(kind==2) n=normalize(mix(n,geometricNormal,wetRoad*(.25+.72*pool)));
     }
     if(dot(v,n)<0)n=-n;
     float3 r=reflect(-v,n);
@@ -382,7 +403,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float sheen=wetRoad*(.02+.09*pool+.16*pool*grazing);
         float3 film=env;
         float detail=1.-smoothstep(.09,.48,length(fwidth(i.world.xz)));
-        if(u.roadReflection.w>0. && pool>.025 && n.y>.94 && detail>0.) {
+        if(u.roadReflection.w>0. && pool>.025 && geometricNormal.y>.94 && detail>0.) {
             constexpr sampler reflected(coord::normalized,address::clamp_to_edge,filter::linear);
             float2 reflectedUV=i.position.xy/u.roadReflection.xy;
             if(kind==8) {

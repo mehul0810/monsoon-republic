@@ -318,6 +318,13 @@ and drive north through the rain to check alignment, road edges and receding det
 The Swift Metal readback test compares the bounded pass against a full-frame capture in
 two viewport sizes and checks that the capture stops after the road dries.
 
+At spawn, compare dry asphalt next to Kavya's boots and below the hatchback against
+the wet views. Look for individual stones at close range, stable road detail as you
+walk, and a smoother highlight in pooled water. The dry spawn readback also checks
+that an area clear of paint and shadows retains visible texture contrast. The
+[material notes](Art/Materials/asphalt-04/README.md) identify the four-metre scan,
+its license and the source files needed to reproduce both packaged textures.
+
 At the tea counter and in the threshold views, look for local shading under the urn, cabinets,
 table legs and shoes. The game applies screen-space contact occlusion to diffuse ambient
 light in the main opaque scene. It masks the effect at depth discontinuities when sampling
