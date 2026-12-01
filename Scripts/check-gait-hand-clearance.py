@@ -159,11 +159,15 @@ def upper(points, weights, pivot, angles, head_angles, neck_roll, rib_yaw):
 scenarios = [('walk',1,1,0,1,0), ('walk-run',1,10,.5,1,0), ('run',10,10,0,1,0),
              ('run-sprint',10,2,.5,1,0), ('sprint',2,2,0,1,0),
              ('crouch',4,4,0,1,1), ('start-25',1,1,0,.25,0), ('start-50',1,1,0,.5,0)]
+# At a full side glance the lower neck can bend 0.091 rad, plus 0.055 rad
+# from lateral load. Skull counter-roll, load and baked gait tilt can reach
+# 0.4 * 0.146 + 0.047 + 0.034. Exercise both agreeing and opposing rolls.
+neck_roll_limit, head_roll_limit = .15, .15
 extremes = [((0,0,0,0), (0,0,0), 0, 0),
-            ((.075,.09,.85,.32), (.45*.85,.55*.32+.07,.08), .06, .196),
-            ((-.075,-.09,-.85,-.26), (-.45*.85,-.55*.26-.07,-.08), -.06, -.196),
-            ((.075,-.09,-.85,.32), (-.45*.85,.55*.32+.07,-.08), .06, .196),
-            ((-.075,.09,.85,-.26), (.45*.85,-.55*.26-.07,.08), -.06, -.196)]
+            ((.075,.09,.85,.32), (.45*.85,.55*.32+.07,head_roll_limit), neck_roll_limit, .196),
+            ((-.075,-.09,-.85,-.26), (-.45*.85,-.55*.26-.07,-head_roll_limit), -neck_roll_limit, -.196),
+            ((.075,-.09,-.85,.32), (-.45*.85,.55*.32+.07,-head_roll_limit), neck_roll_limit, .196),
+            ((-.075,.09,.85,-.26), (.45*.85,-.55*.26-.07,head_roll_limit), -neck_roll_limit, -.196)]
 contacts = 0
 hand_contacts = 0
 skin_contacts = 0

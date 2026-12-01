@@ -55,8 +55,7 @@ final class QuarterGaitSamplingTests: XCTestCase {
       for _ in 0..<60 { s.advance(StreetSimulation.fixedStep) }
       XCTAssertLessThan(first, 0.13 * simd_length(s.upperBody.angles))
       let pivots = rig.pivots(s)
-      var gaze = V4(s.upperBody.headAngles + pivots.counterTilt, s.upperBody.neckRoll)
-      if dx != 0 && dy != 0 { gaze.z = -0.035; gaze.w = 0.05 }
+      let gaze = V4(s.upperBody.headAngles + pivots.counterTilt, s.upperBody.neckRoll)
       let skull = QuarterSkullTransform(angles: s.upperBody.angles, headAngles: gaze, neck: pivots.neck, head: pivots.head)
       // On a reversing glance the chest can still be turning the other way.
       let ribYaw = dx != 0 && dy != 0 ? -s.upperBody.ribYaw : s.upperBody.ribYaw
@@ -155,6 +154,40 @@ final class QuarterGaitSamplingTests: XCTestCase {
     XCTAssertEqual(settled[0].angles.z, -settled[1].angles.z, accuracy: 0.0001)
     XCTAssertEqual(settled[0].headAngles.x, -settled[1].headAngles.x, accuracy: 0.0001)
     XCTAssertEqual(settled[0].ribYaw, -settled[1].ribYaw, accuracy: 0.0001)
+  }
+
+  func testSideGlancesBendTheNeckWhileKeepingTheEyesCloserToLevel() {
+    for direction: Float in [-1, 1] {
+      var body = QuarterUpperBody()
+      func step(_ cameraYaw: Float, reaching: Bool = false) {
+        body.advance(1 / 60, acceleration: .zero, facing: 0, turnRate: 0, stride: 0,
+                     viewYaw: cameraYaw, viewPitch: 0.21, reaching: reaching)
+      }
+      for _ in 0..<120 { step(-direction * 0.2) }
+      XCTAssertLessThan(abs(body.neckRoll), 0.005)
+      for _ in 0..<120 { step(-direction * .pi / 2) }
+      XCTAssertGreaterThan(direction * body.neckRoll, 0.06)
+      XCTAssertLessThan(direction * body.neckRoll, 0.11)
+      let head = V3(0, 0.10, 0), right = V3(1, 0, 0)
+      func skull(_ headRoll: Float) -> QuarterSkullTransform {
+        let angles = V4(body.headAngles.x, body.headAngles.y, headRoll, body.neckRoll)
+        return QuarterSkullTransform(angles: body.angles, headAngles: angles, neck: .zero, head: head)
+      }
+      let balanced = skull(body.headAngles.z), unbalanced = skull(0)
+      XCTAssertGreaterThan(direction * balanced.origin.x, 0.005)
+      let eyeSlope = abs(simd_quatf(vector: balanced.rotation).act(right).y)
+      let uncompensatedSlope = abs(simd_quatf(vector: unbalanced.rotation).act(right).y)
+      XCTAssertGreaterThan(eyeSlope, 0.005)
+      XCTAssertLessThan(eyeSlope, 0.85 * uncompensatedSlope)
+      for _ in 0..<120 {
+        let previous = body.neckRoll
+        step(direction * .pi / 2)
+        XCTAssertLessThan(abs(body.neckRoll - previous), 0.01)
+      }
+      XCTAssertLessThan(direction * body.neckRoll, -0.06)
+      for _ in 0..<120 { step(direction * .pi / 2, reaching: true) }
+      XCTAssertLessThan(abs(body.neckRoll) + abs(body.headAngles.z), 0.0001)
+    }
   }
 
   func testLookingAcrossBehindSeamKeepsResponsesNearNeutral() {

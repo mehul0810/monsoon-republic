@@ -285,8 +285,10 @@ moves the mouse left and right, looks up and down, walks, and turns. The observa
 is fixed after each simulation step, so compare head, shoulders, back and hands across builds.
 Watch the first sideways glance and its reversal frame by frame. The face should
 turn first, followed by the lower neck and then the shoulders. At a sustained
-side look the shoulders should settle. Looking straight ahead again should bring
-them back to centre. The `turn-*` sequences exercise this response at each pace.
+side look the shoulders should settle. The neck should tip slightly toward the
+look, with the eyes staying closer to level. Check both sides for a smooth
+reversal, then look straight ahead and watch the shoulders settle back to
+centre. The `turn-*` sequences exercise this response at each pace.
 
 For a close view of the hands, run `--hand-motion-frames --output-dir NEW_DIRECTORY`.
 The ordinary movement controls take Kavya through a walk, run and sprint. After

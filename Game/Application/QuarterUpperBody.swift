@@ -32,12 +32,18 @@ struct QuarterUpperBody {
     let pitch = max(-0.26, min(0.32, speaker?.y ?? ((viewPitch - 0.21) * 0.70)))
     let sideLoad = max(-1, min(1, lateral / 15))
     let forwardLoad = max(-1, min(1, longitudinal / 15))
-    cervical.advance(toward: reaching ? .zero : V3(yaw, pitch, -0.055 * sideLoad),
+    // Let the neck tip into an established side look. Small glances stay
+    // nearly level and a change of target does not instantly flip the bend.
+    let neckYaw = cervical.value.x
+    let sideBend = 0.125 * neckYaw * abs(neckYaw)
+    cervical.advance(toward: reaching ? .zero : V3(yaw, pitch, sideBend - 0.055 * sideLoad),
                      angularFrequency: 13, seconds: dt)
     thoracic.advance(toward: reaching ? .zero : V3(0.23 * cervical.value.x, 0, 0),
                      angularFrequency: 8, seconds: dt)
-    gaze.advance(toward: reaching ? .zero : V3(0.45 * yaw, 0.55 * pitch - 0.035 * forwardLoad,
-                                               -0.025 * sideLoad),
+    // The skull partly levels the eyes against the neck's actual tilt. Keep
+    // some banking from a change in walking direction.
+    let headRoll = -0.4 * cervical.value.z - 0.047 * sideLoad
+    gaze.advance(toward: reaching ? .zero : V3(0.45 * yaw, 0.55 * pitch - 0.035 * forwardLoad, headRoll),
                  angularFrequency: 25, seconds: dt)
   }
 }

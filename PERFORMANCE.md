@@ -318,3 +318,25 @@ route. Each sampled 265 GPU commands at 3840 × 2160 offscreen on the M1 Max.
 | 1.4.18 (32) | 6.776–11.690 ms | 8.267–13.667 ms | 16.800 ms |
 
 The sample ranges overlap. These timings exclude presentation.
+
+## Side glances during play, 1.4.19 (33)
+
+When Kavya settles into a full side look, her lower neck tips about 5° toward
+the look and her skull counter-tilts about 2°. The pose uses the existing
+joint uniform. Small glances have less tilt. The signed motion replay covers
+both directions, looking up and down, and turns at walk, run and sprint speeds.
+In the matched look and walking-turn video the difference was subtle even in
+the close crop. Review at the ordinary third-person distance was inconclusive.
+During the 315 turning frames at 1024 × 576, GPU p95 measured 5.154 ms in
+1.4.18 and 4.883 ms in 1.4.19 on an M1 Max.
+
+The hand diagnostic exercised the wider roll limits at 24 points in each of
+eight gait and transition scenarios, plus 710 controller poses. It found zero
+hand triangle crossings against the tested clothing and non-adjacent skin.
+The nearest queried hand vertex in the controller poses was 12.57 mm away.
+
+Three alternating signed runs per build completed the same 265-command
+shop and driving route at 3840 × 2160 on the M1 Max. GPU p95 ranged from
+7.838–8.062 ms in 1.4.18 and 7.767–8.280 ms in 1.4.19. The slowest sampled
+commands were 23.827 ms and 19.748 ms respectively. These are offscreen
+measurements. Window presentation cadence was outside this comparison.
