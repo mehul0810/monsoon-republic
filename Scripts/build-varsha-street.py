@@ -1,11 +1,10 @@
-"""Assemble the stationary V14 resident and the Varsha Quarter lanes in AEGIS v5."""
+"""Assemble the static Varsha Quarter lanes in AEGIS v5."""
 import base64
 import json
 import math
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-STUDY = ROOT/"Art/Characters/v14-street"
 OUTPUT = ROOT/"Assets/District/varsha.mesh.json"
 
 
@@ -29,20 +28,6 @@ def build():
             submeshes[-1]["indexCount"] += len(items)
         else:
             submeshes.append(dict(indexStart=start,indexCount=len(items),material=mat))
-
-    for placement in json.loads((STUDY/"placements.json").read_text()):
-        mesh = json.loads((STUDY/(placement["actor"]+".mesh.json")).read_text())
-        angle = math.radians(placement["headingDegrees"])
-        c,s = math.cos(angle),math.sin(angle)
-        offset = len(vertices)
-        for x,y,z,nx,ny,nz,u,v in mesh["vertices"]:
-            vertices.append([round(x*c+z*s+placement["x"],5),round(y+placement["base"],5),
-                             round(-x*s+z*c+placement["z"],5),round(nx*c+nz*s,5),ny,
-                             round(-nx*s+nz*c,5),u,v])
-        mapping = {m["id"]:material({k:v for k,v in m.items() if k != "id"}) for m in mesh["materials"]}
-        for draw in mesh["submeshes"]:
-            i,n = draw["indexStart"],draw["indexCount"]
-            append_indices([offset+v for v in mesh["indices"][i:i+n]],mapping[draw["material"]])
 
     def quad(corners, normal, mat):
         i = len(vertices)

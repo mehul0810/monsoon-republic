@@ -57,7 +57,7 @@ def extract(actor):
             mod.show_render = mod.show_viewport = False
     hero = actor == "Kavya"
     shopkeeper = actor == "Dev"
-    pedestrian = actor in ("Mei", "Amara")
+    pedestrian = actor in ("Mei", "Amara", "Ritu")
     detailed = hero or shopkeeper or pedestrian
     tex = texture(body, 256 if detailed else 128)
     vertices, indices, materials, submeshes = [], [], [], []

@@ -86,6 +86,7 @@ struct QuarterSession {
   var steerAngle: Float = 0
   var restartCount = 0
   var event = ""
+  private(set) var spokenLine = false
   var eventTime: Float = 0
   private var clock = FixedStepClock()
   static let shelf = Bounds([15.1, 2.1], [17.1, 3.3])
@@ -96,13 +97,115 @@ struct QuarterSession {
   var jumpHeight: Float = 0
   var verticalSpeed: Float = 0
   var squat: Float = 0
-  static let ritu = SIMD2<Float>(-8.56, -23.8)
+  var encounters = Array(repeating: NeighborEncounter(), count: QuarterAdult.allCases.count)
+  var cityClock: QuarterCityClock { QuarterCityClock(seconds: daylightSeconds) }
+  private func seesPlayer(
+    at p: SIMD2<Float>, heading: Float, range: Float = 4, checkHeading: Bool = true
+  ) -> Bool {
+    let delta = scene.player.position - p
+    let d = simd_length(delta)
+    guard !scene.driving && transfer == nil && d < range && d > 0.001,
+      !checkHeading || simd_dot(delta, SIMD2(sin(heading), -cos(heading))) >= -0.37 * d
+    else { return false }
+    func clear(_ blockers: [Bounds]) -> Bool {
+      FollowCamera.clearDistance(
+        from: p, toward: scene.player.position, blockers: blockers,
+        padding: 0.035) >= d - 0.01
+    }
+    guard clear(layout.pedestrianObstacles), clear(QuarterLandmarks.parking) else { return false }
+    // Perform the short sight ray in vehicle space so the hatch occludes at every heading.
+    let car = scene.car
+    let side = SIMD2(-car.forward.y, car.forward.x)
+    func local(_ point: SIMD2<Float>) -> SIMD2<Float> {
+      let r = point - car.position
+      return [simd_dot(r, side), simd_dot(r, car.forward)]
+    }
+    return FollowCamera.clearDistance(
+      from: local(p), toward: local(scene.player.position),
+      blockers: [Bounds([-0.88, -2.14], [0.88, 2.14])], padding: 0.02) >= d - 0.01
+  }
   var canGreetDev: Bool {
-    !scene.driving && jumpHeight == 0 && transfer == nil && dev.canGreet(scene.player.position)
-      && FollowCamera.clearDistance(
-        from: scene.player.position, toward: dev.position,
-        blockers: layout.pedestrianObstacles, padding: 0.05) >= simd_distance(
-          scene.player.position, dev.position) - 0.01
+    available(.dev) && dev.canGreet(scene.player.position)
+      && seesPlayer(at: dev.position, heading: dev.heading)
+  }
+  private func available(_ who: QuarterAdult) -> Bool {
+    let e = encounters[who.rawValue]
+    return transfer == nil && !scene.driving && jumpHeight == 0 && !e.needsSpace && e.cooldown == 0
+      && simd_length_squared(lastWalkVelocity) < 7
+  }
+  private mutating func advanceNeighbors(_ dt: Float) {
+    let player = scene.player.position
+    let minute = cityClock.minute
+    let previousMinute = QuarterCityClock(seconds: max(0, daylightSeconds - dt)).minute
+    let visible = seesPlayer(at: dev.position, heading: dev.heading)
+    let scheduled = minute != previousMinute && [720, 960, 1140].contains(minute)
+    observe(.dev, at: dev.position, heading: dev.heading, visible: visible, dt: dt)
+    dev.advance(
+      dt, player: player, onFoot: visible && !encounters[QuarterAdult.dev.rawValue].needsSpace,
+      checkDoor: scheduled, bodyPresent: !scene.driving)
+    for i in walkers.indices {
+      let w = walkers[i]
+      let footfalls =
+        simd_length_squared(lastWalkVelocity) > 0.35 && w.pace > 0.3
+        && seesPlayer(at: w.position, heading: w.heading, range: 1.35, checkHeading: false)
+      let glancing = encounters[w.adult.rawValue].listenBehind(dt, footsteps: footfalls)
+      let seen = seesPlayer(at: w.position, heading: w.heading)
+      observe(w.adult, at: w.position, heading: w.heading, visible: seen, dt: dt)
+      let response = encounters[w.adult.rawValue]
+      // The two east-side lanes neighbor each other; Ritu is on the opposite pavement.
+      let other = i < 2 ? walkers[1 - i].position : walkers[0].position
+      walkers[i].advance(
+        dt, player: scene.driving ? nil : player, car: scene.car, other: other,
+        playerVelocity: lastWalkVelocity, cityMinute: minute,
+        conversation: (response.pause > 0 && seen && simd_distance(player, w.position) < 2.5)
+          || (glancing
+            && seesPlayer(at: w.position, heading: w.heading, range: 1.6, checkHeading: false)),
+        giveSpace: response.needsSpace)
+    }
+  }
+  private mutating func observe(
+    _ adult: QuarterAdult, at p: SIMD2<Float>, heading: Float,
+    visible: Bool, dt: Float
+  ) {
+    let f = Pose(position: .zero, heading: yaw).forward
+    let wish = f * input.axes.y + SIMD2(-f.y, f.x) * input.axes.x
+    let offset = scene.player.position - p
+    let pressing = simd_dot(wish, -offset) > 0.45 * simd_length(offset)
+    let hadSpaceRequest = encounters[adult.rawValue].needsSpace
+    if encounters[adult.rawValue].observe(
+      dt, adult: adult, visible: visible, offset: offset,
+      velocity: lastWalkVelocity, walkingToward: pressing, heading: heading)
+    {
+      message(adult.spaceLine, spoken: true)
+    }
+    if adult == .dev && !hadSpaceRequest && encounters[adult.rawValue].needsSpace { dev.makeRoom() }
+  }
+  private mutating func greet(_ adult: QuarterAdult) {
+    var hold: Float = 2.8
+    let reply: String
+    switch adult {
+    case .dev:
+      dev.greet()
+      reply = "Dev: Fresh chai at the brass urn. Help yourself."
+    case .mei:
+      let busy = walkers[0].wait <= 0
+      hold = busy ? 0.45 : 2.3
+      reply = busy ? "Mei: Sorry, delivery first!" : "Mei: Made the delivery. Good to see you."
+    case .amara:
+      reply =
+        cityClock.minute < 720
+        ? "Amara: Morning walks end here for me. Have you tried the chai?"
+        : "Amara: I take my break here. Have you tried the chai?"
+    case .ritu:
+      hold = 1.8
+      reply =
+        walkers[2].wait > 0
+        ? "Ritu: I’m waiting for the ticket counter." : "Ritu: I’m just checking the queue."
+    case .kavya: return
+    }
+    encounters[adult.rawValue].pause = hold
+    encounters[adult.rawValue].cooldown = hold + 5
+    message(reply, spoken: true)
   }
   // The service handle faces the shop aisle. Interactions require a reachable,
   // stationary standing pose on that side of the counter.
@@ -181,7 +284,6 @@ struct QuarterSession {
     guard layout.footprint.contains(p, margin: -radius),
       !layout.pedestrianObstacles.contains(where: { $0.contains(p, margin: radius) }),
       simd_distance_squared(p, dev.position) >= 0.59 * 0.59,
-      simd_distance_squared(p, Self.ritu) >= 0.48 * 0.48,
       !walkers.contains(where: { simd_distance($0.position, p) < 0.64 }),
       !TeaResident.stool.contains(p, margin: radius),
       !QuarterLandmarks.furniture.contains(where: { $0.contains(p, margin: radius) }),
@@ -214,23 +316,25 @@ struct QuarterSession {
         return false
       }
     }
-    for resident in [dev.position, Self.ritu] + walkers.map(\.position) {
+    for resident in [dev.position] + walkers.map(\.position) {
       let d = resident - pose.position
       if abs(simd_dot(d, f)) < 2.43 && abs(simd_dot(d, side)) < 1.15 { return false }
     }
     return true
   }
-  private mutating func message(_ text: String) {
+  private mutating func message(_ text: String, spoken: Bool = false) {
     event = text
-    eventTime = 1.6
+    spokenLine = spoken
+    eventTime = spoken ? 3.4 : 1.6
   }
   enum Interaction {
-    case greet, enter
+    case greet(QuarterAdult)
+    case enter
     case leave(SIMD2<Float>)
     case unavailable(String)
     var prompt: String? {
       switch self {
-      case .greet: "E · Greet Dev"
+      case .greet(let adult): "E · Greet \(adult.name)"
       case .enter: "E · Enter hatchback"
       case .leave: "E · Leave hatchback"
       case .unavailable: nil
@@ -239,7 +343,16 @@ struct QuarterSession {
   }
   var interaction: Interaction {
     guard transfer == nil && jumpHeight == 0 else { return .unavailable("") }
-    if canGreetDev { return .greet }
+    if canGreetDev { return .greet(.dev) }
+    if let neighbor = walkers.filter({
+      available($0.adult) && seesPlayer(at: $0.position, heading: $0.heading, range: 1.85)
+    })
+    .min(by: {
+      simd_distance_squared($0.position, scene.player.position)
+        < simd_distance_squared($1.position, scene.player.position)
+    }) {
+      return .greet(neighbor.adult)
+    }
     let car = scene.car
     let side = SIMD2(-car.forward.y, car.forward.x)
     let door = car.position + side * 1.48
@@ -271,9 +384,8 @@ struct QuarterSession {
     switch interaction {
     case .unavailable(let reason):
       if !reason.isEmpty { message(reason) }
-    case .greet:
-      dev.greet()
-      message("Dev raises a hand in welcome")
+    case .greet(let adult):
+      greet(adult)
     case .leave(let point):
       scene.player = Pose(position: point, heading: scene.car.heading)
       transfer = DriverTransfer(entering: false, outside: point, heading: facing)
@@ -317,13 +429,7 @@ struct QuarterSession {
       input.changeView = false
       if !scene.driving && transfer == nil { shoulderView.toggle() }
     }
-    dev.advance(dt, player: scene.player.position, onFoot: !scene.driving && transfer == nil)
-    for i in walkers.indices {
-      let other = walkers[1 - i].position
-      walkers[i].advance(
-        dt, player: scene.driving ? nil : scene.player.position, car: scene.car, other: other,
-        playerVelocity: lastWalkVelocity)
-    }
+    advanceNeighbors(dt)
     let jumpPressed = input.jump
     input.jump = false
     daylightSeconds = (daylightSeconds + dt).truncatingRemainder(dividingBy: 720)

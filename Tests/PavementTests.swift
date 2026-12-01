@@ -55,7 +55,7 @@ final class PavementTests: XCTestCase {
   func testOpposingPedestriansPassYieldWaitAndResume() throws {
     let layout = try DistrictLayout.loadQuarter()
     let car = QuarterSession(layout).scene.car
-    var walkers = PavementWalker.initial
+    var walkers = Array(PavementWalker.initial.prefix(2))
     var passed = false
     var rested = false
     for _ in 0..<2200 {

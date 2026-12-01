@@ -274,7 +274,7 @@ final class QuarterPlayRenderer {
       return buf
     }
     pedestrians = try PavementWalker.initial.map { walker in
-      try ["", "-outfit"].map { suffix in
+      try (walker.adult == .ritu ? [""] : ["", "-outfit"]).map { suffix in
         let name = walker.name + suffix
         let mesh = try DistrictDecoration.authoredMesh(name)
         return WalkingMesh(

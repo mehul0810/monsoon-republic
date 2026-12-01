@@ -243,10 +243,18 @@ Keep inputs and results private; this check does not measure motion or presentat
 ## Varsha Quarter acceptance
 
 The packaged executable is `Monsoon Republic.app/Contents/MacOS/monsoon-republic`. Run
-`--district-frames --output-dir NEW_DIRECTORY` for 61 PNGs at 1024 × 576. The scripted
+`--district-frames --output-dir NEW_DIRECTORY` for 67 PNGs at 1024 × 576. The scripted
 keys and mouse deltas flow through the playable simulation. The native window and image
 export use the same actor deformation, shadows, materials, camera and HDR resolve.
 The native objective and controls panel is an AppKit overlay and appears only in the window.
+
+The separate neighbor walk starts at the same spawn. It uses W, mouse yaw and E to meet Mei,
+Amara and Dev on the east pavement, then crosses to Ritu near City Tickets. Read the four local
+clock times and replies on stdout. Compare `neighbor-ritu`, `neighbor-ritu-space` and
+`neighbor-ritu-recovered` while moving in, staying close, and backing away. The recovery check requires Ritu to resume and cover another 0.85 m on her own route. For a hands-on check, simply pass first,
+then sprint up and stop two metres away. Neither action should trigger a request for space.
+Approach in view and press E when the name appears. A single brush and repeated crowding
+should produce different responses. Inspect the reply and the name prompt in the native HUD.
 
 Inspect the paired daylight/evening threshold, pour, drive and tea-display frames. The additional pedestrian route crosses both public thresholds, passes the parked auto and van, and returns through the ticket office door. Compare idle, street-shower and after-shower at a fixed pose for precipitation and retained road sheen. Inspect sheltered-counter for rain leakage. Compare idle and idle-wide at spawn. Inspect the optional door-side study and the normal entry and exit separately. Inspect the front and close views of Kavya, alternating walking phases, sprint, threshold,
 crouch and car transfer. Inspect the stationary front-quarter and rear-quarter car views for lamp, seal and panel continuity, and compare the oblique storefront view at the threshold. Check the coast, brake and reverse samples for the rear lamps and parked grip. Compare the front and rear tires with the road in the parked

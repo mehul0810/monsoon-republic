@@ -22,6 +22,9 @@ struct TeaResident {
   func canGreet(_ player: SIMD2<Float>) -> Bool {
     (phase == .approaching || phase == .waiting) && simd_distance(player, position) < 1.85
   }
+  mutating func makeRoom() {
+    if phase == .approaching || phase == .waiting || phase == .greeting { change(to: .returning) }
+  }
   mutating func greet() {
     acknowledged = true
     change(to: .greeting)
@@ -35,7 +38,10 @@ struct TeaResident {
     heading += min(dt * 3.4, max(-dt * 3.4, delta))
     return abs(delta) < 0.12
   }
-  mutating func advance(_ dt: Float, player: SIMD2<Float>, onFoot: Bool) {
+  mutating func advance(
+    _ dt: Float, player: SIMD2<Float>, onFoot: Bool, checkDoor: Bool = false,
+    bodyPresent: Bool? = nil
+  ) {
     phaseTime += dt
     let nearby =
       onFoot && simd_distance(player, Self.home) < 3.25
@@ -45,7 +51,7 @@ struct TeaResident {
     var welcome: Float = 0
     switch phase {
     case .seated:
-      if ready && nearby {
+      if (ready && nearby) || checkDoor {
         ready = false
         acknowledged = false
         change(to: .rising)
@@ -66,7 +72,7 @@ struct TeaResident {
       if aligned {
         let distance = min(remaining, pace * dt)
         let next = position + SIMD2(outward ? -distance : distance, 0)
-        if !onFoot || simd_distance(next, player) >= 0.59 {
+        if !(bodyPresent ?? onFoot) || simd_distance(next, player) >= 0.59 {
           position = next
           moved = distance
           cycle = (cycle + distance / 1.35 * (backing ? -1 : 1)).remainder(dividingBy: 1)

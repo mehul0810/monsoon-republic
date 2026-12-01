@@ -301,7 +301,13 @@ enum QuarterMotionQA {
         try render(evening, name + "-evening")
       }
     }
-    if export != nil { try visitLandmarks(layout, sample: render) }
+    if export != nil {
+      try visitLandmarks(layout, sample: render)
+      try visitNeighbors(layout) { s, label in
+        try render(s, label)
+        print(s.cityClock.display + " · " + label + " · " + (s.eventTime > 0 ? s.event : "Routine resumed"))
+      }
+    }
     if let stats = FrameStatistics(milliseconds: timings, budget: 1000 / 60) {
       print(
         String(

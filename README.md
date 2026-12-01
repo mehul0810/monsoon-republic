@@ -27,12 +27,12 @@ the right-hand door to step out. The lower-left guide tracks the objective.
 | Enter or leave the car | E, close to the car or nearly stopped |
 | Drive | W accelerates, S brakes to a short standstill then reverses, A/D steer about the rear axle |
 | Pour cutting chai at Varsha Tea | Stand near the counter tap and hold F. Hold G for the optional counter view. |
-| Greet Dev at the tea-shop doorway | Press E when the greeting prompt appears. He turns toward you and raises a hand in welcome. |
+| Greet a neighbor | Approach where they can see you and press E when their name appears. Their reply appears above the controls. |
 | Restart | R |
 | Release mouse / close | Escape releases captured input. A second Escape closes the window. |
 
 Kavya uses baked V14 vertex poses for standing, walking, running, crouching, squatting, jumping, sitting, reaching for the door handle and working the tea tap.
-A separate original canvas overshirt, twill trousers and shoes follow the same baked motion. Dev gets up from his stool to meet an arriving visitor, yields in the doorway and returns to his seat. Mei and Amara pass on the shop pavement in separately fitted berry and ochre outfits. They yield to visitors and wait before turning. Ritu holds her original standing pose across the district. The car has an articulated right-hand
+A separate original canvas overshirt, twill trousers and shoes follow the same baked motion. Dev gets up from his stool to meet an arriving visitor, yields in the doorway and returns to his seat. Mei makes deliveries on the east pavement and usually has time for only a quick reply. Amara takes longer breaks by the tea frontage. Across the road, Ritu walks from her waiting spot to City Tickets to check the queue. Their pauses follow the district clock. Passing normally leaves them to their errands. If someone asks for room, back off a few steps and let them continue. Kavya’s tea-and-driving route stays under your control. The car has an articulated right-hand
 door, curved shell, laminated glazing, wrapped lamps, steered front wheels and a fitted driver seat. On entry Kavya walks to the driver’s door, grips the handle as the door cracks open, releases it and takes her seat. Mouse look stays available throughout.
 The unbranded body, rims and fictional VQ 204 plates are authored locally with
 `python3 Scripts/build-quarter-car.py`. Varsha Tea has two divided display cabinets and
