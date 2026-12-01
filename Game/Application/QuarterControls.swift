@@ -186,7 +186,7 @@ struct QuarterSession {
     switch adult {
     case .dev:
       dev.greet()
-      reply = "Dev: Fresh chai at the brass urn. Help yourself."
+      reply = "Dev: Fresh chai at the copper urn. Help yourself."
     case .mei:
       let busy = walkers[0].wait <= 0
       hold = busy ? 0.45 : 2.3

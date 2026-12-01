@@ -302,6 +302,8 @@ final class QuarterPlayRenderer {
     door = try draws(DistrictDecoration.authoredMesh("quarter-door"), car: true)
     wheels = try draws(DistrictDecoration.authoredMesh("quarter-wheel"))
     district = try draws(art)
+    district += try draws(DistrictDecoration.authoredMesh("tea-counter"))
+    district += try draws(DistrictDecoration.authoredMesh("tea-urn"))
     let kit = QuarterStreetscape(layout)
     reflectedFacades = kit.reflectedFacades
     for finish in QuarterStreetscape.Finish.allCases {

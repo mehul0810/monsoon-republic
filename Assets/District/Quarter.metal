@@ -229,6 +229,29 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(i.world.x>9.62&&i.world.x<21.9&&i.world.z>.12&&i.world.z<10.9&&i.world.y<3.42){
         float3 d=float3(16.25,2.8,7.)-i.world;
         rgb*=.71;rgb+=base*float3(1.,.63,.36)*max(dot(n,normalize(d)),.05)*4./(1.+dot(d,d));
+        if(i.world.x>18.2 && i.world.y<2.16) {
+            // Approximate the two shielded shelf strips by their nearest points.
+            constexpr float2 strips[2]={{2.91,4.49},{5.70,7.66}};
+            float mask=smoothstep(18.2,18.9,i.world.x)*(1.-smoothstep(2.09,2.16,i.world.y));
+            for(float2 strip : strips) {
+                float z=clamp(i.world.z,strip.x,strip.y);
+                float3 arm=float3(21.51,2.15,z)-i.world;
+                float distanceSquared=max(.0001,dot(arm,arm));
+                float3 l=arm*rsqrt(distanceSquared);
+                float3 sum=l+v;
+                float3 hl=sum*rsqrt(max(.0001,dot(sum,sum)));
+                float lDotN=max(0.,dot(n,l));
+                float lDotH=max(0.,dot(l,hl));
+                float nDotH=max(0.,dot(n,hl));
+                float term=1.+(a2-1.)*nDotH*nDotH;
+                float distribution=a2/(3.14159*term*term);
+                float3 fresnel=f0+(1.-f0)*pow(1.-lDotH,5.);
+                float visibility=1./(4.*(lDotN*(1.-k)+k)*(ndv*(1.-k)+k));
+                float illumination=1.55*mask*lDotN/(1.+2.8*distanceSquared);
+                rgb+=float3(1.,.88,.72)*illumination*
+                    (base*(1.-metal)*.32+fresnel*min(1.8,distribution*visibility));
+            }
+        }
     }
     bool hospital=all(i.world.xz>float2(10.,-21.)) && all(i.world.xz<float2(21.,-12.));
     bool ticket=all(i.world.xz>float2(-20.,-17.)) && all(i.world.xz<float2(-10.,-8.));

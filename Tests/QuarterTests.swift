@@ -81,4 +81,34 @@ final class QuarterTests: XCTestCase {
             rgba[$0] == 255 && (208...243).contains(rgba[$0+1]) && rgba[$0+2] == 0 && rgba[$0+3] == 255
         })
     }
+
+    func testTeaCounterAssetsFitTheExistingInteraction() throws {
+        let layout = try DistrictLayout.loadQuarter()
+        let room = try XCTUnwrap(layout.interiors[DistrictLayout.bootstrapRoomIndex])
+        let counter = try DistrictDecoration.authoredMesh("tea-counter")
+        let urn = try DistrictDecoration.authoredMesh("tea-urn")
+        let serviceCounter = QuarterSession.serviceCounter
+        let rearFace = room.bounds.upper.x - StreetInterior.wallThickness
+        let positions = counter.vertices.map(\.position)
+        let worktop = positions.filter { abs($0.y - 1.005) < 0.0001 && $0.x < rearFace - 0.32 }
+        XCTAssertEqual(try XCTUnwrap(worktop.map(\.x).min()), serviceCounter.lower.x - 0.035, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(worktop.map(\.x).max()), serviceCounter.upper.x + 0.035, accuracy: 0.0001)
+        XCTAssertTrue(positions.allSatisfy { position in
+            if position.x < rearFace - 0.32 {
+                return serviceCounter.contains([position.x, position.z], margin: 0.036)
+            }
+            return position.x <= rearFace + 0.005 && rearFace - position.x <= 0.286
+        })
+        let nozzle = urn.vertices.filter {
+            abs($0.position.y - 1.121) < 0.0001 && $0.normal.y < -0.8
+        }.map(\.position)
+        // The installed nozzle sits inward of the reach point and above the existing cup.
+        let nozzleX = QuarterSession.tap.x + 0.066
+        XCTAssertEqual(try XCTUnwrap(nozzle.map(\.x).min()), nozzleX - 0.017, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(nozzle.map(\.x).max()), nozzleX + 0.017, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(nozzle.map(\.z).min()), QuarterSession.tap.y - 0.017, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(nozzle.map(\.z).max()), QuarterSession.tap.y + 0.017, accuracy: 0.0001)
+        XCTAssertEqual(counter.materials.compactMap(\.baseColor).count, 3)
+        XCTAssertEqual(urn.materials.compactMap(\.baseColor).count, 1)
+    }
 }

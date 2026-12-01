@@ -258,14 +258,12 @@ struct QuarterStreetscape {
         for leg in QuarterSession.benchLegs {
           wall(leg, 0.038, QuarterSession.shelfHeight + 0.04, .metal, iron)
         }
-        let counter = QuarterSession.serviceCounter
-        wall(counter, 0.038, 0.94, .wood, [0.23, 0.135, 0.074])
-        let counterTop = Bounds(counter.lower - 0.035, counter.upper + 0.035)
-        wall(counterTop, 0.94, 1.005, .cement, [0.28, 0.274, 0.237])
-        for z: Float in [3.0, 4.0, 5.0, 6.0, 7.0, 8.0] {
-          box([counter.lower.x - 0.01, 0.5, z], [0.032, 0.78, 0.038], .wood, [0.15, 0.085, 0.04])
+        // The two diffusers sit under the packed rear shelf's housings.
+        let shelfStrips: [(Float, Float)] = [(3.7, 1.62), (6.68, 2.0)]
+        for (z, width) in shelfStrips {
+          box([21.51, 2.16, z], [0.034, 0.008, width - 0.042], .lampDiffuser, [0.92, 0.88, 0.74])
         }
-        // Enamel service urn, lid, tap and stacked saucers on the counter.
+        // The fixed urn is in the pack; only the working tap and cup animate here.
         func cylinder(_ center: V3, _ radius: Float, _ height: Float, _ finish: Finish, _ color: V3)
         {
           let top = center + V3(0, height, 0)
@@ -281,10 +279,6 @@ struct QuarterStreetscape {
             }
           }
         }
-        cylinder([20, 1.005, 4.25], 0.228, 0.49, .metal, [0.47, 0.39, 0.23])
-        cylinder([20, 1.495, 4.25], 0.239, 0.039, .metal, [0.33, 0.28, 0.17])
-        cylinder([20, 1.534, 4.25], 0.047, 0.057, .wood, [0.14, 0.08, 0.048])
-        box([19.72, 1.12, 4.25], [0.16, 0.04, 0.043], .metal, iron)
         let spout = QuarterSession.tap
         let cupX: Float = 19.676
         let cupZ = spout.y
@@ -311,10 +305,6 @@ struct QuarterStreetscape {
         box([19.674, 1.30, cupZ], [0.092, 0.026, 0.033], .tapLever, [0.25, 0.178, 0.072])
         box(
           [spout.x + 0.043, 1.306, cupZ], [0.044, 0.046, 0.082], .tapLever, [0.126, 0.065, 0.032])
-        for i in 0..<4 {
-          cylinder(
-            [20, 1.005 + 0.022 * Float(i), 5.0], 0.142, 0.017, .painted, [0.72, 0.68, 0.56])
-        }
         continue
       }
       let c = (b.lower + b.upper) * 0.5

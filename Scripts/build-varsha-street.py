@@ -84,23 +84,6 @@ def build():
     sign=material(dict(linearColor=[1,1,1],baseColor=dict(width=w,height=h,
                   srgbRGBA=base64.b64encode(pixels).decode())))
     quad([(9.46,1.68,2.05),(9.46,1.68,4.55),(9.46,2.16,4.55),(9.46,2.16,2.05)],(-1,0,0),sign)
-    # Fittings stay within 0.3 m of the interior wall, outside the accessible
-    # player-center area. The jamb and the approach remain clear.
-    timber = surface([.18,.104,.051],.76)
-    porcelain = surface([.56,.51,.39],.45)
-    def facing(x, bottom, top, left, right, mat):
-        quad([(x,bottom,left),(x,bottom,right),(x,top,right),(x,top,left)],(-1,0,0),mat)
-    for y in [.89,1.54,2.19]:
-        facing(21.46,y-.042,y,2.4,8.9,timber)
-        paving(21.46,21.76,2.4,8.9,y,timber)
-    # Enamel tea caddies. A rolled rim, lid and pale label pick up the room light.
-    for row,height in enumerate([.89,1.54]):
-        for col in range(6):
-            z=3.1+col*.89+.09*(row%2)
-            top=height+.27+.055*((row+col)%3)
-            facing(21.50,height,top,z,z+.33,iron)
-            facing(21.485,top-.034,top+.012,z-.012,z+.342,porcelain)
-            facing(21.482,height+.065,top-.082,z+.044,z+.284,porcelain)
     # Shallow irregular wet patches collect near the drains on the existing crown.
     water = surface([.068,.082,.083],.17)
     for x,z,rx,rz in [(7.20,4.85,.38,1.22),(7.24,-4.32,.24,.92),
