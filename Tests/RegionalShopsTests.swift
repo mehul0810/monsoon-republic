@@ -50,7 +50,16 @@ final class RegionalShopsTests: XCTestCase {
     XCTAssertGreaterThan(mesh.batches[.limeRender, default:[]].count, 5 * 36)
     XCTAssertFalse(mesh.batches[.wood, default:[]].isEmpty)
     let floor = mesh.batches[.cement, default:[]].filter { $0.n.y > 0.99 }
-    XCTAssertGreaterThanOrEqual(floor.filter { abs($0.p.y - shop.floorY) < 0.001 }.count, 6)
+    let tiles = mesh.batches[.sangamTerrazzo,default:[]]
+    XCTAssertEqual(tiles.count,6)
+    XCTAssertTrue(tiles.allSatisfy { $0.n.y > 0.99 && abs($0.p.y-shop.floorY) < 0.001 })
+    XCTAssertEqual(Set(tiles.map { SIMD2($0.p.x,$0.p.z) }).count,4)
+    let dado = mesh.batches[.sangamWallTile,default:[]]
+    XCTAssertEqual(dado.count,shop.interior.walls.count*6)
+    let doorway = shop.interior.doorway
+    for v in dado where abs(v.p.x-doorway.upper.x) < 0.02 {
+      XCTAssertFalse(v.p.z > doorway.lower.y+0.001 && v.p.z < doorway.upper.y-0.001)
+    }
     for vertex in floor where shop.ramp.contains([vertex.p.x,vertex.p.z], margin:-0.001) {
       XCTAssertEqual(vertex.p.y, (RegionalShops.floor(at:[vertex.p.x,vertex.p.z]) ?? 0) + 0.004, accuracy:0.002)
     }

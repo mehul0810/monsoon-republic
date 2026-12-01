@@ -28,7 +28,8 @@ struct PlayUniform {
   var eye = V4.zero, color = V4(repeating: 1), surface = V4.zero, motion = V4.zero, phase = V4.zero,
     interaction = V4.zero, posture = V4.zero, weather = V4.zero, sunlight = V4.zero,
     carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero, bedrock = V4.zero,
-    teaMinimum = V4.zero, teaMaximum = V4.zero, roomLight = V4.zero, roomBounds = V4.zero, homeWindow = V4.zero, homeOpening = V4.zero, castClimate = V4.zero
+    teaMinimum = V4.zero, teaMaximum = V4.zero, roomLight = V4.zero, roomBounds = V4.zero, homeWindow = V4.zero, homeOpening = V4.zero, castClimate = V4.zero,
+    shopBounds = V4.zero, shopDoor = V4.zero, shopCanopy = V4.zero, shopHeight = V4.zero
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -143,6 +144,12 @@ struct QuarterViewpoint {
     if let room = InhabitedRooms.at(anchor), drive < 1 {
       eye = FollowCamera.clearEye(anchor:aim,target:target,eye:eye,blockers:room.furniture,occluders:occluders)
     }
+    let shop = RegionalShops.sangam
+    if simd_distance_squared(anchor,shop.outside) < 20*20,
+       layout.interiors.values.contains(where: { $0.bounds == shop.interior.bounds }) {
+      eye = FollowCamera.clearEye(anchor:aim,target:target,eye:eye,
+        blockers:layout.pedestrianObstacles,occluders:SangamStorefront.cameraOccluders)
+    }
     eye.y = max(ground + 0.20, eye.y)
     if layout.interiors.values.contains(where: { $0.bounds.contains([eye.x, eye.z]) }) {
       let eyeXZ = SIMD2(eye.x,eye.z)
@@ -168,7 +175,7 @@ final class QuarterPlayRenderer {
   private let showers: any MTLRenderPipelineState
   private struct RainShelter {
     let bounds: V4
-    let ceiling: Float
+    let ceiling: SIMD2<Float>
   }
   private let rainShelters: [RainShelter]
   private let glass: any MTLRenderPipelineState
@@ -212,6 +219,7 @@ final class QuarterPlayRenderer {
   let teaDaylightSetupMilliseconds: Double
   private let asphaltNormal: any MTLTexture
   private let terrainNormal: any MTLTexture
+  private let sangamTerrazzoNormal: any MTLTexture
   private let apartmentRooms: any MTLTexture
   private let reflectedFacades: [QuarterStreetscape.ReflectedFacade]
   private struct Targets {
@@ -258,8 +266,14 @@ final class QuarterPlayRenderer {
         let b = $0.value.bounds
         let center = (b.lower+b.upper)/2
         let ceiling = QuarterSession.floor(at:center) + (InhabitedRooms.at(center)?.clearHeight ?? 3.4)
-        return RainShelter(bounds:V4(b.lower.x,b.lower.y,b.upper.x,b.upper.y),ceiling:ceiling)
-      } + [RainShelter(bounds:V4(awning.lower.x,awning.lower.z,awning.upper.x,awning.upper.z),ceiling:awning.upper.y)]
+        return RainShelter(bounds:V4(b.lower.x,b.lower.y,b.upper.x,b.upper.y),ceiling:SIMD2(repeating:ceiling))
+      } + [RainShelter(bounds:V4(awning.lower.x,awning.lower.z,awning.upper.x,awning.upper.z),ceiling:SIMD2(repeating:awning.upper.y))] + RegionalShops.shops.compactMap { shop in
+        guard layout.interiors.values.contains(where: { $0.bounds == shop.interior.bounds }) else { return nil }
+        let b = SangamStorefront.canopyBounds(shop)
+        return RainShelter(bounds:V4(b.lower.x,b.lower.y,b.upper.x,b.upper.y),
+          ceiling:[shop.floorY+SangamStorefront.outerCanopyHeight,
+                   shop.floorY+SangamStorefront.innerCanopyHeight])
+      }
     self.occluders = occluders
     guard let dev = MTLCreateSystemDefaultDevice(), let queue = dev.makeCommandQueue() else {
       throw QuarterDrawError.unavailable
@@ -327,6 +341,10 @@ final class QuarterPlayRenderer {
     materials[.asphalt] = try texture(1024, 1024, DistrictDecoration.quarterRaster("asphalt-color-roughness", size: 1024), true)
     materials[.regionalGround] = try texture(1024, 1024, DistrictDecoration.quarterRaster("terrain-rock-color-roughness", size: 1024), true)
     terrainNormal = try texture(1024, 1024, DistrictDecoration.quarterRaster("terrain-rock-normal", size: 1024), false)
+    materials[.sangamTerrazzo] = try texture(512, 512,
+      DistrictDecoration.quarterRaster("sangam-terrazzo-color-ao", size: 512), true)
+    sangamTerrazzoNormal = try texture(512, 512,
+      DistrictDecoration.quarterRaster("sangam-terrazzo-normal-roughness", size: 512), false)
     cityMaterials = materials
     asphaltNormal = try texture(1024, 1024, DistrictDecoration.quarterRaster("asphalt-normal", size: 1024), false)
     let b = appearance.frontage.baseColor
@@ -508,7 +526,9 @@ final class QuarterPlayRenderer {
             rough, metal, Float(finish.rawValue),
             finish == .cupGlass ? 0.27 : finish == .displayGlass ? 0.13 : 1,
           ],
-          texture: finish == .plaster ? plaster : cityMaterials[finish]))
+          texture: finish == .plaster ? plaster : cityMaterials[finish],
+          detailNormal: finish == .sangamTerrazzo ? sangamTerrazzoNormal : nil,
+          detailRoughness: finish == .sangamTerrazzo ? sangamTerrazzoNormal : nil))
     }
     return result
   }
@@ -651,6 +671,18 @@ final class QuarterPlayRenderer {
     if let room = InhabitedRooms.nearestFixture(to: s.scene.controlledPose.position) {
       u.roomLight = V4(room.fixture, room.floor)
       u.roomBounds = V4(room.bounds.lower.x, room.bounds.lower.y, room.bounds.upper.x, room.bounds.upper.y)
+    }
+    if layout.footprint == RegionalAtlas.bounds {
+      let shop = RegionalShops.sangam
+      let bounds = shop.interior.bounds
+      let door = shop.interior.doorway
+      let canopy = SangamStorefront.canopyBounds(shop)
+      u.shopBounds = V4(bounds.lower.x, bounds.lower.y, bounds.upper.x, bounds.upper.y)
+      u.shopDoor = V4(bounds.lower.x, door.lower.y, door.upper.y, shop.floorY + 2.45)
+      u.shopCanopy = V4(canopy.lower.x, canopy.lower.y, canopy.upper.x, canopy.upper.y)
+      u.shopHeight = V4(shop.floorY, shop.floorY + RegionalShops.ceilingHeight,
+                        shop.floorY + SangamStorefront.outerCanopyHeight,
+                        shop.floorY + SangamStorefront.innerCanopyHeight)
     }
     let aspect = Float(output.width) / Float(output.height)
     let sy: Float = 1 / tan(0.50)
@@ -995,7 +1027,7 @@ final class QuarterPlayRenderer {
         enc.setDepthStencilState(readDepth)
         enc.setVertexBytes(&droplets, length: MemoryLayout<PlayUniform>.stride, index: 1)
         if nearby.isEmpty {
-          var unused = RainShelter(bounds:.zero,ceiling:0)
+          var unused = RainShelter(bounds:.zero,ceiling:.zero)
           enc.setVertexBytes(&unused,length:MemoryLayout<RainShelter>.stride,index:3)
         } else {
           nearby.withUnsafeBytes { bytes in enc.setVertexBytes(bytes.baseAddress!,length:bytes.count,index:3) }

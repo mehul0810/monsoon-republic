@@ -31,7 +31,9 @@ struct QuarterStreetscape {
     case tea, stream, tapLever, displayGlass, streetLamp
     case limeRender = 25, castConcrete, firedBrick, distantLand, quaySlab, harbourWater, cabinGlass, regionalGround
     case apartmentWindow = 34
+    case sangamWallTile = 42
     case wovenBamboo = 35
+    case sangamTerrazzo = 41
   }
   // Only the near street-facing planes contribute to the hatch's local reflection.
   // Bounds, height, bay spacing and pigment come from the same visible facade.

@@ -130,5 +130,28 @@ enum SangamShopSurvey {
     try walk(&visitor, to: home.aisle)
     try assertActor(visitor, .atHome)
     try sample(visitor, "sangam-meera-home", nil)
+
+    // Keep camera and player fixed while the daylight and weather change.
+    // The night state advances the controller once so residents reflect their
+    // actual shift rather than remaining at their daytime positions.
+    let indoorView = QuarterViewpoint(
+      eye:[shop.entry.x+1.15,shop.floorY+1.55,shop.entry.y-2.45],
+      target:[shop.interior.bounds.upper.x-1.5,shop.floorY+1.10,shop.entry.y])
+    let exteriorView = QuarterViewpoint(
+      eye:[shop.outside.x-3.2,shop.floorY+1.65,shop.outside.y-2.1],
+      target:[shop.entry.x+2.2,shop.floorY+1.15,shop.entry.y])
+    var clearDay = customer
+    clearDay.daylightSeconds = 0
+    clearDay.weather = QuarterWeather()
+    clearDay.advance(StreetSimulation.fixedStep)
+    var rain = clearDay
+    rain.weather.advance(60)
+    var night = clearDay
+    night.daylightSeconds = 360
+    night.advance(StreetSimulation.fixedStep)
+    for (label,state) in [("clear",clearDay),("rain",rain),("night",night)] {
+      try sample(state,"sangam-shop-\(label)-interior",indoorView)
+      try sample(state,"sangam-shop-\(label)-entrance",exteriorView)
+    }
   }
 }

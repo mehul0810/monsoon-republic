@@ -15,7 +15,11 @@ enum PhotoCastPreview {
   }()
 
   static func sheltered(_ at: SIMD2<Float>, layout: StreetLayout) -> Bool {
-    teaAwning?.contains(at) == true || layout.interiors.values.contains { $0.bounds.contains(at) }
+    if teaAwning?.contains(at) == true { return true }
+    if layout.interiors.values.contains(where: { $0.bounds.contains(at) }) { return true }
+    let shop = RegionalShops.sangam
+    return SangamStorefront.canopyBounds(shop).contains(at)
+      && layout.interiors.values.contains(where: { $0.bounds == shop.interior.bounds })
   }
 }
 

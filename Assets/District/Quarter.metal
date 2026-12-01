@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct FootFit { float4x4 joints[6]; float4 enabled; };
@@ -259,7 +259,7 @@ float3 reflectedSky(texture2d<half> sky, float3 dir) {
     return float3(sky.sample(lookup,uv,level(0.)).rgb);
 }
 struct RainVertex { float4 position [[position]]; float alpha; };
-struct RainShelter { float4 bounds; float ceiling; };
+struct RainShelter { float4 bounds; float2 ceiling; };
 
 vertex RainVertex quarterRain(uint id [[vertex_id]],uint drop [[instance_id]],
     constant Uniforms &u [[buffer(1)]],constant RainShelter *shelters [[buffer(3)]]) {
@@ -279,7 +279,9 @@ vertex RainVertex quarterRain(uint id [[vertex_id]],uint drop [[instance_id]],
     float a=.32*smoothstep(1.15,2.65,distance)*(1.-smoothstep(6.,10.3,distance))*smoothstep(.34,.58,height);
     for(int i=0;i<int(u.phase.w);i++){
         float4 b=shelters[i].bounds;
-        if(all(xz>=b.xy)&&all(xz<=b.zw)&&p.y<shelters[i].ceiling)a=0.;
+        float t=clamp((xz.x-b.x)/max(b.z-b.x,0.001),0.,1.);
+        float roof=mix(shelters[i].ceiling.x,shelters[i].ceiling.y,t);
+        if(all(xz>=b.xy)&&all(xz<=b.zw)&&p.y<roof)a=0.;
     }
     RainVertex o;o.position=u.vp*float4(p,1);o.alpha=a;return o;
 }
@@ -687,8 +689,31 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float pigment=.85+.17*noise2(floor(tileUV))+.07*noise2(tileUV*3.);
         base=mix(base*pigment,float3(.171,.156,.141),joint);
         rough=mix(.54,.89,joint);
+    } else if(kind==42) {
+        // Glazed courses laid in running bond, with a darker glazed cap.
+        float2 cell=i.uv/float2(.36,.18);
+        cell.x+=.5*fmod(floor(cell.y),2.);
+        float2 groutDistance=(.5-abs(fract(cell)-.5))*float2(.36,.18);
+        float2 footprint=max(fwidth(i.uv),float2(.0001));
+        float2 ceramic=smoothstep(.0018-footprint*.5,.0018+footprint*.5,groutDistance);
+        float face=ceramic.x*ceramic.y;
+        float pigment=.86+.20*hash2(floor(cell));
+        float band=smoothstep(1.035-footprint.y,1.035+footprint.y,i.uv.y);
+        base=mix(float3(.38,.36,.29),base*pigment*mix(1.,.56,band),face);
+        rough=mix(.86,.32+.09*noise2(i.uv*8.),face);
     } else if(kind==9) {
         rough=.36+.10*noise2(i.uv*3.);
+    } else if(kind==41) {
+        // Poly Haven terrazzo, two metres per repeat. Packed alpha retains AO
+        // and roughness while normal RGB stays in linear texture space.
+        float2 uv=i.world.xz*.5;
+        float4 colorAO=albedo.sample(tile,uv);
+        float4 normalRoughness=castNormal.sample(tile,uv);
+        base*=colorAO.rgb*mix(.85,1.,colorAO.a);
+        rough=clamp(normalRoughness.a,.08,.98);
+        float3 detail=normalRoughness.xyz*2.-1.;
+        // OpenGL +Y points toward decreasing image rows, hence world -Z.
+        n=normalize(float3(detail.x, max(.1,detail.z), -detail.y));
     } else if(kind==35) {
         float2 uv=i.uv*2.;
         float footprint=max(length(fwidth(uv)),.001);
@@ -849,10 +874,51 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float blend=smoothstep(.0,.13,distance)*smoothstep(u.homeOpening.z,u.homeOpening.z+.5,i.world.z);
         amb=mix(amb,float3(.120,.107,.091)+sky*skyPower*(visibility*2.9+.034*exposed),blend);
     }
+    // The Sangam shop has one real opening. Compute a bounded approximation
+    // of the sky seen through it and clip the sun ray to the same opening.
+    // Room bounds include the floor, ceiling and people, so all use the same
+    // indoor response. The canopy attenuates diffuse sky and blocks direct sun.
+    float shopSun = 1.;
+    if (u.shopBounds.x < u.shopBounds.z &&
+        all(i.world.xz > u.shopBounds.xy + .001) && all(i.world.xz < u.shopBounds.zw - .001) &&
+        i.world.y >= u.shopHeight.x - .03 && i.world.y <= u.shopHeight.y + .03) {
+        float3 doorPoint = float3(u.shopDoor.x,
+            clamp(i.world.y, u.shopHeight.x, u.shopDoor.w),
+            clamp(i.world.z, u.shopDoor.y, u.shopDoor.z));
+        float3 ray = doorPoint - i.world;
+        float dist2 = max(.04, dot(ray, ray));
+        float direction = max(0., dot(n, ray) * rsqrt(dist2));
+        float area = (u.shopDoor.z-u.shopDoor.y) * (u.shopDoor.w-u.shopHeight.x);
+        float aperture = area / (area + 2.4 * dist2);
+        float3 sky = mix(float3(.72,.84,.96), float3(.50,.59,.67), u.weather.x)
+                   * mix(1., .16, u.sunlight.w);
+        // Nearby surfaces face the visible rectangle; the small diffuse bounce
+        // represents light scattered from the floor and walls.
+        amb = float3(.095,.085,.073) * mix(1., .75, u.sunlight.w)
+            + sky * aperture * (.055 + .42 * direction) * .68;
+        env = amb;
+        shopSun = 0.;
+        if (sun.x < -.0001) {
+            float t = (u.shopDoor.x-i.world.x) / sun.x;
+            float3 hit = i.world + max(0.,t)*sun;
+            bool throughDoor = t >= 0. && hit.y >= u.shopHeight.x && hit.y <= u.shopDoor.w
+                            && hit.z >= u.shopDoor.y && hit.z <= u.shopDoor.z;
+            // Intersection with the sloped canopy plane above the frontage.
+            float slope = (u.shopHeight.w-u.shopHeight.z) / (u.shopCanopy.z-u.shopCanopy.x);
+            float divisor = sun.y - slope*sun.x;
+            float canopyT = abs(divisor) > .0001 ?
+                (u.shopHeight.z + slope*(i.world.x-u.shopCanopy.x)-i.world.y)/divisor : -1.;
+            float3 canopyHit = i.world + max(0.,canopyT)*sun;
+            bool canopyBlocks = canopyT > t && canopyT >= 0.
+                && canopyHit.x >= u.shopCanopy.x && canopyHit.x <= u.shopCanopy.z
+                && canopyHit.z >= u.shopCanopy.y && canopyHit.z <= u.shopCanopy.w;
+            shopSun = throughDoor && !canopyBlocks ? 1. : 0.;
+        }
+    }
     if (u.ambientContact.x > 0.0 && alpha >= 1.0) {
         amb *= ambientVisibility(i.position, u.ambientContact, contact);
     }
-    float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*(1.-.79*u.weather.x)*mix(float3(1.32,1.27,1.13),float3(.91,.48,.25),u.sunlight.w);
+    float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*shopSun*(1.-.79*u.weather.x)*mix(float3(1.32,1.27,1.13),float3(.91,.48,.25),u.sunlight.w);
     float3 grazingReflectance=terrain ? max(f0,float3(1.-rough)) : float3(1.);
     if(kind==36 || kind==37) {
         // Opaque shell and locks share one response. Infer the strand axis
@@ -867,7 +933,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float axial=abs(dot(axis,h))*rsqrt(denom);
         float strand=exp2(-18.*axial*axial);
         float flow=smoothstep(2.e-17,2.e-16,extent);
-        float light=ndl*shade*(1.-.79*u.weather.x);
+        float light=ndl*shade*shopSun*(1.-.79*u.weather.x);
         float3 direct=mix(float3(.93,.75,.59),float3(.70,.41,.25),u.sunlight.w);
         rgb=base*amb+light*(base*.8+mix(f*ggx*vis*.33,direct*.043*strand,flow));
         float rim=.17*pow(1.-ndv,4.);
