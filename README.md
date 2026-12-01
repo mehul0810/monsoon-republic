@@ -36,6 +36,7 @@ The region uses twelve original adult character models, including playable Kavya
 | Drive | W accelerates, S brakes to a short standstill then reverses, A/D steer about the rear axle |
 | Pour cutting chai at Varsha Tea | Stand near the counter tap and hold F. Hold G for the optional counter view. |
 | Greet a neighbor | Approach where they can see you and press E when their name appears. Their reply appears above the controls. |
+| Check Kavya’s phone in the photo-cast playtest | Hold **P** while standing to check the in-game time and weather. Release **P** to put it away. |
 | Travel map | Press M to choose a named destination or clear a route. Esc returns to play. |
 | Restart | R |
 | Release mouse / close | Escape releases captured input. A second Escape closes the window. |

@@ -347,6 +347,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       s.scene.driving
       ? "\(s.scene.speed < -0.03 ? "R · " : "")\(Int((abs(s.scene.speed)*3.6).rounded())) km/h · W accelerate · S brake / reverse · A D steer"
       : "WASD move · Option run · Shift sprint · C / Ctrl crouch · Z squat · Space jump · V view"
+        + (PhotoCastPreview.enabled ? " · Hold P phone" : "")
     let visitingCounter =
       !s.scene.driving && objective.stage == .driveToMarker
       && s.layout.interiors[DistrictLayout.bootstrapRoomIndex]?.bounds.contains(
@@ -362,12 +363,11 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     let boarding = s.transfer.map {
       $0.entering ? "Boarding the hatchback" : "Stepping out of the hatchback"
     }
-    let text =
-      boarding ?? (s.eventTime > 0 && s.spokenLine ? s.event : nil) ?? service
-      ?? contextAction
-      ?? ((s.eventTime > 0 ? s.event + "   ·   " : "")
-        + (visitingCounter && s.teaFill < 1
-          ? "Try the copper tea urn, or return to the car" : title))
+    let spoken = s.eventTime > 0 && s.spokenLine ? s.event : nil
+    let phone = PhotoCastPreview.enabled && s.phoneIsHeld ? s.phoneReadout : nil
+    let fallback = (s.eventTime > 0 ? s.event + "   ·   " : "")
+      + (visitingCounter && s.teaFill < 1 ? "Try the copper tea urn, or return to the car" : title)
+    let text = boarding ?? spoken ?? phone ?? service ?? contextAction ?? fallback
     if summary.stringValue != text { summary.stringValue = text }
     let landmark =
       s.layout.interiors[QuarterLandmarks.hospital]?.bounds.contains(

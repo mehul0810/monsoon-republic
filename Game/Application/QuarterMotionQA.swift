@@ -721,7 +721,8 @@ enum QuarterMotionQA {
       }
       guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
       let encodeStart = ProcessInfo.processInfo.systemUptime
-      let reflected = try renderer.encode(state, into: timingTarget ?? image, command: cmd, profiler: profiler,
+      let target = timingTarget ?? image
+      let reflected = try renderer.encode(state, into: target, command: cmd, profiler: profiler,
                                           fitTerrainFeet: fittedFeet, observation: observation)
       let encodeMilliseconds = (ProcessInfo.processInfo.systemUptime - encodeStart) * 1000
       if measureRegionalEncode { regionalEncodeTimes.append(encodeMilliseconds) }
@@ -745,13 +746,19 @@ enum QuarterMotionQA {
         }
       }
       if let export, let name {
+        let width = target.width, height = target.height
         var p = [UInt32](repeating: 0, count: width * height)
         p.withUnsafeMutableBytes {
-          image.getBytes(
+          target.getBytes(
             $0.baseAddress!, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height),
             mipmapLevel: 0)
         }
-        guard Set(p).count > 64 else { throw Failure.image }
+        var colors = Set<UInt32>()
+        for pixel in p {
+          colors.insert(pixel)
+          if colors.count > 64 { break }
+        }
+        guard colors.count > 64 else { throw Failure.image }
         try export.write(p, width: width, height: height, name: name + ".png")
       }
     }
@@ -783,24 +790,40 @@ enum QuarterMotionQA {
       report("Turn GPU", turnGPUTimes)
       return
     }
-    if regionalSurvey && environment["MONSOON_PHOTO_CAST_QA"] == "1", export != nil {
+    let phoneSurvey = environment["MONSOON_PHONE_QA"] == "1"
+    if regionalSurvey && (phoneSurvey || environment["MONSOON_PHOTO_CAST_QA"] == "1"), export != nil {
       let full = MTLTextureDescriptor.texture2DDescriptor(
         pixelFormat: .bgra8Unorm_srgb, width: 3840, height: 2160, mipmapped: false)
       full.usage = .renderTarget
       full.storageMode = .private
       guard let target = renderer.device.makeTexture(descriptor: full) else { throw Failure.gpu }
-      try PhotoCastSurvey.run(layout) { state, name, viewpoint in
+      var detailTarget: (any MTLTexture)?
+      func capture(_ state: QuarterSession, _ name: String, _ viewpoint: QuarterViewpoint?) throws {
+        if phoneSurvey && ["phone-screen", "phone-rain", "phone-night"].contains(name) {
+          if detailTarget == nil {
+            full.storageMode = .shared
+            detailTarget = renderer.device.makeTexture(descriptor: full)
+          }
+          guard let detailTarget else { throw Failure.gpu }
+          try render(state, name, timingTarget: detailTarget, observation: viewpoint)
+          return
+        }
         try render(state, name, observation: viewpoint)
-        guard name == "kavya-rain-wet-cloth" || name == "idris-rain-wet-cloth" else { return }
+        let profile = ["kavya-rain-wet-cloth", "idris-rain-wet-cloth", "phone-idle", "phone-held",
+                       "kavya-motion-030", "kavya-motion-245"]
+        guard profile.contains(name) else { return }
         for _ in 0..<4 { try render(state, nil, timingOnly: true, timingTarget: target, observation: viewpoint) }
         let start = timings.count
         for _ in 0..<24 { try render(state, nil, timingOnly: true, timingTarget: target, observation: viewpoint) }
         let samples = Array(timings[start...])
         guard samples.count == 24, let stats = FrameStatistics(milliseconds: samples, budget: 1000/60)
         else { throw Failure.gpu }
-        print(String(format: "%@ · 3840×2160 · 24 warm GPU commands · p50 %.3f, p95 %.3f, max %.3f ms",
-                     name, stats.medianMilliseconds, stats.p95Milliseconds, stats.maxMilliseconds))
+        print(String(format: "%@ · 3840×2160 · 24 warm GPU commands · p50 %.3f, p95 %.3f, max %.3f ms · Metal allocated %.1f MiB",
+                     name, stats.medianMilliseconds, stats.p95Milliseconds, stats.maxMilliseconds,
+                     Double(renderer.device.currentAllocatedSize) / 1_048_576))
       }
+      if phoneSurvey { try PhoneSurvey.run(layout, sample: capture) }
+      else { try PhotoCastSurvey.run(layout) { try capture($0, $1, $2) } }
       return
     }
     if regionalSurvey && environment["MONSOON_REGIONAL_HOMES_QA"] == "1", export != nil {

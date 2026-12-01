@@ -16,9 +16,10 @@ final class SeatedLookRenderingTests: XCTestCase {
     kernel void seatedProbe(device const Vtx *vertices [[buffer(0)]], constant Uniforms &u [[buffer(1)]],
                             device const PackedPose *poses [[buffer(2)]], constant FootFit &fit [[buffer(3)]],
                             device const uchar *weights [[buffer(4)]], constant PlayerJointUniform &joints [[buffer(5)]],
-                            device const float4 *greeting [[buffer(6)]], device float4 *out [[buffer(7)]],
+                            device const float4 *greeting [[buffer(6)]], device const float4 *phone [[buffer(7)]],
+                            device float4 *out [[buffer(8)]],
                             uint i [[thread_position_in_grid]]) {
-        out[i] = float4(placed(i,vertices,u,poses,fit,weights,joints,greeting).world, 1.);
+        out[i] = float4(placed(i,vertices,u,poses,fit,weights,joints,greeting,phone,(device const SkeletalInfluence *)weights,fit.joints).world, 1.);
     }
     """
     let library = try device.makeLibrary(source: shader + "\n" + probe, options: nil)
@@ -54,6 +55,8 @@ final class SeatedLookRenderingTests: XCTestCase {
       // Nonzero arm weights make any seated gesture leakage observable.
       let greeting = Data(repeating: 0, count: 32) + Data(repeating: 255, count: count * 2)
       let gb = try greeting.withUnsafeBytes { try XCTUnwrap(device.makeBuffer(bytes: $0.baseAddress!, length: $0.count)) }
+      let phone = Data(repeating: 0, count: 48) + Data(repeating: 255, count: count * 3)
+      let phoneBuffer = try phone.withUnsafeBytes { try XCTUnwrap(device.makeBuffer(bytes: $0.baseAddress!, length: $0.count)) }
       var u = PlayUniform()
       // Driver model includes a 180-degree model-space turn; set car heading to zero.
       u.model = simd_float4x4(diagonal: [-1, 1, -1, 1])
@@ -73,7 +76,8 @@ final class SeatedLookRenderingTests: XCTestCase {
         encoder.setBuffer(wb, offset: 0, index: 4)
         encoder.setBytes(&jointBytes, length: MemoryLayout<PlayerJointUniform>.stride, index: 5)
         encoder.setBuffer(gb, offset: 0, index: 6)
-        encoder.setBuffer(output, offset: 0, index: 7)
+        encoder.setBuffer(phoneBuffer, offset: 0, index: 7)
+        encoder.setBuffer(output, offset: 0, index: 8)
         encoder.dispatchThreads(MTLSize(width: count, height: 1, depth: 1),
                                 threadsPerThreadgroup: MTLSize(width: min(count, pipeline.threadExecutionWidth), height: 1, depth: 1))
         encoder.endEncoding()
@@ -88,6 +92,10 @@ final class SeatedLookRenderingTests: XCTestCase {
       let seatedGreeting = try placed(neutral)
       XCTAssertEqual(base, seatedGreeting, "Greeting moved a seated driver")
       u.castClimate.w = 0
+      u.phonePose.x = 1
+      let seatedPhone = try placed(neutral)
+      XCTAssertEqual(base, seatedPhone, "Phone pose moved a seated driver")
+      u.phonePose.x = 0
       let weights = [UInt8](contact.weights)
       let cervical = (0..<count).filter { Int(weights[$0 * 8 + 6]) + Int(weights[$0 * 8 + 7]) >= 128 }
       XCTAssertFalse(cervical.isEmpty)

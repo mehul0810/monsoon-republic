@@ -48,7 +48,49 @@ public enum DistrictDecoration {
 }
 
 extension DistrictDecoration {
+    public static var localKavyaPack: URL? {
+        if let path = ProcessInfo.processInfo.environment["MONSOON_KAVYA_PACK"], !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        guard Bundle.main.object(forInfoDictionaryKey: "MonsoonLocalKavya") as? Bool == true,
+              let resources = Bundle.main.resourceURL else { return nil }
+        return resources.appendingPathComponent("KavyaPreview", isDirectory: true)
+    }
+
+    private static let localKavyaFiles: Set<String> = [
+        "kavya-photo.mesh.json", "kavya-photo-face.mesh.json",
+        "kavya-photo-outfit.mesh.json", "kavya-photo-shoes.mesh.json", "kavya-photo-groom.mesh.json",
+        "kavya-photo.poses", "kavya-photo.feet",
+        "kavya-photo.look", "kavya-photo.greet", "kavya-photo.phone",
+        "kavya-photo-body-base.rgba", "kavya-photo-body-normal.rgba",
+        "kavya-photo-body-roughness.rgba", "kavya-photo-head-base.rgba",
+        "kavya-photo-head-normal.rgba", "kavya-photo-head-roughness.rgba"
+    ]
+
     public static func quarterResource(_ name: String, extension ext: String) throws -> URL {
+        try quarterResource(name, extension: ext, localPack: localKavyaPack)
+    }
+
+    static func quarterResource(_ name: String, extension ext: String, localPack: URL?) throws -> URL {
+        // Resources are single filenames. Reject traversal before either lookup path.
+        guard !name.isEmpty, !ext.isEmpty, name != ".", name != "..",
+              ext != ".", ext != "..",
+              !name.contains("/"), !name.contains("\\"), !name.contains("\0"),
+              !ext.contains("/"), !ext.contains("\\"), !ext.contains("\0") else {
+            throw ScenePackError.resourceMissing
+        }
+        let filename = name + "." + ext
+        if localKavyaFiles.contains(filename), let pack = localPack {
+            let directory = pack.standardizedFileURL.resolvingSymlinksInPath()
+            let candidate = directory.appendingPathComponent(filename, isDirectory: false)
+            let resolved = candidate.resolvingSymlinksInPath()
+            guard resolved.deletingLastPathComponent() == directory,
+                  let attributes = try? FileManager.default.attributesOfItem(atPath: candidate.path),
+                  attributes[.type] as? FileAttributeType == .typeRegular else {
+                throw ScenePackError.resourceMissing
+            }
+            return candidate
+        }
         guard let url = Bundle.module.url(forResource: name, withExtension: ext, subdirectory: "District")
         else { throw ScenePackError.resourceMissing }
         return url

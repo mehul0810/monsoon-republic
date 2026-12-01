@@ -16,10 +16,11 @@ blender --background --factory-startup --disable-autoexec "$source_blend" \
 blender --background --factory-startup --disable-autoexec "$source_blend" \
   --python-exit-code 1 --python Scripts/bake-photo-cast.py -- "$stage"
 python3 Scripts/build-photo-greeting.py "$stage" "$stage"
+python3 Scripts/build-photo-phone.py "$stage" "$stage/kavya-photo.phone"
 ```
 
 The exporter requires FFmpeg. Keep each actor's mesh, poses, RGBA maps and
-greeting skin in `Assets/District`, alongside Kavya's foot and look files. Bind sidecars are bake
+greeting skin in `Assets/District`, alongside Kavya's foot, look and phone files. Bind sidecars are bake
 inputs. Each mesh is limited to 4,096 vertices and triangles. The game loads six
 mipmapped 512 px skin maps per actor. The original 4K body and 8K head textures
 remain in the source. The preview garments are opaque fitted surfaces with
@@ -49,3 +50,32 @@ point supports the A/B survey on a Metal-capable Mac.
 MONSOON_PHOTO_CAST=1 MONSOON_PHOTO_CAST_QA=1 .build/release/monsoon-republic \
   --regional-survey --output-dir "$new_capture_directory"
 ```
+
+Hold **P** while standing to check Kavya’s handset. Its face follows the game
+clock and local weather. The shoulder camera eases in while the wide camera
+keeps its normal framing. The private phone skin packs the three idle arm
+pivots and the original right-arm vertex influences. Run the matched idle,
+hold and stow survey with the packaged executable using
+`MONSOON_PHONE_QA=1` and `--regional-survey --output-dir NEW_DIRECTORY`.
+
+## Local wardrobe and skeletal playtests
+
+The local wardrobe loader reads five bounded meshes for the body, face, outfit,
+shoes and groom. It uses one 1,024 px material atlas for the face and a second
+for skin, clothes and hair. The ordinary photo cast keeps its 512 px maps.
+The model, textures, USD source and compiled character packs live on the
+artist’s Mac. Keep them outside the repository.
+
+The skeletal playtest uses five rig packs compiled from named mesh prims in
+a Y-up, metre-scale OpenUSD stage. The five meshes share one joint order and
+one timeline. The game checks the geometry and joint layout before uploading
+the weights. It samples AEGIS skeletal clips for the walk, crouch and phone
+fit. The handset follows a joint in the animated palm. Other actions use the
+existing game clips. The artist’s detailed USDZ comparison can be opened in
+RealityKit independently.
+
+For a local development build, set `MONSOON_PHOTO_CAST=1` and
+`MONSOON_KAVYA_PACK` to the wardrobe pack. Set `MONSOON_KAVYA_SKELETON` to the
+directory holding the five compiled rig files to enable skeletal playback.
+The private packaging script accepts those two directories as optional third
+and fourth arguments. Each local playtest has its own application identifier.

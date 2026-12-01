@@ -29,7 +29,8 @@ struct PlayUniform {
     interaction = V4.zero, posture = V4.zero, weather = V4.zero, sunlight = V4.zero,
     carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero, bedrock = V4.zero,
     teaMinimum = V4.zero, teaMaximum = V4.zero, roomLight = V4.zero, roomBounds = V4.zero, homeWindow = V4.zero, homeOpening = V4.zero, castClimate = V4.zero,
-    shopBounds = V4.zero, shopDoor = V4.zero, shopCanopy = V4.zero, shopHeight = V4.zero
+    shopBounds = V4.zero, shopDoor = V4.zero, shopCanopy = V4.zero, shopHeight = V4.zero,
+    phonePose = V4.zero, skeletal = V4.zero
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -119,25 +120,29 @@ struct QuarterViewpoint {
       }
     }
     let near: Float = s.shoulderView ? 1 - drive : 0
+    // The shoulder camera moves to Kavya’s phone side while keeping orbit,
+    // zoom and the existing wall/ceiling sweep available during the check.
+    let phone = near * s.phoneFraming
     let ground = QuarterSession.floor(at: anchor)
     let f = Pose(position: .zero, heading: s.yaw).forward
     let right = SIMD2(-f.y, f.x)
-    let offset: Float = near * 0.225
+    let offset: Float = near * 0.225 + 0.25 * phone
     let lateral = min(
       offset,
       FollowCamera.clearDistance(
         from: anchor, toward: anchor + right * offset, blockers: layout.pedestrianObstacles,
         padding: 0.15))
     let aim = anchor + right * lateral
-    let onFoot = 1.23 - 0.14 * near - 0.37 * s.crouch
+    let onFoot = 1.23 - 0.14 * near - 0.37 * s.crouch + 0.32 * phone
     let target = V3(
       aim.x, ground + (onFoot + s.jumpHeight * 0.68 - s.squat * 0.18) * (1 - drive) + drive, aim.y)
-    let distance = ((3.45 - 0.71 * near) * (1 - drive) + 6.6 * drive) * s.zoomScale
-    let direction = V3(-f.x * cos(s.pitch), sin(s.pitch), -f.y * cos(s.pitch))
+    let distance = ((3.45 - 0.71 * near - 2.10 * phone) * (1 - drive) + 6.6 * drive) * s.zoomScale
+    let pitch = min(1.07, s.pitch + 0.29 * phone)
+    let direction = V3(-f.x * cos(pitch), sin(pitch), -f.y * cos(pitch))
     let arm = FollowCamera.clearDistance(
-      from: aim, toward: aim - f * distance * cos(s.pitch),
+      from: aim, toward: aim - f * distance * cos(pitch),
       blockers: drive == 1 ? layout.buildings : layout.pedestrianObstacles, padding: 0.13)
-    var eye = target + direction * max(0.12, arm / max(0.35, cos(s.pitch)))
+    var eye = target + direction * max(0.12, arm / max(0.35, cos(pitch)))
     eye = FollowCamera.clearEye(
       anchor: aim, target: target, eye: eye, blockers: layout.pedestrianObstacles,
       occluders: occluders)
@@ -161,8 +166,16 @@ struct QuarterViewpoint {
       let ceiling = InhabitedRooms.at(eyeXZ)?.clearHeight ?? 3.4
       eye.y = min(QuarterSession.floor(at:eyeXZ) + ceiling - 0.23, eye.y)
     }
-    if simd_distance(eye, target) < 0.035 { eye = target + direction * 0.035 }
-    return Self(eye: eye, target: target)
+    var lookTarget = target
+    if phone > 0 {
+      // Keep both the hand and face in frame as the player orbits the actor.
+      // Only the look point moves here; the eye has passed the collision sweep.
+      let forward = Pose(position: .zero, heading: s.facing).forward
+      let hand = anchor + forward * 0.22 + SIMD2(-forward.y, forward.x) * 0.21
+      lookTarget += (V3(hand.x, ground + 1.37, hand.y) - target) * phone
+    }
+    if simd_distance(eye, lookTarget) < 0.035 { eye = lookTarget + direction * 0.035 }
+    return Self(eye: eye, target: lookTarget)
   }
 }
 
@@ -208,12 +221,17 @@ final class QuarterPlayRenderer {
   private let photoIdris: WalkingMesh?
   private let photoKavyaGreeting: (any MTLBuffer)?
   private let photoIdrisGreeting: (any MTLBuffer)?
+  private var photoKavyaPhone: (any MTLBuffer)?
+  private var phonePropSkin: (any MTLBuffer)?
+  private var phoneProp: [PlayDraw] = []
   private let pedestrians: [[WalkingMesh]]
   private let outfitPoses: any MTLBuffer
   private let outfitCount: Int
   private var outfit: [PlayDraw] = []
   private let poseBuffer: any MTLBuffer
   private let poseCount: Int
+  private var skeletalPlayer: KavyaSkeletalPlayer?
+  private var skeletalInfluences: (any MTLBuffer)?
   private let footContact: QuarterFootContact
   private let lookRig: QuarterLookRig
   private let bodyLegWeights: any MTLBuffer
@@ -368,26 +386,39 @@ final class QuarterPlayRenderer {
     sd.storageMode = .private
     guard let sm = dev.makeTexture(descriptor: sd) else { throw QuarterDrawError.allocation }
     shadow = sm
+    let localWardrobe = PhotoCastPreview.enabled && DistrictDecoration.localKavyaPack != nil
+    typealias SurfaceMaps = [UInt16:(any MTLTexture, any MTLTexture, any MTLTexture)]
+    var cachedPhotoMaps = [String:SurfaceMaps]()
+    func vertexBuffer(_ vertices: [SceneMesh.Vertex]) throws -> any MTLBuffer {
+      let packed = vertices.map { QuarterVertex($0.position, $0.normal, $0.uv, [1, 1, 1]) }
+      guard let buffer = dev.makeBuffer(bytes: packed, length: packed.count * MemoryLayout<QuarterVertex>.stride)
+      else { throw QuarterDrawError.allocation }
+      return buffer
+    }
     func draws(_ mesh: SceneMesh, car: Bool = false, clothing: Bool = false, kavya: Bool = false,
-               photo: String? = nil) throws -> [PlayDraw] {
-      let vertices = mesh.vertices.map { QuarterVertex($0.position, $0.normal, $0.uv, [1, 1, 1]) }
-      guard
-        let vb = dev.makeBuffer(
-          bytes: vertices, length: vertices.count * MemoryLayout<QuarterVertex>.stride),
-        let ib = dev.makeBuffer(bytes: mesh.indices, length: mesh.indices.count * 2)
+               photo: String? = nil, shared: (vertices: any MTLBuffer, first: UInt16)? = nil) throws -> [PlayDraw] {
+      // The pose and skin streams index the complete actor. Rebase each validated chunk once at upload.
+      let vb = try shared?.vertices ?? vertexBuffer(mesh.vertices)
+      let indices = shared.map { chunk in mesh.indices.map { $0 + chunk.first } } ?? mesh.indices
+      guard let ib = dev.makeBuffer(bytes: indices, length: indices.count * MemoryLayout<UInt16>.stride)
       else { throw QuarterDrawError.allocation }
       let materials = try Dictionary(
         uniqueKeysWithValues: mesh.materials.map { m in
           (m.handle, (m, try m.baseColor.map { try texture($0.width, $0.height, $0.rgba, true) }))
         })
-      var photoMaps = [UInt16:(any MTLTexture, any MTLTexture, any MTLTexture)]()
-      if let photo {
+      var photoMaps = photo.flatMap { cachedPhotoMaps[$0] } ?? [:]
+      if let photo, photoMaps.isEmpty {
         for (id, region): (UInt16,String) in [(0,"body"),(1,"head")] {
           let prefix = photo+"-"+region+"-"
-          photoMaps[id] = try (texture(512,512,DistrictDecoration.quarterRaster(prefix+"base", size:512),true),
-                               texture(512,512,DistrictDecoration.quarterRaster(prefix+"normal", size:512),false),
-                               texture(512,512,DistrictDecoration.quarterRaster(prefix+"roughness", size:512),false))
+          let size = photo == "kavya-photo" && localWardrobe ? 1024 : 512
+          photoMaps[id] = try (texture(size,size,DistrictDecoration.quarterRaster(prefix+"base", size:size),true),
+                               texture(size,size,DistrictDecoration.quarterRaster(prefix+"normal", size:size),false),
+                               texture(size,size,DistrictDecoration.quarterRaster(prefix+"roughness", size:size),false))
         }
+        if photo == "kavya-photo", localWardrobe {
+          for id: UInt16 in 2...5 { photoMaps[id] = photoMaps[0] }
+        }
+        cachedPhotoMaps[photo] = photoMaps
       }
       return mesh.submeshes.map { sub in
         let (m, tex) = materials[sub.material]!
@@ -413,6 +444,10 @@ final class QuarterPlayRenderer {
           case 3,4,5: finish = 39
           default: break
           }
+          if photo == "kavya-photo", localWardrobe {
+            if sub.material.rawValue == 2 { finish = 44 }
+            if (3...5).contains(sub.material.rawValue) { finish = 45 }
+          }
         }
         if car && sub.material.rawValue == 3 { finish = 22 }
         if car && sub.material.rawValue == 4 { finish = 14 }
@@ -428,7 +463,23 @@ final class QuarterPlayRenderer {
     let preview = PhotoCastPreview.enabled
     let playerName = preview ? "kavya-photo" : "kavya"
     let player = try DistrictDecoration.authoredMesh(playerName)
-    poseCount = player.vertices.count
+    let accessories = localWardrobe ? try ["face", "outfit", "shoes", "groom"].map {
+      try DistrictDecoration.authoredMesh("kavya-photo-" + $0)
+    } : []
+    poseCount = player.vertices.count + accessories.reduce(0) { $0 + $1.vertices.count }
+    let playerLimit = localWardrobe ? 16_384 : SceneMesh.vertexLimit
+    guard poseCount <= playerLimit else { throw QuarterDrawError.invalidPose }
+    if localWardrobe, let directory = KavyaSkeletalPlayer.directory {
+      let rig = try KavyaSkeletalPlayer(directory: directory, meshes: [player] + accessories)
+      let influences = rig.influences
+      guard influences.count == poseCount,
+            let buffer = dev.makeBuffer(bytes: influences,
+              length: influences.count * MemoryLayout<KavyaSkeletalPlayer.Influence>.stride) else {
+        throw QuarterDrawError.allocation
+      }
+      skeletalPlayer = rig
+      skeletalInfluences = buffer
+    }
     func readPoses(_ name: String, count: Int, clips: Int = 12) throws -> any MTLBuffer {
       let url = try DistrictDecoration.quarterResource(name, extension: "poses")
       guard let data = try readExactDistrictBytes(from: url, expected: 16 + count * clips * 12 * 12)
@@ -444,15 +495,15 @@ final class QuarterPlayRenderer {
       else { throw QuarterDrawError.invalidPose }
       return buf
     }
-    func greetingSkin(_ name: String, count: Int) throws -> any MTLBuffer {
+    func greetingSkin(_ name: String, count: Int, maximumVertices: Int = SceneMesh.vertexLimit) throws -> any MTLBuffer {
       let url = try DistrictDecoration.quarterResource(name, extension:"greet")
-      guard let data = try PhotoGreetingSkin.read(from:url,vertexCount:count),
+      guard let data = try PhotoGreetingSkin.read(from:url,vertexCount:count,maximumVertices:maximumVertices),
             let buffer = data.withUnsafeBytes({
               dev.makeBuffer(bytes:$0.baseAddress!.advanced(by:8),length:data.count-8)
             }) else { throw QuarterDrawError.invalidPose }
       return buffer
     }
-    photoKavyaGreeting = preview ? try greetingSkin(playerName,count:poseCount) : nil
+    photoKavyaGreeting = preview ? try greetingSkin(playerName,count:poseCount,maximumVertices:playerLimit) : nil
     regionalPeople = try (layout.footprint == RegionalAtlas.bounds ? RegionalResident.roster : []).map { person in
       let name=person.name.lowercased(), mesh=try DistrictDecoration.authoredMesh(name)
       return WalkingMesh(parts:try draws(mesh),poses:try readPoses(name,count:mesh.vertices.count,clips:2),count:mesh.vertices.count)
@@ -483,9 +534,9 @@ final class QuarterPlayRenderer {
     resident = try draws(shopkeeper)
     devPoses = try readPoses("dev", count: devCount, clips: 4)
     poseBuffer = try readPoses(playerName, count: poseCount)
-    func readFootContact(_ name: String, vertices: Int, hasSamples: Bool) throws -> QuarterFootContact {
+    func readFootContact(_ name: String, vertices: Int, hasSamples: Bool, maximumVertices: Int = SceneMesh.vertexLimit) throws -> QuarterFootContact {
       let url = try DistrictDecoration.quarterResource(name, extension: "feet")
-      guard let data = try QuarterFootContact.read(from: url, vertices: vertices, hasSamples: hasSamples)
+      guard let data = try QuarterFootContact.read(from: url, vertices: vertices, hasSamples: hasSamples, maximumVertices: maximumVertices)
       else { throw QuarterDrawError.invalidPose }
       return data
     }
@@ -495,7 +546,7 @@ final class QuarterPlayRenderer {
       }) else { throw QuarterDrawError.allocation }
       return buffer
     }
-    let contactRig = try readFootContact(playerName, vertices: poseCount, hasSamples: true)
+    let contactRig = try readFootContact(playerName, vertices: poseCount, hasSamples: true, maximumVertices: playerLimit)
     footContact = contactRig
     let lookURL = try DistrictDecoration.quarterResource(playerName, extension: "look")
     guard let lookData = try readExactDistrictBytes(from: lookURL, expected: QuarterLookRig.byteCount),
@@ -513,7 +564,17 @@ final class QuarterPlayRenderer {
       outfitLegWeights = try legBuffer(readFootContact("kavya-outfit",vertices:outfitCount,hasSamples:false).weights)
       outfit = try draws(clothes,clothing:true)
     }
-    avatar = try draws(player,kavya:!preview,photo:preview ? playerName : nil)
+    if localWardrobe {
+      let chunks = [player] + accessories
+      let buffer = try vertexBuffer(chunks.flatMap(\.vertices))
+      var first: UInt16 = 0
+      for chunk in chunks {
+        avatar += try draws(chunk, photo: playerName, shared: (buffer, first))
+        first += UInt16(chunk.vertices.count)
+      }
+    } else {
+      avatar = try draws(player,kavya:!preview,photo:preview ? playerName : nil)
+    }
     let apronMesh = try DistrictDecoration.authoredMesh("dev-apron")
     apron = try WalkingMesh(parts: draws(apronMesh, clothing: true),
                             poses: readPoses("dev-apron", count: apronMesh.vertices.count, clips: 4),
@@ -529,6 +590,25 @@ final class QuarterPlayRenderer {
     reflectedFacades = kit.reflectedFacades
     apartmentRooms = try ApartmentRoomMaps.load(queue: queue, needed: kit.batches[.apartmentWindow] != nil)
     district += try upload(kit)
+    if preview {
+      let url = try DistrictDecoration.quarterResource(playerName,extension:"phone")
+      guard let data = try PhotoPhoneSkin.read(from:url,vertexCount:poseCount,maximumVertices:playerLimit) else {
+        throw QuarterDrawError.invalidPose
+      }
+      let kit = PhoneProp.mesh()
+      let count = kit.batches.values.map(\.count).max() ?? 0
+      guard count > 0 else { throw QuarterDrawError.resource }
+      var rigid = Data(data[8..<56])
+      for _ in 0..<count { rigid.append(contentsOf:[255,255,0]) }
+      guard let actor = data.withUnsafeBytes({
+        dev.makeBuffer(bytes:$0.baseAddress!.advanced(by:8),length:data.count-8)
+      }), let prop = rigid.withUnsafeBytes({
+        dev.makeBuffer(bytes:$0.baseAddress!,length:rigid.count)
+      }) else { throw QuarterDrawError.allocation }
+      photoKavyaPhone = actor
+      phonePropSkin = prop
+      phoneProp = try upload(kit)
+    }
     if layout.footprint.contains(PatilWindow.center) { patilBlind = try upload(PatilWindow.blindMesh) }
     if layout.footprint == RegionalAtlas.bounds { ridgeDraws = try upload(.regionalHorizon()) }
   }
@@ -804,20 +884,39 @@ final class QuarterPlayRenderer {
     var joints = PlayerJointUniform(session: s, lookRig: lookRig, seatedBlend: seatBlend, steering: steering)
     var inactiveFit = QuarterFootFit()
     var activeFit = QuarterFootFit()
-    if fitTerrainFeet {
-      let result = footContact.solve(s, model: modelPlayer, floorHeight: playerFloor)
-      activeFit = result.fit
-      modelPlayer.columns.3.y += result.hipOffset
+    let footResult = fitTerrainFeet ? footContact.solve(s, model: modelPlayer, floorHeight: playerFloor) : nil
+    let useSkeletal = skeletalPlayer != nil && footResult?.fit.enabled.x != 1 &&
+      KavyaSkeletalPlayer.supported(
+        stridePace: s.gaitBlend, seated: seatBlend, gesture: s.kavyaGreetingWeight,
+        tea: s.teaReach, jump: s.jumpHeight, legPose: s.legPosePhase, squat: s.squat)
+    if !useSkeletal, let footResult {
+      activeFit = footResult.fit
+      modelPlayer.columns.3.y += footResult.hipOffset
     }
     let hinge = DriverEntry.hinge
     let modelDoor = modelCar * translate(hinge) * rotate(doorAngle, [0, 1, 0]) * translate(-hinge)
+    let phoneData = photoKavyaPhone != nil && s.phonePoseWeight > 0
+      ? V4(s.phonePoseWeight, 0, Float(s.cityClock.minute), Float(s.phoneWeatherCode))
+      : V4.zero
+    let skeletalFrame: (palette: [simd_float4x4], phone: simd_float4x4)?
+    if let player = skeletalPlayer, useSkeletal {
+      skeletalFrame = player.transforms(time: s.time, cycle: s.gait / (2 * .pi),
+        stride: s.stride, crouch: s.crouch, phone: s.phonePoseWeight)
+    } else {
+      skeletalFrame = nil
+    }
     func scene(_ enc: any MTLRenderCommandEncoder, depthOnly: Bool, uniforms: PlayUniform, rockDepth: simd_float4x4? = nil) {
       enc.setVertexBytes(&joints, length: MemoryLayout<PlayerJointUniform>.stride, index: 5)
+      var defaultPalette = identity
+      enc.setVertexBuffer(bodyLegWeights, offset: 0, index: 8)
+      enc.setVertexBytes(&defaultPalette, length: MemoryLayout<simd_float4x4>.stride, index: 9)
       enc.setVertexBuffer(bodyLegWeights, offset:0, index:6)
+      enc.setVertexBuffer(bodyLegWeights, offset:0, index:7)
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
         transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil,
-        scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1], climate: V4 = .zero
+        scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1], climate: V4 = .zero,
+        phone: V4 = .zero, skeletal: Bool = false
       ) {
         var material = uniforms
         if residentPose {
@@ -837,6 +936,8 @@ final class QuarterPlayRenderer {
         }
         material.model = model
         material.castClimate = climate
+        material.phonePose = phone
+        material.skeletal.x = skeletal ? 1 : 0
         material.phase.z = Float(animatedCount)
         material.phase.w = Float(reflectedFacades.count)
         for item in items where (item.surface.w < 1) == transparent {
@@ -882,8 +983,32 @@ final class QuarterPlayRenderer {
         enc.setVertexBuffer(greeting,offset:0,index:6)
         playerClimate.w = s.kavyaGreetingWeight
       }
-      draw(avatar, modelPlayer, poseCount, climate:playerClimate)
+      if let skin = photoKavyaPhone { enc.setVertexBuffer(skin,offset:0,index:7) }
+      if let skeletalFrame, let influences = skeletalInfluences {
+        enc.setVertexBuffer(influences, offset: 0, index: 8)
+        skeletalFrame.palette.withUnsafeBytes { bytes in
+          enc.setVertexBytes(bytes.baseAddress!, length: bytes.count, index: 9)
+        }
+      }
+      draw(avatar, modelPlayer, poseCount, climate:playerClimate,
+           phone:phoneData, skeletal: skeletalFrame != nil)
+      if let skeletalFrame {
+        if let local = KavyaSkeletalPlayer.phoneTransform(socket: skeletalFrame.phone, weight: s.phonePoseWeight) {
+          draw(phoneProp, modelPlayer * local, 0,
+               phone: V4(0, 0, Float(s.cityClock.minute), Float(s.phoneWeatherCode)))
+        }
+      } else if let skin = phonePropSkin, photoKavyaPhone != nil, s.phonePoseWeight > 0 {
+        enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
+        enc.setVertexBuffer(skin,offset:0,index:7)
+        var handset = phoneData
+        handset.y = 1
+        draw(phoneProp,modelPlayer,0,phone:handset)
+        if activeFit.enabled.x > 0 {
+          enc.setVertexBytes(&activeFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
+        }
+      }
       enc.setVertexBuffer(bodyLegWeights,offset:0,index:6)
+      enc.setVertexBuffer(bodyLegWeights,offset:0,index:7)
       enc.setVertexBuffer(outfitPoses, offset: 0, index: 2)
       enc.setVertexBuffer(outfitLegWeights, offset: 0, index: 4)
       draw(outfit, modelPlayer, outfitCount)

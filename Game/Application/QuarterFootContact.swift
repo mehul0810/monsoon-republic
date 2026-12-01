@@ -31,17 +31,19 @@ struct QuarterFootContact {
   let weights: Data
   private let samples: [Leg]
 
-  static func read(from url: URL, vertices: Int, hasSamples: Bool) throws -> Self? {
-    guard (1...4096).contains(vertices) else { return nil }
+  static func read(from url: URL, vertices: Int, hasSamples: Bool,
+                   maximumVertices: Int = 4096) throws -> Self? {
+    guard (1...16384).contains(maximumVertices), (1...maximumVertices).contains(vertices) else { return nil }
     let expected = 16 + (hasSamples ? 12 * 12 * 60 : 0) + vertices * 8
     guard let data = try readExactDistrictBytes(from: url, expected: expected) else { return nil }
-    return Self(data: data, vertices: vertices, hasSamples: hasSamples)
+    return Self(data: data, vertices: vertices, hasSamples: hasSamples, maximumVertices: maximumVertices)
   }
 
-  init?(data: Data, vertices: Int, hasSamples: Bool) {
+  init?(data: Data, vertices: Int, hasSamples: Bool, maximumVertices: Int = 4096) {
     let frames = hasSamples ? 12 * 12 : 0
     let weightStart = 16 + frames * 60
-    guard (1...4096).contains(vertices), data.count == weightStart + vertices * 8,
+    guard (1...16384).contains(maximumVertices), (1...maximumVertices).contains(vertices),
+          data.count == weightStart + vertices * 8,
           data.prefix(4) == Data("KFC2".utf8) else { return nil }
     let samples = data.withUnsafeBytes { bytes -> [Leg]? in
       guard bytes.loadUnaligned(fromByteOffset: 4, as: UInt32.self) == vertices,

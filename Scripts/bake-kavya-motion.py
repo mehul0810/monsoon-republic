@@ -150,7 +150,7 @@ def body_weights(scene, body, vertices, triangle_budget=3000):
 
 
 def bake(scene, body, vertices, body_count, floor, destination, shop_resident=False, pedestrian=False,
-         accessory_bones=None, body_triangles=None, photo_rig=None, photo_skin=None, photo_center=(0,0), photo_walk_only=False):
+         accessory_bones=None, body_triangles=None, photo_rig=None, photo_skin=None, photo_center=(0,0), photo_walk_only=False, pose_callback=None):
     rig = photo_rig if photo_rig is not None else body.parent
     skin = photo_skin if photo_skin is not None else body_weights(
         scene, body, vertices[:body_count], 1150 if pedestrian else 2450 if shop_resident else 3000)
@@ -554,6 +554,8 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                     fitted, fitted_normals = grip_samples[step]
                     pp = [Vector(p) + offset for p in fitted]
                     nn = [Vector(n) for n in fitted_normals]
+                if pose_callback is not None:
+                    pose_callback(mode, f, names, parents, bind, mats, offset)
                 packed=array.array('h')
                 for v,n in zip(pp,nn):
                     packed.extend(round(x*1000) for x in v-offset)

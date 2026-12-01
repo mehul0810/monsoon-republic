@@ -2,8 +2,8 @@ import Foundation
 
 /// Compact skin data tied to the exported photo mesh's vertex order.
 enum PhotoGreetingSkin {
-  static func read(from url: URL, vertexCount: Int) throws -> Data? {
-    guard (1...4096).contains(vertexCount),
+  static func read(from url: URL, vertexCount: Int, maximumVertices: Int = 4096) throws -> Data? {
+    guard (1...16384).contains(maximumVertices), (1...maximumVertices).contains(vertexCount),
           let data = try readExactDistrictBytes(from:url, expected:40 + vertexCount * 2),
           data.prefix(4) == Data("GRT1".utf8) else { return nil }
     let valid = data.withUnsafeBytes { bytes in
