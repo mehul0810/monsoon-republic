@@ -15,14 +15,44 @@ struct RegionalResident {
     .init(name:"Omar",job:"Mountain guide",goal:"Check the pass approach",reply:"The marked road is clear. The high ridge is much steeper.",start:[1839,-2150],end:[1853,-2149],speed:1.04,dwell:9,phase:16,patience:2.4,eyeHeight:1.757),
     .init(name:"Sofia",job:"Estuary field observer",goal:"Check the western bridge approach",reply:"Watch the waterline beneath the bridge. It changes through the day.",start:[-1988,-677],end:[-2000,-677],speed:0.82,dwell:12,phase:3,patience:3.4,eyeHeight:1.524)
   ]
-  struct Pose { var position:SIMD2<Float>;var heading,pace,cycle:Float }
-  func scheduled(_ seconds:Float)->Pose {
-    let path=end-start, distance=simd_length(path), duration=distance/speed
-    let half=duration+dwell, t=(seconds+phase).truncatingRemainder(dividingBy:half*2)
-    let outbound=t<half, leg=outbound ? t : t-half
-    let v=outbound ? path : -path
-    return Pose(position:(outbound ? start:end)+v*min(1,leg/duration),heading:atan2(v.x,-v.y),
-                pace:leg<duration ? 1 : 0,cycle:min(leg,duration)*speed*4.85)
+  struct Pose { var position:SIMD2<Float>;var heading,pace,cycle:Float; var velocity = SIMD2<Float>.zero }
+  func scheduled(_ seconds: Float) -> Pose {
+    let path = end - start
+    let distance = simd_length(path)
+    let duration = distance / speed
+    let half = duration + dwell
+    let remainder = (seconds + phase).truncatingRemainder(dividingBy: 2 * half)
+    let time = remainder < 0 ? remainder + 2 * half : remainder
+    let outbound = time < half
+    let leg = outbound ? time : time - half
+    let direction = (outbound ? path : -path) / distance
+    let heading = atan2(direction.x, -direction.y)
+    let origin = outbound ? start : end
+
+    // Integrate a linear speed ramp at each end of the walk. Normalization
+    // preserves the timetable, and the gait clock advances by distance walked.
+    let ramp = min(0.48, duration * 0.25)
+    let cruise = distance / (duration - ramp)
+    if leg < duration {
+      let remaining = duration - leg
+      let pace = min(1, min(leg, remaining) / ramp)
+      let travelled: Float
+      if leg < ramp { travelled = 0.5 * cruise * leg * pace }
+      else if remaining < ramp { travelled = distance - 0.5 * cruise * remaining * pace }
+      else { travelled = cruise * (leg - 0.5 * ramp) }
+      return Pose(position: origin + direction * travelled, heading: heading,
+                  pace: pace, cycle: travelled * 4.85, velocity: direction * cruise * pace)
+    }
+
+    // Before departing, take two short steps through the turn on the spot.
+    // The reduced stride fades into idle at both ends of the pivot.
+    let turnTime = min(1.3, dwell)
+    let turn = min(1, max(0, (leg - (half - turnTime)) / turnTime))
+    let eased = turn * turn * (3 - 2 * turn)
+    let step = sin(.pi * turn)
+    return Pose(position: outbound ? end : start,
+                heading: heading + (outbound ? 1 : -1) * .pi * eased,
+                pace: 0.46 * step * step, cycle: distance * 4.85 + 2 * .pi * turn)
   }
 }
 
@@ -52,6 +82,7 @@ struct RegionalLife {
         e.delay+=dt
         p=r.scheduled(time-e.delay)
         p.pace=0
+        p.velocity = .zero
         if seen { p.heading=atan2(v.x,-v.y) }
       }
       if seen && d<closest && time>=e.cooldown { eligible=i;closest=d }

@@ -17,6 +17,7 @@ enum PhotoCastPreview {
   static func sheltered(_ at: SIMD2<Float>, layout: StreetLayout) -> Bool {
     if teaAwning?.contains(at) == true { return true }
     if layout.interiors.values.contains(where: { $0.bounds.contains(at) }) { return true }
+    if layout.footprint == RegionalAtlas.bounds && SagarWorkShelter.roof.contains(at) { return true }
     let shop = RegionalShops.sangam
     return SangamStorefront.canopyBounds(shop).contains(at)
       && layout.interiors.values.contains(where: { $0.bounds == shop.interior.bounds })
@@ -29,7 +30,15 @@ struct CastClimate {
   private(set) var moisture: Float = 0
   private(set) var wind = SIMD2<Float>.zero
 
-  mutating func advance(weather: QuarterWeather, covered: Bool, dt: Float) {
+  init() {}
+
+  // Combine two observed states for a matched material or groom comparison.
+  init(windFrom air: Self, moistureFrom fabric: Self) {
+    wind = air.wind
+    moisture = fabric.moisture
+  }
+
+  mutating func advance(weather: QuarterWeather, covered: Bool, dt: Float, velocity: SIMD2<Float> = .zero) {
     let rain = covered ? 0 : weather.rain
     moisture += dt * (0.23 * rain * (1-moisture) - (covered ? 0.068 : 0.039) * moisture)
     moisture = min(1,max(0,moisture))
@@ -37,8 +46,11 @@ struct CastClimate {
     let bearing = 0.48 + 0.84*sin(phase)
     let gust = 0.35 + 0.65*(0.5+0.5*sin(phase*7-0.5))
     let force = (0.06+0.74*weather.cover+0.20*weather.rain)*gust*(covered ? 0.075 : 1)
-    let desired = SIMD2<Float>(cos(bearing),sin(bearing))*force
-    wind += (desired-wind)*min(1,dt*6)
+    // In still air loose hair trails the wearer. World-space velocity keeps
+    // that direction consistent while strafing or changing camera heading.
+    let airflow = SIMD2<Float>(cos(bearing), sin(bearing)) * force - velocity * 0.12
+    let desired = airflow / max(1, simd_length(airflow))
+    wind += (desired - wind) * min(1, dt * 6)
   }
 
   var uniforms: SIMD4<Float> { [wind.x,wind.y,moisture,0] }

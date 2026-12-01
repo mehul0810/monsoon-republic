@@ -105,7 +105,8 @@ void upperBody(thread float3 &p, thread float3 &n, float2 weights,
 }
 
 VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const PackedPose *poses,
-                 constant FootFit &fit,device const uchar *legWeights,constant PlayerJointUniform &joints) {
+                 constant FootFit &fit,device const uchar *legWeights,constant PlayerJointUniform &joints,
+                 device const float4 *greeting) {
     Vtx a=v[id];float3 p=a.p.xyz,n=a.n.xyz;
     if(u.interaction.w>0) {
         int count=int(u.phase.z);
@@ -145,6 +146,33 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         if(u.motion.w>0) result+=(poseSample(poses,id,count,5,joints.steeringCycle)-result)*u.motion.w;
         p=float3(result[0].x,result[1].x,result[2].x);n=float3(result[0].y,result[1].y,result[2].y);
     }
+    if(u.castClimate.w>0. && u.motion.w<.001) {
+        // Original rig weights move the shoulder and forearm independently.
+        // The pose overlay touches only the right arm and blends out before
+        // the steering pose becomes active.
+        device const uchar *weights=(device const uchar *)(greeting+2);
+        float shoulder=float(weights[id*2])/255.;
+        float elbow=float(weights[id*2+1])/255.;
+        float weight=clamp(u.castClimate.w,0.,1.);
+        if(shoulder>0.) {
+            float3 originalP=p, originalN=n;
+            float3 upperP=p, upperN=n;
+            float3 angles=float3(0.,-.16,.50)*weight;
+            rotateJoint(upperP,upperN,greeting[0].xyz,angles);
+            p+=shoulder*(upperP-originalP);
+            n+=shoulder*(upperN-originalN);
+            if(elbow>0.) {
+                float3 elbowPivot=greeting[1].xyz;
+                float3 unused=float3(0.,1.,0.);
+                rotateJoint(elbowPivot,unused,greeting[0].xyz,angles);
+                float3 bentP=upperP, bentN=upperN;
+                float wave=.06*sin(u.weather.w*8.0);
+                rotateJoint(bentP,bentN,elbowPivot,float3(0.,(-.78+wave)*weight,0.));
+                p+=elbow*(bentP-upperP);
+                n+=elbow*(bentN-upperN);
+            }
+        }
+    }
     if(fit.enabled.x>0.) {
         float3 baseP=p, baseN=n;
         for(int i=0;i<6;i++) {
@@ -181,7 +209,9 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         // in world wind direction, so the roots stay on the moving scalp.
         float mobility=clamp(a.uv.y,0.,1.);
         float phase=u.weather.w*1.88495559+a.p.y*19.+a.p.x*15.;
-        float scale=mobility*mobility*(.052+.018*sin(phase));
+        // Wet lengths hang heavier and flutter less as water accumulates.
+        float wet=saturate(u.castClimate.z);
+        float scale=mobility*mobility*(mix(.052,.041,wet)+mix(.018,.007,wet)*sin(phase));
         o.world.xz+=u.castClimate.xy*scale;
     }
     o.position=u.vp*float4(o.world,1);
@@ -194,20 +224,23 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
 vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
                                constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]],
                                constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]],
-                            constant PlayerJointUniform &joints [[buffer(5)]]) {
-    return placed(id,v,u,poses,fit,legWeights,joints);
+                            constant PlayerJointUniform &joints [[buffer(5)]],
+                            device const float4 *greeting [[buffer(6)]]) {
+    return placed(id,v,u,poses,fit,legWeights,joints,greeting);
 }
 vertex float4 quarterShadow(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
                             constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]],
                             constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]],
-                            constant PlayerJointUniform &joints [[buffer(5)]]) {
-    return placed(id,v,u,poses,fit,legWeights,joints).light;
+                            constant PlayerJointUniform &joints [[buffer(5)]],
+                            device const float4 *greeting [[buffer(6)]]) {
+    return placed(id,v,u,poses,fit,legWeights,joints,greeting).light;
 }
 vertex float4 quarterContactDepth(uint id [[vertex_id]], device const Vtx *v [[buffer(0)]],
                                   constant Uniforms &u [[buffer(1)]], device const PackedPose *poses [[buffer(2)]],
                                   constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]],
-                            constant PlayerJointUniform &joints [[buffer(5)]]) {
-    return placed(id,v,u,poses,fit,legWeights,joints).position;
+                            constant PlayerJointUniform &joints [[buffer(5)]],
+                            device const float4 *greeting [[buffer(6)]]) {
+    return placed(id,v,u,poses,fit,legWeights,joints,greeting).position;
 }
 // Static scan geometry shares one vertex/index pair for all placements of each rock.
 vertex VertexOut quarterRockVertex(uint id [[vertex_id]], uint instance [[instance_id]],

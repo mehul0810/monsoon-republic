@@ -91,6 +91,23 @@ final class PhotoCastTests: XCTestCase {
     }
   }
 
+  func testApparentWindTrailsTheMovingActorAndSettlesAtRest() {
+    let weather = QuarterWeather()
+    var moving = CastClimate()
+    for _ in 0..<120 {
+      moving.advance(weather: weather, covered: false, dt: 1/60, velocity: [5, 0])
+    }
+    XCTAssertLessThan(moving.wind.x, -0.5)
+    XCTAssertLessThanOrEqual(simd_length(moving.wind), 1)
+    for _ in 0..<120 {
+      moving.advance(weather: weather, covered: false, dt: 1/60, velocity: [0, -5])
+    }
+    XCTAssertGreaterThan(moving.wind.y, 0.55)
+    XCTAssertLessThan(abs(moving.wind.x), 0.08)
+    for _ in 0..<120 { moving.advance(weather: weather, covered: true, dt: 1/60) }
+    XCTAssertLessThan(simd_length(moving.wind), 0.01)
+  }
+
   func testSustainedRainWetsAndShelterDriesClothingWhileWindChangesHeading() {
     var weather = QuarterWeather()
     var exposed = CastClimate()

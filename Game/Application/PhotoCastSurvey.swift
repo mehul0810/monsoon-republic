@@ -30,9 +30,10 @@ enum PhotoCastSurvey {
     tick(&kavya, count: 720)
     let wet = kavya
     var controlled = wet
-    controlled.kavyaClimate = dry.kavyaClimate
+    controlled.kavyaClimate = CastClimate(windFrom: wet.kavyaClimate, moistureFrom: dry.kavyaClimate)
     try sample(controlled, "kavya-rain-dry-cloth", view(wet.scene.player, height: 0.96))
     try sample(wet, "kavya-rain-wet-cloth", view(wet.scene.player, height: 0.96))
+    controlled.kavyaClimate = CastClimate(windFrom: CastClimate(), moistureFrom: wet.kavyaClimate)
     try sample(controlled, "kavya-rain-calm-hair", view(wet.scene.player, height: 1.20, rear: true))
     try sample(wet, "kavya-rain-wind-hair", view(wet.scene.player, height: 1.20, rear: true))
     // Seed the actor at an authored interior, then tick the same controller in shelter.
@@ -86,19 +87,115 @@ enum PhotoCastSurvey {
       view(Pose(position: actor.pose.position, heading: actor.pose.heading), height: 1.02)
     }
     try sample(harbour, "idris-walk-dry", idrisView(idris))
+
+    // The player approaches and greets the actual scheduled harbour worker.
+    // A fixed viewpoint makes successive frames comparable during the gesture.
+    var greeting = try IdrisPlaytestStart.session(layout)
+    let initial = resident.scheduled(0)
+    let forward = Pose(position:.zero,heading:initial.heading).forward
+    guard let speaker = greeting.regionalLife.local.first(where: { $0.index == 0 }) else {
+      throw QuarterMotionQA.Failure.route
+    }
+    let middle = (speaker.pose.position + greeting.scene.player.position) / 2
+    let side = SIMD2<Float>(-forward.y,forward.x)
+    let eye = middle + side * 3.4
+    let greetingView = QuarterViewpoint(eye:[eye.x,QuarterSession.floor(at:middle)+1.50,eye.y],
+      target:[middle.x,QuarterSession.floor(at:middle)+1.02,middle.y])
+    try sample(greeting,"greeting-before",greetingView)
+    greeting.input.key(14,pressed:true)
+    tick(&greeting,count:1)
+    greeting.input.key(14,pressed:false)
+    guard greeting.event.hasPrefix("Idris:") else { throw QuarterMotionQA.Failure.route }
+    for frame in 0..<48 {
+      tick(&greeting,count:3)
+      if frame.isMultiple(of:2) {
+        try sample(greeting,String(format:"greeting-%03d",frame),greetingView)
+      }
+    }
+    guard greeting.kavyaGreetingWeight < 0.01, greeting.idrisGreetingWeight < 0.01 else {
+      throw QuarterMotionQA.Failure.route
+    }
+    try sample(greeting,"greeting-after",greetingView)
     harbour.weather.advance(43)
-    tick(&harbour, count: 720)
+    // Stop while Idris is still outdoors, before his route reaches the roof.
+    tick(&harbour, count: 540)
     guard let wetIdris = harbour.regionalLife.local.first(where: { $0.index == 0 }) else {
       throw QuarterMotionQA.Failure.route
     }
     var dryIdris = harbour
-    dryIdris.idrisClimate = CastClimate()
+    dryIdris.idrisClimate = CastClimate(windFrom: harbour.idrisClimate, moistureFrom: CastClimate())
     try sample(dryIdris, "idris-rain-dry-cloth", idrisView(wetIdris))
     try sample(harbour, "idris-rain-wet-cloth", idrisView(wetIdris))
+    let groomView = view(Pose(position: wetIdris.pose.position, heading: wetIdris.pose.heading),
+                         height: 1.38, rear: true)
+    var calmIdris = harbour
+    calmIdris.idrisClimate = CastClimate(windFrom: CastClimate(), moistureFrom: harbour.idrisClimate)
+    try sample(calmIdris, "idris-rain-calm-hair", groomView)
+    try sample(harbour, "idris-rain-wind-hair", groomView)
     if PhotoCastPreview.enabled && harbour.idrisClimate.moisture <= 0.75 {
       throw QuarterMotionQA.Failure.route
     }
     let idrisWetness = harbour.idrisClimate.moisture
+    let uncoveredWind = simd_length(harbour.idrisClimate.wind)
+    guard !PhotoCastPreview.sheltered(wetIdris.pose.position,layout:layout) else {
+      throw QuarterMotionQA.Failure.route
+    }
+    // Follow the scheduled worker into his real roofed workstation; only the
+    // observer location is seeded, while climate and movement use game ticks.
+    var shelteredActor: RegionalLife.Local?
+    for _ in 0..<180 {
+      if let actor = harbour.regionalLife.local.first(where: { $0.index == 0 }),
+         simd_distance(actor.pose.position,resident.end) < 0.02,
+         PhotoCastPreview.sheltered(actor.pose.position,layout:layout) {
+        shelteredActor = actor
+        break
+      }
+      tick(&harbour,count:1)
+    }
+    guard let arrival = shelteredActor else { throw QuarterMotionQA.Failure.route }
+    let floor = QuarterSession.floor(at:resident.end)
+    let workstation = QuarterViewpoint(
+      eye:[resident.end.x-3.2,floor+1.60,resident.end.y-3.1],
+      target:[resident.end.x,floor+1.00,resident.end.y])
+    let rainWetness = harbour.idrisClimate.moisture
+    let arrivalWind = simd_length(harbour.idrisClimate.wind)
+    try sample(harbour,"idris-shelter-arrival",workstation)
+    tick(&harbour,count:240)
+    guard let sheltered = harbour.regionalLife.local.first(where: { $0.index == 0 }),
+          simd_distance(sheltered.pose.position,arrival.pose.position) < 0.03,
+          PhotoCastPreview.sheltered(sheltered.pose.position,layout:layout) else {
+      throw QuarterMotionQA.Failure.route
+    }
+    if PhotoCastPreview.enabled {
+      guard harbour.idrisClimate.moisture < rainWetness * 0.85,
+            simd_length(harbour.idrisClimate.wind) < uncoveredWind * 0.25 else {
+        throw QuarterMotionQA.Failure.route
+      }
+    }
+    print(String(format:"Idris shelter · wet %.3f to %.3f · wind %.3f to %.3f",
+      rainWetness,harbour.idrisClimate.moisture,uncoveredWind,simd_length(harbour.idrisClimate.wind)))
+    print(String(format:"Idris wind at roof entry %.3f",arrivalWind))
+    try sample(harbour,"idris-shelter-drying",workstation)
+    // The resident turns in the final 1.3 seconds of the normal endpoint dwell.
+    let duration = simd_distance(resident.start,resident.end)/resident.speed
+    let half = duration+resident.dwell
+    func phase() -> Float {
+      (harbour.time-harbour.regionalLife.encounters[0].delay+resident.phase)
+        .truncatingRemainder(dividingBy:2*half)
+    }
+    for _ in 0..<600 {
+      if phase() >= half-1.25 { break }
+      tick(&harbour,count:1)
+    }
+    guard phase() >= half-1.25, phase() < half else { throw QuarterMotionQA.Failure.route }
+    for frame in 0..<3 {
+      guard let actor = harbour.regionalLife.local.first(where: { $0.index == 0 }),
+            simd_distance(actor.pose.position,resident.end) < 0.03 else {
+        throw QuarterMotionQA.Failure.route
+      }
+      try sample(harbour,"idris-shelter-turn-\(frame)",workstation)
+      if frame < 2 { tick(&harbour,count:30) }
+    }
     // Clothes continue to dry when the rain breaks, even outside.
     harbour.weather.advance(67)
     tick(&harbour, count: 720)

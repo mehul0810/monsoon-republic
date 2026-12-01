@@ -150,6 +150,11 @@ struct QuarterViewpoint {
       eye = FollowCamera.clearEye(anchor:aim,target:target,eye:eye,
         blockers:layout.pedestrianObstacles,occluders:SangamStorefront.cameraOccluders)
     }
+    if layout.footprint == RegionalAtlas.bounds,
+       simd_distance_squared(anchor,SagarWorkShelter.center) < 20*20 {
+      eye = FollowCamera.clearEye(anchor:aim,target:target,eye:eye,
+        blockers:layout.pedestrianObstacles,occluders:SagarWorkShelterView.cameraOccluders)
+    }
     eye.y = max(ground + 0.20, eye.y)
     if layout.interiors.values.contains(where: { $0.bounds.contains([eye.x, eye.z]) }) {
       let eyeXZ = SIMD2(eye.x,eye.z)
@@ -201,6 +206,8 @@ final class QuarterPlayRenderer {
   }
   private let regionalPeople: [WalkingMesh]
   private let photoIdris: WalkingMesh?
+  private let photoKavyaGreeting: (any MTLBuffer)?
+  private let photoIdrisGreeting: (any MTLBuffer)?
   private let pedestrians: [[WalkingMesh]]
   private let outfitPoses: any MTLBuffer
   private let outfitCount: Int
@@ -273,7 +280,11 @@ final class QuarterPlayRenderer {
         return RainShelter(bounds:V4(b.lower.x,b.lower.y,b.upper.x,b.upper.y),
           ceiling:[shop.floorY+SangamStorefront.outerCanopyHeight,
                    shop.floorY+SangamStorefront.innerCanopyHeight])
-      }
+      } + (layout.footprint == RegionalAtlas.bounds ? [
+        RainShelter(bounds:V4(SagarWorkShelter.roof.lower.x,SagarWorkShelter.roof.lower.y,
+                              SagarWorkShelter.roof.upper.x,SagarWorkShelter.roof.upper.y),
+                    ceiling:[SagarWorkShelter.lowRoof,SagarWorkShelter.highRoof])
+      ] : [])
     self.occluders = occluders
     guard let dev = MTLCreateSystemDefaultDevice(), let queue = dev.makeCommandQueue() else {
       throw QuarterDrawError.unavailable
@@ -433,6 +444,15 @@ final class QuarterPlayRenderer {
       else { throw QuarterDrawError.invalidPose }
       return buf
     }
+    func greetingSkin(_ name: String, count: Int) throws -> any MTLBuffer {
+      let url = try DistrictDecoration.quarterResource(name, extension:"greet")
+      guard let data = try PhotoGreetingSkin.read(from:url,vertexCount:count),
+            let buffer = data.withUnsafeBytes({
+              dev.makeBuffer(bytes:$0.baseAddress!.advanced(by:8),length:data.count-8)
+            }) else { throw QuarterDrawError.invalidPose }
+      return buffer
+    }
+    photoKavyaGreeting = preview ? try greetingSkin(playerName,count:poseCount) : nil
     regionalPeople = try (layout.footprint == RegionalAtlas.bounds ? RegionalResident.roster : []).map { person in
       let name=person.name.lowercased(), mesh=try DistrictDecoration.authoredMesh(name)
       return WalkingMesh(parts:try draws(mesh),poses:try readPoses(name,count:mesh.vertices.count,clips:2),count:mesh.vertices.count)
@@ -442,7 +462,11 @@ final class QuarterPlayRenderer {
       let mesh = try DistrictDecoration.authoredMesh(name)
       photoIdris = try WalkingMesh(parts:draws(mesh,photo:name),
                                  poses:readPoses(name,count:mesh.vertices.count,clips:2),count:mesh.vertices.count)
-    } else { photoIdris = nil }
+      photoIdrisGreeting = try greetingSkin(name,count:mesh.vertices.count)
+    } else {
+      photoIdris = nil
+      photoIdrisGreeting = nil
+    }
     pedestrians = try PavementWalker.initial.map { walker in
       try (walker.adult == .ritu ? [""] : ["", "-outfit"]).map { suffix in
         let name = walker.name + suffix
@@ -789,6 +813,7 @@ final class QuarterPlayRenderer {
     let modelDoor = modelCar * translate(hinge) * rotate(doorAngle, [0, 1, 0]) * translate(-hinge)
     func scene(_ enc: any MTLRenderCommandEncoder, depthOnly: Bool, uniforms: PlayUniform, rockDepth: simd_float4x4? = nil) {
       enc.setVertexBytes(&joints, length: MemoryLayout<PlayerJointUniform>.stride, index: 5)
+      enc.setVertexBuffer(bodyLegWeights, offset:0, index:6)
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
         transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil,
@@ -852,7 +877,13 @@ final class QuarterPlayRenderer {
       if activeFit.enabled.x > 0 {
         enc.setVertexBytes(&activeFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
       }
-      draw(avatar, modelPlayer, poseCount, climate:s.kavyaClimate.uniforms)
+      var playerClimate = s.kavyaClimate.uniforms
+      if let greeting = photoKavyaGreeting {
+        enc.setVertexBuffer(greeting,offset:0,index:6)
+        playerClimate.w = s.kavyaGreetingWeight
+      }
+      draw(avatar, modelPlayer, poseCount, climate:playerClimate)
+      enc.setVertexBuffer(bodyLegWeights,offset:0,index:6)
       enc.setVertexBuffer(outfitPoses, offset: 0, index: 2)
       enc.setVertexBuffer(outfitLegWeights, offset: 0, index: 4)
       draw(outfit, modelPlayer, outfitCount)
@@ -905,8 +936,13 @@ final class QuarterPlayRenderer {
         let model=translate([p.x,QuarterSession.floor(at:p),p.y])*rotate(.pi-actor.pose.heading,[0,1,0])
         enc.setVertexBuffer(mesh.poses,offset:0,index:2)
         let cycle = experimental == nil ? actor.pose.cycle : actor.pose.cycle * (2 * .pi / (4.85 * 1.22 * 0.86))
-        draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,cycle),
-             climate:experimental == nil ? .zero : s.idrisClimate.uniforms)
+        var climate = experimental == nil ? V4.zero : s.idrisClimate.uniforms
+        if let greeting = photoIdrisGreeting, experimental != nil {
+          enc.setVertexBuffer(greeting,offset:0,index:6)
+          climate.w = s.idrisGreetingWeight
+        }
+        draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,cycle),climate:climate)
+        enc.setVertexBuffer(bodyLegWeights,offset:0,index:6)
       }
       draw(body, modelCar, 0)
       draw(steeringWheel, modelSteering, 0)

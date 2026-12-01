@@ -16,6 +16,35 @@ final class RegionalLifeTests:XCTestCase {
       }
     }
   }
+  func testIdrisSlowsToRestAndStepsThroughBothTurnsWithoutSnapping() {
+    let person = RegionalResident.roster[0]
+    let duration = simd_distance(person.start, person.end) / person.speed
+    let half = duration + person.dwell
+    let dt: Float = 1 / 60
+    for leg in 0..<2 {
+      let depart = Float(leg) * half - person.phase
+      let arrive = depart + duration
+      let endpoint = leg == 0 ? person.end : person.start
+      let beforeStop = person.scheduled(arrive - dt)
+      XCTAssertLessThan(beforeStop.pace, 0.05)
+      XCTAssertLessThan(simd_distance(beforeStop.position, endpoint), 0.001)
+      XCTAssertLessThan(person.scheduled(depart + dt).pace, 0.05)
+      let mid = person.scheduled(depart + half - 0.65)
+      XCTAssertEqual(mid.position, endpoint)
+      XCTAssertGreaterThan(mid.pace, 0.40)
+      var previous = person.scheduled(arrive + 0.02)
+      var rotation: Float = 0
+      for frame in 1...Int((person.dwell + 0.2) / dt) {
+        let next = person.scheduled(arrive + 0.02 + Float(frame) * dt)
+        let change = abs(atan2(sin(next.heading - previous.heading), cos(next.heading - previous.heading)))
+        XCTAssertLessThan(change, 0.07)
+        rotation += change
+        previous = next
+      }
+      XCTAssertEqual(rotation, .pi, accuracy: 0.01)
+    }
+  }
+
   func testEveryResidentReturnsToTheSameErrandAfterGreeting() {
     for (i,r) in RegionalResident.roster.enumerated() {
       var life=RegionalLife()

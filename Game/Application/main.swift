@@ -18,7 +18,7 @@ do {
 }
 let isQuarter: Bool
 switch arguments {
-case .play, .presentationReplay, .benchmark, .districtFrames, .regionalSurvey, .spatialComparison, .windowSmoke: isQuarter = true
+case .play, .meetIdris, .presentationReplay, .benchmark, .districtFrames, .regionalSurvey, .spatialComparison, .windowSmoke: isQuarter = true
 default: isQuarter = false
 }
 let layout = switch arguments {
@@ -116,7 +116,7 @@ case .windowSmoke(let intervalsURL):
         print("Monsoon Republic window smoke failed: \(error). Use an unlocked Mac desktop session.")
         exit(1)
     }
-case .play, .presentationReplay:
+case .play, .meetIdris, .presentationReplay:
     guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else {
         print("The bootstrap district is missing its objective room.")
         exit(1)
@@ -127,6 +127,10 @@ case .play, .presentationReplay:
         switch arguments {
         case .play(let intervalsURL):
             QuarterPlayWindow.run(renderer: renderer, layout: layout, room: room, output: intervalsURL)
+        case .meetIdris:
+            let session = try IdrisPlaytestStart.session(layout)
+            QuarterPlayWindow.run(renderer: renderer, layout: layout, room: room, output: nil,
+                                  initialSession: session)
         case .presentationReplay(let intervalsURL, let visitDev):
             let replay = try QuarterPresentationReplay(layout: layout, visitDev: visitDev)
             print(visitDev ? "Prepared route: Dev greeting and shop visit" : "Prepared route: shop through-route")

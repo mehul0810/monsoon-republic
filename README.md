@@ -40,6 +40,12 @@ The region uses twelve original adult character models, including playable Kavya
 | Restart | R |
 | Release mouse / close | Escape releases captured input. A second Escape closes the window. |
 
+For the private photo-cast playtest, launch the app with `--meet-idris` to start
+on foot at Sagar Harbour facing Idris. Press **E** to greet him, then step to
+one side to watch him walk to his covered work station. Rain wets the actors’
+clothes outside, and a few seconds under the roof lets you see them begin to dry.
+Opening the app normally starts in Varsha Quarter.
+
 Kavya uses baked V14 vertex poses for standing, walking, running, sprinting, crouching, squatting, jumping, landing, sitting, reaching for the door handle and working the tea tap.
 When you change direction on foot, her head turns toward the new path ahead of
 her shoulders. You can also look sideways, up or down with the mouse. On a

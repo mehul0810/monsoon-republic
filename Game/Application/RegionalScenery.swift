@@ -88,6 +88,7 @@ extension QuarterStreetscape {
     }
     for site in RegionalAtlas.sites where owns(site.center) { regionalSite(site) }
     if owns(RegionalAtlas.berthLip.lower) { sagarBerth() }
+    if owns(SagarWorkShelter.center) { sagarWorkShelter() }
     let cellsX=Int(floor(origin.x/32))...Int(floor((origin.x+size)/32))
     let cellsZ=Int(floor(origin.y/32))...Int(floor((origin.y+size)/32))
     for z in cellsZ { for x in cellsX {

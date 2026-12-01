@@ -15,10 +15,11 @@ blender --background --factory-startup --disable-autoexec "$source_blend" \
   --python-exit-code 1 --python Scripts/export-photo-cast.py -- "$stage"
 blender --background --factory-startup --disable-autoexec "$source_blend" \
   --python-exit-code 1 --python Scripts/bake-photo-cast.py -- "$stage"
+python3 Scripts/build-photo-greeting.py "$stage" "$stage"
 ```
 
-The exporter requires FFmpeg. Keep the mesh, pose and RGBA files for each actor
-and Kavya's foot and look files in `Assets/District`. Bind sidecars are bake
+The exporter requires FFmpeg. Keep each actor's mesh, poses, RGBA maps and
+greeting skin in `Assets/District`, alongside Kavya's foot and look files. Bind sidecars are bake
 inputs. Each mesh is limited to 4,096 vertices and triangles. The game loads six
 mipmapped 512 px skin maps per actor. The original 4K body and 8K head textures
 remain in the source. The preview garments are opaque fitted surfaces with
@@ -29,8 +30,16 @@ crouch and squat, jump and landing, tea-service reach, and driver transitions.
 Idris uses idle and walk on his scheduled harbour route. Kavya's seated grip
 follows the elliptical rim across each palm. Her fingers curl around the rim and
 her thumbs press from the opposite side across twelve steering samples.
-Wetting accumulates in rain and decays under a roof or in dry air. Hair uses a bounded deformation with pinned
-roots. These are preview materials and deformations for visual evaluation.
+An accepted greeting raises Kavya's right hand. Idris answers with his own
+gesture and lowers his hand before walking on. The two small greeting skins
+store shoulder and forearm influences from each original rig.
+
+Idris slows at his work shelter on the Sagar Harbour apron and takes short
+steps to face the return path. Rain darkens exposed clothing and changes its
+sheen. Under the roof, the cloth retains moisture and gradually dries. The
+groom's roots stay pinned while free lengths respond to world wind and the
+wearer's velocity. Wet hair has less flutter. These are real-time approximations
+on the preview meshes.
 
 Use `MONSOON_PHOTO_CAST=1` to opt in with a SwiftPM build. The signed private
 preview package enables the same feature by default. The existing capture entry

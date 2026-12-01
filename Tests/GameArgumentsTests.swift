@@ -15,6 +15,8 @@ final class GameArgumentsTests: XCTestCase {
             XCTAssertThrowsError(try GameArguments.parse(args))
         }
         XCTAssertEqual(try GameArguments.parse([]), .play(intervalsURL: nil))
+        XCTAssertEqual(try GameArguments.parse(["--meet-idris"]), .meetIdris)
+        XCTAssertThrowsError(try GameArguments.parse(["--meet-idris", "--record-presentation", "capture.txt"]))
         XCTAssertEqual(try GameArguments.parse(["--smoke"]), .smoke(outputDirectory: nil))
         XCTAssertEqual(try GameArguments.parse(["--doorway-qa"]), .doorwayQA(outputDirectory: nil))
         XCTAssertEqual(try GameArguments.parse(["--camera-matrix"]), .cameraMatrix(outputDirectory: nil, trace: false, coverage: false))

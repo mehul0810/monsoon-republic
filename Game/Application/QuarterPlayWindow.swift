@@ -91,6 +91,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   let view: QuarterPlayView
   let window: NSWindow
   private var map: TravelMapPanel?
+  private let idrisStart: Bool
   private var guidance: TravelGuidance?
   var objective: StreetRouteObjective
   let summary = NSTextField(labelWithString: "")
@@ -108,10 +109,12 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   private var replaySubmitted = 0
   private var replayFinished = false
   init(_ renderer: QuarterPlayRenderer, layout: StreetLayout, room: StreetInterior, output: URL?,
-       replay: QuarterPresentationReplay?) {
+       replay: QuarterPresentationReplay?, initialSession: QuarterSession?) {
     self.renderer = renderer
     self.replay = replay
+    idrisStart = initialSession != nil
     view = QuarterPlayView(device: renderer.device, layout: layout)
+    if let initialSession { view.session = initialSession }
     view.replaysRoute = replay != nil
     window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: replay == nil ? 1100 : 1120,
@@ -333,6 +336,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     }
     let s = view.session
     let title =
+      idrisStart && s.restartCount == 0 ? "Meet Idris at Sagar Harbour" :
       objective.stage == .visitRoom && !s.scene.driving
       ? "Enter Varsha Tea under the teal awning"
       : objective.stage == .visitRoom
@@ -493,10 +497,11 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
 enum QuarterPlayWindow {
   static func run(
     renderer: QuarterPlayRenderer, layout: StreetLayout, room: StreetInterior, output: URL?,
-    replay: QuarterPresentationReplay? = nil
+    replay: QuarterPresentationReplay? = nil, initialSession: QuarterSession? = nil
   ) {
     let app = NSApplication.shared
-    let host = QuarterPlayHost(renderer, layout: layout, room: room, output: output, replay: replay)
+    let host = QuarterPlayHost(renderer, layout: layout, room: room, output: output,
+                               replay: replay, initialSession: initialSession)
     app.setActivationPolicy(.regular)
     app.delegate = host
     withExtendedLifetime(host) { app.run() }

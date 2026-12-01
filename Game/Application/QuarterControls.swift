@@ -97,6 +97,10 @@ struct QuarterSession {
   private(set) var rightPlant: QuarterFootPlant?
   private(set) var upperBody = QuarterUpperBody()
   private var greetingLook: (eyes: V3, until: Float)?
+  private var gestureStarted: Float?
+  private var idrisGestureDuration: Float = 0
+  private(set) var kavyaGreetingWeight: Float = 0
+  private(set) var idrisGreetingWeight: Float = 0
   private var suppressPendingGlance = false
   var daylightSeconds: Float = 0
   var kavyaClimate = CastClimate()
@@ -278,6 +282,43 @@ struct QuarterSession {
     greetingLook = (eyes, time + min(1.15, duration))
   }
 
+  private mutating func startGreetingGesture(idrisDuration: Float = 0) {
+    guard !scene.driving, transfer == nil, input.axes == .zero, input.turn == 0,
+      !input.crouch, !input.squat, jumpHeight == 0, crouch < 0.05, squat < 0.05,
+      simd_length_squared(lastWalkVelocity) < 0.04 else { return }
+    gestureStarted = time
+    idrisGestureDuration = max(0, min(1.8, idrisDuration))
+  }
+
+  private mutating func advanceGreetingGesture(_ dt: Float, jumped: Bool) {
+    if scene.driving || transfer != nil {
+      gestureStarted = nil
+      kavyaGreetingWeight = 0
+      idrisGreetingWeight = 0
+      return
+    }
+    if input.axes != .zero || input.turn != 0 || input.crouch || input.squat || jumped
+        || jumpHeight > 0 || crouch > 0.05 || squat > 0.05
+        || simd_length_squared(lastWalkVelocity) >= 0.04 {
+      gestureStarted = nil
+    }
+    func envelope(_ age: Float, _ duration: Float) -> Float {
+      guard age >= 0, age < duration, duration > 0 else { return 0 }
+      func smooth(_ x: Float) -> Float {
+        let t = min(1, max(0, x))
+        return t*t*(3-2*t)
+      }
+      return smooth(age/0.28) * smooth((duration-age)/0.42)
+    }
+    let age = gestureStarted.map { time-$0 } ?? .infinity
+    let kavyaTarget = envelope(age, 1.8)
+    let idrisTarget = envelope(age-0.14, idrisGestureDuration)
+    let blend = min(1,dt*10)
+    kavyaGreetingWeight += (kavyaTarget-kavyaGreetingWeight)*blend
+    idrisGreetingWeight += (idrisTarget-idrisGreetingWeight)*blend
+    if age >= 2.1 { gestureStarted = nil }
+  }
+
   private mutating func speakerAngles() -> SIMD2<Float>? {
     guard let glance = greetingLook else { return nil }
     let p = scene.player.position
@@ -373,6 +414,9 @@ struct QuarterSession {
     suppressPendingGlance = false
     upperBody = QuarterUpperBody()
     greetingLook = nil
+    gestureStarted = nil
+    kavyaGreetingWeight = 0
+    idrisGreetingWeight = 0
     leftPlant = nil
     rightPlant = nil
     lastWalkVelocity = .zero
@@ -570,6 +614,8 @@ struct QuarterSession {
       if !reason.isEmpty { message(reason) }
     case .greetRegional(let i):
       let reply = regionalLife.greet(i, time: time)
+      let responseDuration = regionalLife.encounters[i].pause-time
+      startGreetingGesture(idrisDuration:i == 0 ? max(0,responseDuration-0.40) : 0)
       if let actor = regionalLife.local.first(where: { $0.index == i }) {
         lookAtSpeaker(actor.pose.position, eyeHeight: RegionalResident.roster[i].eyeHeight,
                       duration: regionalLife.encounters[i].pause - time)
@@ -578,6 +624,7 @@ struct QuarterSession {
     case .greetHousehold(let id, _):
       guard let actor = householdLife.local.first(where: { $0.routine.person.id == id }) else { return }
       householdGreetingAfter[id] = time + 8
+      startGreetingGesture()
       let person = actor.routine.person
       let eyeHeight = person.usesTeaPerformance ? QuarterAdult.dev.eyeHeight
         : RegionalResident.roster[person.appearance.rawValue].eyeHeight
@@ -585,7 +632,11 @@ struct QuarterSession {
       message(actor.greeting, spoken: true)
     case .greet(let adult):
       greet(adult)
+      startGreetingGesture()
     case .leave(let point):
+      gestureStarted = nil
+      kavyaGreetingWeight = 0
+      idrisGreetingWeight = 0
       scene.player = Pose(position: point, heading: scene.car.heading)
       transfer = DriverTransfer(entering: false, outside: point, heading: facing)
       scene.driving = false
@@ -600,6 +651,9 @@ struct QuarterSession {
       rollLoad = 0
       message("On foot")
     case .enter:
+      gestureStarted = nil
+      kavyaGreetingWeight = 0
+      idrisGreetingWeight = 0
       let entry = DriverEntry(
         car: scene.car, outside: scene.player.position, facing: facing, yaw: yaw)
       transfer = DriverTransfer(
@@ -707,9 +761,11 @@ struct QuarterSession {
     weather.advance(dt)
     if PhotoCastPreview.enabled {
       let p = scene.controlledPose.position
-      kavyaClimate.advance(weather:weather,covered:scene.driving || PhotoCastPreview.sheltered(p,layout:layout),dt:dt)
+      kavyaClimate.advance(weather: weather, covered: scene.driving || PhotoCastPreview.sheltered(p, layout: layout),
+                           dt: dt, velocity: scene.driving || transfer != nil ? .zero : lastWalkVelocity)
       if let idris = regionalLife.local.first(where: { $0.index == 0 }) {
-        idrisClimate.advance(weather:weather,covered:PhotoCastPreview.sheltered(idris.pose.position,layout:layout),dt:dt)
+        idrisClimate.advance(weather: weather, covered: PhotoCastPreview.sheltered(idris.pose.position, layout: layout),
+                             dt: dt, velocity: idris.pose.velocity)
       }
     }
     time += dt
@@ -740,6 +796,7 @@ struct QuarterSession {
       interact()
       if transfer != nil { return }
     }
+    advanceGreetingGesture(dt, jumped:jumpPressed)
     yaw += input.turn * dt * 2
     if input.turn != 0 { input.gazeFollowsTravel = false }
     updateTea(dt)
