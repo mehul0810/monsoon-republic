@@ -26,7 +26,7 @@ private struct PlayUniform {
   var vp = identity, light = identity, model = identity, inverseVP = identity
   var eye = V4.zero, color = V4(repeating: 1), surface = V4.zero, motion = V4.zero, phase = V4.zero,
     interaction = V4.zero, posture = V4.zero, weather = V4.zero, sunlight = V4.zero,
-    carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero
+    carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero
 }
 private struct PlayDraw {
   let vertices: any MTLBuffer
@@ -115,6 +115,8 @@ final class QuarterPlayRenderer {
   private let glass: any MTLRenderPipelineState
   private let air: any MTLRenderPipelineState
   private let shadowPass: any MTLRenderPipelineState
+  private let contactDepthPass: any MTLRenderPipelineState
+  private let contactOcclusion: ScreenSpaceContactOcclusionPass
   private let depthState: any MTLDepthStencilState
   private let readDepth: any MTLDepthStencilState
   private let resolve: ToneMapPass
@@ -148,6 +150,12 @@ final class QuarterPlayRenderer {
   private var spatialTargets: Targets?
   private var nativeReflectionTargets: Targets?
   private var spatialReflectionTargets: Targets?
+  private struct ContactTargets {
+    let depth: any MTLTexture
+    let visibility: any MTLTexture
+  }
+  private var nativeContactTargets: ContactTargets?
+  private var spatialContactTargets: ContactTargets?
   private var district: [PlayDraw] = [], avatar: [PlayDraw] = [], body: [PlayDraw] = [],
     door: [PlayDraw] = [], wheels: [PlayDraw] = []
   private let layout: StreetLayout
@@ -196,6 +204,8 @@ final class QuarterPlayRenderer {
     glass = try pipeline("quarterVertex", "quarterSurface", blend: true)
     air = try pipeline("quarterSky", "quarterAir")
     shadowPass = try pipeline("quarterShadow", nil)
+    contactDepthPass = try pipeline("quarterContactDepth", nil)
+    contactOcclusion = try ScreenSpaceContactOcclusionPass(device: dev)
     let ds = MTLDepthStencilDescriptor()
     ds.depthCompareFunction = .lessEqual
     ds.isDepthWriteEnabled = true
@@ -403,11 +413,23 @@ final class QuarterPlayRenderer {
                           width: Int(upper.x - lower.x), height: Int(upper.y - lower.y))
   }
 
+  private func contactTargets(width: Int, height: Int, cached: ContactTargets?) throws -> ContactTargets {
+    if let cached, cached.depth.width == width, cached.depth.height == height { return cached }
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+      pixelFormat: ScreenSpaceContactOcclusionPass.depthFormat, width: width, height: height, mipmapped: false)
+    descriptor.storageMode = .private
+    descriptor.usage = [.renderTarget, .shaderRead]
+    guard let depth = device.makeTexture(descriptor: descriptor) else { throw QuarterDrawError.allocation }
+    descriptor.pixelFormat = ScreenSpaceContactOcclusionPass.outputFormat
+    guard let visibility = device.makeTexture(descriptor: descriptor) else { throw QuarterDrawError.allocation }
+    return ContactTargets(depth: depth, visibility: visibility)
+  }
+
   /// Returns whether this command includes a mirrored road capture before the main scene.
   @discardableResult func encode(
     _ s: QuarterSession, into output: any MTLTexture, command: any MTLCommandBuffer,
     profiler: SerialRenderPassProfiler? = nil, upscale: HDRSpatialUpscalePass? = nil,
-    roadReflectionMode: RoadReflectionMode = .bounded
+    roadReflectionMode: RoadReflectionMode = .bounded, contactEnabled: Bool = true
   ) throws -> Bool {
     let w = upscale?.inputWidth ?? output.width
     let h = upscale?.inputHeight ?? output.height
@@ -512,7 +534,7 @@ final class QuarterPlayRenderer {
     u.motion.w = seatBlend
     let hinge = DriverEntry.hinge
     let modelDoor = modelCar * translate(hinge) * rotate(doorAngle, [0, 1, 0]) * translate(-hinge)
-    func scene(_ enc: any MTLRenderCommandEncoder, _ shadowing: Bool, _ uniforms: PlayUniform) {
+    func scene(_ enc: any MTLRenderCommandEncoder, depthOnly: Bool, uniforms: PlayUniform) {
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
         transparent: Bool = false, residentPose: Bool = false, walker: PavementWalker? = nil
@@ -538,7 +560,7 @@ final class QuarterPlayRenderer {
           material.surface = item.surface
           enc.setVertexBuffer(item.vertices, offset: 0, index: 0)
           enc.setVertexBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
-          if !shadowing {
+          if !depthOnly {
             enc.setFragmentBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
             enc.setFragmentTexture(item.texture ?? white, index: 0)
           }
@@ -588,7 +610,7 @@ final class QuarterPlayRenderer {
           draw(wheels, model, 0)
         }
       }
-      if !shadowing {
+      if !depthOnly {
         enc.setRenderPipelineState(glass)
         enc.setDepthStencilState(readDepth)
         draw(district, identity, 0, transparent: true)
@@ -596,22 +618,44 @@ final class QuarterPlayRenderer {
         draw(door, modelDoor, 0, transparent: true)
       }
     }
-    let sp = MTLRenderPassDescriptor()
-    sp.depthAttachment.texture = shadow
-    sp.depthAttachment.loadAction = .clear
-    sp.depthAttachment.storeAction = .store
-    sp.depthAttachment.clearDepth = 1
-    guard profiler?.attach(to: sp, command: command) != false,
-          let se = command.makeRenderCommandEncoder(descriptor: sp) else {
-      throw QuarterDrawError.command
+    func encodeDepth(_ texture: any MTLTexture, pipeline: any MTLRenderPipelineState, label: String) throws {
+      let pass = MTLRenderPassDescriptor()
+      pass.depthAttachment.texture = texture
+      pass.depthAttachment.loadAction = .clear
+      pass.depthAttachment.storeAction = .store
+      pass.depthAttachment.clearDepth = 1
+      guard profiler?.attach(to: pass, command: command) != false,
+            let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
+        throw QuarterDrawError.command
+      }
+      encoder.label = label
+      encoder.setRenderPipelineState(pipeline)
+      scene(encoder, depthOnly: true, uniforms: u)
+      encoder.endEncoding()
     }
-    se.label = "Varsha sun shadow"
-    se.setRenderPipelineState(shadowPass)
-    scene(se, true, u)
-    se.endEncoding()
+    try encodeDepth(shadow, pipeline: shadowPass, label: "Varsha sun shadow")
+
+    var contact: (any MTLTexture)?
+    if contactEnabled {
+      let maximumDistance: Float = 18
+      guard let configuration = ScreenSpaceContactOcclusionPass.Configuration(
+        near: near, far: far, scale: [sy / aspect, sy], radius: 0.48, maximumDistance: maximumDistance
+      ) else { throw QuarterDrawError.command }
+      let scale = min(0.5, 1280 / Double(max(w, h)), sqrt(921_600 / Double(w * h)))
+      let width = max(1, Int(Double(w) * scale))
+      let height = max(1, Int(Double(h) * scale))
+      let targets = try contactTargets(
+        width: width, height: height, cached: upscale == nil ? nativeContactTargets : spatialContactTargets)
+      if upscale == nil { nativeContactTargets = targets } else { spatialContactTargets = targets }
+      try encodeDepth(targets.depth, pipeline: contactDepthPass, label: "Varsha contact depth")
+      guard contactOcclusion.encode(depth: targets.depth, output: targets.visibility,
+                                    configuration: configuration, command: command, profiler: profiler)
+      else { throw QuarterDrawError.command }
+      contact = targets.visibility
+    }
     func encodeColor(
       _ targets: Targets, _ uniforms: PlayUniform, road: (any MTLTexture)? = nil,
-      scissor: MTLScissorRect? = nil
+      contact: (any MTLTexture)? = nil, scissor: MTLScissorRect? = nil
     ) throws {
       let pass = MTLRenderPassDescriptor()
       pass.colorAttachments[0].texture = targets.hdr
@@ -639,10 +683,11 @@ final class QuarterPlayRenderer {
       enc.setFragmentTexture(roughness, index: 2)
       enc.setFragmentTexture(complexion, index: 3)
       enc.setFragmentTexture(road ?? white, index: 4)
+      enc.setFragmentTexture(contact ?? white, index: 5)
       reflectedFacades.withUnsafeBytes { data in
         enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
       }
-      scene(enc, false, uniforms)
+      scene(enc, depthOnly: false, uniforms: uniforms)
       if scissor == nil && rain > 0.01 {
         var droplets = uniforms
         droplets.phase.w = Float(rainShelters.count)
@@ -686,7 +731,8 @@ final class QuarterPlayRenderer {
         u.roadReflection = [Float(w), Float(h), surfaceY, 1]
       }
     }
-    try encodeColor(main, u, road: road)
+    if contact != nil { u.ambientContact = [Float(w), Float(h), near, far] }
+    try encodeColor(main, u, road: road, contact: contact)
     let source: any MTLTexture
     if let upscale {
       guard let reconstructed = upscale.encode(source: main.hdr, command: command) else {

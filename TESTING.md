@@ -244,9 +244,9 @@ Keep inputs and results private; this check does not measure motion or presentat
 
 Use `--benchmark-offscreen 3840 2160 --profile-render-passes` to identify costly parts of the
 scripted route on a Metal device that supports stage boundary timestamps. The optional profile
-reports vertex and fragment distributions and sample counts for the sun shadow, HDR scene, and
-SDR resolve. It also reports the mirrored pass for wet frames with projected road coverage. Run
-the same command without the flag to measure the uninstrumented command
+reports vertex and fragment distributions and sample counts for the sun shadow, contact depth,
+contact occlusion, HDR scene and SDR resolve. It also reports the mirrored pass for wet frames
+with projected road coverage. Run the same command without the flag to measure the uninstrumented command
 distribution. Metal stages can overlap, so their percentiles cannot be added to estimate frame
 time. These runs are serial offscreen and exclude real display presentation.
 
@@ -283,6 +283,11 @@ mirrored HDR scene through patches of surface water. During play, turn across th
 and drive north through the rain to check alignment, road edges and receding detail.
 The Swift Metal readback test compares the bounded pass against a full-frame capture in
 two viewport sizes and checks that the capture stops after the road dries.
+
+At the tea counter and in the threshold views, look for local shading under the urn, cabinets,
+table legs and shoes. The game applies screen-space contact occlusion to diffuse ambient
+light in the main opaque scene. It masks the effect at depth discontinuities when sampling
+the smaller contact texture.
 
 `--benchmark-offscreen 1280 720` and `--benchmark-offscreen 3840 2160` serialize Metal
 commands on the V14-06 through-route without stopping to greet Dev. They sample at named checkpoints and every twelfth fixed step of the main route. The output

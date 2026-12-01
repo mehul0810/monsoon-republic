@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct VertexOut { float4 position [[position]]; float clip [[clip_distance]]; float3 world, normal; float2 uv; float3 color; float4 light; };
 
@@ -76,6 +76,10 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
 }
 vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]]) {return placed(id,v,u,poses);}
 vertex float4 quarterShadow(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]]) {return placed(id,v,u,poses).light;}
+vertex float4 quarterContactDepth(uint id [[vertex_id]], device const Vtx *v [[buffer(0)]],
+                                  constant Uniforms &u [[buffer(1)]], device const PackedPose *poses [[buffer(2)]]) {
+    return placed(id,v,u,poses).position;
+}
 vertex float4 quarterSky(uint id [[vertex_id]]) {return float4(id==1?3.:-1.,id==2?3.:-1.,.99999,1.);}
 float3 weatherSky(float3 dir, float4 weather, float dusk) {
     float3 fair = atmosphere(dir);
@@ -143,10 +147,33 @@ float3 streetReflection(float3 world, float3 ray, float roughness, float3 sky,
     }
     return result;
 }
+float ambientVisibility(float4 pixel, float4 projection, texture2d<float, access::read> contact) {
+    float near = projection.z, far = projection.w;
+    float distance = (near * far) / (near + (1.0 - pixel.z) * (far - near));
+    float tolerance = clamp(distance * .004 + 2.5 * fwidth(distance), .035, .18);
+    if (distance >= 20.0) return 1.0;
+    int2 size = int2(contact.get_width(), contact.get_height());
+    float2 location = pixel.xy / projection.xy * float2(size) - 0.5;
+    int2 first = int2(floor(location));
+    float2 fraction = fract(location);
+    float loss = 0.0;
+    for (int y = 0; y < 2; ++y) for (int x = 0; x < 2; ++x) {
+        int2 at = clamp(first + int2(x, y), int2(0), size - 1);
+        float2 sample = contact.read(uint2(at)).rg;
+        float depthWeight = sample.y > 0.0
+            ? 1.0 - smoothstep(tolerance, 2.0 * tolerance, abs(sample.y - distance)) : 0.0;
+        float2 bilinear = select(1.0 - fraction, fraction, bool2(x != 0, y != 0));
+        loss += bilinear.x * bilinear.y * depthWeight * (1.0 - sample.x);
+    }
+    return 1.0 - loss;
+}
+
 fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[buffer(1)]],
                              texture2d<float> albedo [[texture(0)]], depth2d<float> shadow [[texture(1)]],
                              texture2d<float> roughMap [[texture(2)]], texture2d<float> complexion [[texture(3)]],
-                             texture2d<float> road [[texture(4)]], constant RouteFace *faces [[buffer(2)]]) {
+                             texture2d<float> road [[texture(4)]],
+                             texture2d<float, access::read> contact [[texture(5)]],
+                             constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     constexpr sampler cmp(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
     float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
@@ -241,6 +268,9 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     }
     float3 amb=mix(float3(.23,.214,.18),float3(.51,.56,.58),n.y*.5+.5);
     amb*=mix(float3(1.),float3(.43,.47,.57),u.sunlight.w);
+    if (u.ambientContact.x > 0.0 && alpha >= 1.0) {
+        amb *= ambientVisibility(i.position, u.ambientContact, contact);
+    }
     float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*(1.-.79*u.weather.x)*mix(float3(1.32,1.27,1.13),float3(.91,.48,.25),u.sunlight.w);
     rgb+=env*(f0+(1.-f0)*pow(1.-ndv,5.))*(1.-rough*.60);
     if(wetRoad>0.) {

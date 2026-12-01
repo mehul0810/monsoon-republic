@@ -44,3 +44,9 @@ The packaged AppKit run confirmed the same sequence through the native controls.
 On the M1 Max, three alternating packaged runs of the 219-command native 4K route measured GPU p95 of 4.315–4.445 ms before and 4.946–5.102 ms with reflections. Both versions used the same facial animation and apron assets. The profiled run encoded the mirrored scene on 102 of 219 commands. Its reflection vertex p95 was 0.421 ms and fragment p95 was 0.612 ms. Stage intervals can overlap with each other.
 
 For 3840 × 2160 internal rendering, the private reflection color and depth targets are 1920 × 1080 and total 24,883,200 logical bytes before driver padding. The renderer reuses the allocation through the wet and dry phases. The capture only runs when the road is wet and its projected bounds cover the view. The 4K spatial comparison retains a separate capture size for the reconstructed path. These measurements describe serial offscreen work.
+
+## Ambient contact occlusion
+
+On the M1 Max, three alternating packaged runs of the 219-command native 4K route had GPU p95 values of 5.034–5.142 ms before and 5.431–5.563 ms with contact occlusion. The profiled pass reported 0.177 ms vertex p95 for opaque contact depth and 0.287 ms fragment p95 for the visibility mask. The stage windows can overlap.
+
+The 4K path uses 1280 × 720 for the depth and visibility targets. Together they use 7,372,800 logical bytes before driver padding. The game samples the mask with depth guidance and applies it to the main scene’s diffuse ambient light. The offscreen comparison also completed 219 native and reconstructed 4K pairs and all route commands at both 3840 × 200 and 320 × 2160.

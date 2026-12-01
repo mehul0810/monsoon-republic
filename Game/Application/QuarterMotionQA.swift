@@ -282,7 +282,7 @@ enum QuarterMotionQA {
       throw QuarterDrawError.allocation
     }
     var timings = [Double]()
-    let passNames = ["Sun shadow", "Road reflection", "HDR scene", "SDR resolve"]
+    let passNames = ["Sun shadow", "Contact depth", "Contact occlusion", "Road reflection", "HDR scene", "SDR resolve"]
     let profiler = profileRenderPasses
       ? try SerialRenderPassProfiler(device: renderer.device, maximumPasses: passNames.count)
       : nil
@@ -300,7 +300,7 @@ enum QuarterMotionQA {
       if ms > 0 && ms.isFinite { timings.append(ms) }
       if let profiler {
         let measured = try profiler.readCompletedCommand()
-        let indices = reflected ? [0, 1, 2, 3] : [0, 2, 3]
+        let indices = reflected ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 4, 5]
         guard measured.count == indices.count else { throw Failure.gpu }
         for (index, stage) in zip(indices, measured) {
           expectedPassSamples[index] += 1
