@@ -48,13 +48,18 @@ how far the leg reaches during a reversal. Straight travel on flat ground uses
 the baked pose. The skin and the foot solver sample the same bounded curves.
 Use the straight and turning sequences in `--locomotion-frames` to inspect the result.
 
-The source rig has a single bone for each hand and no separate finger bones.
-The bake adds a gradual finger curl and keeps the four finger tracks closer together
-at rest and at each locomotion pace. The thumb remains open. The upper arm swings
-opposite the foot on the same side. Elbow and wrist rotations follow it at
-different times, and the ankle relaxes during swing. The serving, seated, squat, airborne, latch and landing
-samples retain their separate authored hand shapes. The reduced mesh limits how
-closely these procedural deformations can represent individual finger joints.
+The source rig has one bone per hand. Before applying the wrist pose, the
+offline bake curves four finger tracks around three fitted joint locations.
+Each track has a different bend and timing. During a stride, fingers on the
+forward and trailing hands relax and curl at opposite phases. The fitted palm
+and webbing carry the transition into each finger. The thumb follows the hand
+and has no independent opposition control on this mesh.
+
+The upper arm swings opposite the foot on the same side. Elbow and wrist
+rotations follow it at different times, and the ankle relaxes during swing.
+The serving, seated, squat, airborne, latch and landing samples retain their
+authored hand shapes. To reproduce the playable poses from the approved V14
+workbench, run the export command above with `-- Kavya`.
 
 The bake records the current lumbar, neck and skull pivots in `kavya.look`.
 The final two lanes of each eight-byte `.feet` skin row carry the original

@@ -222,3 +222,49 @@ These are individual offscreen replays. The 1.4.15 shop route peaked at
 24.690 ms on the GPU, above a 16.67 ms frame budget. The signed build also
 completed the full 53,006-step Harbour-to-Kesar drive and the boulder approach
 and retreat. The comparison video uses the original 30 fps capture timing.
+
+## Hand movement through the stride, 1.4.16 (30)
+
+The V14 export bakes finger motion into the existing 5,225,488-byte player
+pose stream. It uses the same number of vertices, keys and GPU draws as
+1.4.15. The seated, pouring, squatting, airborne, door-latch and landing clips
+match their earlier pose bytes. The garment, foot weights and look pivots
+also match. The playable character still uses one wrist bone per hand.
+
+The regression measures three fingertip-to-palm distances per hand at the 12
+keys of each gait. Rigid wrist and arm movement preserves those distances. In
+1.4.15 all 18 peak-to-peak spans were between 1.07 and 1.76 mm. In 1.4.16
+at least two of the three measured digits per hand exceed 2.5 mm in each of
+the walk, run and sprint. Across the six sampled fingertips, the spans were
+1.04–4.54 mm walking, 1.13–4.80 mm running and 1.48–6.56 mm sprinting. The
+pose format quantizes positions to 1 mm.
+
+The clearance check tested 960 combinations of stride, pace and upper-body
+pose, followed by 610 controller poses, including all 360 simulation ticks
+in the close-up study. Both versions recorded zero crossings from the sampled
+hand faces into the garment, non-adjacent skin faces or the hand itself.
+The smallest queried vertex distance to the garment or selected body surfaces
+in those controller poses was 21.75 mm. The test samples triangle surfaces
+and excludes faces attached at a bind-space corner.
+
+On the M1 Max, the first signed 4K shop-and-driving replay measured 5.702 ms
+median / 7.509 ms p95 in 1.4.15 and 5.951 / 9.770 ms in 1.4.16. Maximum GPU
+command times were 17.613 and 30.158 ms respectively. Three additional pairs
+on the same 265-command route produced these ranges across runs:
+
+| Signed build at 3840 × 2160 | GPU median | GPU p95 | GPU maximum |
+| --- | ---: | ---: | ---: |
+| 1.4.15 | 5.617–7.824 ms | 7.361–10.772 ms | 12.386–17.714 ms |
+| 1.4.16 | 6.931–8.036 ms | 10.890–11.624 ms | 12.643–21.449 ms |
+
+To isolate the pose change, another three pairs used the 1.4.16 executable in
+both cases. One local app copy carried the original 1.4.15 poses. All 360 of
+its hand-camera PNGs matched the 1.4.15 control images byte for byte. With old
+poses the 4K GPU median ranged from 5.917 to 6.112 ms and p95 from 7.613 to
+8.057 ms. With new poses the corresponding ranges were 5.930–5.979 ms and
+7.564–7.890 ms. The overlapping ranges in this comparison leave the cause of
+the higher tails in the earlier signed-build comparison unresolved.
+
+The separate 315-pose turning replay in 1.4.16 measured 3.687 ms median and
+4.429 ms p95 at 1024 × 576. These serial offscreen measurements exclude
+display presentation. Some 4K commands exceeded the 16.67 ms frame budget.

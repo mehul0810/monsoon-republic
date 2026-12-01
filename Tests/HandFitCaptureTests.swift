@@ -95,6 +95,12 @@ final class HandFitCaptureTests: XCTestCase {
       XCTAssertGreaterThanOrEqual(selected.count, 15, name)
       XCTAssertTrue(selected.contains { ($0["enabled"] as? Float ?? 0) > 0 }, name)
     }
+    // Include every 60 Hz tick of the three steady gaits in the close-up film,
+    // including ticks between its displayed 30 fps frames.
+    try QuarterMotionQA.handMotion(layout: region) { state, pace, tick in
+      record(state, "steady-" + pace, tick)
+    }
+    XCTAssertEqual(records.count, 610)
     if let path {
       let data = try JSONSerialization.data(withJSONObject: records, options: [.sortedKeys])
       try data.write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)

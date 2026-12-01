@@ -87,6 +87,23 @@ def sample(stream, clip, cycle):
 def tree(vertices, triangles):
     return BVHTree.FromPolygons([Vector(p) for p in vertices], triangles.tolist(), all_triangles=True, epsilon=0)
 
+# A surface may split one position into different indices at a UV or normal
+# seam. Faces meeting at such a corner are neighbours in the original hand.
+hand_corners = {side: [frozenset(tuple(bind[i]) for i in face) for face in faces]
+                for side, faces in zip(('L', 'R'), hands)}
+body_corners = [frozenset(tuple(bind[i]) for i in face) for face in tri]
+hand_faces = {side: {tuple(face) for face in faces} for side, faces in zip(('L', 'R'), hands)}
+
+def self_crossings(hand_tree, side):
+    corners = hand_corners[side]
+    return [(a, b) for a, b in hand_tree.overlap(hand_tree) if a < b and corners[a].isdisjoint(corners[b])]
+
+def other_skin_crossings(hand_tree, skin_tree, side):
+    # The complete skin includes the opposite arm and hand. Omit this hand's
+    # own faces and the faces attached to it at a bind-space corner.
+    return [(a, b) for a, b in hand_tree.overlap(skin_tree)
+            if tuple(tri[b]) not in hand_faces[side] and hand_corners[side][a].isdisjoint(body_corners[b])]
+
 raw_pivots = (assets / 'kavya.look').read_bytes()
 if len(raw_pivots) != 2608 or struct.unpack_from('<4sIII', raw_pivots) != (b'KLA2', 144, 3, 6):
     raise ValueError('Unexpected landmark stream')
@@ -148,6 +165,8 @@ extremes = [((0,0,0,0), (0,0,0), 0, 0),
             ((.075,-.09,-.85,.32), (-.45*.85,.55*.32+.07,-.08), .06, .196),
             ((-.075,.09,.85,-.26), (.45*.85,-.55*.26-.07,.08), -.06, -.196)]
 contacts = 0
+hand_contacts = 0
+skin_contacts = 0
 for label, first, second, blend, stride, crouch in scenarios:
     for step in range(24):
         phase = step / 24
@@ -166,8 +185,21 @@ for label, first, second, blend, stride, crouch in scenarios:
             bpos = upper(bp1, bw, pivot, angles, head_angles, neck_roll, rib_yaw)
             cpos = upper(cp1, cw, pivot, angles, head_angles, neck_roll, rib_yaw)
             body_tree = tree(bpos, torso); cloth_tree = tree(cpos, cloth_tri)
+            skin_tree = tree(bpos, tri)
             for side, faces in zip(('L','R'), hands):
                 hand_tree = tree(bpos, faces)
+                crossed = self_crossings(hand_tree, side)
+                if crossed and hand_contacts == 0:
+                    a, b = crossed[0]
+                    print(f'First hand self-intersection: {label}, phase {phase}, hand {side}, rib yaw {rib_yaw}, '
+                          f'vertices {faces[a].tolist()} and {faces[b].tolist()}', flush=True)
+                hand_contacts += len(crossed)
+                other = other_skin_crossings(hand_tree, skin_tree, side)
+                if other and skin_contacts == 0:
+                    a, b = other[0]
+                    print(f'Hand crosses skin: {label}, phase {phase}, hand {side}, '
+                          f'vertices {faces[a].tolist()} and {tri[b].tolist()}', flush=True)
+                skin_contacts += len(other)
                 ids = np.unique(faces)
                 for label2, target in [('body',body_tree), ('clothing',cloth_tree)]:
                     crossings = hand_tree.overlap(target)
@@ -238,8 +270,21 @@ if '--' in sys.argv:
         bpos = upper(apply_fit(locomotion(bp, row), bw, matrices, row['enabled']), bw, pivot, angles, row['headAngles'], row['neckRoll'], rib_yaw)
         cpos = upper(apply_fit(locomotion(cp, row), cw, matrices, row['enabled']), cw, pivot, angles, row['headAngles'], row['neckRoll'], rib_yaw)
         body_tree, cloth_tree = tree(bpos, torso), tree(cpos, cloth_tri)
+        skin_tree = tree(bpos, tri)
         for side, faces in zip(('L','R'), hands):
             hand_tree = tree(bpos, faces)
+            crossed = self_crossings(hand_tree, side)
+            if crossed and hand_contacts == 0:
+                a, b = crossed[0]
+                print(f"First hand self-intersection: {label}, tick {row['tick']}, hand {side}, "
+                      f'vertices {faces[a].tolist()} and {faces[b].tolist()}', flush=True)
+            hand_contacts += len(crossed)
+            other = other_skin_crossings(hand_tree, skin_tree, side)
+            if other and skin_contacts == 0:
+                a, b = other[0]
+                print(f"Hand crosses skin: {label}, tick {row['tick']}, hand {side}, "
+                      f'vertices {faces[a].tolist()} and {tri[b].tolist()}', flush=True)
+            skin_contacts += len(other)
             ids = np.unique(faces)
             for target_name, target in [('body', body_tree), ('clothing', cloth_tree)]:
                 crossings = hand_tree.overlap(target)
@@ -249,6 +294,8 @@ if '--' in sys.argv:
                 if crossings or nearest[0] < .01:
                     print(f"fit case={label} tick={row['tick']} hand={side} target={target_name} crossings={len(crossings)} nearest={nearest[0]*1000:.2f}mm vertex={nearest[1]}", flush=True)
     print(f'FIXED-STEP coverage (samples, enabled): {by_case}; nearest queried hand vertex {minimum*1000:.2f}mm', flush=True)
-print(f'Diagnostic complete: {contacts} crossing triangle pairs; near contacts below 10 mm reported.', flush=True)
-if contacts:
-    raise RuntimeError("Hand surface intersects body or clothing")
+print(f'Hand crossings with the garment and selected body surfaces: {contacts}', flush=True)
+print(f'Non-neighbouring triangle crossings within the sampled hands: {hand_contacts}', flush=True)
+print(f'Hand crossings with non-adjacent faces of the full skin: {skin_contacts}', flush=True)
+if contacts or hand_contacts or skin_contacts:
+    raise RuntimeError("Crossing triangles found in the sampled hand poses")

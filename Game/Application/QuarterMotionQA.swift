@@ -3,6 +3,7 @@ import AegisMetal
 import Foundation
 import Metal
 import MonsoonMissions
+import simd
 
 enum QuarterMotionQA {
   enum Failure: Error { case route, image, gpu }
@@ -485,9 +486,31 @@ enum QuarterMotionQA {
     }
   }
 
+  /// Both the close-up camera and the hand-clearance check use this controller route.
+  static func handMotion(layout: StreetLayout,
+      sample: (QuarterSession, String, Int) throws -> Void) throws {
+    for (index, pace) in ["walk", "run", "sprint"].enumerated() {
+      var state = QuarterSession(layout)
+      state.scene.player.position = [-1, 34]
+      state.yaw = .pi
+      state.facing = state.yaw
+      state.input.option = pace == "run"
+      state.input.shift = pace == "sprint"
+      state.input.key(13, pressed: true)
+      for _ in 0..<60 { state.advance(StreetSimulation.fixedStep) }
+      let start = state.scene.player.position
+      for tick in 0..<120 {
+        state.advance(StreetSimulation.fixedStep)
+        guard state.stride > 0.98, abs(state.gaitBlend - Float(index)) < 0.02 else { throw Failure.route }
+        try sample(state, pace, tick)
+      }
+      guard simd_distance(start, state.scene.player.position) > 1 else { throw Failure.route }
+    }
+  }
+
   static func run(
     renderer: QuarterPlayRenderer, layout: StreetLayout, width: Int, height: Int,
-    export: SmokeFrameExport?, profileRenderPasses: Bool = false, locomotionOnly: Bool = false,
+    export: SmokeFrameExport?, profileRenderPasses: Bool = false, study: DistrictFrameStudy = .district,
     regionalSurvey: Bool = false, capturePassMotion: Bool = false
   ) throws {
     let d = MTLTextureDescriptor.texture2DDescriptor(
@@ -510,12 +533,13 @@ enum QuarterMotionQA {
     var fragmentTimings = [[Double]](repeating: [], count: passNames.count)
     var expectedPassSamples = [Int](repeating: 0, count: passNames.count)
     func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true,
-                timingOnly: Bool = false, timingTarget: (any MTLTexture)? = nil, recordTiming: Bool = true) throws {
+                timingOnly: Bool = false, timingTarget: (any MTLTexture)? = nil, recordTiming: Bool = true,
+                observation: QuarterViewpoint? = nil) throws {
       guard export == nil || name != nil || timingOnly else { return }
       guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
       let encodeStart = ProcessInfo.processInfo.systemUptime
       let reflected = try renderer.encode(state, into: timingTarget ?? image, command: cmd, profiler: profiler,
-                                          fitTerrainFeet: fittedFeet)
+                                          fitTerrainFeet: fittedFeet, observation: observation)
       let encodeMilliseconds = (ProcessInfo.processInfo.systemUptime - encodeStart) * 1000
       if measureRegionalEncode { regionalEncodeTimes.append(encodeMilliseconds) }
       cmd.commit()
@@ -548,7 +572,21 @@ enum QuarterMotionQA {
         try export.write(p, width: width, height: height, name: name + ".png")
       }
     }
-    if locomotionOnly {
+    if study == .hands {
+      try handMotion(layout: layout) { state, pace, tick in
+        guard tick.isMultiple(of: 2) else { return }
+        let p = state.scene.player.position
+        let hip = V3(p.x, QuarterSession.floor(at: p) + 0.90, p.y)
+        for side: Float in [-1, 1] {
+          let target = hip + V3(0.20 * side, 0, 0.05)
+          let eye = target + V3(0.67 * side, 0.04, 0.24)
+          let name = String(format: "hand-%@-%@-%04d", pace, side > 0 ? "left" : "right", tick / 2)
+          try render(state, name, observation: QuarterViewpoint(eye: eye, target: target))
+        }
+      }
+      return
+    }
+    if study == .locomotion {
       try locomotionFrames(layout: layout) { try render($0, $1) }
       func report(_ label: String, _ samples: [Double]) {
         guard !samples.isEmpty else { return }

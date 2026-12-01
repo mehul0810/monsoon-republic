@@ -1,6 +1,8 @@
 import Darwin
 import Foundation
 
+enum DistrictFrameStudy { case district, locomotion, hands }
+
 enum GameArguments: Equatable {
     case play(intervalsURL: URL?)
     case presentationReplay(intervalsURL: URL, visitDev: Bool = false)
@@ -11,10 +13,10 @@ enum GameArguments: Equatable {
     case doorwayQA(outputDirectory: String?)
     case cameraMatrix(outputDirectory: String?, trace: Bool, coverage: Bool)
     case regionalSurvey(outputDirectory: String, capturePassMotion: Bool = false)
-    case districtFrames(outputDirectory: String, locomotionOnly: Bool = false)
+    case districtFrames(outputDirectory: String, study: DistrictFrameStudy = .district)
     case materialQA(outputDirectory: String)
 
-    static let usage = "Usage: monsoon-republic [--record-presentation NEW_FILE | --replay-presentation-4k NEW_FILE [--visit-dev] | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT [--profile-render-passes] | --compare-spatial-4k [--output-dir NEW_DIRECTORY] | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--trace | --coverage] [--output-dir NEW_DIRECTORY] | --regional-survey --output-dir NEW_DIRECTORY [--capture-pass-motion] | --district-frames --output-dir NEW_DIRECTORY | --locomotion-frames --output-dir NEW_DIRECTORY | --material-qa --output-dir NEW_DIRECTORY]"
+    static let usage = "Usage: monsoon-republic [--record-presentation NEW_FILE | --replay-presentation-4k NEW_FILE [--visit-dev] | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT [--profile-render-passes] | --compare-spatial-4k [--output-dir NEW_DIRECTORY] | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--trace | --coverage] [--output-dir NEW_DIRECTORY] | --regional-survey --output-dir NEW_DIRECTORY [--capture-pass-motion] | --district-frames --output-dir NEW_DIRECTORY | --locomotion-frames --output-dir NEW_DIRECTORY | --hand-motion-frames --output-dir NEW_DIRECTORY | --material-qa --output-dir NEW_DIRECTORY]"
 
     static func parse(_ args: [String]) throws -> GameArguments {
         switch args {
@@ -36,7 +38,9 @@ enum GameArguments: Equatable {
         case let a where a.count == 3 && a[0] == "--district-frames" && a[1] == "--output-dir" && !a[2].isEmpty:
             return .districtFrames(outputDirectory: a[2])
         case let a where a.count == 3 && a[0] == "--locomotion-frames" && a[1] == "--output-dir" && !a[2].isEmpty:
-            return .districtFrames(outputDirectory: a[2], locomotionOnly: true)
+            return .districtFrames(outputDirectory: a[2], study: .locomotion)
+        case let a where a.count == 3 && a[0] == "--hand-motion-frames" && a[1] == "--output-dir" && !a[2].isEmpty:
+            return .districtFrames(outputDirectory: a[2], study: .hands)
         case let a where a.count == 3 && a[0] == "--material-qa" && a[1] == "--output-dir" && !a[2].isEmpty:
             return .materialQA(outputDirectory: a[2])
         case let a where a.count == 3 && a[0] == "--camera-matrix" && a[1] == "--output-dir" && !a[2].isEmpty:

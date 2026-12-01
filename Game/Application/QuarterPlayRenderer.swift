@@ -490,7 +490,7 @@ final class QuarterPlayRenderer {
     _ s: QuarterSession, into output: any MTLTexture, command: any MTLCommandBuffer,
     profiler: SerialRenderPassProfiler? = nil, upscale: HDRSpatialUpscalePass? = nil,
     roadReflectionMode: RoadReflectionMode = .bounded, contactEnabled: Bool = true,
-    fitTerrainFeet: Bool = true
+    fitTerrainFeet: Bool = true, observation: QuarterViewpoint? = nil
   ) throws -> Bool {
     let w = upscale?.inputWidth ?? output.width
     let h = upscale?.inputHeight ?? output.height
@@ -506,7 +506,7 @@ final class QuarterPlayRenderer {
     try prepareRegion(near: s.scene.controlledPose.position)
     let passCenter = SIMD2(passOccluders.origin.x, passOccluders.origin.z)
     let nearRocks = outcrop != nil && simd_distance_squared(s.scene.controlledPose.position, passCenter) < 120*120
-    let view = QuarterViewpoint.follow(s, occluders: nearRocks ? passOccluders : occluders)
+    let view = observation ?? QuarterViewpoint.follow(s, occluders: nearRocks ? passOccluders : occluders)
     let target = view.target
     let eye = view.eye
     var u = PlayUniform()

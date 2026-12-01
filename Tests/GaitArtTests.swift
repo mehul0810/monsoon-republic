@@ -4,6 +4,53 @@ import XCTest
 import simd
 
 final class GaitArtTests: XCTestCase {
+  func testFingerShapesVarySmoothlyThroughEachGaitOnBothHands() throws {
+    let mesh = try DistrictDecoration.authoredMesh("kavya")
+    let data = try Data(contentsOf: DistrictDecoration.quarterResource("kavya", extension: "poses"))
+    let count = mesh.vertices.count
+    XCTAssertEqual(data.count, 16 + 12 * 12 * count * 12)
+    guard data.count == 16 + 12 * 12 * count * 12 else { return }
+    // These surface vertices belong to three distinct distal finger tracks and
+    // a palm landmark on each side of the reduced V14 mesh. Distances between
+    // them cancel rigid wrist, elbow and shoulder movement.
+    // V14's left hand is on positive model X, matching the two observation cameras.
+    let hands = [("right", 440, [316, 269, 252]), ("left", 1277, [1160, 1122, 1106])]
+    XCTAssertGreaterThan(count, 1277)
+    guard count > 1277 else { return }
+    func position(_ clip: Int, _ frame: Int, _ index: Int) -> SIMD3<Float> {
+      let offset = 16 + 12 * ((clip * 12 + frame) * count + index)
+      return data.withUnsafeBytes { bytes in
+        SIMD3(Float(bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self)),
+              Float(bytes.loadUnaligned(fromByteOffset: offset + 2, as: Int16.self)),
+              Float(bytes.loadUnaligned(fromByteOffset: offset + 4, as: Int16.self))) / 1000
+      }
+    }
+    for (pace, clip) in [("walk", 1), ("run", 10), ("sprint", 2)] {
+      for (side, palm, tips) in hands {
+        let sign: Float = side == "left" ? 1 : -1
+        XCTAssertTrue(([palm] + tips).allSatisfy { mesh.vertices[$0].position.x * sign > 0.15 }, side)
+        var activeDigits = 0
+        var spans: [Float] = []
+        for tip in tips {
+          let distances = (0..<12).map { frame in
+            simd_distance(position(clip, frame, palm), position(clip, frame, tip))
+          }
+          let span = distances.max()! - distances.min()!
+          spans.append(span * 1000)
+          if span > 0.0025 { activeDigits += 1 }
+          XCTAssertGreaterThan(distances.min()!, 0.045, "\(pace), \(side), vertex \(tip)")
+          XCTAssertLessThan(distances.max()!, 0.15, "\(pace), \(side), vertex \(tip)")
+          let otherSteps = (0..<11).map { abs(distances[$0 + 1] - distances[$0]) }
+          let wrap = abs(distances[0] - distances[11])
+          XCTAssertLessThanOrEqual(wrap, otherSteps.max()! + 0.002, "\(pace), \(side), vertex \(tip)")
+          XCTAssertLessThan(otherSteps.max()!, 0.015, "\(pace), \(side), vertex \(tip)")
+        }
+        print("Finger motion \(pace) \(side) palm-to-tip spans mm: \(spans)")
+        XCTAssertGreaterThanOrEqual(activeDigits, 2, "\(pace), \(side) needs changing finger shape")
+      }
+    }
+  }
+
   func testSpineMovesInBothDirectionsWithoutExcessiveLean() throws {
     let url = try DistrictDecoration.quarterResource("kavya", extension: "look")
     let data = try Data(contentsOf: url)

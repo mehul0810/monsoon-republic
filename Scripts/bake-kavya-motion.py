@@ -37,6 +37,79 @@ def gait_foot(phase, mode):
     return False, advance, lift * math.sin(math.pi * lift_phase) ** 2, pitch
 
 
+# The reduced hand has a single wrist bone. These fitted bind-space arcs keep
+# the existing shape at the webbing while adding timed metacarpal and finger bends.
+HAND_MOTION = {
+    # Rest curl, finger curl, phase response, finger convergence.
+    'idle': (.72, .77, 0., .13), 'low': (.72, .77, 0., .13),
+    'walk': (.88, .86, .22, .16), 'run': (1.10, 1.00, .19, .32),
+    'sprint': (1.20, 1.08, .25, .32), 'creep': (.90, .86, .12, .18),
+}
+
+HAND_REST_SPACING = {'idle':.13,'low':.13,'walk':.16,'run':.28,'sprint':.32,'creep':.18}
+
+
+def shape_hand(v, n, hand_weight, mode, phase):
+    depth = .79-v.y
+    if depth <= 0 or hand_weight <= 0:
+        return v,n
+    side = 1 if v.x > 0 else -1
+    tracks = (-.040, -.013, .012, .043) if side > 0 else (-.063, -.040, -.013, .017)
+    fitted_strength, strength, pace, spacing = HAND_MOTION[mode]
+    if mode == 'sprint' and side < 0:
+        spacing = .35
+    track = min(tracks,key=lambda z:abs(v.z-z))
+    fitted_track = track
+    fitted_weight = max(0.,min(1.,(.022-abs(v.z-track))/.010))
+    radius = .10/fitted_strength
+    angle = depth/radius
+    radial = v.x-side*.20
+    blend = max(0.,min(1.,(depth-.01)/.05))
+    blend = blend*blend*(3-2*blend)
+    fitted_curve = Vector((side*.20-side*radius*(1-math.cos(angle))+radial*math.cos(angle),
+        .79-radius*math.sin(angle)-side*radial*math.sin(angle),
+        v.z+(sum(tracks)/4-track)*spacing*blend))
+    fitted_v = v.lerp(fitted_curve,hand_weight*fitted_weight)
+    fitted_n = n.lerp(Matrix.Rotation(-side*angle,3,'Z') @ n,hand_weight*fitted_weight)
+
+    # Soft track weights preserve continuity across the finger webbing.
+    track_weights = [math.exp(-((v.z-z)/.017)**2) for z in tracks]
+    total = sum(track_weights)
+    track = sum(z*value for z,value in zip(tracks,track_weights))/total
+    finger = sum(i*value for i,value in enumerate(track_weights))/total
+    track_weight = max(0.,min(1.,(.025-min(abs(v.z-z) for z in tracks))/.014))
+    track_weight = track_weight*track_weight*(3-2*track_weight)
+    if track_weight <= 0:
+        return v,n
+    finger_scale = sum(x*weight for x,weight in zip((.82,.94,1.04,1.13),track_weights))/total
+    follow = 1 + pace*math.sin(phase-.75+(0 if side > 0 else math.pi)-.11*finger)
+    influence = hand_weight*track_weight
+    rotation = Matrix.Identity(4)
+    # Approximate the MCP, PIP and DIP joints while the original wrist drives
+    # the entire hand. Soft transition bands avoid discontinuities at each hinge.
+    for joint, joint_angle in ((0.,.33),(.032,.27),(.060,.19)):
+        weight = max(0.,min(1.,(depth-joint)/.014))
+        weight = weight*weight*(3-2*weight)
+        bend = -side*joint_angle*strength*finger_scale*follow*weight*influence
+        pivot = rotation @ Vector((side*.20,.79-joint,track))
+        turn = Matrix.Translation(pivot) @ Matrix.Rotation(bend,4,'Z') @ Matrix.Translation(-pivot)
+        rotation = turn @ rotation
+    curved_v = rotation @ v
+    curved_n = rotation.to_3x3() @ n
+    curved_v.z += (sum(tracks)/4-track)*spacing*blend*influence
+    result_v, result_n = fitted_v.lerp(curved_v,.60), fitted_n.lerp(curved_n,.60)
+    # The thumb base lies medial to the finger tracks. Keep its previously
+    # fitted shape and ease the added curl in toward the articulated fingers.
+    thumb_weight = max(0.,min(1.,(abs(v.x)-.145)/.025))
+    thumb_weight = thumb_weight*thumb_weight*(3-2*thumb_weight)
+    if thumb_weight < 1:
+        original_spacing = HAND_REST_SPACING[mode]
+        thumb_v = fitted_v.copy()
+        thumb_v.z += (sum(tracks)/4-fitted_track)*(original_spacing-spacing)*blend*hand_weight*fitted_weight
+        result_v, result_n = thumb_v.lerp(result_v,thumb_weight), fitted_n.lerp(result_n,thumb_weight)
+    return result_v,result_n
+
+
 def move_bone(source, destination, original_axis, posed_axis):
     rotation = original_axis.rotation_difference(posed_axis).to_matrix().to_4x4()
     return Matrix.Translation(destination) @ rotation @ Matrix.Translation(-source)
@@ -350,36 +423,9 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                         curl = Matrix.Rotation(sway*fall*fall,3,'Z')
                         v = hair_pivot + curl @ (v-hair_pivot)
                         n = curl @ n
-                    if lead and mode in (*GAITS, 'idle', 'low') and index < body_count:
-                        # The source has one hand bone and straight, spread fingers.
-                        # Curve the tips gradually toward the palm in bind space,
-                        # so the forearm and wrist still drive the whole hand.
+                    if lead and mode in HAND_MOTION and index < body_count:
                         hand_weight = sum(weight for j,weight in w if names[j] in ('hand.L','hand.R'))
-                        depth = max(0., .79-v.y)
-                        if depth > 0 and hand_weight > 0:
-                            side = 1 if v.x > 0 else -1
-                            # Four finger tracks are separate in this reduced hand.
-                            # Move each track as a unit, preserving its thickness.
-                            # The thumb sits outside this band and stays open.
-                            tracks = (-.040, -.013, .012, .043) if side > 0 else (-.063, -.040, -.013, .017)
-                            track = min(tracks, key=lambda z: abs(v.z-z))
-                            track_weight = max(0., min(1., (.022-abs(v.z-track))/.010))
-                            if track_weight > 0:
-                                strength = {'idle':.72, 'low':.72, 'walk':.88, 'run':1.10, 'sprint':1.20, 'creep':.90}[mode]
-                                spacing = {'idle':.13, 'low':.13, 'walk':.16, 'run':.28, 'sprint':.32, 'creep':.18}[mode]
-                                radius = .10 / strength
-                                angle = depth / radius
-                                radial = v.x - side*.20
-                                blend = max(0., min(1., (depth-.01)/.05))
-                                blend = blend*blend*(3-2*blend)
-                                compact = (sum(tracks)/4-track) * spacing * blend
-                                curved = Vector((
-                                    side*.20 - side*radius*(1-math.cos(angle)) + radial*math.cos(angle),
-                                    .79 - radius*math.sin(angle) - side*radial*math.sin(angle),
-                                    v.z + compact))
-                                influence = hand_weight * track_weight
-                                v = v.lerp(curved, influence)
-                                n = n.lerp(Matrix.Rotation(-side*angle, 3, 'Z') @ n, influence)
+                        v,n = shape_hand(v,n,hand_weight,mode,phase)
                     vp=Vector((0,0,0)); vn=Vector((0,0,0))
                     for j,weight in w:
                         vp+=(mats[j] @ v)*weight

@@ -288,12 +288,21 @@ turn first, followed by the lower neck and then the shoulders. At a sustained
 side look the shoulders should settle. Looking straight ahead again should bring
 them back to centre. The `turn-*` sequences exercise this response at each pace.
 
+For a close view of the hands, run `--hand-motion-frames --output-dir NEW_DIRECTORY`.
+The ordinary movement controls take Kavya through a walk, run and sprint. After
+each pace settles, two hip-height cameras track the same two seconds from the
+left and right. The 60 `hand-PACE-SIDE-*` frames per view play at 30 fps. Check
+the fingers at the front and back of the swing and as each hand passes the hip.
+
 To check hand clearance against the outfit, run `swift test --filter HandFitCaptureTests`
 with `HAND_FIT_MANIFEST` set to a fresh JSON file path. Open the approved V14 workbench
 in background Blender with auto-execution disabled and run
 `--python-exit-code 1 --python Scripts/check-gait-hand-clearance.py -- MANIFEST.json`.
-Use the path written by the test. The check compares hand triangles against the outfit
-and selected body surfaces through stride blends, turns, curbs and a regional road grade.
+Use the path written by the test. The check compares each hand's sampled triangles
+against the garment, the other non-adjacent skin faces and one another through
+stride blends, turns, curbs and a regional road grade. Neighbouring faces at a
+shared mesh corner are excluded from the skin intersection count.
+The manifest includes every 60 Hz step of the three steady gaits in the hand-camera study.
 It samples discrete poses. It also reports hand-vertex distances for close approaches.
 
 Compare the `curb-up-root-height` and `curb-up-fitted` images, then the corresponding
