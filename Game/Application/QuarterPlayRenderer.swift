@@ -27,8 +27,10 @@ private struct PlayUniform {
   var vp = identity, light = identity, model = identity, inverseVP = identity
   var eye = V4.zero, color = V4(repeating: 1), surface = V4.zero, motion = V4.zero, phase = V4.zero,
     interaction = V4.zero, posture = V4.zero, weather = V4.zero, sunlight = V4.zero,
-    carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero,
-    bodyMotion = V4.zero, waistPivot = V4.zero, neckPivot = V4.zero,
+    carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero
+}
+private struct PlayerJointUniform {
+  var bodyMotion = V4.zero, waistPivot = V4.zero, neckPivot = V4.zero,
     headPivot = V4.zero, headAngles = V4.zero, skullRotation = V4.zero, skullOrigin = V4.zero
 }
 private struct PlayDraw {
@@ -538,19 +540,20 @@ final class QuarterPlayRenderer {
     u.posture = [s.squat, s.legPosePhase, 0, QuarterExpression.eyelid(at: s.time)]
     u.motion = [s.crouch, s.stride, s.gaitBlend, s.scene.driving ? 1 : 0]
     u.phase = [s.time / 3.4, s.gait / (2 * Float.pi), 0, 0]
+    var joints = PlayerJointUniform()
     if !s.scene.driving && s.transfer == nil && s.teaReach < 1
         && (s.stride > 0.0001 || simd_length_squared(s.upperBody.angles) > 0.000001
               || simd_length_squared(s.upperBody.headAngles) > 0.000001 || abs(s.upperBody.neckRoll) > 0.001) {
       let pivots = lookRig.pivots(s)
-      u.bodyMotion = s.upperBody.angles * (1 - s.teaReach)
-      u.waistPivot = V4(pivots.waist, 1)
-      u.neckPivot = V4(pivots.neck, 1)
-      u.headPivot = V4(pivots.head, 1)
-      u.headAngles = V4(s.upperBody.headAngles + pivots.counterTilt, s.upperBody.neckRoll) * (1 - s.teaReach)
-      let skull = QuarterSkullTransform(angles: u.bodyMotion, headAngles: u.headAngles,
+      joints.bodyMotion = s.upperBody.angles * (1 - s.teaReach)
+      joints.waistPivot = V4(pivots.waist, 1)
+      joints.neckPivot = V4(pivots.neck, 1)
+      joints.headPivot = V4(pivots.head, 1)
+      joints.headAngles = V4(s.upperBody.headAngles + pivots.counterTilt, s.upperBody.neckRoll) * (1 - s.teaReach)
+      let skull = QuarterSkullTransform(angles: joints.bodyMotion, headAngles: joints.headAngles,
                                         neck: pivots.neck, head: pivots.head)
-      u.skullRotation = skull.rotation
-      u.skullOrigin = V4(skull.origin, 1)
+      joints.skullRotation = skull.rotation
+      joints.skullOrigin = V4(skull.origin, 1)
     }
     let car = s.scene.car
     let f = s.scene.driving ? car.forward : SIMD2<Float>.zero
@@ -623,6 +626,7 @@ final class QuarterPlayRenderer {
     let hinge = DriverEntry.hinge
     let modelDoor = modelCar * translate(hinge) * rotate(doorAngle, [0, 1, 0]) * translate(-hinge)
     func scene(_ enc: any MTLRenderCommandEncoder, depthOnly: Bool, uniforms: PlayUniform) {
+      enc.setVertexBytes(&joints, length: MemoryLayout<PlayerJointUniform>.stride, index: 5)
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
         transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil

@@ -2,7 +2,8 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bodyMotion, waistPivot, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact; };
+struct PlayerJointUniform { float4 bodyMotion, waistPivot, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct FootFit { float4x4 joints[6]; float4 enabled; };
 struct VertexOut { float4 position [[position]]; float clip [[clip_distance]]; float3 world, normal; float2 uv; float3 color; float4 light; };
@@ -100,7 +101,7 @@ void upperBody(thread float3 &p, thread float3 &n, float2 weights,
 }
 
 VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const PackedPose *poses,
-                 constant FootFit &fit,device const uchar *legWeights) {
+                 constant FootFit &fit,device const uchar *legWeights,constant PlayerJointUniform &joints) {
     Vtx a=v[id];float3 p=a.p.xyz,n=a.n.xyz;
     if(u.interaction.w>0) {
         int count=int(u.phase.z);
@@ -150,10 +151,10 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
             }
         }
     }
-    if(u.waistPivot.w>0. && u.phase.z>0. && u.interaction.w==0.) {
+    if(u.phase.z>0. && u.interaction.w==0. && joints.waistPivot.w>0.) {
         float2 weights = float2(legWeights[id*8+6],legWeights[id*8+7])/255.;
-        upperBody(p,n,weights,u.bodyMotion,u.waistPivot.xyz,u.neckPivot.xyz,u.headPivot.xyz,u.headAngles,
-                  u.skullRotation,u.skullOrigin.xyz);
+        upperBody(p,n,weights,joints.bodyMotion,joints.waistPivot.xyz,joints.neckPivot.xyz,joints.headPivot.xyz,joints.headAngles,
+                  joints.skullRotation,joints.skullOrigin.xyz);
     }
     int finish=int(u.surface.z);
     if(finish==17) {
@@ -179,18 +180,21 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
 }
 vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
                                constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]],
-                               constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]]) {
-    return placed(id,v,u,poses,fit,legWeights);
+                               constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]],
+                            constant PlayerJointUniform &joints [[buffer(5)]]) {
+    return placed(id,v,u,poses,fit,legWeights,joints);
 }
 vertex float4 quarterShadow(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
                             constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]],
-                            constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]]) {
-    return placed(id,v,u,poses,fit,legWeights).light;
+                            constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]],
+                            constant PlayerJointUniform &joints [[buffer(5)]]) {
+    return placed(id,v,u,poses,fit,legWeights,joints).light;
 }
 vertex float4 quarterContactDepth(uint id [[vertex_id]], device const Vtx *v [[buffer(0)]],
                                   constant Uniforms &u [[buffer(1)]], device const PackedPose *poses [[buffer(2)]],
-                                  constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]]) {
-    return placed(id,v,u,poses,fit,legWeights).position;
+                                  constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]],
+                            constant PlayerJointUniform &joints [[buffer(5)]]) {
+    return placed(id,v,u,poses,fit,legWeights,joints).position;
 }
 vertex float4 quarterSky(uint id [[vertex_id]]) {return float4(id==1?3.:-1.,id==2?3.:-1.,.99999,1.);}
 float3 weatherSky(float3 dir, float4 weather, float dusk) {
