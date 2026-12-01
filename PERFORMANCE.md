@@ -92,3 +92,12 @@ Those memory figures may overlap. The replay prepares its simulation in advance,
 and macOS can scale the drawable to the panel. Input latency, physical 4K output
 and longer sessions remain unmeasured. The 1.4.9 native comparison stopped on a
 drawable-size change, so only the offscreen results above are paired.
+
+The integrated harbour and road build, 1.4.11 (25) at `abdf353`, completed
+the 265-command offscreen route at 6.744 ms median, 8.400 ms p95 and 10.858 ms
+maximum. Its three recorded native laps presented all 8,367 fixed 3840 × 2160
+drawables. Across 139.43 seconds the average was 60.0003 intervals/s, with a
+16.667 ms median and p95. The p99 and maximum both reached 25.000 ms. Of 8,366
+intervals, 84 exceeded 20 ms. Thermal samples stayed nominal. This measures
+presentation of the prepared route on one M1 Max. The variation matters to
+perceived smoothness even with a 60 Hz average.
