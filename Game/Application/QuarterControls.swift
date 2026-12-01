@@ -328,6 +328,7 @@ struct QuarterSession {
   static let benchLegs: [Bounds] = [Float(15.16), 17.04].flatMap { x in
     [Float(2.16), 3.24].map { z in Bounds([x - 0.033, z - 0.033], [x + 0.033, z + 0.033]) }
   }
+  static let lowSpeedSteeringLock: Float = 0.57
   static let axle: Float = 2.52
   static let tire: Float = 0.318
   init(_ layout: StreetLayout) {
@@ -718,7 +719,7 @@ struct QuarterSession {
     }
     // A rear-axle bicycle model makes the nose describe a wider arc in either direction.
     // At road speed the steering lock tapers to bound lateral acceleration.
-    let lock: Float = min(0.57, atan(6.8 * Self.axle / max(1, speed * speed)))
+    let lock: Float = min(Self.lowSpeedSteeringLock, atan(6.8 * Self.axle / max(1, speed * speed)))
     let requested = axes.x * lock
     let steeringRate: Float = axes.x == 0 ? 2.5 : 1.85
     steerAngle += max(-steeringRate * dt, min(steeringRate * dt, requested - steerAngle))

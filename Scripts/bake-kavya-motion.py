@@ -401,7 +401,8 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
     if pedestrian:
         modes=['idle','walk']
     samples=12
-    cached_grip = None
+    grip_samples = {}
+    steering_steps = (0, 1, 2, 3, 4, 5, 5, -5, -4, -3, -2, -1)
     contact_frames = array.array('h')
     look_frames = bytearray()
     with destination.open('wb') as out:
@@ -442,11 +443,12 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                     j=names.index('pelvis')
                     offset=mats[j] @ bind[j].translation
                 if mode == 'seat' and lead and body_triangles is not None:
-                    if cached_grip is None:
+                    if not grip_samples:
                         import numpy as np
                         import runpy
                         from pathlib import Path
                         fit_grip = runpy.run_path(str(Path(__file__).with_name('seat-grip-fit.py')))['fit']
+                        steer_grip = runpy.run_path(str(Path(__file__).with_name('steer-grip.py')))['fit']
                         influence = {}
                         pivots = {}
                         for side in ('L','R'):
@@ -457,9 +459,24 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                                 ] + [0.] * (len(vertices)-body_count))
                                 bone = names.index(name)
                                 pivots[part + '_' + side] = np.array(mats[bone] @ bind[bone].translation - offset)
-                        cached_grip = fit_grip(vertices, [p-offset for p in pp], nn,
-                                               body_triangles, influence, pivots)
-                    fitted, fitted_normals = cached_grip
+                        influence['neck_head'] = np.array([
+                            sum(w for n, w in row if n in ('neck', 'head')) for row in skin
+                        ] + [0.] * (len(vertices) - body_count))
+                        control_grip = fit_grip(vertices, [p-offset for p in pp], nn,
+                                                body_triangles, influence, pivots)
+                        grip_samples[0] = fit_grip(vertices, [p-offset for p in pp], nn,
+                                                   body_triangles, influence, pivots,
+                                                   radius=.026, curl_start=.024, opposition=1.1)
+                        protected = influence['neck_head'] > .001
+                        grip_samples[0][0][protected] = control_grip[0][protected]
+                        grip_samples[0][1][protected] = control_grip[1][protected]
+                    step = steering_steps[f]
+                    if step not in grip_samples:
+                        neutral, normals_at_neutral = grip_samples[0]
+                        grip_samples[step] = steer_grip(vertices, [p-offset for p in pp], neutral,
+                                                        normals_at_neutral, body_triangles, influence,
+                                                        pivots, step * math.pi / 20)
+                    fitted, fitted_normals = grip_samples[step]
                     pp = [Vector(p) + offset for p in fitted]
                     nn = [Vector(n) for n in fitted_normals]
                 packed=array.array('h')

@@ -13,6 +13,7 @@ enum QuarterMotionQA {
     eachStep: ((QuarterSession, StreetRouteObjective) throws -> Void)? = nil,
     glanceSample: ((QuarterSession, Int, QuarterViewpoint) throws -> Void)? = nil,
     driverSample: ((QuarterSession, Int, QuarterViewpoint) throws -> Void)? = nil,
+    steeringSample: ((QuarterSession, String, QuarterViewpoint) throws -> Void)? = nil,
     sample: (QuarterSession, String?) throws -> Void
   ) throws {
     let captureStudies = route == .captureStudies
@@ -309,6 +310,70 @@ enum QuarterMotionQA {
         driver.advance(StreetSimulation.fixedStep)
         guard driver.scene.driving, driver.transfer == nil else { throw Failure.route }
         if tick.isMultiple(of: 2) { try driverSample(driver, tick / 2, observer) }
+      }
+    }
+    if let steeringSample {
+      // A separate stationary seated branch uses the same A/D controls as play.
+      var driver = s
+      driver.weather = QuarterWeather()
+      driver.daylightSeconds = 0
+      guard abs(driver.scene.speed) < 0.001 else { throw Failure.route }
+      let car = driver.scene.car
+      let forward = car.forward
+      let side = SIMD2(-forward.y, forward.x)
+      let wheel = car.position + side * DriverSteeringPose.center.x - forward * DriverSteeringPose.center.z
+      let floor = QuarterSession.floor(at: car.position)
+      let cameraXZ = wheel - side * 0.24 + forward * 0.40
+      let observer = QuarterViewpoint(
+        eye: V3(cameraXZ.x, floor + 1.28, cameraXZ.y),
+        target: V3(wheel.x, floor + DriverSteeringPose.center.y, wheel.y))
+      var low: Float = 0
+      var high: Float = 0
+      for tick in 0..<200 {
+        switch tick {
+        case 20: driver.input.key(2, pressed: true)   // D
+        case 70: driver.input.key(2, pressed: false)
+        case 90: driver.input.key(0, pressed: true)   // A
+        case 160: driver.input.key(0, pressed: false)
+        default: break
+        }
+        driver.advance(StreetSimulation.fixedStep)
+        guard driver.scene.driving, driver.transfer == nil,
+          simd_distance(driver.scene.car.position, car.position) < 0.001 else { throw Failure.route }
+        low = min(low, driver.steerAngle)
+        high = max(high, driver.steerAngle)
+        if tick.isMultiple(of: 2) {
+          try steeringSample(driver, String(format: "driver-steer-%04d", tick / 2), observer)
+        }
+      }
+      guard low < -0.3, high > 0.3, abs(driver.steerAngle) < 0.02 else { throw Failure.route }
+      // Independent moving branches preserve the stationary 100-frame sequence.
+      // Boarded state came from the real E interaction; relocate the car to the
+      // unobstructed avenue used by the driving regression before applying input.
+      for (label, direction) in [("left", Float(-1)), ("right", Float(1))] {
+        var rolling = s
+        rolling.weather = QuarterWeather()
+        rolling.daylightSeconds = 0
+        rolling.scene.car = Pose(position: [0, 35], heading: 0)
+        rolling.yaw = 0
+        let start = rolling.scene.car.position
+        rolling.input.key(direction < 0 ? 0 : 2, pressed: true)
+        for _ in 0..<30 { rolling.advance(StreetSimulation.fixedStep) }
+        rolling.input.key(13, pressed: true)
+        for _ in 0..<48 { rolling.advance(StreetSimulation.fixedStep) }
+        guard rolling.scene.driving, rolling.transfer == nil, rolling.scene.speed > 0.5,
+          simd_distance(rolling.scene.car.position, start) > 0.3,
+          direction * rolling.scene.car.heading > 0.06 else { throw Failure.route }
+        let car = rolling.scene.car
+        let forward = car.forward
+        let side = SIMD2(-forward.y, forward.x)
+        let seat = car.position + side * DriverEntry.seat.x - forward * DriverEntry.seat.z
+        let floor = QuarterSession.floor(at: car.position)
+        let eye = car.position + forward * 1.8 + side * 0.25
+        let observer = QuarterViewpoint(
+          eye: V3(eye.x, floor + 1.62, eye.y),
+          target: V3(seat.x, floor + 1.22, seat.y))
+        try steeringSample(rolling, "driver-steer-rolling-" + label, observer)
       }
     }
     var parked = s
@@ -631,6 +696,7 @@ enum QuarterMotionQA {
     let environment = ProcessInfo.processInfo.environment
     let districtExport = export != nil && study == .district && !regionalSurvey
     let gripOnly = districtExport && environment["MONSOON_DRIVER_GRIP_ONLY_QA"] == "1"
+    let steeringOnly = districtExport && environment["MONSOON_DRIVER_STEER_QA"] == "1"
     let driverStudies = districtExport && (gripOnly || environment["MONSOON_DRIVER_GLANCE_QA"] == "1")
     var timings = [Double]()
     var turnEncodeTimes = [Double]()
@@ -648,7 +714,11 @@ enum QuarterMotionQA {
                 timingOnly: Bool = false, timingTarget: (any MTLTexture)? = nil, recordTiming: Bool = true,
                 observation: QuarterViewpoint? = nil) throws {
       guard export == nil || name != nil || timingOnly else { return }
-      if gripOnly, name?.hasPrefix("driver-grip-") != true { return }
+      if gripOnly || steeringOnly {
+        let keepGrip = gripOnly && name?.hasPrefix("driver-grip-") == true
+        let keepSteering = steeringOnly && name?.hasPrefix("driver-steer-") == true
+        if !keepGrip && !keepSteering { return }
+      }
       guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
       let encodeStart = ProcessInfo.processInfo.systemUptime
       let reflected = try renderer.encode(state, into: timingTarget ?? image, command: cmd, profiler: profiler,
@@ -786,9 +856,9 @@ enum QuarterMotionQA {
         let car = state.scene.car
         let forward = car.forward
         let side = SIMD2(-forward.y, forward.x)
-        let wheel = car.position + side * 0.365 + forward * 0.165
+        let wheel = car.position + side * DriverSteeringPose.center.x - forward * DriverSteeringPose.center.z
         let floor = QuarterSession.floor(at: car.position)
-        let target = V3(wheel.x, floor + 0.87, wheel.y)
+        let target = V3(wheel.x, floor + DriverSteeringPose.center.y, wheel.y)
         for (label, offset, height) in [
           ("driver-grip-cabin-driver", side * 0.24 + forward * 0.40, Float(1.28)),
           ("driver-grip-cabin-passenger", -side * 0.24 + forward * 0.40, Float(1.28)),
@@ -799,6 +869,8 @@ enum QuarterMotionQA {
                      observation: QuarterViewpoint(eye: V3(p.x, floor + height, p.y), target: target))
         }
       }
+    }, steeringSample: !steeringOnly ? nil : { state, name, observer in
+      try render(state, name, recordTiming: false, observation: observer)
     }) { state, name in
       try render(state, name)
       if export != nil, let name, ["walk-b", "threshold", "pour", "drive"].contains(name) {
@@ -810,7 +882,7 @@ enum QuarterMotionQA {
         try render(evening, name + "-evening")
       }
     }
-    if gripOnly { return }
+    if gripOnly || steeringOnly { return }
     if export != nil {
       for (label, x, facing) in [("curb-up", Float(7.60), Float.pi / 2), ("curb-down", 7.68, -.pi / 2)] {
         var study = QuarterSession(layout)

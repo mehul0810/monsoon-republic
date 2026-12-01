@@ -6,11 +6,13 @@ Tests sampled baked poses and CPU reconstruction of runtime upper-body warp.
 Run the normal simulation coverage with `swift test --filter HandFitCaptureTests`.
 To add fixed-step foot-fit samples, set HAND_FIT_MANIFEST to a new file path
 when running that test, then append `-- MANIFEST.json` to the Blender command.
-Without a manifest, foot fit is not tested.
+Without a manifest, foot fit is not tested. Append `-- --steering` instead
+to check seated steering and lock-direction entry/exit surface samples.
 Overlap reports triangle crossings, not a watertight-volume penetration depth.
 """
 import json
 import hashlib
+import math
 from pathlib import Path
 import runpy
 import struct
@@ -32,8 +34,32 @@ if hash_source.hexdigest() != approved:
 
 root = Path(__file__).resolve().parents[1]
 assets = root / 'Assets' / 'District'
-body = json.loads((assets / 'kavya.mesh.json').read_text())
-cloth = json.loads((assets / 'kavya-outfit.mesh.json').read_text())
+arguments = sys.argv[sys.argv.index('--') + 1:] if '--' in sys.argv else []
+steering_mode = arguments == ['--steering']
+
+
+def bounded_read(path, limit):
+    with path.open('rb') as file:
+        data = file.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError(f'Asset exceeds diagnostic budget: {path}')
+    return data
+
+
+def read_mesh(name):
+    data = json.loads(bounded_read(assets / (name + '.mesh.json'), 4 * 1024 * 1024))
+    vertices, indices = data['vertices'], data['indices']
+    if not 1 <= len(vertices) <= 4096 or not 1 <= len(indices) <= 12288 or len(indices) % 3:
+        raise ValueError(f'Unexpected bounded mesh size: {name}')
+    if any(not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < len(vertices) for i in indices):
+        raise ValueError(f'Invalid mesh indices: {name}')
+    values = np.asarray(vertices, dtype=np.float32)
+    if values.ndim != 2 or values.shape[1] < 6 or not np.isfinite(values).all():
+        raise ValueError(f'Invalid vertex data: {name}')
+    return data
+
+body = read_mesh('kavya')
+cloth = read_mesh('kavya-outfit')
 bind = np.asarray(body['vertices'], dtype=np.float32)[:, :3]
 cloth_bind = np.asarray(cloth['vertices'], dtype=np.float32)[:, :3]
 scene = bpy.data.scenes['NPC V14 | Kavya']
@@ -62,15 +88,15 @@ if min(*(len(x) for x in hands), len(torso), len(cloth_tri)) == 0:
     raise RuntimeError('A geometry query patch is empty')
 
 def poses(name, count):
-    data = (assets / (name + '.poses')).read_bytes()
+    data = bounded_read(assets / (name + '.poses'), 16 + count * 12 * 12 * 12)
+    if len(data) < 16: raise ValueError('Truncated pose stream')
     magic, vertices, clips, frames = struct.unpack_from('<4sIII', data)
+    print(name, hashlib.sha256(data).hexdigest(), flush=True)
     if (magic, vertices, clips, frames) != (b'KVP1', count, 12, 12) or len(data) != 16 + count * clips * frames * 12:
         raise ValueError('Unexpected bounded pose stream')
     return np.frombuffer(data, dtype='<i2', offset=16).reshape(12, 12, count, 6)[:, :, :, :3].astype(np.float32) * .001
 
 bp, cp = poses('kavya', len(bind)), poses('kavya-outfit', len(cloth_bind))
-for name in ('kavya', 'kavya-outfit'):
-    print(name, hashlib.sha256((assets / (name + '.poses')).read_bytes()).hexdigest(), flush=True)
 
 def sample(stream, clip, cycle):
     phase = (cycle % 1) * 12
@@ -104,14 +130,15 @@ def other_skin_crossings(hand_tree, skin_tree, side):
     return [(a, b) for a, b in hand_tree.overlap(skin_tree)
             if tuple(tri[b]) not in hand_faces[side] and hand_corners[side][a].isdisjoint(body_corners[b])]
 
-raw_pivots = (assets / 'kavya.look').read_bytes()
+raw_pivots = bounded_read(assets / 'kavya.look', 2608)
 if len(raw_pivots) != 2608 or struct.unpack_from('<4sIII', raw_pivots) != (b'KLA2', 144, 3, 6):
     raise ValueError('Unexpected landmark stream')
 pivots = np.frombuffer(raw_pivots, dtype='<i2', offset=16).reshape(12, 12, 3, 3).astype(np.float32) * .001
 print('kavya.look', hashlib.sha256(raw_pivots).hexdigest(), flush=True)
 
 def influences(name, count, frames):
-    data = (assets / (name + '.feet')).read_bytes()
+    data = bounded_read(assets / (name + '.feet'), 16 + frames * 60 + count * 8)
+    if len(data) < 16: raise ValueError('Truncated fit and head weight stream')
     magic, vertices, nframes, stride = struct.unpack_from('<4sIII', data)
     if (magic, vertices, nframes, stride) != (b'KFC2', count, frames, 8) or len(data) != 16 + frames * 60 + count * 8:
         raise ValueError('Unexpected fit and head weight stream')
@@ -125,6 +152,77 @@ def linear(stream, clip, cycle):
     phase = (cycle % 1) * 12
     k = int(phase); t = phase - k
     return stream[clip, k] * (1-t) + stream[clip, (k+1)%12] * t
+
+def check_steering():
+    # Seat clip 5 stores signed steering keys at nine-degree steps. Half-key
+    # poses check the actual linear interpolation, including both directions
+    # through neutral, without interpolating between the two full locks.
+    wheel = read_mesh('quarter-steering')
+    wheel_pos = np.asarray(wheel['vertices'], dtype=np.float32)[:, :3]
+    wheel_faces = np.asarray(wheel['indices'], dtype=np.int32).reshape(-1, 3)
+    rim = np.asarray([face for face in wheel_faces if np.all(face < 320)], dtype=np.int32)
+    if len(rim) != 640 or set(rim.flatten()) != set(range(320)):
+        raise ValueError('Unexpected steering rim topology')
+    edges = {}
+    for face in rim:
+        for a, b in zip(face, np.roll(face, -1)):
+            key = tuple(sorted((int(a), int(b))))
+            edges.setdefault(key, []).append((int(a), int(b)))
+    if any(len(edge) != 2 or edge[0] == edge[1] for edge in edges.values()):
+        raise ValueError('Steering rim is not closed with consistent winding')
+    upper_arm = np.array([sum(w for n, w in entry if n.startswith(('forearm.', 'upper_arm.', 'collar.'))) for entry in weights])
+    arm_faces = tri[np.all((upper_arm[tri] > .55) & (hand[tri] < .10), axis=1)]
+    if not len(arm_faces): raise ValueError('Empty arm surface patch')
+    print(f'STEERING patches hand L/R {len(hands[0])}/{len(hands[1])}, arm {len(arm_faces)}, wheel {len(wheel_faces)}', flush=True)
+    axis = np.array([0., .055, .1735]); axis /= np.linalg.norm(axis)
+    origin = np.array([.365, .87, -.165])
+    anchor = np.array([.365, .56, .20], dtype=np.float32)
+    failures = []
+
+    def wheel_at(angle):
+        points = wheel_pos - origin
+        radians = math.radians(angle)
+        return origin + points * math.cos(radians) + np.cross(axis, points) * math.sin(radians) + np.outer(points @ axis, axis) * (1 - math.cos(radians))
+
+    def evaluate(angle, amount):
+        phase = (angle / 9. % 12) / 12
+        body = linear(bp, 5, phase)
+        clothes = linear(cp, 5, phase)
+        if amount < 1:
+            body = linear(bp, 0, 0) * (1 - amount) + body * amount
+            clothes = linear(cp, 0, 0) * (1 - amount) + clothes * amount
+        skin_tree, cloth_tree = tree(body, tri), tree(clothes, cloth_tri)
+        # The driver translates by the seat and turns 180 degrees in car space.
+        car_body = body * np.array([-1, 1, -1], dtype=np.float32) + anchor
+        wheel_tree = tree(wheel_at(angle), wheel_faces) if amount == 1 else None
+        arm_cross = len(tree(body, arm_faces).overlap(cloth_tree)) if amount == 1 else 0
+        totals = []
+        for side, faces in zip(('L', 'R'), hands):
+            hand_tree = tree(body, faces)
+            rim_cross = len(tree(car_body, faces).overlap(wheel_tree)) if wheel_tree else 0
+            totals.append((len(self_crossings(hand_tree, side)), len(other_skin_crossings(hand_tree, skin_tree, side)),
+                           len(hand_tree.overlap(cloth_tree)), rim_cross))
+        print(f'STEERING angle={angle:+.1f} seat={amount:.2f} hand L/R (self,skin,cloth,wheel)={totals} arm/cloth={arm_cross}', flush=True)
+        if arm_cross or any(any(row) for row in totals): failures.append((angle, amount))
+
+    for step in range(-10, 11): evaluate(step * 4.5, 1.)
+    # The prior sleeve contact appeared near positive lock.
+    for angle in range(28, 45):
+        if angle != 36: evaluate(float(angle), 1.)
+    # Test transition hand surfaces at both locks and neutral. Do not apply a
+    # wheel test to the intermediate mesh-space blend: its driver root also
+    # moves in car space. The established standing sleeve overlap is excluded
+    # from the seated-only arm/cloth check.
+    for angle in (-45., 0., 45.):
+        for amount in (0., .25, .5, .75): evaluate(angle, amount)
+    if failures: raise RuntimeError(f'Sampled steering surface crossings: {failures}')
+    print('STEERING: 37 seated angles and 12 transition samples passed', flush=True)
+
+
+if steering_mode:
+    check_steering()
+    sys.exit(0)
+
 
 def upper(points, weights, pivot, angles, head_angles, neck_roll, rib_yaw):
     p = points.copy()
@@ -221,8 +319,7 @@ for label, first, second, blend, stride, crouch in scenarios:
                         print(f'{label} phase={phase:.4f} hand={side} angles={angles} target={label2} crossings={len(crossings)} nearest={closest[0]*1000:.2f}mm vertex={closest[1]}{detail}', flush=True)
 # Optional real simulation snapshots. Matrices are column-major Metal matrices;
 # apply the quantized per-vertex lanes to both body and garment before upperBody.
-if '--' in sys.argv:
-    arguments = sys.argv[sys.argv.index('--') + 1:]
+if arguments:
     if len(arguments) != 1:
         raise ValueError('Supply exactly one hand-fit JSON manifest')
     path = Path(arguments[0])

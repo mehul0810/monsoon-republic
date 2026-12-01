@@ -467,3 +467,28 @@ and driving route at 3840 × 2160 offscreen on an M1 Max.
 Run-to-run variation was substantial in both builds. The slowest command in
 1.4.23 exceeded the 16.67 ms frame budget. These offscreen samples exclude
 display presentation.
+
+## Driver steering in 1.4.24 (38)
+
+The road-wheel angle drives the cabin rim, hands, elbows and sleeves up to 45°
+from center in each direction. The seated clip uses its existing twelve frames.
+Neither pose stream grew. The wheel keeps its existing material batches and
+triangle count. A fresh export reproduced the shipped body and outfit streams.
+
+The packaged Metal probe samples both locks, all keys and their midpoints.
+Eight finger points and two adjacent points on each palm stay close to the rim.
+The two proximal palm points sit on the opposite side of the rim plane from
+the fingers. The steering sweep left 1,639 strongly weighted neck and skull
+vertices and 179 outfit vertices in place. In the independent mesh check,
+37 seated angles and 12 transition poses had zero sampled hand crossings
+against the full wheel, clothing or body. The upper hand still looks slightly
+extended in the inspection view at full lock.
+
+Three alternating runs per signed build replayed the same 265-command shop and
+driving route on the M1 Max at 3840 × 2160 offscreen. Display presentation was
+outside the measurement.
+
+| Build | GPU p95 range | Slowest command |
+| --- | --- | --- |
+| 1.4.23 (37) | 8.567–12.614 ms | 21.241 ms |
+| 1.4.24 (38) | 10.066–11.736 ms | 22.026 ms |

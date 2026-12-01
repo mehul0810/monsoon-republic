@@ -24,7 +24,7 @@ def tube_distance(people):
 
 
 def relax_limb(rest, target, triangles, arm_weight, hand_weight, strength=.45, iterations=38,
-               pads=None, pad_weight=10., clearance=.002):
+               pads=None, pad_weight=10., clearance=.002, fixed=None, avoid_wheel=True):
     all_edges = np.unique(np.sort(triangles[:, [0,1,1,2,2,0]].reshape(-1,2), axis=1), axis=0)
     touched = arm_weight > .001
     edges = all_edges[np.any(touched[all_edges], axis=1)]
@@ -43,6 +43,8 @@ def relax_limb(rest, target, triangles, arm_weight, hand_weight, strength=.45, i
             local_index = np.searchsorted(members, index)
             goals[local_index] = point
             fit[local_index] = pad_weight
+    pinned = np.zeros(count, dtype=bool) if fixed is None else fixed[members]
+    fit[pinned] = 1.e8
     boundary = ~touched[members]
     fit[boundary] = 5000
     regularize = .75
@@ -71,7 +73,7 @@ def relax_limb(rest, target, triangles, arm_weight, hand_weight, strength=.45, i
         rhs = fit[:, None] * goals + regularize * positions
         np.add.at(rhs, i, contribution)
         np.add.at(rhs, j, -contribution)
-        if iteration >= 3:
+        if avoid_wheel and iteration >= 3:
             dist, normal = tube_distance(positions[hand])
             rhs[hand] += 2.8 * np.maximum(clearance-dist[:,None], 0)*normal
             for fraction in (.25, .50, .75):
@@ -81,6 +83,7 @@ def relax_limb(rest, target, triangles, arm_weight, hand_weight, strength=.45, i
                 np.add.at(rhs, contact_i, (1-fraction)*push)
                 np.add.at(rhs, contact_j, fraction*push)
         positions = inverse @ rhs
+    positions[pinned] = goals[pinned]
     output = target.copy()
     output[members[~boundary]] = positions[~boundary]
     return output

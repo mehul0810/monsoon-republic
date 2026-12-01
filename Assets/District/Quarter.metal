@@ -3,7 +3,7 @@ using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
 struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum; };
-struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; };
+struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct FootFit { float4x4 joints[6]; float4 enabled; };
 struct VertexOut { float4 position [[position]]; float clip [[clip_distance]]; float3 world, normal; float2 uv; float4 color; float4 light; };
@@ -142,7 +142,7 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
             result+=(poseSample(poses,id,count,11,0)-result)*(-u.posture.y);
         }
         if(u.interaction.x>0) result+=(poseSample(poses,id,count,6,u.phase.x)-result)*u.interaction.x;
-        if(u.motion.w>0) result+=(poseSample(poses,id,count,5,0)-result)*u.motion.w;
+        if(u.motion.w>0) result+=(poseSample(poses,id,count,5,joints.steeringCycle)-result)*u.motion.w;
         p=float3(result[0].x,result[1].x,result[2].x);n=float3(result[0].y,result[1].y,result[2].y);
     }
     if(fit.enabled.x>0.) {

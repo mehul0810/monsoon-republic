@@ -46,6 +46,75 @@ def press_grip(rest, rig_target, guide, bind, triangles, arms, *, pad_weight=16.
     return fitted
 
 
+def oppose(bind, positions, weights, strength=1.1):
+    """Ease the fitted thumb base toward the driver-facing rim surface."""
+    turn_axis = np.array([0, .055, -.1735])
+    turn_axis /= np.linalg.norm(turn_axis)
+    wheel_center = np.array([0, .31, .365])
+    wheel_radius = .1735
+    wheel_up = np.array([0, wheel_radius, .055])
+    wheel_up /= np.linalg.norm(wheel_up)
+    horizontal = np.array([1., 0, 0])
+    wheel_angles = np.linspace(0, 2*np.pi, 256, endpoint=False)
+    centerline = (wheel_center
+                  + np.outer(wheel_radius*np.cos(wheel_angles), horizontal)
+                  + np.outer(np.hypot(wheel_radius, .055)*np.sin(wheel_angles), wheel_up))
+    radial = (np.outer(np.hypot(wheel_radius, .055)*np.cos(wheel_angles), horizontal)
+              + np.outer(wheel_radius*np.sin(wheel_angles), wheel_up))
+    radial /= np.linalg.norm(radial, axis=1)[:, None]
+    section_angles = np.linspace(0, 2*np.pi, 48, endpoint=False)
+    # The selected cross-section is on the driver-facing side of the rim.
+    goals = (centerline[:, None, :]
+             + radial[:, None, :]*((.0145+.008)*np.cos(section_angles))[None, :, None]
+             + turn_axis[None, None, :]*((.014+.008)*np.sin(section_angles))[None, :, None])
+    accepted = np.broadcast_to(np.sin(section_angles)[None, :] > .08, goals.shape[:2])
+    goals = goals[accepted]
+    result = np.asarray(positions, dtype=float).copy()
+    bind_positions = bind[:, :3]
+
+    def smooth(value):
+        value = np.clip(value, 0, 1)
+        return value*value*(3-2*value)
+
+    for side in ('L', 'R'):
+        hand_weight = weights['hand_' + side]
+        # These bind-space landmark bands are measured in metres.
+        tip = ((hand_weight > .55) & (np.abs(bind_positions[:, 0]) < .151)
+               & (bind_positions[:, 1] < .799))
+        base = ((hand_weight > .50) & (np.abs(np.abs(bind_positions[:, 0])-.170) < .018)
+                & (np.abs(bind_positions[:, 1]-.840) < .018))
+        if not np.any(tip) or not np.any(base):
+            raise ValueError(f"Missing thumb landmarks on {side}")
+        joint = positions[base].mean(0)
+        initial_tip = positions[tip].mean(0)
+        initial_direction = initial_tip-joint
+        length = np.linalg.norm(initial_direction)
+        if length < 1e-8:
+            raise ValueError(f"Degenerate thumb on {side}")
+        target_vectors = goals-joint
+        cost = (np.linalg.norm(goals-initial_tip, axis=1)
+                + 3*np.abs(np.linalg.norm(target_vectors, axis=1)-length))
+        target_direction = target_vectors[np.argmin(cost)]
+        if np.linalg.norm(target_direction) < 1e-8:
+            raise ValueError(f"Degenerate thumb target on {side}")
+        target_direction /= np.linalg.norm(target_direction)
+        initial_direction /= length
+        rotation_axis = np.cross(initial_direction, target_direction)
+        axis_length = np.linalg.norm(rotation_axis)
+        if axis_length < 1e-8:
+            continue
+        angle = strength*np.arctan2(axis_length, np.dot(initial_direction, target_direction))
+        rotation_axis /= axis_length
+        influence = (hand_weight * smooth((.185-np.abs(bind_positions[:, 0]))/.03)
+                     * smooth((.861-bind_positions[:, 1])/.049)
+                     * smooth((bind_positions[:, 1]-.766)/.015))
+        angle = (influence*angle)[:, None]
+        offset = positions-joint
+        result += (offset*(np.cos(angle)-1) + np.cross(rotation_axis, offset)*np.sin(angle)
+                   + np.outer(offset @ rotation_axis, rotation_axis)*(1-np.cos(angle)))
+    return result
+
+
 def between(a, b):
     a = a / np.linalg.norm(a)
     b = b / np.linalg.norm(b)
@@ -80,7 +149,7 @@ def rotate_normals(rest, final, normals, triangles, seam_groups):
     return result
 
 
-def fit(bind, positions, normals, triangles, weights, pivots):
+def fit(bind, positions, normals, triangles, weights, pivots, *, radius=.032, curl_start=.044, opposition=0.):
     """Fit the cached seat; keep original poses outside this operation."""
     bind = np.asarray(bind, dtype=float)
     b = bind[:, :3]
@@ -90,7 +159,6 @@ def fit(bind, positions, normals, triangles, weights, pivots):
     original_normals = np.asarray(normals, dtype=float)
     triangles = np.asarray(triangles, dtype=int).reshape(-1, 3)
     output = rest.copy()
-    radius = .032
     for side in ('L', 'R'):
         sign = 1 if side == 'L' else -1
         tracks = np.array(FINGER_TRACKS[side])
@@ -118,10 +186,10 @@ def fit(bind, positions, normals, triangles, weights, pivots):
         outward -= np.outer(outward @ axial, axial)
         outward /= np.linalg.norm(outward, axis=1)[:, None]
         s = .796 - b[:, 1]
-        phi = np.maximum(0, s - .044) / radius
+        phi = np.maximum(0, s - curl_start) / radius
         section = radius + sign * (b[:, 0] - center)
-        radial = np.where(s <= .044, section, section * np.cos(phi))
-        axial_offset = np.where(s <= .044, .044 - s, -section * np.sin(phi))
+        radial = np.where(s <= curl_start, section, section * np.cos(phi))
+        axial_offset = np.where(s <= curl_start, curl_start - s, -section * np.sin(phi))
         target = wheel + outward * radial[:, None] + np.outer(axial_offset, axial)
         target = np.column_stack((.365 - target[:, 0], target[:, 1] - .56, .2 - target[:, 2]))
 
@@ -174,4 +242,6 @@ def fit(bind, positions, normals, triangles, weights, pivots):
     welded = press_grip(welded_rest, welded_target, guide, bind[first], welded_triangles, arms,
                         pad_weight=16, skin=.0005, clearance=.0035)
     output = welded[inverse]
+    if opposition:
+        output = oppose(bind, output, weights, strength=opposition)
     return output, rotate_normals(rest, output, original_normals, triangles, inverse)

@@ -49,7 +49,9 @@ sustained side glance, the neck tilts slightly and the upper body follows.
 In the hatchback, Kavya looks into bends as the car turns. You can look
 left, right, up or down while parked or driving. Her neck and head turn
 from the seated pose while her elbows stay bent and her fingers curl around
-the sides of the wheel. The hand placement and wheel angle are fixed during steering.
+the sides of the wheel. While parked or driving, A and D turn the cabin wheel
+and both arms together. The elbows bend as each hand rises or falls, and
+releasing the control unwinds the wheel.
 A separate original canvas overshirt, twill trousers and shoes follow the same baked motion. Dev gets up from his stool to meet an arriving visitor, yields in the doorway and returns to his seat. Mei makes deliveries on the east pavement and usually has time for only a quick reply. Amara takes longer breaks by the tea frontage. Across the road, Ritu walks from her waiting spot to City Tickets to check the queue. Their pauses follow the district clock. Passing normally leaves them to their errands. If someone asks for room, back off a few steps and let them continue. Kavya’s tea-and-driving route stays under your control. The car has an articulated right-hand
 door, curved shell, laminated glazing, wrapped lamps, steered front wheels and a fitted driver seat. On entry Kavya walks to the driver’s door, grips the handle as the door cracks open, releases it and takes her seat. Mouse look stays available throughout.
 The unbranded body, rims and fictional VQ 204 plates are authored locally with

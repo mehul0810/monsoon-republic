@@ -7,7 +7,7 @@ import XCTest
 import simd
 
 final class SeatedLookRenderingTests: XCTestCase {
-  func testPackagedSeatedLookMovesHeadAndCollarWhileHandsStayOnWheel() throws {
+  func testPackagedDriverGlanceAndSteeringKeepHandsOnRim() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
     let shader = try String(contentsOf: DistrictDecoration.quarterResource("Quarter", extension: "metal"), encoding: .utf8)
     // Exercise the actual player vertex placement path, including clip 5, joint
@@ -32,10 +32,12 @@ final class SeatedLookRenderingTests: XCTestCase {
     let seatPivots = rig.pivots(session, seatedBlend: 1)
     XCTAssertEqual(seatPivots.neck.y, 0.493, accuracy: 0.001)
     XCTAssertEqual(seatPivots.head.y, 0.587, accuracy: 0.001)
-    let neutral = PlayerJointUniform(session: session, lookRig: rig, seatedBlend: 1)
+    let straight = DriverSteeringPose(frontWheelAngle: 0)
+    let neutral = PlayerJointUniform(session: session, lookRig: rig, seatedBlend: 1, steering: straight)
+    let parked = session
     session.look(dx: 450, dy: 180)
     for _ in 0..<90 { session.advance(StreetSimulation.fixedStep) }
-    let looking = PlayerJointUniform(session: session, lookRig: rig, seatedBlend: 1)
+    let looking = PlayerJointUniform(session: session, lookRig: rig, seatedBlend: 1, steering: straight)
     XCTAssertGreaterThan(simd_length(session.upperBody.angles) + simd_length(session.upperBody.headAngles), 0.1)
 
     func sample(_ name: String, hasSamples: Bool) throws -> (base: [SIMD3<Float>], turned: [SIMD3<Float>]) {
@@ -79,6 +81,61 @@ final class SeatedLookRenderingTests: XCTestCase {
       }
       let base = try placed(neutral), turned = try placed(looking)
       let weights = [UInt8](contact.weights)
+      let cervical = (0..<count).filter { Int(weights[$0 * 8 + 6]) + Int(weights[$0 * 8 + 7]) >= 128 }
+      XCTAssertFalse(cervical.isEmpty)
+      var maximumNeckTravel: Float = 0
+      // Sample the actual seated shader at both locks, at every authored key
+      // and between keys. Moving the camera and turning the wheel are independent.
+      let pads = [1171, 1164, 1138, 1119, 1116, 1208, 317, 302, 284, 263, 351, 359]
+      let center = V3(0.365, 0.87, -0.165)
+      let axle = simd_normalize(V3(0, 0.055, 0.1735))
+      var maximumGripError: Float = 0
+      var worstPad = 0, worstStep = 0
+      for step in -10...10 where step != 0 {
+        var driver = parked
+        let amount = Float(step) / 10
+        driver.steerAngle = amount * QuarterSession.lowSpeedSteeringLock
+        let steering = DriverSteeringPose(frontWheelAngle: driver.steerAngle)
+        let joints = PlayerJointUniform(session: driver, lookRig: rig, seatedBlend: 1, steering: steering)
+        let steered = try placed(joints)
+        for i in cervical {
+          maximumNeckTravel = max(maximumNeckTravel, simd_distance(steered[i], base[i]))
+        }
+        if hasSamples {
+          XCTAssertLessThan(simd_distance(base[0], steered[0]), 0.001, "Parked steering moved the face")
+          if abs(step) == 10 {
+            let glancing = PlayerJointUniform(session: session, lookRig: rig, seatedBlend: 1, steering: steering)
+            let glance = try placed(glancing)
+            XCTAssertGreaterThan(simd_distance(glance[0], steered[0]), 0.025)
+            for i in pads { XCTAssertLessThan(simd_distance(glance[i], steered[i]), 0.00001) }
+          }
+          let rotation = simd_quatf(angle: -amount * .pi / 4, axis: axle)
+          for i in pads {
+            let rest = base[i] + DriverEntry.seat
+            let expected = center + rotation.act(rest - center)
+            let onWheel = steering.transform * SIMD4<Float>(rest, 1)
+            XCTAssertLessThan(simd_distance(expected, V3(onWheel.x, onWheel.y, onWheel.z)), 0.00001)
+            let error = simd_distance(expected, steered[i] + DriverEntry.seat)
+            if error > maximumGripError {
+              maximumGripError = error
+              worstPad = i
+              worstStep = step
+            }
+          }
+        } else if abs(step) == 10 {
+          let travel = zip(base, steered).map { simd_distance($0.0, $0.1) }
+          XCTAssertGreaterThan(try XCTUnwrap(travel.max()), 0.06, "Sleeves must follow the arms")
+          for i in mesh.vertices.indices where mesh.vertices[i].position.y < 0.15 {
+            XCTAssertLessThan(travel[i], 0.001, "Seated steering moved a shoe")
+          }
+        }
+      }
+      if hasSamples {
+        XCTAssertLessThan(maximumGripError, 0.003, "Hand pad \(worstPad) slipped on steering step \(worstStep)")
+        print("Seated steering maximum sampled grip error: \(maximumGripError) m")
+      }
+      XCTAssertLessThan(maximumNeckTravel, 0.002, "Steering displaced neck or collar skin in \(name)")
+      print("Steering \(name): \(cervical.count) neck and skull vertices, max travel \(maximumNeckTravel) m")
       var unchanged = 0
       var maximum: Float = 0
       for i in 0..<count where weights[i * 8 + 6] == 0 && weights[i * 8 + 7] == 0 {
@@ -136,19 +193,18 @@ final class SeatedLookRenderingTests: XCTestCase {
       }
       return min(edgeDistance(p, a, b), edgeDistance(p, b, c), edgeDistance(p, c, a))
     }
-    // Four distal digit pads and one opposing palm-side pad on each hand.
-    // The GPU probe includes the 180° facing transform; add the seat origin.
-    for ids in [[1171, 1164, 1138, 1119, 1116], [317, 302, 284, 263, 351]] {
-      for (i, vertex) in ids.enumerated() {
+    // Each palm patch spans one original mesh edge. Both endpoints stay near
+    // the rim as the curl brings the proximal endpoint onto the opposing side.
+    let fingers = [[1171, 1164, 1138, 1119], [317, 302, 284, 263]]
+    let palms = [(1116, 1208), (351, 359)]
+    for (digits, palm) in zip(fingers, palms) {
+      for vertex in digits + [palm.0, palm.1] {
         let p = DriverEntry.seat + pose[vertex]
         let separation = try XCTUnwrap(rim.lazy.map { distance(p, $0) }.min())
         XCTAssertLessThan(separation, 0.006, "Steering pad \(vertex) lost the grip")
         let side = simd_dot(p - center, axial)
-        if i == ids.count - 1 {
-          XCTAssertGreaterThan(side, 0)
-        } else {
-          XCTAssertLessThan(side, 0)
-        }
+        if vertex == palm.1 { XCTAssertGreaterThan(side, 0) }
+        if digits.contains(vertex) { XCTAssertLessThan(side, 0) }
       }
     }
     let skin = try DistrictDecoration.authoredMesh("kavya")

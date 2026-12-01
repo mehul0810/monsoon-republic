@@ -61,11 +61,16 @@ The serving, squat, airborne, latch and landing samples retain their authored
 hand shapes. Kavya's seated sample fits her original arm and hand geometry to
 the hatch steering rim, using a wheel-relative offline fit and a small seated
 sleeve clearance. Split skin vertices share one fitted position and normal.
-The reduced source has one hand bone and no independently controlled thumb.
+The reduced rig has one bone per hand. The seated bake curls the finger mesh around the rim and rotates the thumb skin toward the palm at its base.
 To reproduce the body and outfit from the approved V14 workbench, run the
 export commands above with `-- Kavya`. The seat fit is tied to the dimensions
 in `Scripts/build-quarter-car.py` and the driver anchor in `DriverEntry.swift`.
 Recheck the grip and sleeves if either changes.
+The seated body and outfit streams store the steering poses in clip 5. Frame
+zero is the neutral grip. Frames 1–5 advance in 9° steps around the wheel
+axis, and frames 11–7 step the other way. Frame 6 duplicates the positive
+lock. Both hands follow the same wheel rotation. The elbows and sleeves
+follow their own fitted motion, and steering changes no lower-body joint.
 
 The bake records the current lumbar, neck and skull pivots in `kavya.look`.
 The final two lanes of each eight-byte `.feet` skin row carry the original

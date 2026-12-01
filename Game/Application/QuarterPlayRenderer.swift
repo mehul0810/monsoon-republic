@@ -30,11 +30,34 @@ struct PlayUniform {
     carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero, bedrock = V4.zero,
     teaMinimum = V4.zero, teaMaximum = V4.zero
 }
+/// The cabin wheel and both baked arm poses share the actual front-wheel angle.
+struct DriverSteeringPose {
+  static let center = V3(0.365, 0.87, -0.165)
+  static let axis = simd_normalize(V3(0, 0.055, 0.1735))
+  private let fraction: Float
+
+  init(frontWheelAngle: Float) {
+    // Viewed from the driver's seat, a right turn rotates clockwise.
+    fraction = -min(1, max(-1, frontWheelAngle / QuarterSession.lowSpeedSteeringLock))
+  }
+
+  // Seated clip 5 starts at neutral and has five 9-degree steps in each
+  // direction. Negative cycles wrap through frame 11 on the way to frame 7.
+  var cycle: Float { fraction * (5.0 / 12.0) }
+  var transform: simd_float4x4 {
+    translate(Self.center) * rotate(fraction * (.pi / 4), Self.axis) * translate(-Self.center)
+  }
+}
+
 struct PlayerJointUniform {
   var bodyMotion = V4.zero, waistAndTurn = V4.zero, neckPivot = V4.zero,
     headPivot = V4.zero, headAngles = V4.zero, skullRotation = V4.zero, skullOrigin = V4.zero
 
-  init(session s: QuarterSession, lookRig: QuarterLookRig, seatedBlend: Float) {
+  var steeringCycle: Float
+
+  init(session s: QuarterSession, lookRig: QuarterLookRig, seatedBlend: Float,
+       steering: DriverSteeringPose) {
+    steeringCycle = steering.cycle
     let body = s.upperBody
     guard s.transfer?.entering != true, s.teaReach < 1,
           s.stride > 0.0001 || simd_length_squared(body.angles) > 0.000001
@@ -192,7 +215,7 @@ final class QuarterPlayRenderer {
   }
   private var nativeContactTargets: ContactTargets?
   private var spatialContactTargets: ContactTargets?
-  private var district: [PlayDraw] = [], avatar: [PlayDraw] = [], body: [PlayDraw] = [],
+  private var district: [PlayDraw] = [], avatar: [PlayDraw] = [], body: [PlayDraw] = [], steeringWheel: [PlayDraw] = [],
     door: [PlayDraw] = [], wheels: [PlayDraw] = []
   private var activeSectors: [RegionalAtlas.Sector: [PlayDraw]] = [:]
   private var sectorAnchor: SIMD2<Int>?
@@ -395,7 +418,7 @@ final class QuarterPlayRenderer {
                             poses: readPoses("dev-apron", count: apronMesh.vertices.count, clips: 4),
                             count: apronMesh.vertices.count)
     body = try draws(DistrictDecoration.authoredMesh("quarter-hatch"), car: true)
-      + draws(DistrictDecoration.authoredMesh("quarter-steering"), car: true)
+    steeringWheel = try draws(DistrictDecoration.authoredMesh("quarter-steering"), car: true)
     door = try draws(DistrictDecoration.authoredMesh("quarter-door"), car: true)
     wheels = try draws(DistrictDecoration.authoredMesh("quarter-wheel"))
     district = try draws(art)
@@ -631,7 +654,9 @@ final class QuarterPlayRenderer {
       doorAngle = 1.04 * ease(progress / 0.35) * (1 - ease((progress - 0.76) / 0.24))
     }
     u.motion.w = seatBlend
-    var joints = PlayerJointUniform(session: s, lookRig: lookRig, seatedBlend: seatBlend)
+    let steering = DriverSteeringPose(frontWheelAngle: s.steerAngle)
+    let modelSteering = modelCar * steering.transform
+    var joints = PlayerJointUniform(session: s, lookRig: lookRig, seatedBlend: seatBlend, steering: steering)
     var inactiveFit = QuarterFootFit()
     var activeFit = QuarterFootFit()
     if fitTerrainFeet {
@@ -725,6 +750,7 @@ final class QuarterPlayRenderer {
         draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,actor.pose.cycle))
       }
       draw(body, modelCar, 0)
+      draw(steeringWheel, modelSteering, 0)
       draw(door, modelDoor, 0)
       for z: Float in [-1.26, 1.26] {
         let steering: Float = z < 0 ? -s.steerAngle : 0

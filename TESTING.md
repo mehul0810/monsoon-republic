@@ -539,3 +539,19 @@ three seated views from the route. Compare the passenger-side cabin view
 for wrist and finger shape, then inspect the driver-side and exterior views
 for visibility through the cabin and windshield. The full glance export also
 includes these three images.
+
+### Driver steering
+
+Set `MONSOON_DRIVER_STEER_QA=1` on the packaged district export. Play the
+100 numbered `driver-steer-*` frames at 30 fps to see the parked driver
+steer right, unwind, steer left and unwind again. For a comparison, use the
+same camera and inputs in both builds. The two `driver-steer-rolling-*` images
+show a moving bend in each direction through the windshield.
+
+`SeatedLookRenderingTests` runs the Metal vertex shader at both locks, at
+each intermediate steering key, and halfway between keys. It checks that
+each hand follows the rotating rim while the face and shoes stay in place
+during parked steering. With the approved V14 workbench, append
+`-- --steering` to the Blender invocation for
+`Scripts/check-gait-hand-clearance.py` to check the hand, skin, outfit
+and wheel triangles across the turn and the hands during the seating blend.
