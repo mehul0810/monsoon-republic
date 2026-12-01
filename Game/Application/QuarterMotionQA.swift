@@ -12,6 +12,7 @@ enum QuarterMotionQA {
     layout: StreetLayout, route: Route = .captureStudies,
     eachStep: ((QuarterSession, StreetRouteObjective) throws -> Void)? = nil,
     glanceSample: ((QuarterSession, Int, QuarterViewpoint) throws -> Void)? = nil,
+    driverSample: ((QuarterSession, Int, QuarterViewpoint) throws -> Void)? = nil,
     sample: (QuarterSession, String?) throws -> Void
   ) throws {
     let captureStudies = route == .captureStudies
@@ -280,6 +281,36 @@ enum QuarterMotionQA {
     for _ in 0..<150 where s.transfer != nil { try steps(1) }
     try steps(1, "seated")
     guard s.scene.driving else { throw Failure.route }
+    if let driverSample {
+      // Branch after the real entry animation, keeping the regular route intact.
+      // The second view is outside the windshield; it does not alter player input.
+      var driver = s
+      driver.weather = QuarterWeather()
+      driver.daylightSeconds = 0
+      let car = driver.scene.car
+      let forward = car.forward
+      let side = SIMD2(-forward.y, forward.x)
+      let seat = car.position + side * DriverEntry.seat.x - forward * DriverEntry.seat.z
+      let floor = QuarterSession.floor(at: car.position)
+      let eyeXZ = car.position + forward * 1.8 + side * 0.25
+      let observer = QuarterViewpoint(
+        eye: V3(eyeXZ.x, floor + 1.62, eyeXZ.y),
+        target: V3(seat.x, floor + 1.22, seat.y))
+      for tick in 0..<360 {
+        switch tick {
+        case 30..<60: driver.look(dx: 0.75 / (0.0028 * 30), dy: 0)
+        case 90..<150: driver.look(dx: -1.5 / (0.0028 * 60), dy: 0)
+        case 180..<210: driver.look(dx: 0.75 / (0.0028 * 30), dy: 0)
+        case 210..<240: driver.look(dx: 0, dy: 0.35 / (0.0025 * 30))
+        case 270..<330: driver.look(dx: 0, dy: -0.70 / (0.0025 * 60))
+        case 330..<360: driver.look(dx: 0, dy: 0.35 / (0.0025 * 30))
+        default: break
+        }
+        driver.advance(StreetSimulation.fixedStep)
+        guard driver.scene.driving, driver.transfer == nil else { throw Failure.route }
+        if tick.isMultiple(of: 2) { try driverSample(driver, tick / 2, observer) }
+      }
+    }
     var parked = s
     parked.zoom(6)
     parked.look(dx: 2.55 / 0.0028, dy: 22)
@@ -738,7 +769,12 @@ enum QuarterMotionQA {
       }
       return
     }
-    try replay(layout: layout, route: export == nil ? .through : .captureStudies) { state, name in
+    try replay(layout: layout, route: export == nil ? .through : .captureStudies,
+               driverSample: export == nil || ProcessInfo.processInfo.environment["MONSOON_DRIVER_GLANCE_QA"] != "1" ? nil : { state, frame, observer in
+      try render(state, String(format: "driver-glance-normal-%04d", frame), recordTiming: false)
+      try render(state, String(format: "driver-glance-front-%04d", frame), recordTiming: false,
+                 observation: observer)
+    }) { state, name in
       try render(state, name)
       if export != nil, let name, ["walk-b", "threshold", "pour", "drive"].contains(name) {
         var day = state

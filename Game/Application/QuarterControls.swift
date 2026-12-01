@@ -572,6 +572,11 @@ struct QuarterSession {
       active.progress = min(1, active.progress + dt / (active.entry?.duration ?? 0.82))
       if let entry = active.entry {
         yaw += entry.cameraTurn * (entry.frame(active.progress).chase - entry.frame(previous).chase)
+      } else {
+        // Release the driver's glance as the door opens. The pose and its
+        // pivots leave the seat together during the existing exit animation.
+        upperBody.advance(dt, acceleration: .zero, facing: facing, turnRate: 0, stride: 0,
+                          viewYaw: yaw, viewPitch: pitch, reaching: true)
       }
       transfer = active.progress < 1 ? active : nil
       input.interact = false
@@ -580,6 +585,7 @@ struct QuarterSession {
     if input.interact {
       input.interact = false
       interact()
+      if transfer != nil { return }
     }
     yaw += input.turn * dt * 2
     if input.turn != 0 { input.gazeFollowsTravel = false }
@@ -723,7 +729,8 @@ struct QuarterSession {
     let mid = Pose(position: .zero, heading: old.heading + turn / 2).forward
     var car = Pose(position: rear + mid * travel, heading: old.heading + turn)
     car.position += car.forward * Self.axle / 2
-    if clearCar(car) {
+    let canMove = clearCar(car)
+    if canMove {
       scene.car = car
       wheelAngle = (wheelAngle + travel / Self.tire).remainder(dividingBy: 2 * .pi)
       yaw += turn
@@ -735,6 +742,14 @@ struct QuarterSession {
     let lateral = speed * speed * tan(steerAngle) / Self.axle
     rollLoad += (max(-0.031, min(0.031, lateral * 0.004)) - rollLoad) * min(1, dt * 8)
     scene.speed = speed
+    // With the chase camera straight ahead, look a short distance around
+    // the bend. A deliberate side glance takes priority. Only a turn the
+    // car actually completes contributes to anticipation.
+    let heading = scene.car.heading
+    let lead = canMove ? max(-0.42, min(0.42, 0.45 * turn / dt)) : 0
+    let lookAhead = lead * max(0, cos(heading - yaw))
+    upperBody.advance(dt, acceleration: .zero, facing: heading, turnRate: 0, stride: 0,
+                      viewYaw: yaw + lookAhead, viewPitch: pitch, reaching: false)
     if simd_distance(scene.car.position, layout.goal) < 3 { scene.goalReached = true }
   }
 }

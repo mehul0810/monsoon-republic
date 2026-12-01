@@ -72,7 +72,7 @@ float3 rotateSkull(float4 q, float3 v) {
 
 void upperBody(thread float3 &p, thread float3 &n, float2 weights,
                float4 motion, float4 waistAndTurn, float3 neck, float3 head, float4 headAngles,
-               float4 skullRotation, float3 skullOrigin) {
+               float4 skullRotation, float3 skullOrigin, float seatBlend = 0.) {
     // Correct the skull first, then carry it with the parent neck. The braid,
     // eyelids and garment use the original rig's influences at every height.
     if(weights.y==1.) {
@@ -85,6 +85,9 @@ void upperBody(thread float3 &p, thread float3 &n, float2 weights,
         if(cervical>0.)
             rotateJoint(p,n,neck,cervical*float3(.55*motion.z,.45*motion.w,headAngles.w));
     }
+    // The driver sits against the seat with hands on the wheel. Only the
+    // authored neck and skull influences participate in a seated glance.
+    if(seatBlend==1.) return;
     // Turn and lean the rib cage through horizontal slices. Hands, trousers
     // and cloth at the same height receive exactly the same planar transform.
     float3 waist = waistAndTurn.xyz;
@@ -92,8 +95,8 @@ void upperBody(thread float3 &p, thread float3 &n, float2 weights,
     float t = saturate((p.y-waist.y)/span);
     if(t>0.) {
         float w = t*t*(3.-2.*t), dw = 6.*t*(1.-t)/span;
-        float twist = waistAndTurn.w;
-        float2 lean = span*(motion.xy + float2(0.,.12*motion.w));
+        float twist = (1.-seatBlend)*waistAndTurn.w;
+        float2 lean = (1.-seatBlend)*span*(motion.xy + float2(0.,.12*motion.w));
         float2 arm = yawPlane(p.xz-waist.xz, w*twist);
         p.xz = waist.xz + arm + w*lean;
         n.xz = yawPlane(n.xz,w*twist);
@@ -155,7 +158,7 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
     if(u.phase.z>0. && u.interaction.w==0. && joints.neckPivot.w>0.) {
         float2 weights = float2(legWeights[id*8+6],legWeights[id*8+7])/255.;
         upperBody(p,n,weights,joints.bodyMotion,joints.waistAndTurn,joints.neckPivot.xyz,joints.headPivot.xyz,joints.headAngles,
-                  joints.skullRotation,joints.skullOrigin.xyz);
+                  joints.skullRotation,joints.skullOrigin.xyz,u.motion.w);
     }
     int finish=int(u.surface.z);
     if(finish==17) {

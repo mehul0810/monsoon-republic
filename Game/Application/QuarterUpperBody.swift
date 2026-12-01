@@ -129,7 +129,11 @@ struct QuarterLookRig {
     keys = decoded
   }
 
-  func pivots(_ s: QuarterSession) -> Pivots {
+  func pivots(_ s: QuarterSession, seatedBlend: Float = 0) -> Pivots {
+    // Like the pose shader, sample the seated clip at phase zero. Its
+    // landmarks are relative to the seated pelvis, including on the way out.
+    let seat = keys[5 * 12]
+    if seatedBlend == 1 { return seat }
     let gait = QuarterGaitSample(s)
     func sample(_ clip: Int, _ cycle: Float) -> Pivots {
       let phase = (cycle - floor(cycle)) * 12
@@ -154,6 +158,6 @@ struct QuarterLookRig {
       result = result.blend(sample(8, air * (11 / 12)), weight)
     } else if air < 0 { result = result.blend(sample(11, 0), -air) }
     if s.teaReach > 0 { result = result.blend(sample(6, gait.breath), s.teaReach) }
-    return result
+    return seatedBlend > 0 ? result.blend(seat, seatedBlend) : result
   }
 }

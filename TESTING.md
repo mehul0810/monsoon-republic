@@ -513,3 +513,19 @@ The packaged district capture includes `tamarind-front-day.png`,
 to its window frame as the player passes. Check the rails, mullions and
 curtains for masking and the surrounding pavement for lighting continuity.
 The 64 Tamarind images are excluded from the original district timing sample.
+
+### Seated driver gaze
+
+`DriverLookTests` boards the hatchback with E, checks parked glances and
+both steering directions, then checks that a held glance relaxes on exit.
+`SeatedLookRenderingTests` runs the game's Metal vertex placement on the
+bundled body and outfit. It checks the face, neck skin, shirt collar and
+both palm positions relative to their original seated pose.
+
+For a visual comparison, set `MONSOON_DRIVER_GLANCE_QA=1` when running
+the packaged `--district-frames --output-dir NEW_DIRECTORY` route. After
+Kavya boards, a copy of the session pans sideways, looks up and down, and
+returns to center in dry daylight. Each of the 180 `driver-glance-normal-*`
+frames has a matching `driver-glance-front-*` frame looking through the
+windshield at the same instant. Play them at 30 fps. The ordinary shop,
+driving and exit replay continues from its original seated state.

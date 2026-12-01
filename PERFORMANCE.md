@@ -408,3 +408,29 @@ the road reflection. The two daylight poses used the dry path.
 The largest observed p95 increase was 0.351 ms at wet dusk. Each fixed pose
 was measured once per build. These samples exclude walking, streaming and
 display pacing.
+
+## Seated driver gaze, 1.4.22 (36)
+
+During a left or right bend at 3.62 m/s, Kavya turned her face 13.2° into
+the bend with the chase camera centered. The same steering input while
+stationary left her facing forward. Panning independently of the steering
+kept the same car position, heading and speed at every sampled step.
+
+In a large parked glance, Metal readback measured 117 mm of movement at a
+facial vertex, 32 mm at the lower neck and 45 mm at the shirt collar.
+Both sampled palms held their authored position. All 1,360 body vertices
+and 2,816 outfit vertices outside the neck and skull influences had zero
+measured displacement. These figures measure the gaze correction against
+the seated pose. The original open-finger pose still leaves a visible
+gap at the wheel.
+
+Three alternating runs of each signed build on an M1 Max replayed the
+265-command shop and driving route at 3840 × 2160 offscreen.
+
+| Build | GPU p95 range | Slowest sampled command |
+| --- | --- | --- |
+| 1.4.21 (35) | 7.979–7.994 ms | 19.572 ms |
+| 1.4.22 (36) | 8.005–8.073 ms | 20.579 ms |
+
+These route timings include individual commands above 16.67 ms. They
+exclude display presentation.

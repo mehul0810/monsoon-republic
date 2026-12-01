@@ -30,9 +30,28 @@ struct PlayUniform {
     carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero, bedrock = V4.zero,
     teaMinimum = V4.zero, teaMaximum = V4.zero
 }
-private struct PlayerJointUniform {
+struct PlayerJointUniform {
   var bodyMotion = V4.zero, waistAndTurn = V4.zero, neckPivot = V4.zero,
     headPivot = V4.zero, headAngles = V4.zero, skullRotation = V4.zero, skullOrigin = V4.zero
+
+  init(session s: QuarterSession, lookRig: QuarterLookRig, seatedBlend: Float) {
+    let body = s.upperBody
+    guard s.transfer?.entering != true, s.teaReach < 1,
+          s.stride > 0.0001 || simd_length_squared(body.angles) > 0.000001
+          || simd_length_squared(body.headAngles) > 0.000001 || abs(body.neckRoll) > 0.001
+          || abs(body.ribYaw) > 0.001 else { return }
+    let pivots = lookRig.pivots(s, seatedBlend: seatedBlend)
+    let weight = 1 - s.teaReach
+    bodyMotion = body.angles * weight
+    waistAndTurn = V4(pivots.waist, body.ribYaw * weight)
+    neckPivot = V4(pivots.neck, 1)
+    headPivot = V4(pivots.head, 1)
+    headAngles = V4(body.headAngles + pivots.counterTilt, body.neckRoll) * weight
+    let skull = QuarterSkullTransform(angles: bodyMotion, headAngles: headAngles,
+                                      neck: pivots.neck, head: pivots.head)
+    skullRotation = skull.rotation
+    skullOrigin = V4(skull.origin, 1)
+  }
 }
 private struct PlayDraw {
   let vertices: any MTLBuffer
@@ -550,22 +569,6 @@ final class QuarterPlayRenderer {
     u.posture = [s.squat, s.legPosePhase, 0, QuarterExpression.eyelid(at: s.time)]
     u.motion = [s.crouch, s.stride, s.gaitBlend, s.scene.driving ? 1 : 0]
     u.phase = [s.time / 3.4, s.gait / (2 * Float.pi), 0, 0]
-    var joints = PlayerJointUniform()
-    if !s.scene.driving && s.transfer == nil && s.teaReach < 1
-        && (s.stride > 0.0001 || simd_length_squared(s.upperBody.angles) > 0.000001
-              || simd_length_squared(s.upperBody.headAngles) > 0.000001 || abs(s.upperBody.neckRoll) > 0.001
-              || abs(s.upperBody.ribYaw) > 0.001) {
-      let pivots = lookRig.pivots(s)
-      joints.bodyMotion = s.upperBody.angles * (1 - s.teaReach)
-      joints.waistAndTurn = V4(pivots.waist, s.upperBody.ribYaw * (1 - s.teaReach))
-      joints.neckPivot = V4(pivots.neck, 1)
-      joints.headPivot = V4(pivots.head, 1)
-      joints.headAngles = V4(s.upperBody.headAngles + pivots.counterTilt, s.upperBody.neckRoll) * (1 - s.teaReach)
-      let skull = QuarterSkullTransform(angles: joints.bodyMotion, headAngles: joints.headAngles,
-                                        neck: pivots.neck, head: pivots.head)
-      joints.skullRotation = skull.rotation
-      joints.skullOrigin = V4(skull.origin, 1)
-    }
     let car = s.scene.car
     let f = s.scene.driving ? car.forward : SIMD2<Float>.zero
     u.carLamps = [car.position.x, car.position.y, f.x, f.y]
@@ -627,6 +630,7 @@ final class QuarterPlayRenderer {
       doorAngle = 1.04 * ease(progress / 0.35) * (1 - ease((progress - 0.76) / 0.24))
     }
     u.motion.w = seatBlend
+    var joints = PlayerJointUniform(session: s, lookRig: lookRig, seatedBlend: seatBlend)
     var inactiveFit = QuarterFootFit()
     var activeFit = QuarterFootFit()
     if fitTerrainFeet {
