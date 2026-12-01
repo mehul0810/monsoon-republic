@@ -196,3 +196,29 @@ the signed 1.4.13 captures byte for byte. The head-turn, reversal and gait
 tests passed, and the hand-clearance diagnostic found zero crossing triangle
 pairs in the sampled body and garment geometry. The nearest queried hand
 vertex across the 190 controller poses was 21.75 mm from a tested surface.
+
+## Neck and shoulder follow-through, 1.4.15 (29)
+
+After a stationary 90° side-look input at 60 simulation steps per second, the
+head, lower neck and rib cage first reached half their own settled turn at steps
+5, 8 and 22 (83, 133 and 367 ms). The same test covered both sides and reversed
+the input while the shoulders still faced the previous direction. At neutral
+pitch the three rotations together give a sustained side glance of about 60°,
+up from 45° in 1.4.14. The extra response uses the existing 112-byte player
+joint uniform and the same animated meshes and maps.
+
+The offline clearance diagnostic found zero hand-triangle crossings against
+the tested body and clothing surfaces, including 250 controller poses covering
+turns, gaze reversals, curbs and road grades. The nearest queried hand vertex
+in those poses was 21.75 mm from a tested surface. Intermediate frames and
+other outfits are outside that measurement.
+
+| Signed M1 Max workload | 1.4.14 GPU median / p95 | 1.4.15 GPU median / p95 |
+| --- | ---: | ---: |
+| 315 walk, run and sprint turning poses at 1024 × 576 | 3.771 / 5.593 ms | 3.821 / 5.079 ms |
+| 265-command shop and driving route at 3840 × 2160 | 6.325 / 8.051 ms | 6.769 / 8.207 ms |
+
+These are individual offscreen replays. The 1.4.15 shop route peaked at
+24.690 ms on the GPU, above a 16.67 ms frame budget. The signed build also
+completed the full 53,006-step Harbour-to-Kesar drive and the boulder approach
+and retreat. The comparison video uses the original 30 fps capture timing.

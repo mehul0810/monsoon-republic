@@ -31,6 +31,7 @@ final class HandFitCaptureTests: XCTestCase {
         "motion": [s.upperBody.angles.x, s.upperBody.angles.y, s.upperBody.angles.z, s.upperBody.angles.w],
         "waist": xyz(pivot.waist), "neck": xyz(pivot.neck), "head": xyz(pivot.head),
         "headAngles": xyz(s.upperBody.headAngles + pivot.counterTilt), "neckRoll": s.upperBody.neckRoll,
+        "ribYaw": s.upperBody.ribYaw,
         "enabled": fit.enabled.x,
         "fit": [matrix(fit.leftThigh), matrix(fit.leftShin), matrix(fit.leftShoe),
                 matrix(fit.rightThigh), matrix(fit.rightShin), matrix(fit.rightShoe)]])
@@ -75,7 +76,19 @@ final class HandFitCaptureTests: XCTestCase {
       }
       XCTAssertGreaterThan(simd_distance(initial, s.scene.player.position), 0.35, "regional route must move")
     }
-    XCTAssertEqual(records.count, 190)
+    for sign: Float in [-1, 1] {
+      var s = QuarterSession(city)
+      s.scene.player.position = [-1, 34]; s.yaw = 0; s.facing = 0
+      s.input.key(13, pressed: true)
+      for _ in 0..<45 { s.advance(StreetSimulation.fixedStep) }
+      s.look(dx: sign * 450, dy: 0)
+      for tick in 0..<90 {
+        if tick == 45 { s.look(dx: -sign * 900, dy: 0) }
+        s.advance(StreetSimulation.fixedStep)
+        if tick.isMultiple(of: 3) { record(s, "gaze-\(sign)", tick) }
+      }
+    }
+    XCTAssertEqual(records.count, 250)
     XCTAssertGreaterThan(records.filter { ($0["enabled"] as? Float ?? 0) > 0 }.count, 60)
     for name in Set(records.compactMap { $0["case"] as? String }) {
       let selected = records.filter { ($0["case"] as? String) == name }

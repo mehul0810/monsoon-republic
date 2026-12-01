@@ -30,7 +30,7 @@ struct PlayUniform {
     carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero, bedrock = V4.zero
 }
 private struct PlayerJointUniform {
-  var bodyMotion = V4.zero, waistPivot = V4.zero, neckPivot = V4.zero,
+  var bodyMotion = V4.zero, waistAndTurn = V4.zero, neckPivot = V4.zero,
     headPivot = V4.zero, headAngles = V4.zero, skullRotation = V4.zero, skullOrigin = V4.zero
 }
 private struct PlayDraw {
@@ -543,10 +543,11 @@ final class QuarterPlayRenderer {
     var joints = PlayerJointUniform()
     if !s.scene.driving && s.transfer == nil && s.teaReach < 1
         && (s.stride > 0.0001 || simd_length_squared(s.upperBody.angles) > 0.000001
-              || simd_length_squared(s.upperBody.headAngles) > 0.000001 || abs(s.upperBody.neckRoll) > 0.001) {
+              || simd_length_squared(s.upperBody.headAngles) > 0.000001 || abs(s.upperBody.neckRoll) > 0.001
+              || abs(s.upperBody.ribYaw) > 0.001) {
       let pivots = lookRig.pivots(s)
       joints.bodyMotion = s.upperBody.angles * (1 - s.teaReach)
-      joints.waistPivot = V4(pivots.waist, 1)
+      joints.waistAndTurn = V4(pivots.waist, s.upperBody.ribYaw * (1 - s.teaReach))
       joints.neckPivot = V4(pivots.neck, 1)
       joints.headPivot = V4(pivots.head, 1)
       joints.headAngles = V4(s.upperBody.headAngles + pivots.counterTilt, s.upperBody.neckRoll) * (1 - s.teaReach)

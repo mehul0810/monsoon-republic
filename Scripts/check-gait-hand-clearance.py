@@ -109,7 +109,7 @@ def linear(stream, clip, cycle):
     k = int(phase); t = phase - k
     return stream[clip, k] * (1-t) + stream[clip, (k+1)%12] * t
 
-def upper(points, weights, pivot, angles, head_angles, neck_roll):
+def upper(points, weights, pivot, angles, head_angles, neck_roll, rib_yaw):
     p = points.copy()
     lean_x, lean_z, yaw, pitch = angles
 
@@ -131,7 +131,7 @@ def upper(points, weights, pivot, angles, head_angles, neck_roll):
     t = np.clip((p[:, 1]-pivot[0, 1])/span, 0, 1)
     w = t*t*(3-2*t)
     dx, dz = p[:, 0]-pivot[0, 0], p[:, 2]-pivot[0, 2]
-    dx, dz = rotate(dx, dz, w*.23*yaw)
+    dx, dz = rotate(dx, dz, w*rib_yaw)
     p[:, 0] = pivot[0, 0]+dx+w*span*lean_x
     p[:, 2] = pivot[0, 2]+dz+w*span*(lean_z+.12*pitch)
     return p
@@ -142,11 +142,11 @@ def upper(points, weights, pivot, angles, head_angles, neck_roll):
 scenarios = [('walk',1,1,0,1,0), ('walk-run',1,10,.5,1,0), ('run',10,10,0,1,0),
              ('run-sprint',10,2,.5,1,0), ('sprint',2,2,0,1,0),
              ('crouch',4,4,0,1,1), ('start-25',1,1,0,.25,0), ('start-50',1,1,0,.5,0)]
-extremes = [((0,0,0,0), (0,0,0), 0),
-            ((.075,.09,.64,.32), (.45*.64,.55*.32+.07,.08), .06),
-            ((-.075,-.09,-.64,-.26), (-.45*.64,-.55*.26-.07,-.08), -.06),
-            ((.075,-.09,-.64,.32), (-.45*.64,.55*.32+.07,-.08), .06),
-            ((-.075,.09,.64,-.26), (.45*.64,-.55*.26-.07,.08), -.06)]
+extremes = [((0,0,0,0), (0,0,0), 0, 0),
+            ((.075,.09,.85,.32), (.45*.85,.55*.32+.07,.08), .06, .196),
+            ((-.075,-.09,-.85,-.26), (-.45*.85,-.55*.26-.07,-.08), -.06, -.196),
+            ((.075,-.09,-.85,.32), (-.45*.85,.55*.32+.07,-.08), .06, .196),
+            ((-.075,.09,.85,-.26), (.45*.85,-.55*.26-.07,.08), -.06, -.196)]
 contacts = 0
 for label, first, second, blend, stride, crouch in scenarios:
     for step in range(24):
@@ -162,9 +162,9 @@ for label, first, second, blend, stride, crouch in scenarios:
             bp1 = linear(bp, 0, 0) * (1-stride) + bp1 * stride
             cp1 = linear(cp, 0, 0) * (1-stride) + cp1 * stride
             pivot = linear(pivots, 0, 0) * (1-stride) + pivot * stride
-        for angles, head_angles, neck_roll in extremes:
-            bpos = upper(bp1, bw, pivot, angles, head_angles, neck_roll)
-            cpos = upper(cp1, cw, pivot, angles, head_angles, neck_roll)
+        for angles, head_angles, neck_roll, rib_yaw in extremes:
+            bpos = upper(bp1, bw, pivot, angles, head_angles, neck_roll, rib_yaw)
+            cpos = upper(cp1, cw, pivot, angles, head_angles, neck_roll, rib_yaw)
             body_tree = tree(bpos, torso); cloth_tree = tree(cpos, cloth_tri)
             for side, faces in zip(('L','R'), hands):
                 hand_tree = tree(bpos, faces)
@@ -230,8 +230,13 @@ if '--' in sys.argv:
         matrices = [v.reshape(4,4).T for v in m]
         pivot = np.asarray([row['waist'], row['neck'], row['head']], dtype=np.float32)
         angles = row['motion']
-        bpos = upper(apply_fit(locomotion(bp, row), bw, matrices, row['enabled']), bw, pivot, angles, row['headAngles'], row['neckRoll'])
-        cpos = upper(apply_fit(locomotion(cp, row), cw, matrices, row['enabled']), cw, pivot, angles, row['headAngles'], row['neckRoll'])
+        if 'ribYaw' not in row:
+            raise ValueError('Manifest lacks ribYaw; regenerate it with HandFitCaptureTests at this revision')
+        rib_yaw = row['ribYaw']
+        if not isinstance(rib_yaw, (int, float)) or not np.isfinite(rib_yaw) or abs(rib_yaw) > .196:
+            raise ValueError('Invalid rib yaw')
+        bpos = upper(apply_fit(locomotion(bp, row), bw, matrices, row['enabled']), bw, pivot, angles, row['headAngles'], row['neckRoll'], rib_yaw)
+        cpos = upper(apply_fit(locomotion(cp, row), cw, matrices, row['enabled']), cw, pivot, angles, row['headAngles'], row['neckRoll'], rib_yaw)
         body_tree, cloth_tree = tree(bpos, torso), tree(cpos, cloth_tri)
         for side, faces in zip(('L','R'), hands):
             hand_tree = tree(bpos, faces)

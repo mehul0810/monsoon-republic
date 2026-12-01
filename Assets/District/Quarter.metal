@@ -3,7 +3,7 @@ using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
 struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock; };
-struct PlayerJointUniform { float4 bodyMotion, waistPivot, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; };
+struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct FootFit { float4x4 joints[6]; float4 enabled; };
 struct VertexOut { float4 position [[position]]; float clip [[clip_distance]]; float3 world, normal; float2 uv; float4 color; float4 light; };
@@ -71,7 +71,7 @@ float3 rotateSkull(float4 q, float3 v) {
 }
 
 void upperBody(thread float3 &p, thread float3 &n, float2 weights,
-               float4 motion, float3 waist, float3 neck, float3 head, float4 headAngles,
+               float4 motion, float4 waistAndTurn, float3 neck, float3 head, float4 headAngles,
                float4 skullRotation, float3 skullOrigin) {
     // Correct the skull first, then carry it with the parent neck. The braid,
     // eyelids and garment use the original rig's influences at every height.
@@ -87,11 +87,12 @@ void upperBody(thread float3 &p, thread float3 &n, float2 weights,
     }
     // Turn and lean the rib cage through horizontal slices. Hands, trousers
     // and cloth at the same height receive exactly the same planar transform.
+    float3 waist = waistAndTurn.xyz;
     float span = max(.12,neck.y-waist.y);
     float t = saturate((p.y-waist.y)/span);
     if(t>0.) {
         float w = t*t*(3.-2.*t), dw = 6.*t*(1.-t)/span;
-        float twist = .23*motion.z;
+        float twist = waistAndTurn.w;
         float2 lean = span*(motion.xy + float2(0.,.12*motion.w));
         float2 arm = yawPlane(p.xz-waist.xz, w*twist);
         p.xz = waist.xz + arm + w*lean;
@@ -151,9 +152,9 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
             }
         }
     }
-    if(u.phase.z>0. && u.interaction.w==0. && joints.waistPivot.w>0.) {
+    if(u.phase.z>0. && u.interaction.w==0. && joints.neckPivot.w>0.) {
         float2 weights = float2(legWeights[id*8+6],legWeights[id*8+7])/255.;
-        upperBody(p,n,weights,joints.bodyMotion,joints.waistPivot.xyz,joints.neckPivot.xyz,joints.headPivot.xyz,joints.headAngles,
+        upperBody(p,n,weights,joints.bodyMotion,joints.waistAndTurn,joints.neckPivot.xyz,joints.headPivot.xyz,joints.headAngles,
                   joints.skullRotation,joints.skullOrigin.xyz);
     }
     int finish=int(u.surface.z);

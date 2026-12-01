@@ -7,8 +7,10 @@ struct QuarterUpperBody {
   // X is yaw, Y is pitch and Z is roll, in model space.
   private var cervical = DampedResponse3()
   private var gaze = DampedResponse3()
+  private var thoracic = DampedResponse3()
   var angles: V4 { V4(lean.x, lean.y, cervical.value.x, cervical.value.y) }
   var neckRoll: Float { cervical.value.z }
+  var ribYaw: Float { thoracic.value.x }
   var headAngles: V3 { gaze.value }
 
   mutating func advance(_ dt: Float, acceleration: SIMD2<Float>, facing: Float,
@@ -22,13 +24,18 @@ struct QuarterUpperBody {
     lean += ((reaching ? .zero : leanTarget) - lean) * min(1, 8 * dt)
 
     // Looking behind returns smoothly through neutral at the camera's ±π seam.
-    // During a change of direction the eyes and skull lead the slower neck.
-    let yaw = max(-0.64, min(0.64, 0.64 * sin(facing - viewYaw) - 0.032 * turnRate * stride))
+    // Small glances retain their sensitivity. A full side look recruits more
+    // neck rotation while the slower rib cage follows a sustained turn.
+    let sideLook = sin(facing - viewYaw)
+    let lookYaw = sideLook * (0.64 + 0.21 * sideLook * sideLook)
+    let yaw = max(-0.85, min(0.85, lookYaw - 0.032 * turnRate * stride))
     let pitch = max(-0.26, min(0.32, (viewPitch - 0.21) * 0.70))
     let sideLoad = max(-1, min(1, lateral / 15))
     let forwardLoad = max(-1, min(1, longitudinal / 15))
     cervical.advance(toward: reaching ? .zero : V3(yaw, pitch, -0.055 * sideLoad),
                      angularFrequency: 13, seconds: dt)
+    thoracic.advance(toward: reaching ? .zero : V3(0.23 * cervical.value.x, 0, 0),
+                     angularFrequency: 8, seconds: dt)
     gaze.advance(toward: reaching ? .zero : V3(0.45 * yaw, 0.55 * pitch - 0.035 * forwardLoad,
                                                -0.025 * sideLoad),
                  angularFrequency: 25, seconds: dt)

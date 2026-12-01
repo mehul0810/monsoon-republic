@@ -283,6 +283,10 @@ do not measure native window presentation cadence.
 The 150 `look-*` frames add a five-second front three-quarter view. The scripted player
 moves the mouse left and right, looks up and down, walks, and turns. The observation angle
 is fixed after each simulation step, so compare head, shoulders, back and hands across builds.
+Watch the first sideways glance and its reversal frame by frame. The face should
+turn first, followed by the lower neck and then the shoulders. At a sustained
+side look the shoulders should settle. Looking straight ahead again should bring
+them back to centre. The `turn-*` sequences exercise this response at each pace.
 
 To check hand clearance against the outfit, run `swift test --filter HandFitCaptureTests`
 with `HAND_FIT_MANIFEST` set to a fresh JSON file path. Open the approved V14 workbench

@@ -19,8 +19,14 @@ final class QuarterGaitSamplingTests: XCTestCase {
         rotateJoint(expected,expectedNormal,params[2].xyz,float3(.55*params[0].z,.45*params[0].w,params[4].w));
         output[3+i]=float4(distance(expected,params[6].xyz+rotateSkull(params[5],p-params[3].xyz)),
                            distance(expectedNormal,rotateSkull(params[5],n)),0.,0.);
-        upperBody(p,n,float2(0.,params[7+i].w),params[0],params[1].xyz,params[2].xyz,params[3].xyz,params[4],params[5],params[6].xyz);
+        upperBody(p,n,float2(0.,params[7+i].w),params[0],params[1],params[2].xyz,params[3].xyz,params[4],params[5],params[6].xyz);
         output[i]=float4(p,1.);
+        if(i==0) {
+            float3 shoulder=float3(params[1].x+.19,params[2].y,params[1].z);
+            float3 normal=float3(0.,0.,1.);
+            upperBody(shoulder,normal,float2(0.),params[0],params[1],params[2].xyz,params[3].xyz,params[4],params[5],params[6].xyz);
+            output[6]=float4(shoulder,1.);
+        }
     }
     """
     let library = try device.makeLibrary(source: String(contentsOf: url, encoding: .utf8) + "\n" + probe, options: nil)
@@ -52,9 +58,11 @@ final class QuarterGaitSamplingTests: XCTestCase {
       var gaze = V4(s.upperBody.headAngles + pivots.counterTilt, s.upperBody.neckRoll)
       if dx != 0 && dy != 0 { gaze.z = -0.035; gaze.w = 0.05 }
       let skull = QuarterSkullTransform(angles: s.upperBody.angles, headAngles: gaze, neck: pivots.neck, head: pivots.head)
-      let params = [s.upperBody.angles, V4(pivots.waist, 1), V4(pivots.neck, 1), V4(pivots.head, 1),
+      // On a reversing glance the chest can still be turning the other way.
+      let ribYaw = dx != 0 && dy != 0 ? -s.upperBody.ribYaw : s.upperBody.ribYaw
+      let params = [s.upperBody.angles, V4(pivots.waist, ribYaw), V4(pivots.neck, 1), V4(pivots.head, 1),
                     gaze, skull.rotation, V4(skull.origin, 1), head, boot, braid]
-      let output = try XCTUnwrap(device.makeBuffer(length: 6 * MemoryLayout<V4>.stride, options: .storageModeShared))
+      let output = try XCTUnwrap(device.makeBuffer(length: 7 * MemoryLayout<V4>.stride, options: .storageModeShared))
       let command = try XCTUnwrap(queue.makeCommandBuffer())
       let encoder = try XCTUnwrap(command.makeComputeCommandEncoder())
       encoder.setComputePipelineState(pipeline)
@@ -65,11 +73,14 @@ final class QuarterGaitSamplingTests: XCTestCase {
       command.commit()
       command.waitUntilCompleted()
       XCTAssertEqual(command.status, .completed)
-      let points = output.contents().bindMemory(to: V4.self, capacity: 6)
+      let points = output.contents().bindMemory(to: V4.self, capacity: 7)
       for i in 3..<6 { XCTAssertLessThan(simd_length(points[i]), 0.000001) }
       if dx != 0 { XCTAssertLessThan((points[0].x - head.x) * (dx > 0 ? 1 : -1), -0.05) }
       if dy != 0 { XCTAssertLessThan((points[0].y - head.y) * (dy > 0 ? 1 : -1), -0.014) }
       XCTAssertEqual(points[1], V4(boot.x, boot.y, boot.z, 1))
+      let span = pivots.neck.y - pivots.waist.y
+      let leanZ = span * (s.upperBody.angles.y + 0.12 * s.upperBody.angles.w)
+      XCTAssertEqual(points[6].z, pivots.waist.z - 0.19 * sin(ribYaw) + leanZ, accuracy: 0.00001)
       XCTAssertEqual(simd_distance(points[0], points[2]), simd_distance(head, braid), accuracy: 0.0002)
     }
     s.input.control = true
@@ -79,6 +90,7 @@ final class QuarterGaitSamplingTests: XCTestCase {
     XCTAssertGreaterThan(rest.waist.y - low.waist.y, 0.22)
     s.focusLost()
     XCTAssertEqual(s.upperBody.angles, .zero)
+    XCTAssertEqual(s.upperBody.ribYaw, 0)
   }
 
   func testSkullLeadsNeckAndSettlesWithoutSnappingOnReversal() throws {
@@ -98,6 +110,64 @@ final class QuarterGaitSamplingTests: XCTestCase {
     s.focusLost()
     XCTAssertEqual(s.upperBody.headAngles, .zero)
     XCTAssertEqual(s.upperBody.neckRoll, 0)
+    XCTAssertEqual(s.upperBody.ribYaw, 0)
+  }
+
+  func testWideLookLeadsRibsAndSettlesSymmetrically() throws {
+    let dt: Float = 1 / 60
+    var settled: [QuarterUpperBody] = []
+    for direction: Float in [-1, 1] {
+      var body = QuarterUpperBody()
+      func advance(_ yaw: Float) {
+        body.advance(dt, acceleration: .zero, facing: 0, turnRate: 0, stride: 0,
+                     viewYaw: yaw, viewPitch: 0.21, reaching: false)
+      }
+      var halfHead: Int?, halfNeck: Int?, halfRib: Int?
+      for step in 1...180 {
+        advance(direction * .pi / 2)
+        if halfHead == nil && abs(body.headAngles.x) >= 0.85 * 0.45 / 2 { halfHead = step }
+        if halfNeck == nil && abs(body.angles.z) >= 0.85 / 2 { halfNeck = step }
+        if halfRib == nil && abs(body.ribYaw) >= 0.85 * 0.23 / 2 { halfRib = step }
+      }
+      let h = try XCTUnwrap(halfHead), n = try XCTUnwrap(halfNeck), r = try XCTUnwrap(halfRib)
+      XCTAssertLessThan(h, n)
+      XCTAssertLessThan(n, r)
+      XCTAssertLessThan(r, 180)
+      if direction > 0 {
+        print("Wide look at 60 Hz | half-target steps head=\(h), neck=\(n), ribs=\(r) | settled yaw head=\(body.headAngles.x), neck=\(body.angles.z), ribs=\(body.ribYaw)")
+      }
+      XCTAssertGreaterThan(abs(body.angles.z), 0.80)
+      XCTAssertEqual(body.headAngles.x, body.angles.z * 0.45, accuracy: 0.0001)
+      XCTAssertEqual(body.ribYaw, body.angles.z * 0.23, accuracy: 0.0001)
+      settled.append(body)
+
+      var opposed = false
+      for _ in 0..<60 {
+        let before = body.ribYaw
+        advance(-direction * .pi / 2)
+        XCTAssertLessThan(abs(body.ribYaw - before), 0.025)
+        if body.angles.z * body.ribYaw < 0 { opposed = true }
+      }
+      XCTAssertTrue(opposed, "rib cage should follow the reversed neck motion with a delay")
+      for _ in 0..<120 { advance(-direction * .pi / 2) }
+      XCTAssertEqual(body.ribYaw, body.angles.z * 0.23, accuracy: 0.0001)
+    }
+    XCTAssertEqual(settled[0].angles.z, -settled[1].angles.z, accuracy: 0.0001)
+    XCTAssertEqual(settled[0].headAngles.x, -settled[1].headAngles.x, accuracy: 0.0001)
+    XCTAssertEqual(settled[0].ribYaw, -settled[1].ribYaw, accuracy: 0.0001)
+  }
+
+  func testLookingAcrossBehindSeamKeepsResponsesNearNeutral() {
+    var left = QuarterUpperBody(), right = QuarterUpperBody()
+    for _ in 0..<120 {
+      left.advance(1 / 60, acceleration: .zero, facing: 0, turnRate: 0, stride: 0,
+                   viewYaw: .pi - 0.0001, viewPitch: 0.21, reaching: false)
+      right.advance(1 / 60, acceleration: .zero, facing: 0, turnRate: 0, stride: 0,
+                    viewYaw: -.pi + 0.0001, viewPitch: 0.21, reaching: false)
+    }
+    XCTAssertLessThan(abs(left.angles.z - right.angles.z), 0.001)
+    XCTAssertLessThan(abs(left.headAngles.x - right.headAngles.x), 0.001)
+    XCTAssertLessThan(abs(left.ribYaw - right.ribYaw), 0.001)
   }
 
   func testStraightGaitsPartiallySteadyTheHeadAroundTheirAuthoredPosture() throws {
