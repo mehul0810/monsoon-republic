@@ -215,8 +215,15 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         + (visitingCounter && s.teaFill < 1
           ? "Try the brass tea urn, or return to the car" : title))
     if summary.stringValue != text { summary.stringValue = text }
+    let place =
+      s.layout.interiors[QuarterLandmarks.hospital]?.bounds.contains(
+        s.scene.player.position, margin: -0.28) == true
+      ? "Nira Hospital"
+      : s.layout.interiors[QuarterLandmarks.tickets]?.bounds.contains(
+        s.scene.player.position, margin: -0.28) == true ? "City Tickets" : nil
     let controls =
-      help + (view.captured ? " · Esc release" : " · Click street to look") + " · R reset"
+      (place.map { $0 + " · " } ?? "") + help
+      + (view.captured ? " · Esc release" : " · Click street to look") + " · R reset"
     if hint.stringValue != controls { hint.stringValue = controls }
     guard slots.wait(timeout: .now()) == .success else { return }
     guard let drawable = view.currentDrawable, let command = renderer.queue.makeCommandBuffer()

@@ -25,7 +25,8 @@ private func look(_ eye: V3, _ target: V3) -> simd_float4x4 {
 private struct PlayUniform {
   var vp = identity, light = identity, model = identity, inverseVP = identity
   var eye = V4.zero, color = V4(repeating: 1), surface = V4.zero, motion = V4.zero, phase = V4.zero,
-    interaction = V4.zero, posture = V4.zero, weather = V4.zero
+    interaction = V4.zero, posture = V4.zero, weather = V4.zero, sunlight = V4.zero,
+    carLamps = V4.zero
 }
 private struct PlayDraw {
   let vertices: any MTLBuffer
@@ -108,6 +109,7 @@ final class QuarterPlayRenderer {
   private let shadow: any MTLTexture
   private let devPoses: any MTLBuffer
   private let devCount: Int
+  private let roofCell: [PlayDraw]
   private let resident: [PlayDraw]
   private struct WalkingMesh {
     let parts: [PlayDraw]
@@ -238,6 +240,7 @@ final class QuarterPlayRenderer {
         // The authored car uses slot zero for clear-coated paint and slot two for laminated glass.
         let alpha: Float = car && sub.material.rawValue == 2 ? 0.52 : 1
         var finish: Float = clothing && tex != nil ? 13 : car && sub.material.rawValue == 0 ? 10 : 0
+        if car && sub.material.rawValue == 3 { finish = 22 }
         if car && sub.material.rawValue == 4 { finish = 14 }
         if car && sub.material.rawValue == 9 { finish = 15 }
         return PlayDraw(
@@ -272,6 +275,7 @@ final class QuarterPlayRenderer {
           count: mesh.vertices.count)
       }
     }
+    roofCell = try draws(DistrictDecoration.authoredMesh("quarter-rooftop-cell"))
     let shopkeeper = try DistrictDecoration.authoredMesh("dev")
     devCount = shopkeeper.vertices.count
     resident = try draws(shopkeeper)
@@ -299,7 +303,10 @@ final class QuarterPlayRenderer {
       district.append(
         PlayDraw(
           vertices: vb, count: verts.count, color: [1, 1, 1],
-          surface: [rough, metal, Float(finish.rawValue), finish == .cupGlass ? 0.27 : 1],
+          surface: [
+            rough, metal, Float(finish.rawValue),
+            finish == .cupGlass ? 0.27 : finish == .displayGlass ? 0.13 : 1,
+          ],
           texture: finish == .plaster ? plaster : nil))
     }
   }
@@ -339,13 +346,18 @@ final class QuarterPlayRenderer {
     u.eye = V4(eye, 1)
     u.weather = [s.weather.cover, s.weather.rain, s.weather.wetness, s.weather.seconds]
     let lightTarget = V3(round(target.x * 16) / 16, 2, round(target.z * 16) / 16)
-    let lightView = look(lightTarget + simd_normalize(V3(-0.54, 0.80, -0.28)) * 46, lightTarget)
+    let sun = simd_normalize(
+      simd_mix(V3(-0.54, 0.80, -0.28), V3(-0.77, 0.34, 0.31), V3(repeating: s.dusk)))
+    u.sunlight = V4(sun, s.dusk)
+    let lightView = look(lightTarget + sun * 46, lightTarget)
     u.light = simd_float4x4(diagonal: [1 / 26, 1 / 26, -1 / 92, 1]) * lightView
     u.interaction = [s.teaReach, s.teaFill, s.dispensing ? 1 : 0, 0]
     u.posture = [s.squat, min(1, s.jumpHeight * 2.1), 0, 0]
     u.motion = [s.crouch, s.stride, s.sprint, s.scene.driving ? 1 : 0]
     u.phase = [s.time / 3.4, s.gait / (2 * Float.pi), 0, 0]
     let car = s.scene.car
+    let f = s.scene.driving ? car.forward : SIMD2<Float>.zero
+    u.carLamps = [car.position.x, car.position.y, f.x, f.y]
     let flatCar = translate([car.position.x, 0, car.position.y]) * rotate(-car.heading, [0, 1, 0])
     func contact(_ x: Float, _ z: Float) -> Float {
       let point = flatCar * V4(x, 0, z, 1)
@@ -440,6 +452,8 @@ final class QuarterPlayRenderer {
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 2)
       enc.setDepthStencilState(depthState)
       draw(enc, district, identity, 0, shadowing)
+      draw(enc, roofCell, translate([16.6, 7.12, -17]), 0, shadowing)
+      draw(enc, roofCell, translate([-16, 3.62, -14]), 0, shadowing)
       draw(enc, avatar, modelPlayer, poseCount, shadowing)
       enc.setVertexBuffer(outfitPoses, offset: 0, index: 2)
       draw(enc, outfit, modelPlayer, outfitCount, shadowing)

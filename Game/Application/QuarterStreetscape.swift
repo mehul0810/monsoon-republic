@@ -25,7 +25,7 @@ struct QuarterStreetscape {
     case shopFloor = 11
     case lampDiffuser
     case cupGlass = 16
-    case tea, stream, tapLever
+    case tea, stream, tapLever, displayGlass, streetLamp
   }
   // Only the near street-facing planes contribute to the hatch's local reflection.
   // Bounds, height, bay spacing and pigment come from the same visible facade.
@@ -96,8 +96,13 @@ struct QuarterStreetscape {
     }
     // Display cabinets, inset dark backs, divided lights and stock sheltered by a projecting drip rail.
     for (z, width) in [(lo + 1.28, Float(1.13)), (hi - 1.00, Float(1.26))] {
-      box([front - 0.050, 1.70, z], [0.11, 1.71, width + 0.14], .wood, timber)
-      box([front - 0.108, 1.70, z], [0.017, 1.57, width], .window, [0.081, 0.13, 0.125])
+      // Open display bays have a 24 cm masonry reveal and a single front pane.
+      // Shelves and tins on the inner side remain visible from the street.
+      let glass = front - 0.187
+      quad(
+        [glass, 0.92, z - width / 2], [glass, 0.92, z + width / 2],
+        [glass, 2.46, z + width / 2], [glass, 2.46, z - width / 2], .displayGlass,
+        [0.79, 0.85, 0.84])
       for sign: Float in [-1, 1] {
         box([front - 0.135, 1.68, z + sign * width / 2], [0.16, 1.69, 0.064], .wood, teak)
       }
@@ -203,12 +208,31 @@ struct QuarterStreetscape {
     ]
     for (i, b) in layout.buildings.enumerated() {
       if let room = layout.interiors[i] {
+        if i == QuarterLandmarks.hospital || i == QuarterLandmarks.tickets {
+          publicRoom(room, hospital: i == QuarterLandmarks.hospital)
+          continue
+        }
         teaFront(room)
         reflectedFacades.append(
           ReflectedFacade(
             extent: [b.lower.x, b.lower.y, b.upper.y, 3.96],
             pigmentAndBay: [0.60, 0.52, 0.39, 0]))
-        for panel in room.walls { wall(panel, 0, 3.4, .plaster, [0.60, 0.52, 0.39]) }
+        for panel in room.walls {
+          let plaster = V3(0.60, 0.52, 0.39)
+          if let part = room.streetFacingWalls.firstIndex(of: panel) {
+            let center = part == 0 ? b.lower.y + 1.28 : b.upper.y - 1.00
+            let half: Float = part == 0 ? 0.565 : 0.63
+            let l = Bounds(panel.lower, [panel.upper.x, center - half])
+            let r = Bounds([panel.lower.x, center + half], panel.upper)
+            let aperture = Bounds([panel.lower.x, center - half], [panel.upper.x, center + half])
+            wall(l, 0, 3.4, .plaster, plaster)
+            wall(r, 0, 3.4, .plaster, plaster)
+            wall(aperture, 0, 0.91, .plaster, plaster)
+            wall(aperture, 2.47, 3.4, .plaster, plaster)
+          } else {
+            wall(panel, 0, 3.4, .plaster, plaster)
+          }
+        }
         wall(room.doorway, 2.85, 3.4, .plaster, [0.60, 0.52, 0.39])
         wall(b, 3.4, 3.56, .cement, [0.38, 0.363, 0.317])
         wall(b, 0, 0.037, .shopFloor, [0.30, 0.215, 0.155])
@@ -401,11 +425,12 @@ struct QuarterStreetscape {
         box([c.x, h + 1.51, c.y - 1.5], [2.2, 0.095, 1.84], .metal, iron)
       }
     }
+    parkedVehicles()
     for z in [-94, -63, -35, -19, -3, 12, 33, 79, 111] {
       for side: Float in [-1, 1] {
         box([side * 8.92, 2.45, Float(z)], [0.105, 4.54, 0.105], .metal, iron)
         box([side * 8.54, 4.68, Float(z)], [0.84, 0.105, 0.09], .metal, iron)
-        box([side * 8.11, 4.62, Float(z)], [0.45, 0.105, 0.235], .painted, [0.63, 0.61, 0.49])
+        box([side * 8.11, 4.62, Float(z)], [0.45, 0.105, 0.235], .streetLamp, [0.63, 0.61, 0.49])
       }
     }
   }

@@ -68,6 +68,12 @@ struct QuarterSession {
   var gait: Float = 0
   var stride: Float = 0
   var sprint: Float = 0
+  var daylightSeconds: Float = 0
+  var dusk: Float {
+    let phase = daylightSeconds.truncatingRemainder(dividingBy: 720)
+    let t = max(0, min(1, (min(phase, 720 - phase) - 100) / 200))
+    return t * t * (3 - 2 * t)
+  }
   var weather = QuarterWeather()
   var time: Float = 0
   var transfer: DriverTransfer?
@@ -177,6 +183,8 @@ struct QuarterSession {
       simd_distance_squared(p, Self.ritu) >= 0.48 * 0.48,
       !walkers.contains(where: { simd_distance($0.position, p) < 0.64 }),
       !TeaResident.stool.contains(p, margin: radius),
+      !QuarterLandmarks.furniture.contains(where: { $0.contains(p, margin: radius) }),
+      !QuarterLandmarks.parking.contains(where: { $0.contains(p, margin: radius) }),
       !Self.serviceCounter.contains(p, margin: radius),
       !Self.benchLegs.contains(where: { $0.contains(p, margin: radius) }),
       !(height > Self.shelfHeight && Self.shelf.contains(p, margin: radius))
@@ -195,7 +203,7 @@ struct QuarterSession {
     guard layout.footprint.contains(pose.position - half),
       layout.footprint.contains(pose.position + half)
     else { return false }
-    for bounds in layout.buildings {
+    for bounds in layout.buildings + QuarterLandmarks.parking {
       let h = (bounds.upper - bounds.lower) * 0.5
       let delta = pose.position - (bounds.lower + h)
       if abs(delta.x) <= h.x + half.x && abs(delta.y) <= h.y + half.y
@@ -315,6 +323,7 @@ struct QuarterSession {
     }
     let jumpPressed = input.jump
     input.jump = false
+    daylightSeconds = (daylightSeconds + dt).truncatingRemainder(dividingBy: 720)
     weather.advance(dt)
     time += dt
     eventTime = max(0, eventTime - dt)

@@ -116,14 +116,6 @@ def build():
             facing(21.50,height,top,z,z+.33,iron)
             facing(21.485,top-.034,top+.012,z-.012,z+.342,porcelain)
             facing(21.482,height+.065,top-.082,z+.044,z+.284,porcelain)
-    # Flush recessed display surrounds sit on the blank portion of the street wall.
-    glass = surface([.062,.12,.115],.28)
-    for left,right in [(.72,1.84),(9.40,10.56)]:
-        facing(9.477,.77,2.35,left-.065,right+.065,timber)
-        facing(9.466,.84,2.28,left,right,glass)
-        facing(9.458,.84,2.28,(left+right)/2-.023,(left+right)/2+.023,timber)
-        facing(9.455,1.85,1.89,left,right,timber)
-        paving(9.33,9.49,left-.10,right+.10,.79,stone)
     # Shallow irregular wet patches collect near the drains on the existing crown.
     water = surface([.068,.082,.083],.17)
     for x,z,rx,rz in [(7.20,4.85,.38,1.22),(7.24,-4.32,.24,.92),

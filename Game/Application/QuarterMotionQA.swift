@@ -187,6 +187,59 @@ enum QuarterMotionQA {
       throw Failure.route
     }
   }
+  /// Both public interiors are reached on foot, including a real detour around the parked auto.
+  static func visitLandmarks(
+    _ layout: StreetLayout, sample: (QuarterSession, String?) throws -> Void
+  ) throws {
+    var visitor = QuarterSession(layout)
+    func walk(_ key: UInt16, _ axis: Int, _ target: Float) throws {
+      let direction: Float = target > visitor.scene.player.position[axis] ? 1 : -1
+      visitor.input.key(key, pressed: true)
+      for _ in 0..<1800 where direction * (target - visitor.scene.player.position[axis]) > 0.023 {
+        visitor.advance(StreetSimulation.fixedStep)
+      }
+      visitor.input.key(key, pressed: false)
+      guard abs(target - visitor.scene.player.position[axis]) < 0.05 else { throw Failure.route }
+    }
+    func inspect(_ name: String, _ yaw: Float, _ pitch: Float = 0.21) throws {
+      var view = visitor
+      view.look(dx: (yaw - view.yaw) / 0.0028, dy: (pitch - view.pitch) / 0.0025)
+      try sample(view, name)
+    }
+    try walk(2, 1, 8.40)
+    try walk(13, 0, 5.90)
+    try inspect("tea-display", 1.64, 0.10)
+    var duskDisplay = visitor
+    duskDisplay.daylightSeconds = 360
+    duskDisplay.look(dx: (1.64 - duskDisplay.yaw) / 0.0028, dy: (0.10 - duskDisplay.pitch) / 0.0025)
+    try sample(duskDisplay, "tea-display-evening")
+    try walk(1, 0, 2.5)
+    try walk(0, 1, -16.5)
+    try inspect("hospital-and-van", 0.80, -0.095)
+    try walk(1, 0, -4.5)
+    try inspect("hospital-wide", 1.32, -0.25)
+    try walk(13, 0, 6.8)
+    try inspect("hospital-front", 1.56, -0.23)
+    try walk(13, 0, 14.6)
+    try inspect("hospital-reception", 1.74)
+    guard
+      layout.interiors[QuarterLandmarks.hospital]?.bounds.contains(
+        visitor.scene.player.position, margin: -0.6) == true
+    else { throw Failure.route }
+    try walk(1, 0, 2.5)
+    try walk(2, 1, -8.2)
+    try walk(1, 0, -3.5)
+    try inspect("auto-at-kerb", -0.52)
+    try walk(1, 0, -8.5)
+    try walk(0, 1, -11.8)
+    try walk(1, 0, -13.4)
+    try inspect("ticket-counter", -.pi / 2)
+    guard
+      layout.interiors[QuarterLandmarks.tickets]?.bounds.contains(
+        visitor.scene.player.position, margin: -0.6) == true
+    else { throw Failure.route }
+    try walk(13, 0, -8.5)
+  }
   static func run(
     renderer: QuarterPlayRenderer, layout: StreetLayout, width: Int, height: Int,
     export: SmokeFrameExport?
@@ -199,7 +252,7 @@ enum QuarterMotionQA {
       throw QuarterDrawError.allocation
     }
     var timings = [Double]()
-    try replay(layout: layout, visitResident: export != nil) { state, name in
+    func render(_ state: QuarterSession, _ name: String?) throws {
       guard export == nil || name != nil else { return }
       guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
       try renderer.encode(state, into: image, command: cmd)
@@ -219,6 +272,18 @@ enum QuarterMotionQA {
         try export.write(p, width: width, height: height, name: name + ".png")
       }
     }
+    try replay(layout: layout, visitResident: export != nil) { state, name in
+      try render(state, name)
+      if export != nil, let name, ["threshold", "pour", "drive"].contains(name) {
+        var day = state
+        day.weather = QuarterWeather()
+        try render(day, name + "-daylight")
+        var evening = day
+        evening.daylightSeconds = 360
+        try render(evening, name + "-evening")
+      }
+    }
+    if export != nil { try visitLandmarks(layout, sample: render) }
     if let stats = FrameStatistics(milliseconds: timings, budget: 1000 / 60) {
       print(
         String(

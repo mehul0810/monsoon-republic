@@ -36,7 +36,7 @@ A separate original canvas overshirt, twill trousers and shoes follow the same b
 door, curved shell, laminated glazing, wrapped lamps, steered front wheels and a fitted driver seat.
 The unbranded body, rims and fictional VQ 204 plates are authored locally with
 `python3 Scripts/build-quarter-car.py`. Varsha Tea has two divided display cabinets and
-a glazed tile base. Nearby gallery apartments and workshops have different frontages. A three-minute weather cycle brings cloud cover, a passing shower and a drying road. The shop, pavements and surrounding
+a glazed tile base. Nearby gallery apartments and workshops have different frontages. North of Varsha Tea, Nira Hospital has a walk-in reception and waiting room. City Tickets has a separate public counter across the street. An original parked auto and delivery van stand at the kerbs. Two rooftop cell installations are fixed scenery. Daylight moves into evening over a twelve-minute cycle. A three-minute weather cycle brings cloud cover, a passing shower and a drying road. The shop, pavements and surrounding
 facades share the game-owned Metal play pass. AEGIS supplies the district data, mesh
 validation, simulation clock, camera intersection helpers and HDR output transform.
 

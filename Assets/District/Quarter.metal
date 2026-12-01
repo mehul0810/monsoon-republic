@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct VertexOut { float4 position [[position]]; float3 world, normal; float2 uv; float3 color; float4 light; };
 
@@ -75,13 +75,14 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
 vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]]) {return placed(id,v,u,poses);}
 vertex float4 quarterShadow(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]]) {return placed(id,v,u,poses).light;}
 vertex float4 quarterSky(uint id [[vertex_id]]) {return float4(id==1?3.:-1.,id==2?3.:-1.,.99999,1.);}
-float3 weatherSky(float3 dir, float4 weather) {
+float3 weatherSky(float3 dir, float4 weather, float dusk) {
     float3 fair = atmosphere(dir);
+    fair=mix(fair,float3(.22,.14,.11)+float3(-.155,-.048,.047)*smoothstep(0.,.7,max(0.,dir.y)),dusk);
     if(weather.x<=0.)return fair;
     float h=max(.0,dir.y);
     float cloudMass=cloud(dir.xz/(.22+h)*1.4+float2(weather.w*.012,weather.w*.003));
     float3 deck=mix(float3(.16,.20,.234),float3(.43,.48,.50),cloudMass);
-    return mix(fair,deck,weather.x*.90);
+    return mix(fair,deck*(1.-.64*dusk),weather.x*.90);
 }
 struct RainVertex { float4 position [[position]]; float alpha; };
 vertex RainVertex quarterRain(uint id [[vertex_id]],uint drop [[instance_id]],
@@ -110,7 +111,7 @@ fragment half4 rainDrop(RainVertex in [[stage_in]]) {return half4(.59,.69,.73,in
 fragment half4 quarterAir(float4 p [[position]],constant Uniforms &u [[buffer(1)]]) {
     float2 ndc=p.xy/u.phase.zw*2.-1.; ndc.y=-ndc.y;
     float4 far=u.inverseVP*float4(ndc,1,1);
-    return half4(half3(weatherSky(normalize(far.xyz/far.w-u.eye.xyz),u.weather)),1);
+    return half4(half3(weatherSky(normalize(far.xyz/far.w-u.eye.xyz),u.weather,u.sunlight.w)),1);
 }
 struct RouteFace { float4 extent, pigmentAndBay; };
 float3 streetReflection(float3 world, float3 ray, float roughness, float3 sky,
@@ -146,7 +147,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     constexpr sampler cmp(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
     float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
-    float3 sun=normalize(float3(-.54,.80,-.28)), h=normalize(sun+v);
+    float3 sun=u.sunlight.xyz, h=normalize(sun+v);
     float3 base=i.color;int kind=int(u.surface.z);
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
     if(kind==1) {
@@ -188,7 +189,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     }
     if(dot(v,n)<0)n=-n;
     float3 r=reflect(-v,n);
-    float3 env=mix(float3(.115,.13,.111),weatherSky(r,u.weather),smoothstep(-.05,.33,r.y));
+    float3 env=mix(float3(.115,.13,.111),weatherSky(r,u.weather,u.sunlight.w),smoothstep(-.05,.33,r.y));
     if(kind==4 || kind==10 || alpha<.9) {
         float skyline=.07+.16*noise2(float2(atan2(r.z,r.x)*15.,2));
         env*=mix(.27,1.,smoothstep(skyline-.01,skyline+.025,r.y));
@@ -209,7 +210,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++)shade+=shadow.sample_compare(cmp,uv+float2(x,y)/float(shadow.get_width()),q.z-bias)/9.;
     }
     float3 amb=mix(float3(.23,.214,.18),float3(.51,.56,.58),n.y*.5+.5);
-    float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*(1.-.79*u.weather.x)*float3(1.32,1.27,1.13);
+    amb*=mix(float3(1.),float3(.43,.47,.57),u.sunlight.w);
+    float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*(1.-.79*u.weather.x)*mix(float3(1.32,1.27,1.13),float3(.91,.48,.25),u.sunlight.w);
     rgb+=env*(f0+(1.-f0)*pow(1.-ndv,5.))*(1.-rough*.60);
     if(wetRoad>0.) rgb=mix(rgb,env,wetRoad*(.02+.09*pool+.16*pool*pow(1.-ndv,3.)));
     if(kind==4) rgb=mix(rgb,env,.49);
@@ -227,10 +229,42 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float3 d=float3(16.25,2.8,7.)-i.world;
         rgb*=.71;rgb+=base*float3(1.,.63,.36)*max(dot(n,normalize(d)),.05)*4./(1.+dot(d,d));
     }
+    bool hospital=all(i.world.xz>float2(10.,-21.)) && all(i.world.xz<float2(21.,-12.));
+    bool ticket=all(i.world.xz>float2(-20.,-17.)) && all(i.world.xz<float2(-10.,-8.));
+    if((hospital||ticket) && i.world.y<3.4) {
+        float2 center=hospital?float2(15.5,-16.5):float2(-15.,-12.5);
+        for(int j=0;j<2;j++) {
+            float3 d=float3(center.x,3.29,center.y+(j==0?-1.7:1.7))-i.world;
+            rgb+=base*float3(.94,.94,.84)*max(.07,dot(n,normalize(d)))*2.05/(1.+dot(d,d));
+        }
+    }
+    if(kind==20) {rgb=env*float3(.90,.97,.96);alpha=.095+.34*pow(1.-ndv,4.);}
+    if(u.sunlight.w>0. && abs(i.world.x)<9.48) {
+        constexpr float lampZ[9]={-94.,-63.,-35.,-19.,-3.,12.,33.,79.,111.};
+        float dz=250.;
+        for(int j=0;j<9;j++) if(abs(lampZ[j]-i.world.z)<abs(dz)) dz=lampZ[j]-i.world.z;
+        float3 d=float3((i.world.x>=0.?8.11:-8.11)-i.world.x,4.59-i.world.y,dz);
+        float down=smoothstep(.0,.6,normalize(d).y);
+        rgb+=base*float3(1.0,.74,.44)*down*max(0.,dot(n,normalize(d)))*u.sunlight.w*7.5/(1.+dot(d,d));
+        float2 f=u.carLamps.zw;
+        if(dot(f,f)>.9 && i.world.y<1.45) {
+            float2 side=float2(-f.y,f.x);
+            float2 rel=i.world.xz-u.carLamps.xy;
+            float run=dot(f,rel)-1.92;
+            if(run>0.) {
+                float across=abs(dot(side,rel));
+                float spread=.45+.15*run;
+                float cone=1.-smoothstep(spread,spread+.65,abs(across-.61));
+                rgb+=base*float3(1.12,.98,.75)*cone*(1.-smoothstep(5.,23.,run))*u.sunlight.w*.85;
+            }
+        }
+    }
+    if(kind==21) rgb+=float3(1.0,.79,.51)*u.sunlight.w;
+    if(kind==22 && dot(u.carLamps.zw,u.carLamps.zw)>.9) rgb+=float3(1.6,1.45,1.19)*u.sunlight.w;
     if(kind==16) {rgb=mix(float3(.48,.55,.51),env,.55);alpha=.19+.49*pow(1.-ndv,3.);}
     if(kind==12) rgb+=base*1.65;
     if(kind==14 && u.color.w>.5) rgb+=float3(1.68,.035,.013);
     if(kind==15 && u.color.w>.5) rgb+=float3(1.22,1.17,.97);
     float fog=1.-exp(-length(i.world-u.eye.xyz)*.0033);
-    return half4(half3(mix(rgb,float3(.53,.59,.60),fog)),half(alpha));
+    return half4(half3(mix(rgb,mix(float3(.53,.59,.60),float3(.24,.21,.23),u.sunlight.w),fog)),half(alpha));
 }
