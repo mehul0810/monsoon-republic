@@ -32,3 +32,9 @@ Across eight fixed image pairs, mean absolute differences were 0.43–0.98 per 8
 The pinned release reproduced all 16 comparison PNGs byte for byte. Its 67 default native route PNGs also matched the previous published game revision byte for byte.
 
 The spatial path stays in the offscreen diagnostic. A playable quality decision requires motion review, separate residency measurements and warm presentation measurements at a matched output size.
+
+## Varsha Tea service counter
+
+Three packaged 219-command native 4K replays on the M1 Max compared the same character asset revision before and after the shop update. GPU p95 ranged from 4.333–4.381 ms before and 4.347–4.377 ms after. The runs completed the same shop, chai, drive, exit and restart sequence. These measurements are serial and offscreen.
+
+The packaged AppKit run confirmed the same sequence through the native controls. The capture recorded 8,048 intervals with observed 2200 × 1360 drawables and two callbacks still pending at close. The sampled thermal state stayed nominal. Peak sampled process footprint was 220,005,360 bytes and peak sampled Metal allocation was 122,175,488 bytes. These peaks can overlap in unified memory.

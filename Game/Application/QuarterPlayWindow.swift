@@ -142,16 +142,17 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     NSLayoutConstraint.activate([
       panel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
       panel.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -16),
-      panel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: 16),
+      panel.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -16),
       stack.leadingAnchor.constraint(equalTo: panel.leadingAnchor, constant: 12),
       stack.trailingAnchor.constraint(equalTo: panel.trailingAnchor, constant: -12),
       stack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 8),
       stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
     ])
     window.center()
+    view.delegate = self
     window.makeKeyAndOrderFront(nil)
     window.makeFirstResponder(view)
-    view.delegate = self
+    NSApp.activate()
   }
   func windowDidResignKey(_ note: Notification) {
     if capture != nil { startsPresentationSegment = true }
@@ -217,7 +218,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       ?? contextAction
       ?? ((s.eventTime > 0 ? s.event + "   ·   " : "")
         + (visitingCounter && s.teaFill < 1
-          ? "Try the brass tea urn, or return to the car" : title))
+          ? "Try the copper tea urn, or return to the car" : title))
     if summary.stringValue != text { summary.stringValue = text }
     let place =
       s.layout.interiors[QuarterLandmarks.hospital]?.bounds.contains(
