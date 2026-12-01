@@ -2,13 +2,14 @@ import AegisCore
 import simd
 
 extension RegionalAtlas {
-  public enum Structure: Sendable { case gate, rampart, courtyard, station, warehouse, tower, crane, hut }
+  public enum Structure: Sendable { case gate, rampart, courtyard, station, warehouse, tower, crane, hut, transitShed, freightStack }
   public struct Site: Sendable {
     public let kind: Structure
     public let bounds: Bounds
     public let height: Float
     public var center: Point { (bounds.lower+bounds.upper)/2 }
   }
+  public static let transitShedCenter = Point(2191,404)
   public static let sites: [Site] = {
     var result = [Site]()
     func add(_ kind: Structure,_ x: Float,_ z: Float,_ w: Float,_ d: Float,_ h: Float) {
@@ -32,6 +33,8 @@ extension RegionalAtlas {
       add(.courtyard,590+x*31,-1290-Float(i%2)*28,17,16,6.2)
     }
     for i in 0..<4 { add(.crane,1970+Float(i)*63,438,7,9,24) }
+    add(.transitShed,transitShedCenter.x,transitShedCenter.y,11,21,5.7)
+    add(.freightStack,2162,400,5.18,12.19,5.18)
     add(.station,720,-1264,66,15,6.2)
     for i in 0..<6 {
       add(.hut,1530+Float(i%3)*25,-1820-Float(i/3)*30,9,7,3.5)

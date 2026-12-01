@@ -272,7 +272,32 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float3 base=i.color;int kind=int(u.surface.z);
     if(kind==28 && distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
-    if(kind==1) {
+    if(kind==29) {
+        // Four-metre pour bays with worn joints and coarse exposed aggregate.
+        float2 bay=i.world.xz/float2(4.,6.);
+        float2 edges=(.5-abs(fract(bay)-.5))*float2(4.,6.);
+        float aa=max(.001,length(fwidth(i.world.xz))*.55);
+        float joint=1.-smoothstep(.008-aa,.016+aa,min(edges.x,edges.y));
+        float grit=lime.sample(tile,i.world.xz*.4).r;
+        float stain=noise2(i.world.xz*.29);
+        float panel=.90+.15*hash2(floor(bay));
+        float tyrePair=abs(abs(i.world.x-2175.+.26*sin(i.world.z*.096))-.83);
+        float tracks=(1.-smoothstep(.08,.30,tyrePair))*(.3+.7*stain);
+        base*=panel*(.61+.50*grit+.24*stain)*(1.-.32*joint)*(1.-.3*tracks);
+        base*=1.-.26*u.weather.z;
+        rough=mix(.86,.36+.18*stain,u.weather.z);
+    } else if(kind==30) {
+        // Short harbour chop over slower swells. Attenuate the short wavelengths
+        // at distance and reflect the same dusk/cloud sky seen above the quay.
+        float2 p=i.world.xz;
+        float t=u.weather.w;
+        float visible=1.-smoothstep(.14,1.2,length(fwidth(p)));
+        float s=sin(dot(p,float2(.44,.79))+t*.82);
+        float chop=cos(dot(p,float2(2.1,-1.35))+t*1.55+1.2*s)*visible;
+        float nearby=1.-smoothstep(24.,180.,distance(i.world.xz,u.eye.xz));
+        n=normalize(float3((.045*s+.03*chop)*nearby,1.,(.079*s-.027*chop)*nearby));
+        rough=.21+.09*u.weather.x;
+    } else if(kind==1) {
         float3 grain=albedo.sample(tile,i.uv).rgb;
         float weather=noise2(i.world.xz*.54+i.world.y*.03);
         base*=mix(.88,1.12,lime.sample(tile,i.uv*.5).r)*grain*2.0*(.82+.25*weather);
@@ -405,6 +430,20 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rgb=mix(rgb,film,sheen);
     }
     if(kind==4) rgb=mix(rgb,env,.49);
+    if(kind==30) rgb=mix(rgb,env,.24+.43*pow(1.-ndv,3.));
+    if(kind==29) {
+        // Three hooded fixtures along the warehouse wall. Only the outward apron
+        // catches their light. UV.y is in bay spacings, with the middle bay at zero.
+        float bay=clamp(round(i.uv.y),-1.,1.);
+        float2 local=float2(i.uv.x,(i.uv.y-bay)*6.5);
+        float outward=1.-smoothstep(.1,1.,local.x);
+        float pool=outward*exp(-dot((local+float2(1.3,0.))*float2(.31,.55),
+                                     (local+float2(1.3,0.))*float2(.31,.55)));
+        rgb+=pool*u.sunlight.w*base*float3(1.42,.98,.49);
+        float grain=noise2(i.world.xz*.83);
+        rgb=mix(rgb,env,.14*u.weather.z*(.4+.6*grain)*pow(1.-ndv,2.));
+    }
+    if(kind==31) rgb=mix(rgb,env,.32)+u.sunlight.w*float3(.54,.32,.14);
     // A second dielectric interface sits above the pigmented automotive finish.
     if(kind==10) {
         float coat=.042+.958*pow(1.-ndv,5.);
