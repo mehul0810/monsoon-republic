@@ -71,7 +71,8 @@ public enum RegionalAtlas {
   public static func shoreline(_ x: Float) -> Float {
     let natural: Float = 540+65*sin(x/670)+41*cos(x/319)
     let apron: Float = max(0,max(1810-x,x-2360))
-    return min(natural,448+apron*0.85)
+    let wharf = max(0,max(berthLip.lower.x-x,x-berthLip.upper.x))
+    return min(natural,448+apron*0.85,berthLip.upper.y+0.5+wharf*0.75)
   }
   public static func bank(_ p:Point) -> Float {
     min(shoreline(p.x)-p.y,
@@ -80,6 +81,11 @@ public enum RegionalAtlas {
   }
   public static func waterLevel(_ p: Point) -> Float { -4+max(0,-p.y-260)*0.012 }
   private static func mix(_ a: Float,_ b: Float,_ t: Float) -> Float { a+(b-a)*min(1,max(0,t)) }
+  // The poured berth deck is cut into the existing coast. Its offshore face sits
+  // on a 10 m terrain edge, so the rendered mesh and walking surface agree.
+  public static let berthLip = Bounds([2110,439.6],[2230,440])
+  public static let berthDeck: Float = -1.15
+
   public static func ground(_ p: Point) -> Float {
     let edge=max(abs(p.x),abs(p.y))-250
     if edge<=0 { return 0 }
@@ -100,7 +106,12 @@ public enum RegionalAtlas {
     let route=carriageway(p)
     // In the river corridor the carriageway is an independent bridge deck.
     let shaped=mix(route.height-0.16,natural,(route.distance-20)/(north>0.1 ? 115 : 50))
-    return mix(natural,shaped,(bank-5)/35)
+    let original = mix(natural,shaped,(bank-5)/35)
+    if p.y >= 360 && p.y <= 440 && p.x >= 2090 && p.x <= 2250 {
+      let across = min(simd_smoothstep(2090,2110,p.x),1-simd_smoothstep(2230,2250,p.x))
+      return mix(original, berthDeck, across*simd_smoothstep(360,400,p.y))
+    }
+    return original
   }
   /// Barycentric height of the exact 10 m triangles emitted by RegionalScenery.
   public static func meshGround(_ p:Point) -> Float {

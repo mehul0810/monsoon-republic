@@ -24,7 +24,7 @@ public enum DistrictLayout {
 
     public static func loadRegion() throws -> StreetLayout {
         let city = try loadQuarter()
-        return StreetLayout(footprint: RegionalAtlas.bounds, buildings: city.buildings + RegionalAtlas.sites.map(\.bounds),
+        return StreetLayout(footprint: RegionalAtlas.bounds, buildings: city.buildings + RegionalAtlas.sites.map(\.bounds) + [RegionalAtlas.berthLip],
                             playerStart: city.playerStart, carStart: city.carStart, goal: city.goal, interiors: city.interiors)
     }
 

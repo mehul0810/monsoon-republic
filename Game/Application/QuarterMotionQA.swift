@@ -506,8 +506,8 @@ enum QuarterMotionQA {
     var vertexTimings = [[Double]](repeating: [], count: passNames.count)
     var fragmentTimings = [[Double]](repeating: [], count: passNames.count)
     var expectedPassSamples = [Int](repeating: 0, count: passNames.count)
-    func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true) throws {
-      guard export == nil || name != nil else { return }
+    func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true, timingOnly: Bool = false) throws {
+      guard export == nil || name != nil || timingOnly else { return }
       guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
       let encodeStart = ProcessInfo.processInfo.systemUptime
       let reflected = try renderer.encode(state, into: image, command: cmd, profiler: profiler,
@@ -562,6 +562,19 @@ enum QuarterMotionQA {
       try RegionalSurvey.drive(layout) { state, name in
         try render(state,name)
         print("\(name) · \(renderer.regionalBudget.sectors) resident sectors · \(renderer.regionalBudget.bytes) geometry bytes")
+      }
+      try RegionalSurvey.harbourArrival(layout) { state, name in
+        try render(state,name)
+        if name.hasPrefix("quay-sector-") { return }
+        let start = timings.count
+        for _ in 0..<24 { try render(state,nil,timingOnly:true) }
+        let warm = Array(timings[start...])
+        timings.removeSubrange(start...)
+        guard warm.count == 24, let stats = FrameStatistics(milliseconds:warm,budget:1000/60) else {
+          throw Failure.gpu
+        }
+        print(String(format:"%@ · 24 warm GPU commands · p50 %.3f, p95 %.3f, max %.3f ms · %d sector geometry bytes",
+                     name,stats.medianMilliseconds,stats.p95Milliseconds,stats.maxMilliseconds,renderer.regionalBudget.bytes))
       }
       try RegionalSurvey.meetResidents(layout) { try render($0,$1) }
       if let stats=FrameStatistics(milliseconds:timings,budget:1000/60) {

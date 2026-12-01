@@ -71,19 +71,19 @@ Before the city expansion, three alternating packaged 219-command offscreen 4K r
 
 ### Scanned asphalt
 
-On the M1 Max, both packaged builds completed the same 265-command shop and driving
+On the M1 Max, the baseline and pre-integration road candidate completed the same 265-command shop and driving
 route at 3840 × 2160. These consecutive offscreen runs give the following GPU times.
 
 | Game build | Median | p95 | Maximum |
 | --- | ---: | ---: | ---: |
 | 1.4.9 (23) | 5.857 ms | 7.512 ms | 18.223 ms |
-| 1.4.10 (24) | 5.866 ms | 7.088 ms | 17.460 ms |
+| Road candidate `36b969c` | 5.866 ms | 7.088 ms | 17.460 ms |
 
 At the end of the regional survey, reported Metal allocation rose from 579.4 to
 590.2 MiB. The new pair of 1024² RGBA8 maps occupies 8 MiB before mipmaps.
 The timing comparison consists of one run per build.
 
-The 1.4.10 native replay then presented one warm-up lap and three recorded laps
+The same road candidate's native replay presented one warm-up lap and three recorded laps
 with a fixed 3840 × 2160 drawable. All 8,367 submissions produced valid timestamps.
 Across 8,366 intervals, the median, p95 and p99 were 16.667 ms and the maximum
 was 16.683 ms. Thermal samples stayed nominal. Peak sampled process footprint

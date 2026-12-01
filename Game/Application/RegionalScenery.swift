@@ -23,13 +23,26 @@ extension QuarterStreetscape {
         let band=Int(floor((a.y+2*sin(center.x/79))/3.6)) & 3
         green = [V3(0.30,0.38,0.17),V3(0.37,0.40,0.21),V3(0.25,0.32,0.14),V3(0.40,0.37,0.20)][band]
       } else { green = center.x < -1350 ? [0.21,0.31,0.16] : [0.35,0.36,0.24] }
-      terrainTriangle(a,b,c,green)
-      terrainTriangle(a,c,d,green)
+      let onApron = (2110..<2230).contains(center.x) && (370..<440).contains(center.y)
+      let finish: Finish = onApron ? .quaySlab : .cement
+      let tint: V3 = onApron ? [0.33,0.315,0.28] : green
+      if center.y == RegionalAtlas.berthLip.upper.y+step/2 &&
+          center.x > RegionalAtlas.berthLip.lower.x && center.x < RegionalAtlas.berthLip.upper.x {
+        let bed = RegionalAtlas.waterLevel(center)-0.65
+        let lowA=V3(a.x,bed,a.z), lowD=V3(d.x,bed,d.z)
+        terrainTriangle(lowA,b,c,tint,finish)
+        terrainTriangle(lowA,c,lowD,tint,finish)
+      } else {
+        terrainTriangle(a,b,c,tint,finish)
+        terrainTriangle(a,c,d,tint,finish)
+      }
       // Only emit water where a local bank touches this cell. The underlying bank
       // intersects the water surface, trimming it to the shoreline in the depth pass.
       if bank<8 {
         func water(_ p: V3) -> V3 { [p.x,RegionalAtlas.waterLevel([p.x,p.z]),p.z] }
-        quad(water(a),water(b),water(c),water(d),.window,[0.075,0.29,0.29])
+        let port = (1660...2450).contains(center.x) && center.y > 400
+        quad(water(a),water(b),water(c),water(d),port ? .harbourWater : .window,
+             port ? [0.044,0.129,0.122] : [0.075,0.29,0.29])
       }
     }}
     let road=RegionalAtlas.road
@@ -78,6 +91,7 @@ extension QuarterStreetscape {
       }
     }
     for site in RegionalAtlas.sites where owns(site.center) { regionalSite(site) }
+    if owns(RegionalAtlas.berthLip.lower) { sagarBerth() }
     let cellsX=Int(floor(origin.x/32))...Int(floor((origin.x+size)/32))
     let cellsZ=Int(floor(origin.y/32))...Int(floor((origin.y+size)/32))
     for z in cellsZ { for x in cellsX {
@@ -124,9 +138,15 @@ extension QuarterStreetscape {
       }
     }
   }
-  private mutating func terrainTriangle(_ a: V3,_ b: V3,_ c: V3,_ color: V3) {
+  private mutating func terrainTriangle(_ a: V3,_ b: V3,_ c: V3,_ color: V3, _ finish: Finish) {
     let normal=simd_normalize(simd_cross(b-a,c-a))
-    for p in [a,b,c] { batches[.cement,default:[]].append(QuarterVertex(p,normal,[p.x/3,p.z/3],color)) }
+    for p in [a,b,c] {
+      let lamp = RegionalAtlas.transitShedCenter + SIMD2(Self.shedLampOffset.x,Self.shedLampOffset.z)
+      let uv = finish == .quaySlab
+        ? SIMD2(p.x-lamp.x,(p.z-lamp.y)/Self.shedBaySpacing)
+        : SIMD2(p.x/3,p.z/3)
+      batches[finish,default:[]].append(QuarterVertex(p,normal,uv,color))
+    }
   }
   private mutating func regionalSite(_ site: RegionalAtlas.Site) {
     let p=site.center, size=site.bounds.upper-site.bounds.lower, h=site.height
@@ -177,7 +197,12 @@ extension QuarterStreetscape {
         let d=Float(i)*2.2-max(size.x,size.y)/2+1.1
         block(alongX ? d : 0,h+0.36,alongX ? 0 : d,1.20,0.72,1.20,.castConcrete,stone)
       }
+    case .transitShed:
+      sagarShed(site)
+    case .freightStack:
+      sagarFreight(site)
     case .crane:
+      if p.x > 2150 { sagarCrane(at: [p.x,RegionalAtlas.meshGround(p),p.y]); return }
       block(0,h/2,0,1.6,h,2.3,.metal,[0.48,0.26,0.12])
       block(6.4,h,0,22,1.24,2.6,.metal,[0.55,0.34,0.15])
       block(14,h-4,0,0.15,7,0.15,.metal,teal)
