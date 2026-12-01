@@ -127,3 +127,40 @@ intervals/s. The 1.4.11 control on the same Mac had a 16.667 ms p99 and
 25.000 ms maximum. Thermal samples stayed nominal. Earlier 1.4.12 candidates
 returned two to four invalid timestamps per completed run. The capture rejected
 them. The valid run measures this prepared route on one M1 Max.
+
+## Kesar Pass terrain, 1.4.13 (27)
+
+The signed game completed the 53,006-step Sagar Harbour to Kesar drive and
+the on-foot exit. The table gives offscreen Metal command times on the same
+M1 Max. Each cell is the median / p95 from 24 warmed commands at one fixed
+3840 × 2160 pose. The 1.4.12 control used the same measurement code and
+produced the same 34 survey PNGs, byte for byte, as the packaged 1.4.12.
+
+| Pose | 1.4.12 GPU | 1.4.13 GPU | 1.4.12 CPU encode | 1.4.13 CPU encode |
+| --- | ---: | ---: | ---: | ---: |
+| Kesar, in the car | 3.994 / 6.152 ms | 3.967 / 4.213 ms | 0.217 / 0.257 ms | 0.168 / 0.188 ms |
+| Kesar, on foot | 4.329 / 5.642 ms | 4.304 / 4.358 ms | 0.202 / 0.260 ms | 0.173 / 0.217 ms |
+
+At those poses the 25 active sectors and distant ridge occupied 7,673,088
+bytes of geometry, up from 7,103,616. The two 1024² rock maps add 8 MiB
+before mipmaps. At the end of the survey Metal reported 633.8 MiB allocated
+in the new build and 622.5 MiB in the instrumented control. Each timing
+distribution comes from a single run.
+
+A separate Release-mode CPU comparison constructed the same 25 Kesar sectors
+twice to warm up, then ten times per revision. Median construction time for
+all 25 rose from 5.992 to 6.270 ms. Peak time rose from 6.593 to 6.985 ms.
+Emitted vertex counts were 108,120 and 108,636 respectively. The harness
+consumed the generated meshes and excluded Metal upload and presentation.
+
+The signed game at `de122d1` also completed the 265-command 4K shop and driving
+route through the normal input mapper. GPU median was 6.056 ms, p95 was
+7.677 ms and maximum was 40.793 ms. The maximum exceeded a 16.67 ms frame
+budget. A separate 315-pose turning capture at 1024 × 576 measured 3.815 ms
+median and 4.726 ms p95 on the GPU, with CPU encoding at 0.219 / 0.266 ms.
+
+The windowed replay at the preceding gameplay commit `271ef06` presented all
+8,367 recorded 3840 × 2160 drawables on the same Mac. Across 8,366 intervals,
+the median, p95 and p99 were 16.667 ms and the maximum was 25.000 ms.
+The final `de122d1` window replay lost focus and the recorder rejected it.
+Window pacing for that exact revision remains unverified.
