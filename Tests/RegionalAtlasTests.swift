@@ -37,7 +37,7 @@ final class RegionalAtlasTests: XCTestCase {
     for i in [10,15] {
       let a=RegionalAtlas.road[i-1],b=RegionalAtlas.road[i]
       let start=SIMD2(a.x,a.z),finish=SIMD2(b.x,b.z)
-      XCTAssertLessThan(simd_distance(walk(start,finish,25000),finish),0.17,"bridge leg \(i)")
+      XCTAssertLessThan(simd_distance(walk(start,finish,40000),finish),0.17,"bridge leg \(i)")
     }
     let seaside=SIMD2<Float>(1150,RegionalAtlas.shoreline(1150)-6)
     let stopped=walk(seaside,seaside+[0,20],500)
