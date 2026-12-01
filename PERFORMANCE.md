@@ -268,3 +268,32 @@ the higher tails in the earlier signed-build comparison unresolved.
 The separate 315-pose turning replay in 1.4.16 measured 3.687 ms median and
 4.429 ms p95 at 1024 × 576. These serial offscreen measurements exclude
 display presentation. Some 4K commands exceeded the 16.67 ms frame budget.
+
+## Varsha Tea greetings and service walls, 1.4.17 (31)
+
+An accepted greeting gives Kavya a brief look at the speaker. Tests exercise
+both sides at Dev’s doorway, the short delivery reply on the pavement, a
+shorter regional speaker, and mouse or movement taking control during the
+reply. A fixed-camera native replay captures the same doorway interaction at
+30 fps. The player camera starts 1.574 radians away from the speaker. The
+camera and player position stay under player control throughout the greeting.
+
+The offline hand diagnostic found zero triangle crossings against clothing or
+non-adjacent skin, or within the selected hands, across 960 synthetic poses
+and 710 controller samples. These include 100 samples of the greeting and
+departure. The smallest measured distance from a queried hand vertex to the
+tested torso or garment surfaces in the controller samples was 12.57 mm.
+Intersections between sampled instants remain unmeasured.
+
+The tile and menu add 820 triangles to two existing district material batches.
+Three alternating runs of each signed build completed the same playable
+shop, tea, car and marker route on an Apple M1 Max. Each run sampled 265 GPU
+commands at 3840 × 2160 offscreen.
+
+| Game build | GPU p50 range | GPU p95 range | Slowest sampled command |
+| --- | --- | --- | --- |
+| 1.4.16 (30) | 7.505–11.551 ms | 11.908–18.031 ms | 26.996 ms |
+| 1.4.17 (31) | 6.085–9.789 ms | 7.742–13.499 ms | 23.792 ms |
+
+Both builds exceeded the 16.67 ms frame budget on individual commands.
+Run-to-run variation limits attribution. Display presentation was excluded.

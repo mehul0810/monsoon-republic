@@ -11,6 +11,7 @@ enum QuarterMotionQA {
   static func replay(
     layout: StreetLayout, route: Route = .captureStudies,
     eachStep: ((QuarterSession, StreetRouteObjective) throws -> Void)? = nil,
+    glanceSample: ((QuarterSession, Int, QuarterViewpoint) throws -> Void)? = nil,
     sample: (QuarterSession, String?) throws -> Void
   ) throws {
     let captureStudies = route == .captureStudies
@@ -69,6 +70,35 @@ enum QuarterMotionQA {
       try steps(36, "prompt")
       guard case .greet(.dev) = s.interaction, objective.stage == .visitRoom,
         s.scene.player.position.x < room.bounds.lower.x else { throw Failure.route }
+      if let glanceSample {
+        // A separate copy keeps the normal visit route intact. The observer
+        // stays fixed as the real controller greets, pauses and backs away.
+        var visitor = s
+        let p = visitor.scene.player.position
+        let forward = visitor.scene.player.forward
+        let side = SIMD2(-forward.y, forward.x)
+        let target = V3(p.x, QuarterSession.floor(at: p) + 1.37, p.y)
+        let offset = forward * 1.75 + side * 0.9
+        let observer = QuarterViewpoint(eye: target + V3(offset.x, 0.08, offset.y), target: target)
+        // Aim the player's camera away from the speaker before the greeting,
+        // so returning to Dev can be distinguished from ordinary camera look.
+        visitor.look(dx: -0.70 / 0.0028, dy: 0)
+        for tick in 0..<200 {
+          if tick == 60 {
+            let toDev = visitor.dev.position - visitor.scene.player.position
+            let speakerYaw = atan2(toDev.x, -toDev.y)
+            let separation = abs((speakerYaw - visitor.yaw).remainder(dividingBy: 2 * .pi))
+            guard separation > 0.25 else { throw Failure.route }
+            print(String(format: "Dev glance study · camera/speaker yaw separation %.3f rad", separation))
+            visitor.input.key(14, pressed: true)
+          }
+          if tick == 61 { visitor.input.key(14, pressed: false) }
+          if tick == 150 { visitor.input.key(1, pressed: true) }
+          visitor.advance(StreetSimulation.fixedStep)
+          if tick == 61 && !visitor.event.hasPrefix("Dev:") { throw Failure.route }
+          if tick.isMultiple(of: 2) { try glanceSample(visitor, tick / 2, observer) }
+        }
+      }
       try hold(14, 1)
       try steps(15, "gesture")
       try steps(28, "reply")
@@ -686,7 +716,9 @@ enum QuarterMotionQA {
         try render(study, label + "-fitted")
       }
       // Sample the same continuous route used by the optional presentation lap.
-      try replay(layout: layout, route: .doorwayGreeting) { state, name in
+      try replay(layout: layout, route: .doorwayGreeting, glanceSample: { state, frame, observer in
+        try render(state, String(format: "door-glance-%04d", frame), recordTiming: false, observation: observer)
+      }) { state, name in
         guard let name, ["noticed", "prompt", "gesture", "reply", "threshold", "seated"].contains(name) else { return }
         try render(state, "door-greet-" + name)
         if name == "prompt" || name == "reply" {

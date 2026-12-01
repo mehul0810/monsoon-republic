@@ -4,16 +4,16 @@ import simd
 struct RegionalResident {
   let name, job, goal, reply: String
   let start, end: SIMD2<Float>
-  let speed, dwell, phase, patience: Float
+  let speed, dwell, phase, patience, eyeHeight: Float
   /// Both endpoints lie on the same accessible apron or field margin.
   static let roster: [Self] = [
-    .init(name:"Idris",job:"Harbour rigger",goal:"Inspect the quay bollards",reply:"The next launch ties up here at slack water.",start:[2144,383],end:[2160,383],speed:1.13,dwell:7,phase:2,patience:1.3),
-    .init(name:"Elena",job:"Textile designer",goal:"Sketch the old courtyard frontage",reply:"See how the lintel shades the cloth? That's the colour I'm after.",start:[-2144,-1156],end:[-2128,-1156],speed:0.86,dwell:10,phase:12,patience:3.3),
-    .init(name:"Mahesh",job:"Stone craftsperson",goal:"Inspect the Sangam lodge masonry",reply:"You can still see the chisel marks below the coping.",start:[-1351,-1360],end:[-1351,-1348],speed:0.76,dwell:11,phase:1.2,patience:2.8),
-    .init(name:"Lin",job:"Rail commuter",goal:"Check the platform entrance",reply:"I'm waiting for the coast train. It'll be along shortly.",start:[697,-1251],end:[717,-1251],speed:1.22,dwell:14,phase:21,patience:1.8),
-    .init(name:"Bisi",job:"Terrace grower",goal:"Walk the terrace boundary",reply:"The lower field gets the first water. I check its edge each morning.",start:[898,-1303],end:[916,-1303],speed:0.93,dwell:8,phase:7,patience:3.1),
-    .init(name:"Omar",job:"Mountain guide",goal:"Check the pass approach",reply:"The marked road is clear. The high ridge is much steeper.",start:[1839,-2150],end:[1853,-2149],speed:1.04,dwell:9,phase:16,patience:2.4),
-    .init(name:"Sofia",job:"Estuary field observer",goal:"Check the western bridge approach",reply:"Watch the waterline beneath the bridge. It changes through the day.",start:[-1988,-677],end:[-2000,-677],speed:0.82,dwell:12,phase:3,patience:3.4)
+    .init(name:"Idris",job:"Harbour rigger",goal:"Inspect the quay bollards",reply:"The next launch ties up here at slack water.",start:[2144,383],end:[2160,383],speed:1.13,dwell:7,phase:2,patience:1.3,eyeHeight:1.654),
+    .init(name:"Elena",job:"Textile designer",goal:"Sketch the old courtyard frontage",reply:"See how the lintel shades the cloth? That's the colour I'm after.",start:[-2144,-1156],end:[-2128,-1156],speed:0.86,dwell:10,phase:12,patience:3.3,eyeHeight:1.579),
+    .init(name:"Mahesh",job:"Stone craftsperson",goal:"Inspect the Sangam lodge masonry",reply:"You can still see the chisel marks below the coping.",start:[-1351,-1360],end:[-1351,-1348],speed:0.76,dwell:11,phase:1.2,patience:2.8,eyeHeight:1.623),
+    .init(name:"Lin",job:"Rail commuter",goal:"Check the platform entrance",reply:"I'm waiting for the coast train. It'll be along shortly.",start:[697,-1251],end:[717,-1251],speed:1.22,dwell:14,phase:21,patience:1.8,eyeHeight:1.421),
+    .init(name:"Bisi",job:"Terrace grower",goal:"Walk the terrace boundary",reply:"The lower field gets the first water. I check its edge each morning.",start:[898,-1303],end:[916,-1303],speed:0.93,dwell:8,phase:7,patience:3.1,eyeHeight:1.554),
+    .init(name:"Omar",job:"Mountain guide",goal:"Check the pass approach",reply:"The marked road is clear. The high ridge is much steeper.",start:[1839,-2150],end:[1853,-2149],speed:1.04,dwell:9,phase:16,patience:2.4,eyeHeight:1.757),
+    .init(name:"Sofia",job:"Estuary field observer",goal:"Check the western bridge approach",reply:"Watch the waterline beneath the bridge. It changes through the day.",start:[-1988,-677],end:[-2000,-677],speed:0.82,dwell:12,phase:3,patience:3.4,eyeHeight:1.524)
   ]
   struct Pose { var position:SIMD2<Float>;var heading,pace,cycle:Float }
   func scheduled(_ seconds:Float)->Pose {

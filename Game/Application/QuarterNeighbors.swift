@@ -21,6 +21,16 @@ enum QuarterAdult: Int, CaseIterable {
     case .kavya: "Kavya"
     }
   }
+  /// Standing pupil centers in the first idle poses, measured from the sole.
+  var eyeHeight: Float {
+    switch self {
+    case .dev: 1.699
+    case .mei: 1.449
+    case .amara: 1.627
+    case .ritu: 1.518
+    case .kavya: 1.534
+    }
+  }
   var routine: String {
     switch self {
     case .dev: "Tend Varsha Tea and rest on the stool"

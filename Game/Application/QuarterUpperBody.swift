@@ -15,7 +15,7 @@ struct QuarterUpperBody {
 
   mutating func advance(_ dt: Float, acceleration: SIMD2<Float>, facing: Float,
                         turnRate: Float, stride: Float, viewYaw: Float, viewPitch: Float,
-                        reaching: Bool) {
+                        reaching: Bool, speaker: SIMD2<Float>? = nil) {
     let forward = Pose(position: .zero, heading: facing).forward
     let lateral = simd_dot(acceleration, SIMD2(forward.y, -forward.x))
     let longitudinal = simd_dot(acceleration, forward)
@@ -28,8 +28,8 @@ struct QuarterUpperBody {
     // neck rotation while the slower rib cage follows a sustained turn.
     let sideLook = sin(facing - viewYaw)
     let lookYaw = sideLook * (0.64 + 0.21 * sideLook * sideLook)
-    let yaw = max(-0.85, min(0.85, lookYaw - 0.032 * turnRate * stride))
-    let pitch = max(-0.26, min(0.32, (viewPitch - 0.21) * 0.70))
+    let yaw = max(-0.85, min(0.85, (speaker?.x ?? lookYaw) - 0.032 * turnRate * stride))
+    let pitch = max(-0.26, min(0.32, speaker?.y ?? ((viewPitch - 0.21) * 0.70)))
     let sideLoad = max(-1, min(1, lateral / 15))
     let forwardLoad = max(-1, min(1, longitudinal / 15))
     cervical.advance(toward: reaching ? .zero : V3(yaw, pitch, -0.055 * sideLoad),

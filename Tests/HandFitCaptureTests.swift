@@ -101,6 +101,10 @@ final class HandFitCaptureTests: XCTestCase {
       record(state, "steady-" + pace, tick)
     }
     XCTAssertEqual(records.count, 610)
+    try QuarterMotionQA.replay(layout: city, route: .doorwayGreeting, glanceSample: { state, frame, _ in
+      record(state, "doorway-greeting", frame * 2)
+    }) { _, _ in }
+    XCTAssertEqual(records.count, 710)
     if let path {
       let data = try JSONSerialization.data(withJSONObject: records, options: [.sortedKeys])
       try data.write(to: URL(fileURLWithPath: path), options: .withoutOverwriting)

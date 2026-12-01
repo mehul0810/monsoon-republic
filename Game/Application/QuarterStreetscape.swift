@@ -247,6 +247,7 @@ struct QuarterStreetscape {
         wall(room.doorway, 2.85, 3.4, .plaster, [0.60, 0.52, 0.39])
         wall(b, 3.4, 3.56, .cement, [0.38, 0.363, 0.317])
         wall(b, 0, 0.037, .shopFloor, [0.30, 0.215, 0.155])
+        teaInterior(room)
         // The tea shop's warm light hangs above the centre aisle.
         for z: Float in [6.5, 7.5] {
           box([16.25, 3.14, z], [0.024, 0.51, 0.024], .metal, iron)

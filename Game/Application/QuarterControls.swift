@@ -90,6 +90,8 @@ struct QuarterSession {
   private(set) var leftPlant: QuarterFootPlant?
   private(set) var rightPlant: QuarterFootPlant?
   private(set) var upperBody = QuarterUpperBody()
+  private var greetingLook: (eyes: V3, until: Float)?
+  private var suppressPendingGlance = false
   var daylightSeconds: Float = 0
   var dusk: Float {
     let phase = daylightSeconds.truncatingRemainder(dividingBy: 720)
@@ -239,10 +241,43 @@ struct QuarterSession {
         ? "Ritu: I’m waiting for the ticket counter." : "Ritu: I’m just checking the queue."
     case .kavya: return
     }
+    // The speaker pauses for the reply. Take one eye point from that accepted
+    // greeting, and release it before the speaker resumes their route.
+    if let at = adult == .dev ? dev.position : walkers.first(where: { $0.adult == adult })?.position {
+      lookAtSpeaker(at, eyeHeight: adult.eyeHeight, duration: hold)
+    }
     encounters[adult.rawValue].pause = hold
     encounters[adult.rawValue].cooldown = hold + 5
     message(reply, spoken: true)
   }
+  private mutating func lookAtSpeaker(_ position: SIMD2<Float>, eyeHeight: Float, duration: Float) {
+    guard !suppressPendingGlance else { return }
+    let eyes = V3(position.x, Self.floor(at: position) + eyeHeight, position.y)
+    greetingLook = (eyes, time + min(1.15, duration))
+  }
+
+  private mutating func speakerAngles() -> SIMD2<Float>? {
+    guard let glance = greetingLook else { return nil }
+    let p = scene.player.position
+    let offset = SIMD2(glance.eyes.x, glance.eyes.z) - p
+    let distance = simd_length(offset)
+    let forward = Pose(position: .zero, heading: facing).forward
+    guard time < glance.until, input.axes == .zero, input.turn == 0,
+          !input.serveTea, jumpHeight == 0, (0.25...2.0).contains(distance),
+          simd_dot(offset, forward) > -0.15 * distance else {
+      greetingLook = nil
+      return nil
+    }
+    let bearing = atan2(offset.x, -offset.y)
+    let turn = atan2(sin(facing - bearing), cos(facing - bearing))
+    // The idle, crouch and squat clips place the pupils at 1.534, 1.205
+    // and 1.080 m respectively. Squat blends over the crouched pose.
+    let crouchedEye = QuarterAdult.kavya.eyeHeight - 0.329 * crouch
+    let eye = Self.floor(at: p) + crouchedEye + squat * (1.080 - crouchedEye)
+    // The rib cage contributes another 23% of the cervical yaw at rest.
+    return [turn / 1.23, atan2(eye - glance.eyes.y, distance)]
+  }
+
   // The service handle faces the shop aisle. Interactions require a reachable,
   // stationary standing pose on that side of the counter.
   static let tap = SIMD2<Float>(19.61, 4.25)
@@ -296,6 +331,11 @@ struct QuarterSession {
   }
   mutating func look(dx: Float, dy: Float) {
     guard dx.isFinite, dy.isFinite else { return }
+    if dx != 0 || dy != 0 {
+      greetingLook = nil
+      // A mouse event can arrive after E but before the simulation consumes it.
+      if input.interact { suppressPendingGlance = true }
+    }
     yaw = (yaw + dx * 0.0028).remainder(dividingBy: 2 * .pi)
     pitch = min(1.07, max(-0.32, pitch + dy * 0.0025))
   }
@@ -305,7 +345,9 @@ struct QuarterSession {
   }
   mutating func focusLost() {
     input.loseFocus()
+    suppressPendingGlance = false
     upperBody = QuarterUpperBody()
+    greetingLook = nil
     leftPlant = nil
     rightPlant = nil
     lastWalkVelocity = .zero
@@ -443,7 +485,12 @@ struct QuarterSession {
     case .unavailable(let reason):
       if !reason.isEmpty { message(reason) }
     case .greetRegional(let i):
-      message(regionalLife.greet(i,time:time),spoken:true)
+      let reply = regionalLife.greet(i, time: time)
+      if let actor = regionalLife.local.first(where: { $0.index == i }) {
+        lookAtSpeaker(actor.pose.position, eyeHeight: RegionalResident.roster[i].eyeHeight,
+                      duration: regionalLife.encounters[i].pause - time)
+      }
+      message(reply, spoken: true)
     case .greet(let adult):
       greet(adult)
     case .leave(let point):
@@ -470,6 +517,7 @@ struct QuarterSession {
       lastWalkVelocity = .zero
       crouch = 0
       upperBody = QuarterUpperBody()
+      greetingLook = nil
       leftPlant = nil
       rightPlant = nil
       squat = 0
@@ -479,6 +527,7 @@ struct QuarterSession {
     }
   }
   private mutating func tick(_ dt: Float) {
+    defer { suppressPendingGlance = false }
     if input.reset {
       var keys = input
       keys.clear()
@@ -492,6 +541,8 @@ struct QuarterSession {
       return
     }
     if input.changeView {
+      suppressPendingGlance = true
+      greetingLook = nil
       input.changeView = false
       if !scene.driving && transfer == nil { shoulderView.toggle() }
     }
@@ -612,9 +663,11 @@ struct QuarterSession {
       facing += min(8 * dt, max(-8 * dt, diff))
     }
     scene.player = Pose(position: p, heading: facing)
+    let glance = speakerAngles()
     upperBody.advance(dt, acceleration: (lastWalkVelocity - previousVelocity) / dt,
                       facing: facing, turnRate: (facing - previousFacing) / dt, stride: stride,
-                      viewYaw: yaw, viewPitch: pitch, reaching: aligningToTap || teaReach > 0)
+                      viewYaw: yaw, viewPitch: pitch, reaching: aligningToTap || teaReach > 0,
+                      speaker: glance)
     if jumpHeight == 0 && landingRecovery == 0 && squat == 0 && !aligningToTap && teaReach == 0 {
       let sample = QuarterGaitSample(self)
       leftPlant = QuarterFootPlant.advance(leftPlant, root: scene.player, gait: sample, leg: 0)
