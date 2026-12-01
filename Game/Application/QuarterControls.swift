@@ -48,6 +48,10 @@ struct QuarterInput {
   var axes: SIMD2<Float> { [down(2, 124) - down(0, 123), down(13, 126) - down(1, 125)] }
   var serveTea: Bool { held.contains(3) }  // F
   var counterView: Bool { held.contains(5) }  // G
+  var phone: Bool { held.contains(35) }  // P
+  mutating func cancelPhone() {
+    if held.remove(35) != nil { suppressed.insert(35) }
+  }
   var turn: Float { down(7) - down(12) }
   var squat: Bool { held.contains(6) }  // Z
   var crouch: Bool { control || held.contains(8) }
@@ -101,6 +105,26 @@ struct QuarterSession {
   private var idrisGestureDuration: Float = 0
   private(set) var kavyaGreetingWeight: Float = 0
   private(set) var idrisGreetingWeight: Float = 0
+  private let phoneAvailable: Bool
+  private var phoneProgress: Float = 0
+  private(set) var phoneFraming: Float = 0
+  var phonePoseWeight: Float { phoneProgress * phoneProgress * (3-2*phoneProgress) }
+  var phoneIsHeld: Bool {
+    phoneAvailable && input.phone && !scene.driving && transfer == nil && input.axes == .zero && input.turn == 0
+      && !input.crouch && !input.squat && !input.serveTea && jumpHeight == 0
+      && crouch < 0.05 && squat < 0.05 && simd_length_squared(lastWalkVelocity) < 0.04
+      && gestureStarted == nil && kavyaGreetingWeight < 0.02 && idrisGreetingWeight < 0.02
+  }
+  var phoneWeatherCode: Int {
+    if weather.rain >= 0.65 { return 3 }
+    if weather.rain >= 0.15 { return 2 }
+    if weather.cover >= 0.6 { return 1 }
+    return 0
+  }
+  var phoneReadout: String {
+    let conditions = ["Clear", "Cloudy", "Rain", "Heavy rain"]
+    return cityClock.display + " · " + conditions[phoneWeatherCode]
+  }
   private var suppressPendingGlance = false
   var daylightSeconds: Float = 0
   var kavyaClimate = CastClimate()
@@ -319,6 +343,26 @@ struct QuarterSession {
     if age >= 2.1 { gestureStarted = nil }
   }
 
+  private mutating func advancePhone(_ dt: Float, jumped: Bool) {
+    guard phoneAvailable else { return }
+    if scene.driving || transfer != nil {
+      input.cancelPhone()
+      phoneProgress = 0
+      phoneFraming = 0
+      return
+    }
+    let interrupted = input.axes != .zero || input.turn != 0 || input.crouch || input.squat
+      || input.serveTea || jumped || jumpHeight > 0
+    if interrupted { input.cancelPhone() }
+    // An accepted greeting completes before the handset starts moving.
+    // Clear the glance only once that response has finished.
+    if phoneIsHeld { greetingLook = nil }
+    let rate: Float = phoneIsHeld ? 1/0.45 : (interrupted ? 1/0.12 : 1/0.35)
+    phoneProgress = min(1,max(0,phoneProgress + dt * rate * (phoneIsHeld ? 1 : -1)))
+    phoneFraming += (phonePoseWeight-phoneFraming) * min(1,dt*6)
+    if phonePoseWeight == 0 && phoneFraming < 0.001 { phoneFraming = 0 }
+  }
+
   private mutating func speakerAngles() -> SIMD2<Float>? {
     guard let glance = greetingLook else { return nil }
     let p = scene.player.position
@@ -388,8 +432,9 @@ struct QuarterSession {
   static let lowSpeedSteeringLock: Float = 0.57
   static let axle: Float = 2.52
   static let tire: Float = 0.318
-  init(_ layout: StreetLayout) {
+  init(_ layout: StreetLayout, phoneAvailable: Bool = PhotoCastPreview.enabled) {
     self.layout = layout
+    self.phoneAvailable = phoneAvailable
     scene = StreetSimulation(layout: layout).snapshot
     scene.player.heading = facing
   }
@@ -417,6 +462,8 @@ struct QuarterSession {
     gestureStarted = nil
     kavyaGreetingWeight = 0
     idrisGreetingWeight = 0
+    phoneProgress = 0
+    phoneFraming = 0
     leftPlant = nil
     rightPlant = nil
     lastWalkVelocity = .zero
@@ -777,6 +824,8 @@ struct QuarterSession {
     landingRecovery = max(0, landingRecovery - dt)
     eventTime = max(0, eventTime - dt)
     if var active = transfer {
+      phoneProgress = 0
+      phoneFraming = 0
       let previous = active.progress
       active.progress = min(1, active.progress + dt / (active.entry?.duration ?? 0.82))
       if let entry = active.entry {
@@ -793,10 +842,16 @@ struct QuarterSession {
     }
     if input.interact {
       input.interact = false
+      input.cancelPhone()
+      phoneProgress = 0
       interact()
-      if transfer != nil { return }
+      if transfer != nil {
+        phoneFraming = 0
+        return
+      }
     }
     advanceGreetingGesture(dt, jumped:jumpPressed)
+    advancePhone(dt, jumped:jumpPressed)
     yaw += input.turn * dt * 2
     if input.turn != 0 { input.gazeFollowsTravel = false }
     updateTea(dt)
@@ -892,7 +947,11 @@ struct QuarterSession {
       facing += min(8 * dt, max(-8 * dt, diff))
     }
     scene.player = Pose(position: p, heading: facing)
-    let glance = speakerAngles()
+    // The held handset sits to Kavya's right and below her eyes. Match the
+    // signed speaker-angle convention and let the existing neck and head
+    // dampers carry the glance into and out of the phone pose.
+    let phoneGlance = SIMD2<Float>(-0.52,0.32) * phonePoseWeight
+    let glance = speakerAngles() ?? (phonePoseWeight > 0 ? phoneGlance : nil)
     // Anticipate the requested direction. When collision clips a step, look
     // along the traversable part, or straight ahead if the wall stopped it.
     var path = wish

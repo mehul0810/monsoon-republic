@@ -32,6 +32,7 @@ struct QuarterStreetscape {
     case limeRender = 25, castConcrete, firedBrick, distantLand, quaySlab, harbourWater, cabinGlass, regionalGround
     case apartmentWindow = 34
     case sangamWallTile = 42
+    case phoneScreen = 43
     case wovenBamboo = 35
     case sangamTerrazzo = 41
   }

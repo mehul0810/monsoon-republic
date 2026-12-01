@@ -29,7 +29,8 @@ struct PlayUniform {
     interaction = V4.zero, posture = V4.zero, weather = V4.zero, sunlight = V4.zero,
     carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero, bedrock = V4.zero,
     teaMinimum = V4.zero, teaMaximum = V4.zero, roomLight = V4.zero, roomBounds = V4.zero, homeWindow = V4.zero, homeOpening = V4.zero, castClimate = V4.zero,
-    shopBounds = V4.zero, shopDoor = V4.zero, shopCanopy = V4.zero, shopHeight = V4.zero
+    shopBounds = V4.zero, shopDoor = V4.zero, shopCanopy = V4.zero, shopHeight = V4.zero,
+    phonePose = V4.zero
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -119,25 +120,29 @@ struct QuarterViewpoint {
       }
     }
     let near: Float = s.shoulderView ? 1 - drive : 0
+    // The shoulder camera moves to Kavya’s phone side while keeping orbit,
+    // zoom and the existing wall/ceiling sweep available during the check.
+    let phone = near * s.phoneFraming
     let ground = QuarterSession.floor(at: anchor)
     let f = Pose(position: .zero, heading: s.yaw).forward
     let right = SIMD2(-f.y, f.x)
-    let offset: Float = near * 0.225
+    let offset: Float = near * 0.225 + 0.25 * phone
     let lateral = min(
       offset,
       FollowCamera.clearDistance(
         from: anchor, toward: anchor + right * offset, blockers: layout.pedestrianObstacles,
         padding: 0.15))
     let aim = anchor + right * lateral
-    let onFoot = 1.23 - 0.14 * near - 0.37 * s.crouch
+    let onFoot = 1.23 - 0.14 * near - 0.37 * s.crouch + 0.32 * phone
     let target = V3(
       aim.x, ground + (onFoot + s.jumpHeight * 0.68 - s.squat * 0.18) * (1 - drive) + drive, aim.y)
-    let distance = ((3.45 - 0.71 * near) * (1 - drive) + 6.6 * drive) * s.zoomScale
-    let direction = V3(-f.x * cos(s.pitch), sin(s.pitch), -f.y * cos(s.pitch))
+    let distance = ((3.45 - 0.71 * near - 2.10 * phone) * (1 - drive) + 6.6 * drive) * s.zoomScale
+    let pitch = min(1.07, s.pitch + 0.29 * phone)
+    let direction = V3(-f.x * cos(pitch), sin(pitch), -f.y * cos(pitch))
     let arm = FollowCamera.clearDistance(
-      from: aim, toward: aim - f * distance * cos(s.pitch),
+      from: aim, toward: aim - f * distance * cos(pitch),
       blockers: drive == 1 ? layout.buildings : layout.pedestrianObstacles, padding: 0.13)
-    var eye = target + direction * max(0.12, arm / max(0.35, cos(s.pitch)))
+    var eye = target + direction * max(0.12, arm / max(0.35, cos(pitch)))
     eye = FollowCamera.clearEye(
       anchor: aim, target: target, eye: eye, blockers: layout.pedestrianObstacles,
       occluders: occluders)
@@ -161,8 +166,16 @@ struct QuarterViewpoint {
       let ceiling = InhabitedRooms.at(eyeXZ)?.clearHeight ?? 3.4
       eye.y = min(QuarterSession.floor(at:eyeXZ) + ceiling - 0.23, eye.y)
     }
-    if simd_distance(eye, target) < 0.035 { eye = target + direction * 0.035 }
-    return Self(eye: eye, target: target)
+    var lookTarget = target
+    if phone > 0 {
+      // Keep both the hand and face in frame as the player orbits the actor.
+      // Only the look point moves here; the eye has passed the collision sweep.
+      let forward = Pose(position: .zero, heading: s.facing).forward
+      let hand = anchor + forward * 0.22 + SIMD2(-forward.y, forward.x) * 0.21
+      lookTarget += (V3(hand.x, ground + 1.37, hand.y) - target) * phone
+    }
+    if simd_distance(eye, lookTarget) < 0.035 { eye = lookTarget + direction * 0.035 }
+    return Self(eye: eye, target: lookTarget)
   }
 }
 
@@ -208,6 +221,9 @@ final class QuarterPlayRenderer {
   private let photoIdris: WalkingMesh?
   private let photoKavyaGreeting: (any MTLBuffer)?
   private let photoIdrisGreeting: (any MTLBuffer)?
+  private var photoKavyaPhone: (any MTLBuffer)?
+  private var phonePropSkin: (any MTLBuffer)?
+  private var phoneProp: [PlayDraw] = []
   private let pedestrians: [[WalkingMesh]]
   private let outfitPoses: any MTLBuffer
   private let outfitCount: Int
@@ -529,6 +545,25 @@ final class QuarterPlayRenderer {
     reflectedFacades = kit.reflectedFacades
     apartmentRooms = try ApartmentRoomMaps.load(queue: queue, needed: kit.batches[.apartmentWindow] != nil)
     district += try upload(kit)
+    if preview {
+      let url = try DistrictDecoration.quarterResource(playerName,extension:"phone")
+      guard let data = try PhotoPhoneSkin.read(from:url,vertexCount:poseCount) else {
+        throw QuarterDrawError.invalidPose
+      }
+      let kit = PhoneProp.mesh()
+      let count = kit.batches.values.map(\.count).max() ?? 0
+      guard count > 0 else { throw QuarterDrawError.resource }
+      var rigid = Data(data[8..<56])
+      for _ in 0..<count { rigid.append(contentsOf:[255,255,0]) }
+      guard let actor = data.withUnsafeBytes({
+        dev.makeBuffer(bytes:$0.baseAddress!.advanced(by:8),length:data.count-8)
+      }), let prop = rigid.withUnsafeBytes({
+        dev.makeBuffer(bytes:$0.baseAddress!,length:rigid.count)
+      }) else { throw QuarterDrawError.allocation }
+      photoKavyaPhone = actor
+      phonePropSkin = prop
+      phoneProp = try upload(kit)
+    }
     if layout.footprint.contains(PatilWindow.center) { patilBlind = try upload(PatilWindow.blindMesh) }
     if layout.footprint == RegionalAtlas.bounds { ridgeDraws = try upload(.regionalHorizon()) }
   }
@@ -811,13 +846,18 @@ final class QuarterPlayRenderer {
     }
     let hinge = DriverEntry.hinge
     let modelDoor = modelCar * translate(hinge) * rotate(doorAngle, [0, 1, 0]) * translate(-hinge)
+    let phoneData = photoKavyaPhone != nil && s.phonePoseWeight > 0
+      ? V4(s.phonePoseWeight, 0, Float(s.cityClock.minute), Float(s.phoneWeatherCode))
+      : V4.zero
     func scene(_ enc: any MTLRenderCommandEncoder, depthOnly: Bool, uniforms: PlayUniform, rockDepth: simd_float4x4? = nil) {
       enc.setVertexBytes(&joints, length: MemoryLayout<PlayerJointUniform>.stride, index: 5)
       enc.setVertexBuffer(bodyLegWeights, offset:0, index:6)
+      enc.setVertexBuffer(bodyLegWeights, offset:0, index:7)
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
         transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil,
-        scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1], climate: V4 = .zero
+        scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1], climate: V4 = .zero,
+        phone: V4 = .zero
       ) {
         var material = uniforms
         if residentPose {
@@ -837,6 +877,7 @@ final class QuarterPlayRenderer {
         }
         material.model = model
         material.castClimate = climate
+        material.phonePose = phone
         material.phase.z = Float(animatedCount)
         material.phase.w = Float(reflectedFacades.count)
         for item in items where (item.surface.w < 1) == transparent {
@@ -882,8 +923,21 @@ final class QuarterPlayRenderer {
         enc.setVertexBuffer(greeting,offset:0,index:6)
         playerClimate.w = s.kavyaGreetingWeight
       }
-      draw(avatar, modelPlayer, poseCount, climate:playerClimate)
+      if let skin = photoKavyaPhone { enc.setVertexBuffer(skin,offset:0,index:7) }
+      draw(avatar, modelPlayer, poseCount, climate:playerClimate,
+           phone:phoneData)
+      if let skin = phonePropSkin, photoKavyaPhone != nil, s.phonePoseWeight > 0 {
+        enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
+        enc.setVertexBuffer(skin,offset:0,index:7)
+        var handset = phoneData
+        handset.y = 1
+        draw(phoneProp,modelPlayer,0,phone:handset)
+        if activeFit.enabled.x > 0 {
+          enc.setVertexBytes(&activeFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
+        }
+      }
       enc.setVertexBuffer(bodyLegWeights,offset:0,index:6)
+      enc.setVertexBuffer(bodyLegWeights,offset:0,index:7)
       enc.setVertexBuffer(outfitPoses, offset: 0, index: 2)
       enc.setVertexBuffer(outfitLegWeights, offset: 0, index: 4)
       draw(outfit, modelPlayer, outfitCount)

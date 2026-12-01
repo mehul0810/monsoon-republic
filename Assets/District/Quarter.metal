@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct FootFit { float4x4 joints[6]; float4 enabled; };
@@ -106,7 +106,7 @@ void upperBody(thread float3 &p, thread float3 &n, float2 weights,
 
 VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const PackedPose *poses,
                  constant FootFit &fit,device const uchar *legWeights,constant PlayerJointUniform &joints,
-                 device const float4 *greeting) {
+                 device const float4 *greeting,device const float4 *phoneSkin) {
     Vtx a=v[id];float3 p=a.p.xyz,n=a.n.xyz;
     if(u.interaction.w>0) {
         int count=int(u.phase.z);
@@ -173,6 +173,72 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
             }
         }
     }
+    if(u.phonePose.x>0. && u.motion.w<.001) {
+        // The handset uses the same two-joint transform as the arm. Finger
+        // curl is a soft hand-only deformation around the sampled idle wrist.
+        device const uchar *weights=(device const uchar *)(phoneSkin+3);
+        float shoulder=float(weights[id*3])/255.;
+        float elbow=float(weights[id*3+1])/255.;
+        float hand=float(weights[id*3+2])/255.;
+        float weight=clamp(u.phonePose.x,0.,1.);
+        // The grasp closes first. The handset emerges from the closed hand
+        // and contracts into it during stow, avoiding fingers through glass.
+        float grip=smoothstep(0.,.20,weight);
+        if(u.phonePose.y>.5) {
+            float3 center=phoneSkin[2].xyz+float3(.0023477,-.0922368,.1169055);
+            p=center+(p-center)*smoothstep(.20,.30,weight);
+        }
+        if(hand>0. && u.phonePose.y<.5) {
+            float3 axis=normalize(float3(.02,-.74,.67));
+            float3 base=phoneSkin[2].xyz+axis*.060;
+            float depth=dot(p-base,axis);
+            if(depth>0.) {
+                float3 hinge=float3(1.,0.,0.);
+                float angle=1.20*grip*hand*saturate(depth/.105);
+                float c=cos(angle), sn=sin(angle);
+                float3 d=p-base;
+                p=base+d*c+cross(hinge,d)*sn+hinge*dot(hinge,d)*(1.-c);
+                n=n*c+cross(hinge,n)*sn+hinge*dot(hinge,n)*(1.-c);
+            }
+            // Fit the near side of the curled hand to the back of the handset.
+            // The smooth support fades at its edges and is bounded to 25 mm,
+            // preserving the rest of the hand and the finger webbing.
+            float2 center=phoneSkin[2].xy+float2(.0023477,-.0922368);
+            float2 delta=abs(p.xy-center);
+            float edgeX=1.-smoothstep(.028,.0365,delta.x);
+            float edgeY=1.-smoothstep(.065,.073,delta.y);
+            float rear=phoneSkin[2].z+.1119055;
+            float nearBack=smoothstep(rear-.055,rear-.035,p.z);
+            float lift=min(.025,max(0.,rear-.002-p.z))*edgeX*edgeY*nearBack*grip*hand;
+            p.z+=lift;
+        }
+        if(shoulder>0.) {
+            float3 originalP=p,originalN=n,upperP=p,upperN=n;
+            float3 shoulderAngles=float3(0.,-.50,.12)*weight;
+            rotateJoint(upperP,upperN,phoneSkin[0].xyz,shoulderAngles);
+            p+=shoulder*(upperP-originalP);
+            n+=shoulder*(upperN-originalN);
+            if(elbow>0.) {
+                float3 pivot=phoneSkin[1].xyz,unused=float3(0.,1.,0.);
+                rotateJoint(pivot,unused,phoneSkin[0].xyz,shoulderAngles);
+                float3 bentP=upperP,bentN=upperN;
+                rotateJoint(bentP,bentN,pivot,float3(0.,-1.0*weight,0.));
+                p+=elbow*(bentP-upperP);
+                n+=elbow*(bentN-upperN);
+                float wrist=u.phonePose.y>.5 ? 1. : hand;
+                if(wrist>0.) {
+                    float3 wristPivot=phoneSkin[2].xyz;
+                    float3 scratch=float3(0.,1.,0.);
+                    rotateJoint(wristPivot,scratch,phoneSkin[0].xyz,shoulderAngles);
+                    rotateJoint(wristPivot,scratch,pivot,float3(0.,-1.0*weight,0.));
+                    float3 turnedP=bentP,turnedN=bentN;
+                    rotateJoint(turnedP,turnedN,wristPivot,float3(0.,-.70,.40)*weight);
+                    p+=wrist*(turnedP-bentP);
+                    n+=wrist*(turnedN-bentN);
+                }
+            }
+        }
+    }
     if(fit.enabled.x>0.) {
         float3 baseP=p, baseN=n;
         for(int i=0;i<6;i++) {
@@ -183,8 +249,9 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
             }
         }
     }
-    if(u.phase.z>0. && u.interaction.w==0. && joints.neckPivot.w>0.) {
-        float2 weights = float2(legWeights[id*8+6],legWeights[id*8+7])/255.;
+    if((u.phase.z>0. && u.interaction.w==0. || u.phonePose.y>.5) && joints.neckPivot.w>0.) {
+        float2 weights = float2(0.);
+        if(u.phonePose.y<.5) weights = float2(legWeights[id*8+6],legWeights[id*8+7])/255.;
         upperBody(p,n,weights,joints.bodyMotion,joints.waistAndTurn,joints.neckPivot.xyz,joints.headPivot.xyz,joints.headAngles,
                   joints.skullRotation,joints.skullOrigin.xyz,u.motion.w);
     }
@@ -227,22 +294,25 @@ vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffe
                                constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]],
                                constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]],
                             constant PlayerJointUniform &joints [[buffer(5)]],
-                            device const float4 *greeting [[buffer(6)]]) {
-    return placed(id,v,u,poses,fit,legWeights,joints,greeting);
+                            device const float4 *greeting [[buffer(6)]],
+                            device const float4 *phoneSkin [[buffer(7)]]) {
+    return placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin);
 }
 vertex float4 quarterShadow(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
                             constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]],
                             constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]],
                             constant PlayerJointUniform &joints [[buffer(5)]],
-                            device const float4 *greeting [[buffer(6)]]) {
-    return placed(id,v,u,poses,fit,legWeights,joints,greeting).light;
+                            device const float4 *greeting [[buffer(6)]],
+                            device const float4 *phoneSkin [[buffer(7)]]) {
+    return placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin).light;
 }
 vertex float4 quarterContactDepth(uint id [[vertex_id]], device const Vtx *v [[buffer(0)]],
                                   constant Uniforms &u [[buffer(1)]], device const PackedPose *poses [[buffer(2)]],
                                   constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]],
                             constant PlayerJointUniform &joints [[buffer(5)]],
-                            device const float4 *greeting [[buffer(6)]]) {
-    return placed(id,v,u,poses,fit,legWeights,joints,greeting).position;
+                            device const float4 *greeting [[buffer(6)]],
+                            device const float4 *phoneSkin [[buffer(7)]]) {
+    return placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin).position;
 }
 // Static scan geometry shares one vertex/index pair for all placements of each rock.
 vertex VertexOut quarterRockVertex(uint id [[vertex_id]], uint instance [[instance_id]],
@@ -610,6 +680,63 @@ float quarterShadowVisibility(depth2d<float> map, float2 uv, float reference) {
             high.x*high.y*map.sample_compare(comparison,b,reference))/9.;
 }
 
+// A compact live phone display. Glyphs are analytic so the display stays
+// readable without a per-frame texture upload or a private font asset.
+float phoneSegment(float2 p, float2 a, float2 b, float aa) {
+    float2 delta=b-a;
+    float t=clamp(dot(p-a,delta)/dot(delta,delta),0.,1.);
+    return 1.-smoothstep(.045-aa,.045+aa,length(p-(a+t*delta)));
+}
+float phoneDigit(float2 p, int digit, float aa) {
+    constexpr uint masks[10]={0x3fu,0x06u,0x5bu,0x4fu,0x66u,0x6du,0x7du,0x07u,0x7fu,0x6fu};
+    uint mask=masks[clamp(digit,0,9)];
+    float v=0.;
+    if(mask&1u)  v=max(v,phoneSegment(p,float2(.16,.93),float2(.84,.93),aa));
+    if(mask&2u)  v=max(v,phoneSegment(p,float2(.88,.89),float2(.88,.54),aa));
+    if(mask&4u)  v=max(v,phoneSegment(p,float2(.88,.46),float2(.88,.11),aa));
+    if(mask&8u)  v=max(v,phoneSegment(p,float2(.16,.07),float2(.84,.07),aa));
+    if(mask&16u) v=max(v,phoneSegment(p,float2(.12,.46),float2(.12,.11),aa));
+    if(mask&32u) v=max(v,phoneSegment(p,float2(.12,.89),float2(.12,.54),aa));
+    if(mask&64u) v=max(v,phoneSegment(p,float2(.16,.50),float2(.84,.50),aa));
+    return v;
+}
+float3 phoneDisplay(float2 uv, float minute, float condition) {
+    float3 background=mix(float3(.018,.054,.065),float3(.035,.13,.15),uv.y);
+    int value=int(clamp(floor(minute+.5),0.,1439.));
+    int hour=value/60, minutes=value%60;
+    int digits[4]={hour/10,hour%10,minutes/10,minutes%10};
+    float ink=0.;
+    float aa=max(.018,length(fwidth(uv))*5.);
+    for(int i=0;i<4;i++) {
+        float x=.05+float(i)*.20+(i>=2 ? .10 : 0.);
+        float2 p=(uv-float2(x,.59))/float2(.15,.18);
+        ink=max(ink,phoneDigit(p,digits[i],aa));
+    }
+    float2 colon=abs(uv-float2(.50,.68));
+    float dots=max(1.-smoothstep(.011,.02,length(colon-float2(0,.045))),
+                   1.-smoothstep(.011,.02,length(colon+float2(0,.045))));
+    ink=max(ink,dots);
+    float line=1.-smoothstep(.006,.012,abs(uv.y-.51));
+    background+=line*float3(.07,.13,.13);
+    float2 c=uv-float2(.5,.30);
+    float cloud=max(1.-smoothstep(.068,.082,length(c-float2(-.045,0))),
+                    1.-smoothstep(.083,.098,length(c-float2(.025,.015))));
+    float sun=1.-smoothstep(.052,.065,length(c-float2(-.035,.02)));
+    float drops=0.;
+    for(int i=0;i<3;i++) {
+        float2 center=float2(-.085+float(i)*.085,-.11);
+        drops=max(drops,phoneSegment(c,center+float2(.012,.018),center-float2(.012,.018),.008));
+    }
+    float cloudy=step(.5,condition);
+    float rainy=step(1.5,condition);
+    float heavy=step(2.5,condition);
+    float3 skyIcon=mix(sun*float3(.65,.48,.15),cloud*float3(.42,.53,.53),cloudy);
+    background+=skyIcon+drops*float3(.22,.53,.66)*rainy*(1.+heavy*.35);
+    float charge=step(.83,uv.x)*step(.93,uv.y)*step(uv.x,.94)*step(uv.y,.96);
+    background+=charge*float3(.55,.70,.63);
+    return background+ink*float3(.78,.87,.78);
+}
+
 fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[buffer(1)]],
                              texture2d<float> albedo [[texture(0)]], depth2d<float> shadow [[texture(1)]],
                              texture2d<float> roughMap [[texture(2)]], texture2d<float> complexion [[texture(3)]],
@@ -633,6 +760,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float3 geometricNormal=n;
     float3 sun=u.sunlight.xyz, h=normalize(sun+v);
     float3 base=i.color.xyz;int kind=int(u.surface.z);
+    if(kind==43) return half4(half3(phoneDisplay(i.uv,u.phonePose.z,u.phonePose.w)),1.);
     if(kind==28 && distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
     if(kind==33) {

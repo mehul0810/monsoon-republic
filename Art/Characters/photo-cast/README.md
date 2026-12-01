@@ -16,10 +16,11 @@ blender --background --factory-startup --disable-autoexec "$source_blend" \
 blender --background --factory-startup --disable-autoexec "$source_blend" \
   --python-exit-code 1 --python Scripts/bake-photo-cast.py -- "$stage"
 python3 Scripts/build-photo-greeting.py "$stage" "$stage"
+python3 Scripts/build-photo-phone.py "$stage" "$stage/kavya-photo.phone"
 ```
 
 The exporter requires FFmpeg. Keep each actor's mesh, poses, RGBA maps and
-greeting skin in `Assets/District`, alongside Kavya's foot and look files. Bind sidecars are bake
+greeting skin in `Assets/District`, alongside Kavya's foot, look and phone files. Bind sidecars are bake
 inputs. Each mesh is limited to 4,096 vertices and triangles. The game loads six
 mipmapped 512 px skin maps per actor. The original 4K body and 8K head textures
 remain in the source. The preview garments are opaque fitted surfaces with
@@ -49,3 +50,10 @@ point supports the A/B survey on a Metal-capable Mac.
 MONSOON_PHOTO_CAST=1 MONSOON_PHOTO_CAST_QA=1 .build/release/monsoon-republic \
   --regional-survey --output-dir "$new_capture_directory"
 ```
+
+Hold **P** while standing to check Kavya’s handset. Its face follows the game
+clock and local weather. The shoulder camera eases in while the wide camera
+keeps its normal framing. The private phone skin packs the three idle arm
+pivots and the original right-arm vertex influences. Run the matched idle,
+hold and stow survey with the packaged executable using
+`MONSOON_PHONE_QA=1` and `--regional-survey --output-dir NEW_DIRECTORY`.
