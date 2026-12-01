@@ -242,6 +242,13 @@ Keep inputs and results private; this check does not measure motion or presentat
 
 ## Varsha Quarter acceptance
 
+Use `--benchmark-offscreen 3840 2160 --profile-render-passes` to identify costly parts of the
+scripted route on a Metal device that supports stage boundary timestamps. The optional profile
+reports vertex and fragment distributions and sample counts for the sun shadow, HDR scene, and
+SDR resolve. Run the same command without the flag to measure the uninstrumented command
+distribution. Metal stages can overlap, so their percentiles cannot be added to estimate frame
+time. These runs are serial offscreen and exclude real display presentation.
+
 The packaged executable is `Monsoon Republic.app/Contents/MacOS/monsoon-republic`. Run
 `--district-frames --output-dir NEW_DIRECTORY` for 67 PNGs at 1024 × 576. The scripted
 keys and mouse deltas flow through the playable simulation. The native window and image

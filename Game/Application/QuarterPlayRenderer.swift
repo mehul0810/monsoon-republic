@@ -319,9 +319,10 @@ final class QuarterPlayRenderer {
     }
   }
 
-  func encode(_ s: QuarterSession, into output: any MTLTexture, command: any MTLCommandBuffer)
-    throws
-  {
+  func encode(
+    _ s: QuarterSession, into output: any MTLTexture, command: any MTLCommandBuffer,
+    profiler: SerialRenderPassProfiler? = nil
+  ) throws {
     let w = output.width
     let h = output.height
     guard w > 0, h > 0, w <= 8192, h <= 8192 else { throw QuarterDrawError.allocation }
@@ -513,9 +514,11 @@ final class QuarterPlayRenderer {
     sp.depthAttachment.loadAction = .clear
     sp.depthAttachment.storeAction = .store
     sp.depthAttachment.clearDepth = 1
-    guard let se = command.makeRenderCommandEncoder(descriptor: sp) else {
+    guard profiler?.attach(to: sp, command: command) != false,
+          let se = command.makeRenderCommandEncoder(descriptor: sp) else {
       throw QuarterDrawError.command
     }
+    se.label = "Varsha sun shadow"
     se.setRenderPipelineState(shadowPass)
     scene(se, true)
     se.endEncoding()
@@ -527,9 +530,11 @@ final class QuarterPlayRenderer {
     pass.depthAttachment.loadAction = .clear
     pass.depthAttachment.storeAction = .dontCare
     pass.depthAttachment.clearDepth = 1
-    guard let enc = command.makeRenderCommandEncoder(descriptor: pass) else {
+    guard profiler?.attach(to: pass, command: command) != false,
+          let enc = command.makeRenderCommandEncoder(descriptor: pass) else {
       throw QuarterDrawError.command
     }
+    enc.label = "Varsha HDR scene"
     enc.setRenderPipelineState(air)
     enc.setDepthStencilState(readDepth)
     var sky = u
@@ -557,7 +562,7 @@ final class QuarterPlayRenderer {
         type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: Int(1200 * s.weather.rain))
     }
     enc.endEncoding()
-    guard resolve.encode(source: hdr, output: output, command: command) else {
+    guard resolve.encode(source: hdr, output: output, command: command, profiler: profiler) else {
       throw QuarterDrawError.command
     }
   }

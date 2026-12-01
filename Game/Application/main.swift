@@ -64,11 +64,11 @@ case .doorwayQA(let outputDirectory):
         FileHandle.standardError.write(Data("Doorway QA failed: \(error)\n".utf8))
         exit(1)
     }
-case .benchmark(let width, let height):
+case .benchmark(let width, let height, let profileRenderPasses):
     do {
         guard let appearance else { throw QuarterAppearance.Failure.invalidMaterial }
         let renderer = try QuarterPlayRenderer(layout: layout, art: decoration, appearance: appearance, occluders: cameraOccluders)
-        try QuarterMotionQA.run(renderer: renderer, layout: layout, width: width, height: height, export: nil)
+        try QuarterMotionQA.run(renderer: renderer, layout: layout, width: width, height: height, export: nil, profileRenderPasses: profileRenderPasses)
     } catch {
         FileHandle.standardError.write(Data("Offscreen benchmark failed: \(error)\n".utf8))
         exit(1)

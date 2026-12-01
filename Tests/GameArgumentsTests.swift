@@ -20,6 +20,10 @@ final class GameArgumentsTests: XCTestCase {
         XCTAssertEqual(try GameArguments.parse(["--camera-matrix", "--output-dir", "frames"]), .cameraMatrix(outputDirectory: "frames", trace: false, coverage: false))
         XCTAssertEqual(try GameArguments.parse(["--doorway-qa", "--output-dir", "frames"]), .doorwayQA(outputDirectory: "frames"))
         XCTAssertEqual(try GameArguments.parse(["--benchmark-offscreen", "3840", "2160"]), .benchmark(width: 3840, height: 2160))
+        XCTAssertEqual(try GameArguments.parse(["--benchmark-offscreen", "3840", "2160", "--profile-render-passes"]),
+                       .benchmark(width: 3840, height: 2160, profileRenderPasses: true))
+        XCTAssertThrowsError(try GameArguments.parse(["--benchmark-offscreen", "3840", "2160", "--profile"]))
+        XCTAssertThrowsError(try GameArguments.parse(["--profile-render-passes"]))
         XCTAssertEqual(try GameArguments.parse(["--window-smoke"]), .windowSmoke(intervalsURL: nil))
         XCTAssertEqual(try GameArguments.parse(["--smoke", "--output-dir", "frames"]), .smoke(outputDirectory: "frames"))
         for args in [["--material-qa"], ["--material-qa", "--output-dir", ""], ["--material-qa", "extra"], ["--camera-matrix", "--output-dir", ""], ["--doorway-qa", "--output-dir", ""], ["--doorway-qa", "extra"],

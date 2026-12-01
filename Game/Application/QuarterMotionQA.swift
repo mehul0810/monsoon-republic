@@ -1,4 +1,5 @@
 import AegisCore
+import AegisMetal
 import Foundation
 import Metal
 import MonsoonMissions
@@ -260,7 +261,7 @@ enum QuarterMotionQA {
   }
   static func run(
     renderer: QuarterPlayRenderer, layout: StreetLayout, width: Int, height: Int,
-    export: SmokeFrameExport?
+    export: SmokeFrameExport?, profileRenderPasses: Bool = false
   ) throws {
     let d = MTLTextureDescriptor.texture2DDescriptor(
       pixelFormat: .bgra8Unorm_srgb, width: width, height: height, mipmapped: false)
@@ -270,15 +271,31 @@ enum QuarterMotionQA {
       throw QuarterDrawError.allocation
     }
     var timings = [Double]()
+    let passNames = ["Sun shadow", "HDR scene", "SDR resolve"]
+    let profiler = profileRenderPasses
+      ? try SerialRenderPassProfiler(device: renderer.device, maximumPasses: passNames.count)
+      : nil
+    var vertexTimings = [[Double]](repeating: [], count: passNames.count)
+    var fragmentTimings = [[Double]](repeating: [], count: passNames.count)
+    var profiledCommands = 0
     func render(_ state: QuarterSession, _ name: String?) throws {
       guard export == nil || name != nil else { return }
       guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
-      try renderer.encode(state, into: image, command: cmd)
+      try renderer.encode(state, into: image, command: cmd, profiler: profiler)
       cmd.commit()
       cmd.waitUntilCompleted()
       guard cmd.status == .completed else { throw Failure.gpu }
       let ms = (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
       if ms > 0 && ms.isFinite { timings.append(ms) }
+      if let profiler {
+        let measured = try profiler.readCompletedCommand()
+        guard measured.count == passNames.count else { throw Failure.gpu }
+        profiledCommands += 1
+        for (index, stage) in measured.enumerated() {
+          if let value = stage.vertexMilliseconds { vertexTimings[index].append(value) }
+          if let value = stage.fragmentMilliseconds { fragmentTimings[index].append(value) }
+        }
+      }
       if let export, let name {
         var p = [UInt32](repeating: 0, count: width * height)
         p.withUnsafeMutableBytes {
@@ -315,6 +332,20 @@ enum QuarterMotionQA {
             "Quarter play renderer | %@ | %d×%d offscreen | %d sampled commands | GPU p50 %.3f ms, p95 %.3f, max %.3f",
           renderer.device.name, width, height, stats.count, stats.medianMilliseconds,
           stats.p95Milliseconds, stats.maxMilliseconds))
+    }
+    if profiler != nil {
+      print("Metal stage boundary timings. Stages may overlap.")
+      for (index, pass) in passNames.enumerated() {
+        for (stage, samples) in [("vertex", vertexTimings[index]), ("fragment", fragmentTimings[index])] {
+          if let stats = FrameStatistics(milliseconds: samples, budget: 1000 / 60) {
+            print(String(format: "%@ %@ | %d/%d commands | p50 %.3f ms | p95 %.3f | p99 %.3f | max %.3f",
+                         pass, stage, stats.count, profiledCommands, stats.medianMilliseconds,
+                         stats.p95Milliseconds, stats.p99Milliseconds, stats.maxMilliseconds))
+          } else {
+            print("\(pass) \(stage) | 0/\(profiledCommands) valid samples | unavailable")
+          }
+        }
+      }
     }
     print(
       "Shop, cutting chai, car, marker, exit and reset completed through the playable input mapper."
