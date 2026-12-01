@@ -101,3 +101,29 @@ drawables. Across 139.43 seconds the average was 60.0003 intervals/s, with a
 intervals, 84 exceeded 20 ms. Thermal samples stayed nominal. This measures
 presentation of the prepared route on one M1 Max. The variation matters to
 perceived smoothness even with a 60 Hz average.
+
+## Playable neck and head motion, 1.4.12 (26)
+
+Kavya uses the same vertex counts and eight-byte correction weights as 1.4.11.
+Adding the animated skull pivot costs 864 bytes across the 144 baked keys.
+The renderer composes the two joint rotations once for 1,575 vertices fully
+bound to the skull. Blended vertices retain their two weighted rotations.
+The seven pose vectors occupy a single 112-byte vertex binding per scene pass.
+Matched M1 Max packaged replays measured the following GPU command times.
+
+| Workload | 1.4.11 median / p95 | 1.4.12 median / p95 |
+| --- | --- | --- |
+| 315 turning poses at 1024 × 576 | 2.817 / 7.077 ms | 3.381 / 8.081 ms |
+| 265-command shop and driving route at 3840 × 2160 | 6.434 / 8.439 ms | 6.685 / 8.153 ms |
+
+The turning pass exports PNGs between draws. Its CPU encoding p95 was 0.290 ms
+before and 0.238 ms after. Each number comes from one run of the named workload.
+
+The final signed app at `619dafb` presented one warm-up lap and three recorded
+laps with its drawable fixed at 3840 × 2160. All 8,367 recorded submissions
+produced valid timestamps. Across 8,366 intervals the median, p95 and p99
+were 16.667 ms, the maximum was 33.333 ms and the average was 59.9931
+intervals/s. The 1.4.11 control on the same Mac had a 16.667 ms p99 and
+25.000 ms maximum. Thermal samples stayed nominal. Earlier 1.4.12 candidates
+returned two to four invalid timestamps per completed run. The capture rejected
+them. The valid run measures this prepared route on one M1 Max.
