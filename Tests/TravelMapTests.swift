@@ -16,6 +16,18 @@ final class TravelMapTests: XCTestCase {
     XCTAssertTrue(route.hint(at:target.point,driving:false).contains("Arrived"))
   }
 
+  func testGuidedDistanceFollowsCornersAcrossNearbyFrontages() throws {
+    let destination = try XCTUnwrap(TravelDestination.region.first { $0.id == RegionalShops.sangam.id })
+    let p = destination.point
+    let origin = p+[1,0]
+    var guidance = TravelGuidance(destination:destination,path:[origin,origin+[0,8],p+[0,8],p])
+    guidance.update(at:origin)
+    XCTAssertTrue(guidance.hint(at:origin,driving:false).contains("17 m · Path S"))
+    XCTAssertTrue(guidance.hint(at:p,driving:false).contains("Arrived"))
+    for point in guidance.path.dropFirst() { guidance.update(at:point) }
+    XCTAssertTrue(guidance.hint(at:p,driving:false).contains("Arrived"))
+  }
+
   @MainActor func testBothNativeMapScalesAndKeyboardSelection() throws {
     _ = NSApplication.shared
     let session = QuarterSession(try DistrictLayout.loadRegion())
@@ -82,6 +94,50 @@ final class TravelMapTests: XCTestCase {
     if let directory {
       try XCTUnwrap(indoorBitmap.representation(using:.png,properties:[:])).write(to:directory.appendingPathComponent("home-to-market.png"))
     }
+
+    let nair = try XCTUnwrap(RegionalHomes.homes.first { $0.id == "regional.sangam.courtyard-07" })
+    indoor.scene.player.position = nair.aisle
+    let regional = TravelMapPanel(session:indoor,guidance:nil,footways:nil,onClose:{},onPin:{pin = $0})
+    window.contentView = regional
+    let regionalControls = children(regional)
+    let destinations = try XCTUnwrap(regionalControls.compactMap { $0 as? NSPopUpButton }.first)
+    let provisions = try XCTUnwrap(TravelDestination.region.firstIndex { $0.id == RegionalShops.sangam.id })
+    destinations.selectItem(at:provisions)
+    _ = destinations.sendAction(destinations.action,to:destinations.target)
+    let route = regional.canvas.route
+    XCTAssertEqual(route.first,nair.aisle)
+    XCTAssertEqual(route.last,RegionalShops.sangam.outside)
+    let overview = try XCTUnwrap(regionalControls.compactMap { $0 as? NSButton }.first { $0.title == "Show region" })
+    XCTAssertFalse(overview.isHidden)
+    overview.performClick(nil)
+    XCTAssertTrue(regional.canvas.regionalOverview)
+    overview.performClick(nil)
+    XCTAssertFalse(regional.canvas.regionalOverview)
+    XCTAssertEqual(regional.canvas.route,route)
+    regional.layoutSubtreeIfNeeded()
+    if let directory {
+      let rep = try XCTUnwrap(regional.bitmapImageRepForCachingDisplay(in:regional.bounds))
+      regional.cacheDisplay(in:regional.bounds,to:rep)
+      try XCTUnwrap(rep.representation(using:.png,properties:[:])).write(to:directory.appendingPathComponent("sangam-walk.png"))
+    }
+    let setRegional = try XCTUnwrap(regionalControls.compactMap { $0 as? NSButton }.first { $0.title == "Set destination" })
+    setRegional.performClick(nil)
+    XCTAssertEqual(pin?.path,route)
+    XCTAssertEqual(pin?.destination.id,RegionalShops.sangam.id)
+
+    let far = try XCTUnwrap(TravelDestination.region.firstIndex { $0.id.hasPrefix("regional.foothill") })
+    destinations.selectItem(at:far)
+    _ = destinations.sendAction(destinations.action,to:destinations.target)
+    XCTAssertTrue(regional.canvas.route.isEmpty)
+    XCTAssertTrue(overview.isHidden)
+    var driver = indoor
+    driver.scene.driving = true
+    driver.scene.car.position = RegionalShops.sangam.approachPath[0]
+    let dashboard = TravelMapPanel(session:driver,guidance:nil,footways:nil,onClose:{},onPin:{_ in})
+    let driverPicker = try XCTUnwrap(children(dashboard).compactMap { $0 as? NSPopUpButton }.first)
+    driverPicker.selectItem(at:provisions)
+    _ = driverPicker.sendAction(driverPicker.action,to:driverPicker.target)
+    XCTAssertTrue(dashboard.canvas.route.isEmpty)
 
     closed = false
     let escape = try XCTUnwrap(NSEvent.keyEvent(with:.keyDown,location:.zero,modifierFlags:[],

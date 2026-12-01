@@ -10,7 +10,17 @@ final class TravelMapCanvas: NSView {
   let buildings: [Bounds]
   var scale = TravelMapScale.region
   var destination: TravelDestination?
-  var route: [SIMD2<Float>] = []
+  var route: [SIMD2<Float>] = [] {
+    didSet {
+      let low = route.reduce(origin, simd_min), high = route.reduce(origin, simd_max)
+      let center = (low + high) / 2
+      let size = simd_max((high - low) * 1.55, SIMD2<Float>(80,68))
+      routeBounds = Bounds(center - size / 2, center + size / 2)
+    }
+  }
+  private var routeBounds = RegionalAtlas.bounds
+  /// Show the complete atlas even while local walking directions are selected.
+  var regionalOverview = false { didSet { needsDisplay = true } }
   var onSelect: ((TravelDestination) -> Void)?
   override var isFlipped: Bool { true }
   init(origin: SIMD2<Float>, buildings: [Bounds]) {
@@ -22,7 +32,23 @@ final class TravelMapCanvas: NSView {
     setAccessibilityLabel("Travel map, north up")
   }
   required init?(coder: NSCoder) { nil }
-  private var extent: Bounds { scale == .region ? RegionalAtlas.bounds : CityPlan.bounds }
+  private var localRegion: Bool {
+    scale == .region && !regionalOverview && route.count >= 2
+  }
+
+  private var extent: Bounds {
+    guard scale == .region else { return CityPlan.bounds }
+    guard localRegion else { return RegionalAtlas.bounds }
+    // Expand the shorter axis to use the panel while keeping map metres square.
+    let area = bounds.insetBy(dx:18,dy:16)
+    guard area.width > 0, area.height > 0 else { return routeBounds }
+    let aspect = Float(area.width/area.height)
+    let minimum = routeBounds.upper-routeBounds.lower
+    let height = max(minimum.y,minimum.x/aspect)
+    let half = SIMD2<Float>(height*aspect,height)/2
+    let center = (routeBounds.lower+routeBounds.upper)/2
+    return Bounds(center-half,center+half)
+  }
   private var mapRect: CGRect {
     let area = bounds.insetBy(dx: 18, dy: 16)
     let size = extent.upper - extent.lower
@@ -102,9 +128,34 @@ final class TravelMapCanvas: NSView {
     let road = NSColor(calibratedRed:0.92,green:0.84,blue:0.66,alpha:1)
     let stops: [TravelDestination]
     if scale == .region {
-      Self.terrain?.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-      line(RegionalAtlas.road.map { [$0.x,$0.z] }, color: road, width: 2.4)
-      for footway in RegionalFootways.routes { line(footway.points, color: .white, width: 1) }
+      if localRegion {
+        NSColor(calibratedRed:0.40,green:0.49,blue:0.39,alpha:1).setFill()
+        box.fill()
+      } else {
+        Self.terrain?.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+      }
+      let pixelsPerMetre = box.width / CGFloat(extent.upper.x - extent.lower.x)
+      line(RegionalAtlas.road.map { [$0.x,$0.z] }, color: road,
+           width: localRegion ? max(2.4, pixelsPerMetre * 11) : 2.4)
+      for footway in RegionalFootways.routes {
+        line(footway.points, color: .white.withAlphaComponent(0.85),
+             width: localRegion ? max(1, pixelsPerMetre * 1.6) : 1)
+      }
+      if localRegion {
+        let sidingZ = RegionalAtlas.sangamRailZ
+        line([[280,sidingZ],[1190,sidingZ]], color:.darkGray, width: max(1, pixelsPerMetre * 1.8))
+        for site in RegionalAtlas.sites {
+          let visible = extent
+          guard site.bounds.lower.x < visible.upper.x && site.bounds.upper.x > visible.lower.x
+            && site.bounds.lower.y < visible.upper.y && site.bounds.upper.y > visible.lower.y else { continue }
+          let a = point(site.bounds.lower), b = point(site.bounds.upper)
+          let colour = site.kind == .shop
+            ? NSColor(calibratedRed:0.80,green:0.54,blue:0.36,alpha:1)
+            : NSColor(calibratedRed:0.68,green:0.65,blue:0.55,alpha:1)
+          colour.setFill()
+          NSRect(x:a.x,y:a.y,width:b.x-a.x,height:b.y-a.y).fill()
+        }
+      }
       stops = TravelDestination.region
     } else {
       NSColor(calibratedRed:0.32,green:0.40,blue:0.35,alpha:1).setFill()
@@ -139,7 +190,7 @@ final class TravelMapCanvas: NSView {
       }
       stops = TravelDestination.city
     }
-    for stop in stops { mark(stop.point, radius:scale == .region ? 3.0 : 1.6, color:.white) }
+    for stop in stops where extent.contains(stop.point) { mark(stop.point, radius:scale == .region ? 3.0 : 1.6, color:.white) }
     let gold = NSColor(calibratedRed:1,green:0.80,blue:0.32,alpha:1)
     line(route, color: .black.withAlphaComponent(0.65), width: 4.5)
     line(route, color: gold, width: 2.5)
@@ -159,7 +210,7 @@ final class TravelMapCanvas: NSView {
       diamond.stroke()
     }
     if scale == .region {
-      for stop in stops where stop.kind == "Regional road" {
+      for stop in stops where stop.kind == "Regional road" && extent.contains(stop.point) {
         let p = point(stop.point)
         label(stop.name,at:NSPoint(x:p.x+5,y:p.y-15),size:11)
       }
@@ -169,21 +220,29 @@ final class TravelMapCanvas: NSView {
       let p = point(selected.point)
       label(selected.name,at:NSPoint(x:p.x+6,y:p.y-16),size:11)
     }
-    let distance: Float = scale == .city ? 50 : 1000
+    let distance: Float
+    if localRegion {
+      let width = extent.upper.x - extent.lower.x
+      distance = width < 300 ? 25 : width < 600 ? 50 : width < 1200 ? 100 : 250
+    } else {
+      distance = scale == .city ? 50 : 1000
+    }
     let length = box.width * CGFloat(distance / (extent.upper.x-extent.lower.x))
     let x = box.minX+8, y = box.maxY-8
     NSColor.black.withAlphaComponent(0.8).setFill()
     NSRect(x:x-1,y:y-1,width:length+2,height:4).fill()
     NSColor.white.setFill()
     NSRect(x:x,y:y,width:length,height:2).fill()
-    label(scale == .city ? "50 m" : "1 km",at:NSPoint(x:x,y:y-15),size:10)
+    let scaleLabel = distance >= 1000 ? "1 km" : "\(Int(distance)) m"
+    label(scaleLabel,at:NSPoint(x:x,y:y-15),size:10)
     NSGraphicsContext.restoreGraphicsState()
   }
 
   override func mouseDown(with event: NSEvent) {
     let p = convert(event.locationInWindow, from: nil)
     let locations = scale == .region ? TravelDestination.region : TravelDestination.city
-    let nearest = locations.map { d in
+    guard mapRect.contains(p) else { return }
+    let nearest = locations.filter { extent.contains($0.point) }.map { d in
       let q = point(d.point)
       return (d, hypot(p.x-q.x,p.y-q.y))
     }.min { $0.1 < $1.1 }

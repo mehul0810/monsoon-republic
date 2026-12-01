@@ -80,6 +80,15 @@ enum CityHouseholds {
     "leela": Errand("city.south-health-centre",hour:10,stay:24,activity:"I’m checking the clinic hours before I bring Narayan."),
   ]
 
+  static let regionalErrands: [String:Errand] = [
+    "regional.sangam.courtyard-07.venu": Errand(
+      "regional.sangam.provisions",hour:11,stay:22,
+      activity:"I'm picking up a few things for home. Meera is working today."),
+    "regional.sangam.courtyard-05.urmi": Errand(
+      "regional.sangam.provisions",hour:14,stay:22,
+      activity:"I'm looking for supplies before I head back to the courtyard.")
+  ]
+
   static let families: [Family] = {
     func member(_ id: String, _ name: String, _ age: Int, _ relation: Relation, _ appearance: Appearance,
                 _ job: String? = nil) -> Person {
@@ -128,7 +137,8 @@ struct HouseholdRoutine {
   enum Activity { case atHome, goingToWork, atWork, goingOnErrand, atErrand, goingHome }
   struct Pose {
     let point: SIMD2<Float>
-    let heading, speed, cycle: Float
+    let heading, speed: Float
+    var cycle: Float
     let activity: Activity
   }
   let person: CityHouseholds.Person

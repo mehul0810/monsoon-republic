@@ -69,15 +69,17 @@ enum SangamShopSurvey {
     try sample(walking, "sangam-meera-walking", camera)
 
     let workTime = try clock(.atWork)
-    guard let junction = shop.approachPath.first else {
-      throw HouseholdSurvey.Failure(description: "Missing station footpath to Sangam Provisions")
+    var customer = seeded(home.aisle, workTime)
+    guard let path = RegionalWalkingDirections.route(from: home.aisle, to: shop.outside),
+          path.first == home.aisle, path.last == shop.outside, path.count > 2 else {
+      throw HouseholdSurvey.Failure(description: "Missing directions from the Nair home to Sangam Provisions")
     }
-    var customer = seeded(junction, workTime)
-    let doorway = shop.entry - junction
+    for point in path.dropFirst().dropLast() { try walk(&customer, to: point) }
+    let doorway = shop.entry - customer.scene.player.position
     customer.yaw = atan2(doorway.x,-doorway.y)
     customer.facing = customer.yaw
     try sample(customer, "sangam-provisions-entrance", nil)
-    for point in shop.approachPath.dropFirst() { try walk(&customer, to: point) }
+    try walk(&customer, to: shop.outside)
     try walk(&customer, to: shop.entry)
     guard shop.interior.bounds.contains(customer.scene.player.position) else {
       throw HouseholdSurvey.Failure(description: "Sangam shop threshold was not crossed")
@@ -95,6 +97,29 @@ enum SangamShopSurvey {
       throw HouseholdSurvey.Failure(description: "Sangam seller greeting was not delivered")
     }
     try sample(customer, "sangam-meera-at-counter", nil)
+
+    let visitorID = "regional.sangam.courtyard-07.venu"
+    guard let errand = CityHouseholds.regionalErrands[visitorID], let shelf = shop.browsingPath.last else {
+      throw HouseholdSurvey.Failure(description: "Missing Nair household's provisions errand")
+    }
+    var visit = seeded(shop.outside, errand.arrival-270+1)
+    for point in shop.browsingPath.dropLast() { try walk(&visit,to:point) }
+    try walk(&visit,to:shelf+[0,-1.2])
+    try assertActor(visit,.atWork)
+    guard case .greetHousehold(let shopperID,_) = visit.interaction, shopperID == visitorID else {
+      throw HouseholdSurvey.Failure(description:"Venu was unavailable by the stocked shelves")
+    }
+    visit.input.key(14,pressed:true)
+    visit.advance(StreetSimulation.fixedStep)
+    visit.input.key(14,pressed:false)
+    guard visit.event.contains(errand.activity) else {
+      throw HouseholdSurvey.Failure(description:"Venu's provisions greeting was unavailable")
+    }
+    let center = (shop.seller+shelf)/2
+    let viewpoint = QuarterViewpoint(
+      eye:[shop.entry.x,shop.floorY+1.60,shop.entry.y-2.8],
+      target:[center.x,shop.floorY+0.95,center.y])
+    try sample(visit,"sangam-venu-shopping",viewpoint)
 
     let homeTime = (routine.closes + routine.duration - 270 + 1).truncatingRemainder(dividingBy: 720)
     guard routine.pose(daylightSeconds: homeTime).activity == .atHome else {

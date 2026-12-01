@@ -11,7 +11,7 @@ public enum RegionalShops {
     public let ramp: Bounds
     public let furniture: [Bounds]
     public let outside, entry, aisle, seller, shopper: SIMD2<Float>
-    public let approachPath, sellerPath: [SIMD2<Float>]
+    public let approachPath, sellerPath, browsingPath: [SIMD2<Float>]
   }
 
   public static let ceilingHeight: Float = 2.85
@@ -36,7 +36,9 @@ public enum RegionalShops {
       ramp:Bounds([front - 1.2, center.y - 0.9], [front, center.y + 0.9]),
       furniture:[counter, shelves], outside:outside, entry:entry, aisle:aisle, seller:seller, shopper:shopper,
       approachPath:[[768,center.y], outside],
-      sellerPath:[entry, aisle, [front + 2.6,center.y - 0.7], [front + 4.5,center.y - 0.7], seller])
+      sellerPath:[entry, aisle, [front + 2.6,center.y - 0.7], [front + 4.5,center.y - 0.7], seller],
+      browsingPath:[entry, aisle, [front + 2.6,center.y - 1.0],
+                    [front + 9.8,center.y - 1.0]])
   }()
 
   public static let shops = [sangam]

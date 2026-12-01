@@ -77,16 +77,19 @@ playable character, shop, intersection and driving views without displaying a wi
 Press **M** to open the travel map. Choose the region or Varsha city, click a
 marker or select a named destination, then choose **Set destination**. The
 map pauses play. The city view can plot a pedestrian route to a frontage.
-The HUD gives the remaining direct distance and the direction of the next
-walking waypoint. The regional view shows the highway and local footpaths.
+On regional footpaths in Sangam, the Western Courtyards and the foothills,
+the map can trace a walk between connected frontages, including the way
+out of a home or shop. Choose **Show region** to see the whole atlas.
+The HUD counts down the walking distance and points to the next turn.
+While driving or away from a connected footpath, it shows a direct bearing.
 
 ### Meet a household and follow a seller
 
 Play starts at 09:00. Open the Varsha city map with **M**, select **North iron market** and set the destination. Walk in from the frontage, stand on the customer side of the counter and press **E** when Aarti’s name appears. Her home is **North terraces**, where Ashwin lives. Aarti normally leaves the counter at 16:30, about three minutes and 45 seconds after a fresh start. Stand to the side to watch her walk out. A seller waits if you block the way. One hour on the district clock takes 30 seconds of play. Opening the map pauses the clock.
 
-At **Rain court**, Leon and Mira live with their 18-year-old twins. Greet a family member to hear who lives there. At **Gulmohar court**, Anita and Ravi are an older couple. The regional map also lists family homes at Western Gate, Sangam and the foothills. Across the 33 addresses there are 85 named residents. Eleven work at specific retail addresses and walk there from home. Eleven city residents make separate outings to markets, libraries, schools, clinics and pavilions. Ashwin is at North produce market from about 11:00, or one minute into a new game, until 11:48. Press E to greet him there. The rest of the family members are assigned to their homes. Upper floors, distant scenery and industrial sites outside Varsha have no additional household interiors.
+At **Rain court**, Leon and Mira live with their 18-year-old twins. Greet a family member to hear who lives there. At **Gulmohar court**, Anita and Ravi are an older couple. The regional map also lists family homes at Western Gate, Sangam and the foothills. Across the 33 addresses there are 85 named residents. Eleven work at specific retail addresses and walk there from home. Eleven city residents make separate outings to markets, libraries, schools, clinics and pavilions. Ashwin is at North produce market from about 11:00, or one minute into a new game, until 11:48. Press E to greet him there. Two Sangam residents visit the provisions shop. The other family members stay at their home addresses. Upper floors, distant scenery and industrial sites outside Varsha have no additional household interiors.
 
-In **Sangam Rail Town**, choose **Sangam Provisions** on the regional map. The entrance faces west, toward the path from the station. Meera Nair staffs the counter from 08:00 to 17:00. Press **E** on the customer side to greet her. At closing, step aside and follow her along the paved lane to **Nair home**, where Venu and Anu live.
+In **Sangam Rail Town**, choose **Sangam Provisions** on the regional map. The entrance faces west, toward the path from the station. Meera Nair staffs the counter from 08:00 to 17:00. Press **E** on the customer side to greet her. At closing, step aside and follow her along the paved lane to **Nair home**, where Venu and Anu live. Venu browses the shelves from 11:00 to 11:44 and Urmi Choksi visits from 14:00 to 14:44. You can greet either shopper while Meera staffs the counter.
 
 At the **Patil home in North terraces**, look at the green-framed window
 from inside and press **E** when the blind prompt appears. Watch the room’s

@@ -11,6 +11,7 @@ final class TravelMapPanel: NSView {
   private let detail = NSTextField(labelWithString: "")
   private let follow = NSButton(title: "Set destination", target: nil, action: nil)
   private let clear = NSButton(title: "Clear destination", target: nil, action: nil)
+  private let routeView = NSButton(title: "Show region", target: nil, action: nil)
   private let close = NSButton(title: "Close", target: nil, action: nil)
   private let footways: CityFootways?
   private let driving: Bool
@@ -36,13 +37,15 @@ final class TravelMapPanel: NSView {
     title.font = .systemFont(ofSize: 21, weight: .semibold)
     let spacer = NSView()
     spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
-    let top = NSStackView(views: [title, spacer, scope, close])
+    let top = NSStackView(views: [title, spacer, scope, routeView, close])
     let bottom = NSStackView(views: [picker, follow, clear])
     picker.setAccessibilityLabel("Destination")
     picker.setContentCompressionResistancePriority(.defaultLow,for:.horizontal)
     detail.lineBreakMode = .byTruncatingTail
     detail.font = .systemFont(ofSize: 12)
     detail.textColor = .secondaryLabelColor
+    routeView.target = self
+    routeView.action = #selector(toggleRouteView)
     scope.target = self; scope.action = #selector(changeScope)
     picker.target = self; picker.action = #selector(updateSelection)
     follow.target = self; follow.action = #selector(setTarget)
@@ -108,17 +111,30 @@ final class TravelMapPanel: NSView {
     }
     updateSelection()
   }
+  @objc private func toggleRouteView() {
+    canvas.regionalOverview.toggle()
+    routeView.title = canvas.regionalOverview ? "Show walking route" : "Show region"
+  }
+
   @objc private func updateSelection() {
     guard let location = selected else { return }
     canvas.destination = location
     canvas.route = []
+    if !driving {
+      if location.scale == .region {
+        canvas.route = RegionalWalkingDirections.route(from:canvas.origin,to:location.point) ?? []
+      } else if CityPlan.bounds.contains(canvas.origin) {
+        canvas.route = footways?.route(from:canvas.origin,to:location.point,
+          interiorObstacles: QuarterLandmarks.furniture + QuarterSession.benchLegs
+            + [TeaResident.stool, QuarterSession.serviceCounter]) ?? []
+      }
+    }
+    canvas.regionalOverview = false
+    routeView.title = "Show region"
+    routeView.isHidden = location.scale != .region || canvas.route.count < 2
     var travel: String
-    if location.scale == .city, !driving, CityPlan.bounds.contains(canvas.origin),
-       let path = footways?.route(from:canvas.origin,to:location.point,
-         interiorObstacles: QuarterLandmarks.furniture + QuarterSession.benchLegs
-           + [TeaResident.stool, QuarterSession.serviceCounter]), !path.isEmpty {
-      canvas.route = path
-      let length = zip(path,path.dropFirst()).reduce(Float(0)) { $0 + simd_distance($1.0,$1.1) }
+    if !canvas.route.isEmpty {
+      let length = zip(canvas.route,canvas.route.dropFirst()).reduce(Float(0)) { $0 + simd_distance($1.0,$1.1) }
       travel = "Walking route · \(Int(length.rounded())) m"
     } else {
       let d = simd_distance(canvas.origin,location.point)

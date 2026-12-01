@@ -63,3 +63,127 @@ public enum RegionalFootways {
     return result
   }()
 }
+
+// The regional paths are a small, fixed set of authored segments. Split them at
+// junctions once, then insert the two projections for each walking request.
+extension RegionalFootways {
+  private struct Segment {
+    let start, end: SIMD2<Float>
+    var direction: SIMD2<Float> { end - start }
+
+    func projection(_ point: SIMD2<Float>) -> (point: SIMD2<Float>, fraction: Float) {
+      let d = direction
+      let t = max(0, min(1, simd_dot(point - start, d) / simd_length_squared(d)))
+      return (start + d * t, t)
+    }
+  }
+
+  private static let segments: [Segment] = routes.flatMap { route in
+    zip(route.points, route.points.dropFirst()).compactMap { a, b in
+      simd_distance_squared(a, b) > 0.000001 ? Segment(start: a, end: b) : nil
+    }
+  }
+
+  private static let junctions: [[SIMD2<Float>]] = {
+    var cuts = segments.map { [$0.start, $0.end] }
+    func cross(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float { a.x*b.y - a.y*b.x }
+    for i in segments.indices {
+      let a = segments[i]
+      for j in segments.indices where j > i {
+        let b = segments[j]
+        // Collinear overlaps and branch endpoints are handled explicitly.
+        for point in [a.start, a.end] {
+          if simd_distance_squared(b.projection(point).point, point) < 0.000004 { cuts[j].append(point) }
+        }
+        for point in [b.start, b.end] {
+          if simd_distance_squared(a.projection(point).point, point) < 0.000004 { cuts[i].append(point) }
+        }
+        let divisor = cross(a.direction, b.direction)
+        guard abs(divisor) > 0.00001 else { continue }
+        let offset = b.start - a.start
+        let t = cross(offset, b.direction) / divisor
+        let u = cross(offset, a.direction) / divisor
+        if (0...1).contains(t), (0...1).contains(u) {
+          let intersection = a.start + t * a.direction
+          cuts[i].append(intersection)
+          cuts[j].append(intersection)
+        }
+      }
+    }
+    return cuts
+  }()
+
+  /// Returns a shortest route on connected paving when both points are within
+  /// the clear width of a path. Unconnected settlements return nil.
+  public static func route(from origin: SIMD2<Float>, to destination: SIMD2<Float>) -> [SIMD2<Float>]? {
+    guard origin.x.isFinite, origin.y.isFinite, destination.x.isFinite, destination.y.isFinite else { return nil }
+    func nearest(_ point: SIMD2<Float>) -> (Int, SIMD2<Float>)? {
+      var closest: (Int, SIMD2<Float>, Float)?
+      for (index, segment) in segments.enumerated() {
+        let projected = segment.projection(point).point
+        let distance = simd_distance_squared(projected, point)
+        if distance < (closest?.2 ?? .infinity) { closest = (index, projected, distance) }
+      }
+      // Paving is 0.80 m either side of its center. Leave room for the
+      // controller's 0.28 m collision radius.
+      guard let (index, projected, distance) = closest, distance <= 0.52 * 0.52 else { return nil }
+      return (index, projected)
+    }
+    guard let (firstSegment, first) = nearest(origin),
+          let (lastSegment, last) = nearest(destination) else { return nil }
+    var cuts = junctions
+    cuts[firstSegment].append(first)
+    cuts[lastSegment].append(last)
+    var nodes: [SIMD2<Float>] = []
+    var edges: [[(Int, Float)]] = []
+    func node(_ point: SIMD2<Float>) -> Int {
+      if let index = nodes.firstIndex(where: { simd_distance_squared($0, point) < 0.000004 }) { return index }
+      nodes.append(point)
+      edges.append([])
+      return nodes.count - 1
+    }
+    for (index, segment) in segments.enumerated() {
+      let sorted = cuts[index].sorted { segment.projection($0).fraction < segment.projection($1).fraction }
+      var previous: Int?
+      for point in sorted {
+        let current = node(point)
+        if let previous, current != previous {
+          let length = simd_distance(nodes[previous], nodes[current])
+          edges[previous].append((current, length))
+          edges[current].append((previous, length))
+        }
+        previous = current
+      }
+    }
+    let start = node(first), end = node(last)
+    var distances = [Float](repeating: .infinity, count: nodes.count)
+    var previous = [Int?](repeating: nil, count: nodes.count)
+    var visited = [Bool](repeating: false, count: nodes.count)
+    distances[start] = 0
+    for _ in nodes.indices {
+      guard let current = nodes.indices.filter({ !visited[$0] && distances[$0].isFinite })
+        .min(by: { distances[$0] < distances[$1] }) else { break }
+      if current == end { break }
+      visited[current] = true
+      for (next, length) in edges[current] where distances[current] + length < distances[next] {
+        distances[next] = distances[current] + length
+        previous[next] = current
+      }
+    }
+    guard distances[end].isFinite else { return nil }
+    var path = [nodes[end]]
+    var current = end
+    while current != start {
+      guard let parent = previous[current] else { return nil }
+      current = parent
+      path.append(nodes[current])
+    }
+    path.reverse()
+    if simd_distance_squared(origin, path[0]) > 0.000001 { path.insert(origin, at: 0) }
+    else { path[0] = origin }
+    if simd_distance_squared(destination, path[path.count - 1]) > 0.000001 { path.append(destination) }
+    else if path.count > 1 || destination == origin { path[path.count - 1] = destination }
+    else { path.append(destination) }
+    return path
+  }
+}

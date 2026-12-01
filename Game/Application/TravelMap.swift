@@ -36,17 +36,24 @@ struct TravelGuidance {
   let path: [SIMD2<Float>]
   private(set) var index: Int = 0
   private let preciseThrough: Int?
+  private let metresAfterWaypoint: [Float]
   init(destination: TravelDestination, path: [SIMD2<Float>], preciseThrough: Int? = nil) {
     self.destination = destination
     self.path = path
     self.preciseThrough = preciseThrough
+    var distances = [Float](repeating:0,count:path.count)
+    for i in path.indices.dropLast().reversed() {
+      distances[i] = distances[i+1] + simd_distance(path[i],path[i+1])
+    }
+    metresAfterWaypoint = distances
   }
 
   mutating func update(at position: SIMD2<Float>) {
     while index < path.count {
       // Interior turns and the doorway must not be skipped merely because
       // they are close: a wall or furnishing may lie between waypoints.
-      let radius: Float = preciseThrough.map { index <= $0 } == true ? 0.45 : 3
+      let precise = destination.scale == .region || preciseThrough.map { index <= $0 } == true
+      let radius: Float = precise ? 0.45 : 3
       guard simd_distance_squared(position, path[index]) < radius * radius else { break }
       index += 1
     }
@@ -54,10 +61,15 @@ struct TravelGuidance {
 
   func hint(at position: SIMD2<Float>, driving: Bool) -> String {
     let delta = destination.point - position
-    let distance = simd_length(delta)
-    if distance < 2 { return destination.name + " · Arrived" }
+    let directDistance = simd_length(delta)
     let onFoot = !driving && index < path.count
     let toward = onFoot ? path[index] - position : delta
+    let distance = onFoot ? simd_length(toward) + metresAfterWaypoint[index] : directDistance
+    // A player may take a shortcut or arrive by car with unvisited waypoints.
+    // A regional frontage is only 0.7 m outside its wall; require a closer
+    // approach if the walking route still has turns to go.
+    let arrivalRadius: Float = onFoot && destination.scale == .region && distance >= 2 ? 0.55 : 2
+    if directDistance < arrivalRadius { return destination.name + " · Arrived" }
     let octant = (Int((atan2(toward.x, -toward.y) / (.pi / 4)).rounded()) + 8) % 8
     let compass = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][octant]
     let metres = distance >= 1000 ? String(format: "%.1f km", distance / 1000) : "\(Int(distance.rounded())) m"

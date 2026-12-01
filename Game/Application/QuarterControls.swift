@@ -661,8 +661,43 @@ struct QuarterSession {
         }
       }
       let adjusted = (daylightSeconds - devClockDelay + 720).truncatingRemainder(dividingBy: 720)
+      let householdActors = householdLife.local
+      let otherResidents = regionalLife.local
+      let pedestrians = walkers
+      let carPose = scene.car
+      let walkLayout = layout
       householdLife.update(daylightSeconds: daylightSeconds, observer: observer, devDaylightSeconds: adjusted,
-        player: !scene.driving && transfer == nil ? scene.player.position : nil, step: dt)
+        player: !scene.driving && transfer == nil ? scene.player.position : nil, step: dt) { from, to, id in
+          // The whole sidestep must fit outdoors and be clear of static and
+          // moving blockers. A rejected shoulder preserves the normal wait.
+          guard InhabitedRooms.at(to) == nil,
+                RegionalAtlas.passable(to, radius:0.29),
+                RegionalAtlas.passable((from+to)*0.5, radius:0.29),
+                !KesarOutcrop.blocksWalk(from:from,to:to,radius:0.29),
+                !walkLayout.pedestrianObstacles.contains(where: { $0.contains(to,margin:0.29) }),
+                FollowCamera.clearDistance(from:from,toward:to,blockers:walkLayout.pedestrianObstacles,
+                                           padding:0.29) >= simd_distance(from,to)-0.0001 else { return false }
+          let segment = to-from
+          let lengthSquared = simd_length_squared(segment)
+          func clear(_ point: SIMD2<Float>, _ radius: Float) -> Bool {
+            let t = lengthSquared > 0 ? max(0,min(1,simd_dot(point-from,segment)/lengthSquared)) : 0
+            return simd_distance_squared(point,from+segment*t) >= radius*radius
+          }
+          guard householdActors.allSatisfy({ $0.routine.person.id == id || clear($0.pose.point,0.62) }),
+                otherResidents.allSatisfy({ clear($0.pose.position,0.62) }),
+                pedestrians.allSatisfy({ clear($0.position,0.64) }) else { return false }
+          let forward = carPose.forward
+          let side = SIMD2<Float>(-forward.y,forward.x)
+          func vehicleSpace(_ point: SIMD2<Float>) -> SIMD2<Float> {
+            let relative = point-carPose.position
+            return [simd_dot(relative,side),simd_dot(relative,forward)]
+          }
+          let a = vehicleSpace(from), b = vehicleSpace(to)
+          let carBounds = Bounds([-0.86,-2.17],[0.86,2.17])
+          return !carBounds.contains(b,margin:0.29)
+            && FollowCamera.clearDistance(from:a,toward:b,blockers:[carBounds],padding:0.29)
+              >= simd_distance(a,b)-0.0001
+        }
     }
     advanceNeighbors(dt)
     let jumpPressed = input.jump
