@@ -290,6 +290,14 @@ look, with the eyes staying closer to level. Check both sides for a smooth
 reversal, then look straight ahead and watch the shoulders settle back to
 centre. The `turn-*` sequences exercise this response at each pace.
 
+In the `turn-walk`, `turn-run` and `turn-sprint` sequences, watch the face as
+the player changes direction with the camera held steady. It should lead the
+torso into the turn, then face along the new path. In live play, turn the
+camera with the mouse or Q/X while holding a lateral movement key. Kavya
+should glance away and keep that bearing until the next movement direction.
+`swift test --filter TravelLookTests` covers that input order, walking along
+a blocked counter edge, and full reversals in both Varsha and Kesar.
+
 For a close view of the hands, run `--hand-motion-frames --output-dir NEW_DIRECTORY`.
 The ordinary movement controls take Kavya through a walk, run and sprint. After
 each pace settles, two hip-height cameras track the same two seconds from the

@@ -340,3 +340,29 @@ shop and driving route at 3840 × 2160 on the M1 Max. GPU p95 ranged from
 7.838–8.062 ms in 1.4.18 and 7.767–8.280 ms in 1.4.19. The slowest sampled
 commands were 23.827 ms and 19.748 ms respectively. These are offscreen
 measurements. Window presentation cadence was outside this comparison.
+
+## Looking into movement turns, 1.4.20 (34)
+
+In a 90° right turn with the camera held steady, the face led the torso by
+21.6° after five 60 Hz simulation steps at walking, running and sprinting
+speeds. In 1.4.19 the lead was 0.5–0.8°. After another 62 steps the previous
+build still faced about 60° away from the new path. The new build was within
+0.24° of it. These angles use the composed skull orientation and rib rotation.
+The matched third-person captures show the difference during direction changes.
+All 240 frames of the straight gait sequence matched the previous build.
+
+Across 710 matched controller poses the body positions, stride phases and
+foot-fit transforms agreed. The outfit check found zero sampled hand triangle
+crossings against the tested clothing and non-adjacent skin. The nearest
+queried hand vertex was 12.57 mm away. The signed game also completed the
+53,006-step Harbour-to-Kesar drive.
+
+Three alternating runs of each signed build completed the same shop and
+driving route on an M1 Max at 3840 × 2160. Each sampled 265 GPU commands.
+
+| Build | GPU p50 range | GPU p95 range | Slowest command |
+| --- | --- | --- | --- |
+| 1.4.19 (33) | 6.684–6.736 ms | 8.188–16.247 ms | 21.406 ms |
+| 1.4.20 (34) | 6.664–6.778 ms | 7.976–8.271 ms | 19.356 ms |
+
+These offscreen timings exclude display presentation.

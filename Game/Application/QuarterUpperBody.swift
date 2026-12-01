@@ -15,7 +15,8 @@ struct QuarterUpperBody {
 
   mutating func advance(_ dt: Float, acceleration: SIMD2<Float>, facing: Float,
                         turnRate: Float, stride: Float, viewYaw: Float, viewPitch: Float,
-                        reaching: Bool, speaker: SIMD2<Float>? = nil) {
+                        reaching: Bool, speaker: SIMD2<Float>? = nil,
+                        travelDirection: SIMD2<Float>? = nil) {
     let forward = Pose(position: .zero, heading: facing).forward
     let lateral = simd_dot(acceleration, SIMD2(forward.y, -forward.x))
     let longitudinal = simd_dot(acceleration, forward)
@@ -26,7 +27,16 @@ struct QuarterUpperBody {
     // Looking behind returns smoothly through neutral at the camera's ±π seam.
     // Small glances retain their sensitivity. A full side look recruits more
     // neck rotation while the slower rib cage follows a sustained turn.
-    let sideLook = sin(facing - viewYaw)
+    let sideLook: Float
+    if let path = travelDirection {
+      let side = simd_dot(path, SIMD2(forward.y, -forward.x))
+      if simd_dot(path, forward) < 0 {
+        // Keep looking into a U-turn until the route comes alongside. At the
+        // antipode use the side the movement controller has started turning.
+        let turn = abs(side) > 0.001 ? side : -turnRate
+        sideLook = turn == 0 ? 0 : copysign(1, turn)
+      } else { sideLook = side }
+    } else { sideLook = sin(facing - viewYaw) }
     let lookYaw = sideLook * (0.64 + 0.21 * sideLook * sideLook)
     let yaw = max(-0.85, min(0.85, (speaker?.x ?? lookYaw) - 0.032 * turnRate * stride))
     let pitch = max(-0.26, min(0.32, speaker?.y ?? ((viewPitch - 0.21) * 0.70)))

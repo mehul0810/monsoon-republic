@@ -13,8 +13,11 @@ struct QuarterInput {
   var shift = false
   var option = false
   var control = false
+  // Update on input events so a release and re-press between ticks still counts.
+  var gazeFollowsTravel = false
 
   mutating func key(_ code: UInt16, pressed: Bool, repeated: Bool = false) {
+    let previousAxes = axes
     if !pressed {
       held.remove(code)
       suppressed.remove(code)
@@ -24,8 +27,11 @@ struct QuarterInput {
       if code == 14 { interact = true }
       if code == 15 { reset = true }
     }
+    let nextAxes = axes
+    if nextAxes != .zero && nextAxes != previousAxes { gazeFollowsTravel = true }
   }
   mutating func clear() {
+    gazeFollowsTravel = false
     jump = false
     suppressed.formUnion(held)
     held.removeAll()
@@ -331,6 +337,7 @@ struct QuarterSession {
   }
   mutating func look(dx: Float, dy: Float) {
     guard dx.isFinite, dy.isFinite else { return }
+    if dx != 0 { input.gazeFollowsTravel = false }
     if dx != 0 || dy != 0 {
       greetingLook = nil
       // A mouse event can arrive after E but before the simulation consumes it.
@@ -339,6 +346,7 @@ struct QuarterSession {
     yaw = (yaw + dx * 0.0028).remainder(dividingBy: 2 * .pi)
     pitch = min(1.07, max(-0.32, pitch + dy * 0.0025))
   }
+
   mutating func advance(_ elapsed: Double) {
     let steps = clock.advance(elapsedSeconds: elapsed).fixedSteps
     for _ in 0..<steps { tick(Float(StreetSimulation.fixedStep)) }
@@ -574,6 +582,7 @@ struct QuarterSession {
       interact()
     }
     yaw += input.turn * dt * 2
+    if input.turn != 0 { input.gazeFollowsTravel = false }
     updateTea(dt)
     if scene.driving {
       drive(dt)
@@ -630,16 +639,19 @@ struct QuarterSession {
     }
     let start = scene.player.position
     var p = start
+    var wasBlocked = false
     let height = 1.66 - 0.295 * crouch + jumpHeight
     for axis in 0..<2 {
       var next = p
       next[axis] += motion[axis] * dt
       if clearWalk(next, height: height) { p = next }
+      else if next[axis] != p[axis] { wasBlocked = true }
     }
     let d = p - start
     let previousVelocity = lastWalkVelocity
     lastWalkVelocity = d / dt
-    let velocity = simd_length(d) / dt
+    let travelDistance = simd_length(d)
+    let velocity = travelDistance / dt
     // Cycle distances in the authored stance curves. Advance by actual movement after collision.
     let runWeight = (velocity - Self.walkSpeed) / (Self.runSpeed - Self.walkSpeed)
     let sprintWeight = (velocity - Self.runSpeed) / (Self.sprintSpeed - Self.runSpeed)
@@ -649,13 +661,12 @@ struct QuarterSession {
       ? 1.22 + (2.06 - 1.22) * gaitBlend
       : 2.06 + (2.60 - 2.06) * (gaitBlend - 1)
     let strideLength: Float = crouch > 0.1 ? 1.10 : uprightCycleDistance
-    gait = (gait + simd_length(d) * 2 * .pi / strideLength).remainder(dividingBy: 2 * .pi)
+    gait = (gait + travelDistance * 2 * .pi / strideLength).remainder(dividingBy: 2 * .pi)
     stride += (min(1, velocity / 1.2) - stride) * min(1, dt * 13)
     let previousFacing = facing
     if velocity > 0.01 {
       // Start rotating during deceleration when the player asks for a reversal.
       // If collision constrained the movement, keep facing the actual path.
-      let wasBlocked = simd_distance_squared(d, motion * dt) > 0.00000001
       let reversing = simd_dot(d, requested) < 0
       let direction = reversing && !wasBlocked ? requested : d
       let wanted = atan2(direction.x, -direction.y)
@@ -664,10 +675,14 @@ struct QuarterSession {
     }
     scene.player = Pose(position: p, heading: facing)
     let glance = speakerAngles()
+    // Anticipate the requested direction. When collision clips a step, look
+    // along the traversable part, or straight ahead if the wall stopped it.
+    var path = wish
+    if wasBlocked && wish != .zero { path = travelDistance > 0 ? d / travelDistance : .zero }
     upperBody.advance(dt, acceleration: (lastWalkVelocity - previousVelocity) / dt,
                       facing: facing, turnRate: (facing - previousFacing) / dt, stride: stride,
                       viewYaw: yaw, viewPitch: pitch, reaching: aligningToTap || teaReach > 0,
-                      speaker: glance)
+                      speaker: glance, travelDirection: input.gazeFollowsTravel ? path : nil)
     if jumpHeight == 0 && landingRecovery == 0 && squat == 0 && !aligningToTap && teaReach == 0 {
       let sample = QuarterGaitSample(self)
       leftPlant = QuarterFootPlant.advance(leftPlant, root: scene.player, gait: sample, leg: 0)

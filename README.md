@@ -26,7 +26,7 @@ Twelve original V14 adults appear in the region, including playable Kavya. Dev, 
 | Action | Control |
 |---|---|
 | Walk forward, backward or sideways relative to the camera | WASD or arrow keys |
-| Look around | Click the scene, then move the mouse or trackpad. Q/X also rotate the view. |
+| Look around | Click the scene, then move the mouse or trackpad. Q/X also rotate the view. Kavya looks into walking turns. A horizontal camera turn lets her glance away until you choose another movement direction. |
 | Walking camera | V switches between shoulder and centered wide views. Scroll adjusts distance. |
 | Jump / stationary squat | Space jumps once. Hold Z to squat and release it to stand. |
 | Run / sprint / crouch | Hold Option / hold Shift / hold C or Control while moving |
