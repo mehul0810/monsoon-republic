@@ -1,0 +1,157 @@
+import AegisAssets
+import AegisCore
+import AegisMetal
+import Foundation
+import Metal
+import MonsoonAssets
+import MonsoonWorld
+@testable import MonsoonApplication
+import XCTest
+import simd
+
+final class SagarAmbulanceTests: XCTestCase {
+  typealias V = SIMD3<Float>
+  struct Bounds: Decodable {
+    let min, max: V
+    func contains(_ p: V) -> Bool {
+      (0..<3).allSatisfy { p[$0] >= min[$0] - 0.0001 && p[$0] <= max[$0] + 0.0001 }
+    }
+  }
+  struct Catalog: Decodable {
+    let body, wheel: String
+    let wheels: [V]
+    let proposedParkXZ: SIMD2<Float>
+    let wheelRadius: Float
+    let contactBox, clearanceBox: Bounds
+  }
+  let model = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("Art/Vehicles/sagar-ambulance/Model")
+
+  func load() throws -> (Catalog, SceneMesh, SceneMesh) {
+    let catalog = try JSONDecoder().decode(Catalog.self, from: Data(contentsOf: model.appendingPathComponent("catalog.json")))
+    return (catalog, try StaticMeshPack.read(from: model.appendingPathComponent(catalog.body)),
+            try StaticMeshPack.read(from: model.appendingPathComponent(catalog.wheel)))
+  }
+
+  func testWheelGroundContactArchClearanceAndOverallEnvelope() throws {
+    let (catalog, body, wheel) = try load()
+    XCTAssertEqual(catalog.wheels.count, 4)
+    XCTAssertEqual(Set(catalog.wheels.map(\.z)), [-1.57, 1.68])
+    XCTAssertEqual(Set(catalog.wheels.map(\.x)), [-0.90, 0.90])
+    XCTAssertTrue(body.vertices.allSatisfy { catalog.clearanceBox.contains($0.position) })
+    for center in catalog.wheels {
+      let side: Float = center.x < 0 ? -1 : 1
+      let points = wheel.vertices.map { $0.position * V(side,1,side) + center }
+      XCTAssertTrue(points.allSatisfy(catalog.contactBox.contains))
+      XCTAssertEqual(try XCTUnwrap(points.map(\.y).min()), 0, accuracy: 0.0001)
+      XCTAssertEqual(try XCTUnwrap(points.map(\.y).max()), 2 * catalog.wheelRadius, accuracy: 0.0001)
+      let arch = body.vertices.map(\.position).filter {
+        $0.x * side > 0.96 && abs($0.z-center.z) < 0.001 && $0.y < 0.9
+      }
+      XCTAssertEqual(try XCTUnwrap(arch.map(\.y).min()) - 2 * catalog.wheelRadius, 0.054, accuracy: 0.001)
+    }
+    let all = body.vertices.map(\.position)
+    for axis in 0..<3 {
+      if axis != 1 {
+        XCTAssertEqual(try XCTUnwrap(all.map { $0[axis] }.min()), catalog.clearanceBox.min[axis], accuracy: 0.002)
+      }
+      XCTAssertEqual(try XCTUnwrap(all.map { $0[axis] }.max()), catalog.clearanceBox.max[axis], accuracy: 0.002)
+    }
+  }
+
+  func testProposedQuayBayFitsTheExistingDeckAndLeavesTheApproachFree() throws {
+    let (catalog, _, _) = try load()
+    let bay = catalog.proposedParkXZ, box = catalog.clearanceBox
+    let low = bay + SIMD2(box.min.x,box.min.z), high = bay + SIMD2(box.max.x,box.max.z)
+    let layout = try DistrictLayout.loadRegion()
+    // Test the whole parking envelope against registered obstacles, including the quay lip.
+    for obstacle in layout.buildings + [RegionalAtlas.berthLip] {
+      XCTAssertTrue(high.x < obstacle.lower.x || low.x > obstacle.upper.x ||
+                    high.y < obstacle.lower.y || low.y > obstacle.upper.y)
+    }
+    XCTAssertGreaterThan(2170-high.x, 3, "Walking room to the marked loading lane")
+    for i in 0...6 {
+      for j in 0...12 {
+        let p = low + (high-low) * SIMD2(Float(i)/6,Float(j)/12)
+        XCTAssertTrue(RegionalAtlas.passable(p,radius:0.35))
+        XCTAssertEqual(RegionalAtlas.surface(p),RegionalAtlas.berthDeck,accuracy:0.002)
+      }
+    }
+  }
+
+  /// Optional private contact sheet. The normal suite still validates both production mesh packs.
+  func testMatchedVehicleViews() throws {
+    guard let output = ProcessInfo.processInfo.environment["MR_AMBULANCE_REVIEW"] else {
+      throw XCTSkip("Set MR_AMBULANCE_REVIEW to a fresh local directory to render the scale study.")
+    }
+    let export = try SmokeFrameExport(path:output)
+    let (catalog, body, wheel) = try load()
+    let car = try ["quarter-hatch","quarter-door","quarter-wheel"].map(DistrictDecoration.authoredMesh)
+    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    func id(_ n: Int) -> SceneRenderIdentifier { SceneRenderIdentifier(rawValue: UInt64(n))! }
+    let floor = try XCTUnwrap(SceneMesh(vertices: [[-15,0,-15],[-15,0,15],[15,0,15],[15,0,-15]].map {
+      SceneMesh.Vertex(position: $0, normal: [0,1,0], uv: .zero)
+    }, indices:[0,1,2,0,2,3],linearColor:[0.20,0.22,0.22]))
+    let meshes = [body,wheel]+car+[floor]
+    let renderer = try SceneSnapshotRenderer(device:device,color:.bgra8Unorm_srgb,
+      meshes:meshes.enumerated().map { SceneRenderMesh(identifier:id($0.offset+1),mesh:$0.element) })
+    var instances: [SceneRenderInstance] = []
+    func place(_ mesh: Int, _ point: V, flip: Bool = false) {
+      let pose = SceneRenderPose(position:WorldPosition(meters:SIMD3<Double>(point))!,
+        orientation:flip ? SceneRenderOrientation(xyzw:[0,1,0,0])! : .identity, scale:[1,1,1])!
+      instances.append(SceneRenderInstance(identifier:id(20+instances.count),entityIdentifier:id(100+instances.count),
+        meshIdentifier:id(mesh),previousPose:pose,currentPose:pose,visibilityMask:.max))
+    }
+    let van: V = [-1.72,0,0], hatch: V = [1.72,0,0]
+    place(1,van)
+    for p in catalog.wheels { place(2,van+p,flip:p.x < 0) }
+    place(3,hatch); place(4,hatch)
+    for z: Float in [-1.26,1.26] {
+      for side: Float in [-1,1] { place(5,hatch+[side*0.793,0.318,z],flip:side < 0) }
+    }
+    place(6,[0,-0.003,0])
+    let width = 1280, height = 720
+    func target(_ format: MTLPixelFormat) throws -> any MTLTexture {
+      let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:format,width:width,height:height,mipmapped:false)
+      d.storageMode = format == .bgra8Unorm_srgb ? .shared : .private
+      d.usage = .renderTarget
+      return try XCTUnwrap(device.makeTexture(descriptor:d))
+    }
+    let color = try target(.bgra8Unorm_srgb), depth = try target(StreetRenderer.depthFormat)
+    for (label,eye,focus) in [
+      ("arrival",V(-6.5,2.20,-8.9),V(0,1.12,0)),
+      ("front-scale",V(0,1.62,-9.8),V(0,1.15,0)),
+      ("rear-step",V(-6.3,1.85,8.35),V(-0.55,1.15,0)),
+      ("patient-side",V(-8.7,1.60,0.7),van+V(0,1.28,0))
+    ] {
+      let back = simd_normalize(eye-focus), right = simd_normalize(simd_cross(V(0,1,0),back))
+      let rotation = simd_quatf(simd_float3x3(columns:(right,simd_cross(back,right),back)))
+      let camera = SceneCameraPose(position:WorldPosition(meters:SIMD3<Double>(eye))!,
+                                   orientation:SceneRenderOrientation(xyzw:rotation.vector)!)
+      let view = try XCTUnwrap(SceneRenderView(identifier:id(1),previousCameraPose:camera,currentCameraPose:camera,
+        projection:ScenePerspectiveProjection(verticalFieldOfViewRadians:0.60,aspectRatio:Float(width)/Float(height),
+          nearPlaneMeters:0.1,farPlaneMeters:80)!,worldOrigin:WorldPosition(meters:.zero)!,
+        maximumAxisOffsetMeters:80,visibilityMask:.max,
+        directionalLight:SceneRenderDirectionalLight(directionTowardLight:simd_normalize(V(-0.55,0.75,-0.38)),linearColor:[1,0.97,0.94],intensity:2.1)))
+      let snapshot = try XCTUnwrap(RenderSceneSnapshot(frameIdentifier:1,interpolationAlpha:1,
+        views:[view],instances:instances,budget:SceneRenderSnapshotBudget(maximumViews:1,maximumInstances:16,maximumLogicalBytes:65536)!))
+      let pass = MTLRenderPassDescriptor()
+      pass.colorAttachments[0].texture=color; pass.colorAttachments[0].loadAction = .clear
+      pass.colorAttachments[0].clearColor=MTLClearColor(red:0.27,green:0.32,blue:0.36,alpha:1)
+      pass.colorAttachments[0].storeAction = .store
+      pass.depthAttachment.texture=depth; pass.depthAttachment.loadAction = .clear
+      pass.depthAttachment.clearDepth=1; pass.depthAttachment.storeAction = .dontCare
+      let cmd = try XCTUnwrap(renderer.queue.makeCommandBuffer())
+      let stats = try renderer.encode(snapshot:snapshot,viewIdentifier:id(1),layerMask:.max,pass:pass,command:cmd)
+      cmd.commit();cmd.waitUntilCompleted()
+      XCTAssertEqual(cmd.status,.completed,cmd.error?.localizedDescription ?? "")
+      XCTAssertEqual(stats.submittedInstances,instances.count)
+      var pixels=[UInt32](repeating:0,count:width*height)
+      pixels.withUnsafeMutableBytes {
+        color.getBytes($0.baseAddress!,bytesPerRow:width*4,from:MTLRegionMake2D(0,0,width,height),mipmapLevel:0)
+      }
+      XCTAssertGreaterThan(Set(pixels).count,100)
+      try export.write(pixels,width:width,height:height,name:label + ".png")
+    }
+  }
+}
