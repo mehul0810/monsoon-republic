@@ -98,6 +98,7 @@ extension QuarterStreetscape {
       // Flush woven mat gives the family area a readable, grounded center.
       result.box([center.x, 0.048, center.y], [3.6, 0.014, 3.6], .wood, [0.33, 0.24, 0.16])
     }
+    if room.id == PatilWindow.address { result.patilHomeDetails(room) }
     result.addRoomFixture(at: room.aisle)
     return result
   }

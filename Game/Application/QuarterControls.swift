@@ -99,6 +99,8 @@ struct QuarterSession {
   private var greetingLook: (eyes: V3, until: Float)?
   private var suppressPendingGlance = false
   var daylightSeconds: Float = 0
+  private(set) var blindDown = false
+  private(set) var blindPosition: Float = 0
   var dusk: Float {
     let phase = daylightSeconds.truncatingRemainder(dividingBy: 720)
     let t = max(0, min(1, (min(phase, 720 - phase) - 100) / 200))
@@ -460,12 +462,14 @@ struct QuarterSession {
     case greet(QuarterAdult)
     case greetRegional(Int)
     case greetHousehold(id: String, name: String)
+    case patilBlind(lower: Bool)
     case enter
     case leave(SIMD2<Float>)
     case unavailable(String)
     var prompt: String? {
       switch self {
       case .greetRegional(let i): "E · Greet \(RegionalResident.roster[i].name) · \(RegionalResident.roster[i].job)"
+      case .patilBlind(let lower): lower ? "E · Lower blind" : "E · Raise blind"
       case .greetHousehold(_, let name): "E · Greet \(name)"
       case .greet(let adult): "E · Greet \(adult.name)"
       case .enter: "E · Enter hatchback"
@@ -501,6 +505,10 @@ struct QuarterSession {
 
   var interaction: Interaction {
     guard transfer == nil && jumpHeight == 0 else { return .unavailable("") }
+    if !scene.driving, layout.footprint.contains(PatilWindow.center),
+       PatilWindow.reachable(from:scene.player.position,facing:Pose(position:.zero,heading:yaw).forward) {
+      return .patilBlind(lower:!blindDown)
+    }
     if !scene.driving, let i=regionalLife.eligible { return .greetRegional(i) }
     if canGreetDev { return .greet(.dev) }
     if let actor = householdCandidate {
@@ -544,6 +552,9 @@ struct QuarterSession {
   }
   private mutating func interact() {
     switch interaction {
+    case .patilBlind(let lower):
+      blindDown = lower
+      message(lower ? "Blind lowered" : "Blind raised")
     case .unavailable(let reason):
       if !reason.isEmpty { message(reason) }
     case .greetRegional(let i):
@@ -645,6 +656,7 @@ struct QuarterSession {
     advanceNeighbors(dt)
     let jumpPressed = input.jump
     input.jump = false
+    blindPosition += min(dt*1.55,max(-dt*1.55,(blindDown ? 1 : 0) - blindPosition))
     daylightSeconds = (daylightSeconds + dt).truncatingRemainder(dividingBy: 720)
     weather.advance(dt)
     time += dt

@@ -51,9 +51,17 @@ extension QuarterStreetscape {
     let brick = V3(0.54,0.29,0.18)
     // Draw walls at their exact collision bounds; door and lintel share the
     // same aperture. Upper mass and storeys retain the original footprint.
-    let room = CityInteriors.rooms[index].interior
+    let authoredRoom = CityInteriors.rooms[index]
+    let room = authoredRoom.interior
+    let patil = authoredRoom.id == PatilWindow.address
+    let wallColor = finish == .firedBrick ? brick : pigment
     for panel in room.walls {
-      wall(panel, 0, storey, finish, finish == .firedBrick ? brick : pigment)
+      if patil, let pieces = PatilWindow.wallPieces(for:panel,height:storey) {
+        for (bounds, low, high) in pieces { wall(bounds,low,high,finish,wallColor) }
+        patilWindow()
+      } else {
+        wall(panel,0,storey,finish,wallColor)
+      }
     }
     wall(room.doorway, 2.50, storey, finish, finish == .firedBrick ? brick : pigment)
     wall(b, 0, 0.037, .cement, stone)
@@ -72,7 +80,8 @@ extension QuarterStreetscape {
         let facadeShift: Float = floor == 0 ? 1.4 : 0
         // The central ground-floor bay is the accessible entrance. Do not
         // draw a door slab, railing, shutter or market stock across it.
-        if floor == 0 && j == bays/2 { continue }
+        if floor == 0 && (j == bays/2 ||
+          (patil && abs(cx-PatilWindow.center.x) < pitch/2+PatilWindow.halfWidth+0.12)) { continue }
         let garage = industrial && (lot.use != .mill || j == 1)
         let market = lot.use == .bazaar
         let opening = pitch*(garage || market ? 0.84 : 0.69)

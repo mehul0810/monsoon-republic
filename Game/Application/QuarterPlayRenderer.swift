@@ -28,7 +28,7 @@ struct PlayUniform {
   var eye = V4.zero, color = V4(repeating: 1), surface = V4.zero, motion = V4.zero, phase = V4.zero,
     interaction = V4.zero, posture = V4.zero, weather = V4.zero, sunlight = V4.zero,
     carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero, bedrock = V4.zero,
-    teaMinimum = V4.zero, teaMaximum = V4.zero, roomLight = V4.zero, roomBounds = V4.zero
+    teaMinimum = V4.zero, teaMaximum = V4.zero, roomLight = V4.zero, roomBounds = V4.zero, homeWindow = V4.zero, homeOpening = V4.zero
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -227,6 +227,7 @@ final class QuarterPlayRenderer {
   private var district: [PlayDraw] = [], avatar: [PlayDraw] = [], body: [PlayDraw] = [], steeringWheel: [PlayDraw] = [],
     door: [PlayDraw] = [], wheels: [PlayDraw] = []
   private var furnishedRooms: [String: [PlayDraw]] = [:]
+  private var patilBlind: [PlayDraw] = []
   private var nearbyFurnishings: [PlayDraw] = []
   private var furnishingCell: SIMD2<Int>?
   private var activeSectors: [RegionalAtlas.Sector: [PlayDraw]] = [:]
@@ -442,6 +443,7 @@ final class QuarterPlayRenderer {
     reflectedFacades = kit.reflectedFacades
     apartmentRooms = try ApartmentRoomMaps.load(queue: queue, needed: kit.batches[.apartmentWindow] != nil)
     district += try upload(kit)
+    if layout.footprint.contains(PatilWindow.center) { patilBlind = try upload(PatilWindow.blindMesh) }
     if layout.footprint == RegionalAtlas.bounds { ridgeDraws = try upload(.regionalHorizon()) }
   }
 
@@ -592,6 +594,14 @@ final class QuarterPlayRenderer {
     let target = view.target
     let eye = view.eye
     var u = PlayUniform()
+    let windowNearby = !patilBlind.isEmpty && simd_distance_squared(s.scene.controlledPose.position,PatilWindow.center) < 34*34
+    let blindDrop = 0.08+(PatilWindow.top-PatilWindow.bottom-0.08)*s.blindPosition
+    if windowNearby {
+      u.homeWindow = V4(PatilWindow.center.x,PatilWindow.top,PatilWindow.fixture.y,PatilWindow.halfWidth)
+      u.homeOpening = V4(PatilWindow.bottom,PatilWindow.top-blindDrop,PatilWindow.room.aisle.y-5.1,PatilWindow.room.aisle.x)
+    }
+    let blindModel = translate([PatilWindow.center.x,PatilWindow.top,PatilWindow.fixture.y-0.047])
+      * simd_float4x4(diagonal:[1,blindDrop,1,1])
     u.teaMinimum = teaDaylight.minimum
     u.teaMaximum = teaDaylight.maximum
     if let room = InhabitedRooms.nearestFixture(to: s.scene.controlledPose.position) {
@@ -755,6 +765,7 @@ final class QuarterPlayRenderer {
       draw(regionalDraws, identity, 0)
       if CityPlan.bounds.contains(s.scene.controlledPose.position,margin:400) { draw(district, identity, 0) }
       draw(nearbyFurnishings, identity, 0)
+      if windowNearby { draw(patilBlind,blindModel,0) }
       draw(roofCell, translate([16.6, 7.12, -17]), 0)
       draw(roofCell, translate([-16, 3.62, -14]), 0)
       if activeFit.enabled.x > 0 {

@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct FootFit { float4x4 joints[6]; float4 enabled; };
@@ -642,6 +642,14 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rough=mix(.54,.89,joint);
     } else if(kind==9) {
         rough=.36+.10*noise2(i.uv*3.);
+    } else if(kind==35) {
+        float2 uv=i.uv*2.;
+        float footprint=max(length(fwidth(uv)),.001);
+        float warp=sin(uv.x*510.), weft=sin(uv.y*930.+.21*warp);
+        float threads=mix(warp*.12+weft*.16,0.,smoothstep(.002,.014,footprint));
+        float reed=noise2(uv*float2(10.,85.));
+        base*=.84+threads+.25*reed;
+        rough=.84;
     } else if(kind==13) {
         base*=albedo.sample(tile,i.uv*14.).rgb;
     } else if(kind==23 || kind==24) {
@@ -749,6 +757,26 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             reflectedVisibility = mix(reflectedVisibility,opening,gloss);
         }
         env = mix(env,fill+max(env,daylight*.85)*reflectedVisibility,teaWeight);
+    }
+    if(u.homeWindow.w>0. && i.world.z<u.homeWindow.z && i.world.z>u.homeOpening.z &&
+       abs(i.world.x-u.homeOpening.w)<3.83 && i.world.y>=.039 && i.world.y<3.06) {
+        // Diffuse daylight from the uncovered part of this one real aperture.
+        // Direct sun and the moving blind use the ordinary scene shadow map.
+        float exposed=max(0.,u.homeOpening.y-u.homeOpening.x);
+        float distance=u.homeWindow.z-i.world.z;
+        float2 aperture=float2(u.homeWindow.x,(u.homeOpening.x+u.homeOpening.y)*.5);
+        float2 nearPoint=clamp(i.world.xy,
+            float2(aperture.x-u.homeWindow.w,u.homeOpening.x),
+            float2(aperture.x+u.homeWindow.w,u.homeOpening.y));
+        float3 ray=float3(mix(aperture,nearPoint,.47)-i.world.xy,distance);
+        float d2=max(.04,dot(ray,ray));
+        float facing=max(0.,dot(n,ray)*rsqrt(d2));
+        float openness=exposed*2.*u.homeWindow.w;
+        float visibility=facing*openness/(1.9+2.4*d2);
+        float3 sky=mix(float3(.71,.87,1.0),float3(.48,.58,.67),u.weather.x);
+        float skyPower=mix(1.0,.18,u.sunlight.w);
+        float blend=smoothstep(.0,.13,distance)*smoothstep(u.homeOpening.z,u.homeOpening.z+.5,i.world.z);
+        amb=mix(amb,float3(.120,.107,.091)+sky*skyPower*(visibility*2.9+.034*exposed),blend);
     }
     if (u.ambientContact.x > 0.0 && alpha >= 1.0) {
         amb *= ambientVisibility(i.position, u.ambientContact, contact);

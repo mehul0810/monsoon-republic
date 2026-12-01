@@ -787,6 +787,10 @@ enum QuarterMotionQA {
       try RegionalHomeSurvey.run(layout) { try render($0, $1) }
       return
     }
+    if regionalSurvey && environment["MONSOON_PATIL_QA"] == "1", export != nil {
+      try PatilWindowSurvey.run(layout) { try render($0,$1) }
+      return
+    }
     if regionalSurvey && environment["MONSOON_HOUSEHOLDS_QA"] == "1", export != nil {
       let profile = environment["MONSOON_HOUSEHOLD_PROFILE"] == "1"
       let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb,

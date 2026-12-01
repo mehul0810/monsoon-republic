@@ -578,3 +578,12 @@ Run the packaged game with `--regional-survey --output-dir NEW_DIRECTORY` and on
 - `MONSOON_FOOTWAYS_QA=1` runs the regional driving survey and captures both ends of each regional footpath. The unit tests walk each path in both directions.
 
 `CityInteriorTests` checks rendered openings and walks through all 54 added city doors. `RegionalHomesTests` checks the 20 regional doorways, graded thresholds, terrain clearance, furniture and family positions. `HouseholdLifeTests` samples a full 12-minute day for every seller. `HouseholdSurveyTests` covers greetings and Dev’s shift handoff. `InteriorFootwayTests` exercises guidance around interior furniture and full building footprints.
+
+### Patil home window
+
+Set `MONSOON_PATIL_QA=1` and run the game with
+`--regional-survey --output-dir NEW_DIRECTORY`. The replay enters the home
+with ordinary movement, lowers the blind with E, leaves, re-enters and raises
+it. The raised and lowered views use the same camera and time of day.
+`PatilWindowTests` also checks the actual aperture, window collision and
+interaction attempts from outside or facing away.

@@ -535,3 +535,22 @@ warm-up command and 24 measured commands at the same pose.
 
 These measurements cover GPU commands on one M1 Max. Display presentation,
 end-to-end frame pacing and base M1 performance were outside this study.
+
+## Patil home window in 1.4.27 (41)
+
+Three alternating signed-app runs of the same 265-command shop-and-driving
+route on the M1 Max used 3840 × 2160 offscreen output.
+
+| Build | GPU p95 across three runs | Slowest command |
+| --- | --- | --- |
+| 1.4.26 (40) | 8.125–9.773 ms | 15.831 ms |
+| 1.4.27 (41) | 8.103–9.724 ms | 26.145 ms |
+
+The route above does not visit the Patil home. The separate populated
+household study measured 6.502 ms GPU p95 and 6.716 ms maximum over 24
+warmed 4K commands from inside the home. Matched captures with the same
+camera and daylight confirmed the lighting change in two regions away from
+the moving blind. The average 8-bit grayscale value of a sampled wall patch
+fell from 150 to 96 and a floor patch from 132 to 92 when the blind closed.
+These are display-encoded readbacks. The timing study excludes presentation
+and does not establish sustained frame rate.
