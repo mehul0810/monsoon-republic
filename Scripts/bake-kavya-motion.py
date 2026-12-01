@@ -220,23 +220,32 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
     pelvis = names.index('pelvis')
     steering_steps = (0, 1, 2, 3, 4, 5, 5, -5, -4, -3, -2, -1)
 
+    wheel_hands = {}
+    wheel_skin = {}
+    if photo_rig is not None and not photo_walk_only:
+        import runpy
+        from pathlib import Path
+        wheel_hand = runpy.run_path(str(Path(__file__).with_name('photo-wheel-grip.py')))['WheelHand']
+        for sign,suffix in ((1,'.L'),(-1,'.R')):
+            hand = names.index('hand'+suffix)
+            wheel_hands[sign] = wheel_hand(sign,bind[hand].translation)
+            for index,w in enumerate(weights):
+                if any(j == hand for j,_ in w):
+                    wheel_skin[index] = wheel_hands[sign].bind_shape(pos[index],norm[index])
+
     def photo_seat(frame):
         """Place the preview palms at the car rim with the source arm lengths."""
         root = seated[pelvis] @ bind[pelvis].translation
-        center = root + Vector((0,.31,.365))
-        wheel = Matrix.Rotation(steering_steps[frame] * math.pi / 20, 3,
-                                Vector((0,.055,-.1735)).normalized())
-        up = Vector((0,.1735,.055)).normalized()
+        neutral = wheel_hands[1]
+        wheel = Matrix.Rotation(steering_steps[frame] * math.pi / 20, 3, neutral.axis)
         placed = seated.copy()
         for side, suffix in ((1,'.L'),(-1,'.R')):
             upper, fore, hand = (names.index(part+suffix) for part in ('upper_arm','forearm','hand'))
             a,b,c = (bind[i].translation for i in (upper,fore,hand))
             shoulder = seated[upper] @ a
-            rim = center + wheel @ (Vector((side*.145,0,0)) + up*.095)
-            palm = Vector((side*.025,-.058,.025))
-            aim = wheel @ Vector((side*.012,-.025,.060))
-            turn = palm.rotation_difference(aim).to_matrix().to_4x4()
-            wrist = rim - (turn.to_3x3() @ palm)
+            grip = wheel_hands[side]
+            turn = (wheel @ grip.rotation).to_4x4()
+            wrist = root + grip.center + wheel @ (grip.anchor-grip.center)
             upper_length, fore_length = (b-a).length,(c-b).length
             line = wrist - shoulder
             axis = line.normalized()
@@ -486,9 +495,11 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                     if lead and mode in HAND_MOTION and index < body_count and photo_rig is None:
                         hand_weight = sum(weight for j,weight in w if names[j] in ('hand.L','hand.R'))
                         v,n = shape_hand(v,n,hand_weight,mode,phase)
-                    if photo_rig is not None and any(names[j].startswith('hand.') for j,_ in w):
+                    if mode == 'seat' and index in wheel_skin:
+                        v,n = wheel_skin[index]
+                    elif photo_rig is not None and any(names[j].startswith('hand.') for j,_ in w):
                         hand_side = 1 if v.x > 0 else -1
-                        grip = {'seat':1.12,'walk':.47,'run':.60,'sprint':.68,'creep':.58}.get(mode,.38)
+                        grip = {'walk':.47,'run':.60,'sprint':.68,'creep':.58}.get(mode,.38)
                         if mode in GAITS:
                             grip *= 1+.18*math.sin(phase-.82+(0 if hand_side > 0 else math.pi))
                         v,n = photo_fingers(v,n,hand_side,grip)

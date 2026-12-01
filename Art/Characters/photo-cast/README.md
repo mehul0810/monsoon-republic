@@ -26,9 +26,10 @@ raised hems. They share the actor's skin weights.
 
 Kavya uses the game's twelve pose groups, including terrain-aware locomotion,
 crouch and squat, jump and landing, tea-service reach, and driver transitions.
-Idris uses idle and walk on his scheduled harbour route. Seated grip uses a
-palm-to-rim fit with twelve steering samples. Wetting accumulates in rain and
-decays under a roof or in dry air. Hair uses a bounded deformation with pinned
+Idris uses idle and walk on his scheduled harbour route. Kavya's seated grip
+follows the elliptical rim across each palm. Her fingers curl around the rim and
+her thumbs press from the opposite side across twelve steering samples.
+Wetting accumulates in rain and decays under a roof or in dry air. Hair uses a bounded deformation with pinned
 roots. These are preview materials and deformations for visual evaluation.
 
 Use `MONSOON_PHOTO_CAST=1` to opt in with a SwiftPM build. The signed private
