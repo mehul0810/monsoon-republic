@@ -3,6 +3,7 @@ import AegisMetal
 import Foundation
 import Metal
 import MonsoonAssets
+import MonsoonWorld
 import simd
 
 private let identity = matrix_identity_float4x4
@@ -162,6 +163,13 @@ final class QuarterPlayRenderer {
   private var spatialContactTargets: ContactTargets?
   private var district: [PlayDraw] = [], avatar: [PlayDraw] = [], body: [PlayDraw] = [],
     door: [PlayDraw] = [], wheels: [PlayDraw] = []
+  private var activeSectors: [RegionalAtlas.Sector: [PlayDraw]] = [:]
+  private var sectorAnchor: SIMD2<Int>?
+  private var regionalDraws: [PlayDraw] = []
+  private var ridgeDraws: [PlayDraw] = []
+  var regionalBudget: (sectors: Int, bytes: Int) {
+    (activeSectors.count, regionalDraws.reduce(0) { $0+$1.vertices.length } + ridgeDraws.reduce(0) { $0+$1.vertices.length })
+  }
   private let layout: StreetLayout
   private let occluders: CameraOccluders
 
@@ -358,17 +366,23 @@ final class QuarterPlayRenderer {
     district = try draws(art)
     district += try draws(DistrictDecoration.authoredMesh("tea-counter"))
     district += try draws(DistrictDecoration.authoredMesh("tea-urn"))
-    let kit = QuarterStreetscape(layout)
+    let kit = QuarterStreetscape(layout.footprint == RegionalAtlas.bounds ? try DistrictLayout.loadQuarter() : layout)
     reflectedFacades = kit.reflectedFacades
+    district += try upload(kit)
+    if layout.footprint == RegionalAtlas.bounds { ridgeDraws = try upload(.regionalHorizon()) }
+  }
+
+  private func upload(_ kit: QuarterStreetscape) throws -> [PlayDraw] {
+    var result: [PlayDraw] = []
     for finish in QuarterStreetscape.Finish.allCases {
       guard let verts = kit.batches[finish], !verts.isEmpty else { continue }
       guard
-        let vb = dev.makeBuffer(
+        let vb = device.makeBuffer(
           bytes: verts, length: verts.count * MemoryLayout<QuarterVertex>.stride)
       else { throw QuarterDrawError.allocation }
       let rough: Float = finish == .window ? 0.18 : finish == .metal ? 0.46 : 0.8
       let metal: Float = finish == .metal ? 0.67 : 0
-      district.append(
+      result.append(
         PlayDraw(
           vertices: vb, count: verts.count, color: [1, 1, 1],
           surface: [
@@ -377,6 +391,21 @@ final class QuarterPlayRenderer {
           ],
           texture: finish == .plaster ? plaster : cityMaterials[finish]))
     }
+    return result
+  }
+
+  private func prepareRegion(near p: SIMD2<Float>) throws {
+    guard layout.footprint == RegionalAtlas.bounds else { return }
+    let coordinate = (p-RegionalAtlas.bounds.lower)/RegionalAtlas.sectorSize
+    let anchor = SIMD2(Int(floor(coordinate.x)),Int(floor(coordinate.y)))
+    guard anchor != sectorAnchor else { return }
+    let order = RegionalAtlas.nearby(p), wanted = Set(order)
+    activeSectors = activeSectors.filter { wanted.contains($0.key) }
+    for sector in order where activeSectors[sector] == nil {
+      activeSectors[sector] = try upload(QuarterStreetscape(region: sector))
+    }
+    regionalDraws = order.flatMap { activeSectors[$0] ?? [] }
+    sectorAnchor = anchor
   }
 
   private func targets(width: Int, height: Int, usage: MTLTextureUsage, cached: Targets?) throws
@@ -464,6 +493,7 @@ final class QuarterPlayRenderer {
     let main = try targets(width: w, height: h, usage: inputUsage,
                            cached: upscale == nil ? nativeTargets : spatialTargets)
     if upscale == nil { nativeTargets = main } else { spatialTargets = main }
+    try prepareRegion(near: s.scene.controlledPose.position)
     let view = QuarterViewpoint.follow(s, occluders: occluders)
     let target = view.target
     let eye = view.eye
@@ -471,7 +501,7 @@ final class QuarterPlayRenderer {
     let aspect = Float(output.width) / Float(output.height)
     let sy: Float = 1 / tan(0.50)
     let near: Float = 0.045
-    let far: Float = 290
+    let far: Float = layout.footprint == RegionalAtlas.bounds ? 7500 : 290
     let projection = simd_float4x4(
       columns: (
         [sy / aspect, 0, 0, 0], [0, sy, 0, 0], [0, 0, far / (near - far), -1],
@@ -484,7 +514,7 @@ final class QuarterPlayRenderer {
     let rain = s.weather.rain
     let wetness = s.weather.wetness
     u.weather = [cover, rain, wetness, s.weather.seconds]
-    let lightTarget = V3(round(target.x * 16) / 16, 2, round(target.z * 16) / 16)
+    let lightTarget = V3(round(target.x * 16) / 16, QuarterSession.floor(at:[target.x,target.z])+2, round(target.z * 16) / 16)
     let sun = simd_normalize(
       simd_mix(V3(-0.54, 0.80, -0.28), V3(-0.77, 0.34, 0.31), V3(repeating: s.dusk)))
     u.sunlight = V4(sun, s.dusk)
@@ -607,7 +637,9 @@ final class QuarterPlayRenderer {
       enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
       enc.setVertexBuffer(bodyLegWeights, offset: 0, index: 4)
       enc.setDepthStencilState(depthState)
-      draw(district, identity, 0)
+      if !depthOnly { draw(ridgeDraws, identity, 0) }
+      draw(regionalDraws, identity, 0)
+      if CityPlan.bounds.contains(s.scene.controlledPose.position,margin:400) { draw(district, identity, 0) }
       draw(roofCell, translate([16.6, 7.12, -17]), 0)
       draw(roofCell, translate([-16, 3.62, -14]), 0)
       if activeFit.enabled.x > 0 {

@@ -308,6 +308,7 @@ struct QuarterSession {
     clock = FixedStepClock()
   }
   static func floor(at p: SIMD2<Float>) -> Float {
+    if !CityPlan.bounds.contains(p) { return RegionalAtlas.surface(p) }
     // Pedestrian pavements have short sloped kerbs at both edges.
     let distance = abs(abs(p.x) - 8.5)
     let crossDistance = CityPlan.avenueCrossings.map { abs(p.y - $0) }.min()!
@@ -316,7 +317,8 @@ struct QuarterSession {
   }
   private func clearWalk(_ p: SIMD2<Float>, height: Float, car: Bool = true) -> Bool {
     let radius: Float = 0.28
-    guard layout.footprint.contains(p, margin: -radius),
+    guard (layout.footprint != RegionalAtlas.bounds || RegionalAtlas.passable(p, radius: radius)),
+      layout.footprint.contains(p, margin: -radius),
       !layout.pedestrianObstacles.contains(where: { $0.contains(p, margin: radius) }),
       simd_distance_squared(p, dev.position) >= 0.59 * 0.59,
       !walkers.contains(where: { simd_distance($0.position, p) < 0.64 }),
@@ -338,6 +340,11 @@ struct QuarterSession {
     let f = pose.forward
     let side = SIMD2(-f.y, f.x)
     let half = abs(f) * 2.18 + abs(side) * 0.90
+    if layout.footprint == RegionalAtlas.bounds && !CityPlan.bounds.contains(pose.position,margin:-3) {
+      for x: Float in [-0.90,0.90] { for z: Float in [-2.18,2.18] {
+        if !RegionalAtlas.passable(pose.position + side*x + f*z,radius:0.05) { return false }
+      }}
+    }
     guard layout.footprint.contains(pose.position - half),
       layout.footprint.contains(pose.position + half)
     else { return false }

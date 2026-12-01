@@ -211,6 +211,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
     float3 sun=u.sunlight.xyz, h=normalize(sun+v);
     float3 base=i.color;int kind=int(u.surface.z);
+    if(kind==28 && distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
     if(kind==1) {
         float3 grain=albedo.sample(tile,i.uv).rgb;
@@ -418,7 +419,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(kind==12) rgb+=base*1.65;
     if(kind==14 && u.color.w>.5) rgb+=float3(1.68,.035,.013);
     if(kind==15 && u.color.w>.5) rgb+=float3(1.22,1.17,.97);
-    float fog=1.-exp(-length(i.world-u.eye.xyz)*.0033);
+    float fog=1.-exp(-length(i.world-u.eye.xyz)*(kind==28 ? .00036 : .0033));
     return half4(half3(mix(rgb,mix(float3(.53,.59,.60),float3(.24,.21,.23),u.sunlight.w),fog)),half(alpha));
 }
 

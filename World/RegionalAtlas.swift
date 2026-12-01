@@ -1,0 +1,136 @@
+import AegisCore
+import simd
+
+/// East is +X, south is +Z. The 500 m city keeps its surveyed origin near the southern coast.
+public enum RegionalAtlas {
+  public typealias Point = SIMD2<Float>
+  public static let bounds = Bounds([-3000,-3000],[3000,1000])
+  public static let sectorSize: Float = 200
+  public struct Sector: Hashable, Sendable {
+    public let x, z: Int
+    public var lower: Point { bounds.lower + Point(Float(x),Float(z))*sectorSize }
+    public init(_ x: Int, _ z: Int) { self.x=x; self.z=z }
+  }
+  public static func nearby(_ p: Point) -> [Sector] {
+    let c = (p-bounds.lower)/sectorSize
+    let x = min(29,max(0,Int(floor(c.x)))), z = min(19,max(0,Int(floor(c.y))))
+    return (max(0,z-2)...min(19,z+2)).flatMap { j in
+      (max(0,x-2)...min(29,x+2)).map { Sector($0,j) }
+    }
+  }
+
+  public struct Stop: Sendable {
+    public let name: String, point: Point
+    init(_ name: String,_ p: Point) { self.name=name;point=p }
+  }
+  public static let stops = [
+    Stop("Sagar Harbour",[2150,365]), Stop("Varsha Quarter",[0,26]),
+    Stop("Western Gate",[-2100,-1140]), Stop("Sangam Rail Town",[725,-1220]),
+    Stop("Kesar Pass",[1840,-2160])]
+  /// Deck knots hold X, altitude, Z. Heights are relative to the existing pavement.
+  public static let road: [SIMD3<Float>] = [
+    [2150,2,365],[1720,3,255],[1250,4,120],[790,2,48],[410,0,26],[250,0,26],
+    [-250,0,26],[-665,8,-105],[-1150,14,-325],[-1510,18,-515],[-1990,22,-690],
+    [-2180,32,-890],[-2100,38,-1140],[-1960,39,-1320],[-1620,38,-1370],
+    [-850,36,-1370],[-465,33,-1270],[110,28,-1160],[725,34,-1220],
+    [1090,52,-1430],[1390,77,-1680],[1670,104,-1860],[1980,124,-1920],
+    [2140,139,-2090],[1840,164,-2160]]
+  private static let mainRiver: [Point] = [
+    [190,-3000],[40,-2570],[-290,-2250],[-740,-1930],[-680,-1750],
+    [-1110,-1580],[-1200,-1370],[-1450,-990],[-1610,-760],[-1730,-596],
+    [-1610,-400],[-1450,-220],[-1810,-60],[-2090,180],[-1910,420],[-2050,750]]
+  private static let eastFork: [Point] = [[1900,-3000],[1400,-2670],[800,-2460],[480,-2180],[225,-1970],[-170,-1830],[-680,-1750]]
+  private static let westFork: [Point] = [[-1420,-3000],[-1200,-2620],[-880,-2450],[-610,-2220],[-740,-1930]]
+  private static let tidalArm: [Point] = [[-1610,-400],[-2090,-245],[-2320,-20],[-2430,260],[-2050,550],[-2050,750]]
+
+  public struct Ribbon: Sendable { public var distance, height: Float; public var center: Point }
+  public static func carriageway(_ p: Point) -> Ribbon {
+    var result = Ribbon(distance: .greatestFiniteMagnitude,height: 0,center:p)
+    for i in 1..<road.count {
+      let a=road[i-1], b=road[i]
+      let start=Point(a.x,a.z), direction=Point(b.x-a.x,b.z-a.z)
+      let t=simd_clamp(simd_dot(p-start,direction)/simd_length_squared(direction),0,1)
+      let distance=simd_distance(p,start+t*direction)
+      if distance<result.distance { result = Ribbon(distance:distance,height:a.y+t*(b.y-a.y),center:start+t*direction) }
+    }
+    return result
+  }
+  private static func channelDistance(_ p: Point,_ knots: [Point],_ radius: Float) -> Float {
+    guard p.y >= knots[0].y && p.y <= knots[knots.count-1].y else { return .greatestFiniteMagnitude }
+    for i in 1..<knots.count where p.y <= knots[i].y {
+      let a=knots[i-1], b=knots[i], prev=knots[max(0,i-2)], next=knots[min(knots.count-1,i+1)]
+      let span=b.y-a.y,t=(p.y-a.y)/span
+      let m0=(b.x-prev.x)/(b.y-prev.y)*span,m1=(next.x-a.x)/(next.y-a.y)*span
+      let t2=t*t,t3=t2*t
+      let x=(2*t3-3*t2+1)*a.x+(t3-2*t2+t)*m0+(-2*t3+3*t2)*b.x+(t3-t2)*m1
+      let slope=((6*t2-6*t)*a.x+(3*t2-4*t+1)*m0+(-6*t2+6*t)*b.x+(3*t2-2*t)*m1)/span
+      return abs(p.x-x)/sqrt(1+slope*slope)-radius
+    }
+    return .greatestFiniteMagnitude
+  }
+  public static func shoreline(_ x: Float) -> Float {
+    let natural: Float = 540+65*sin(x/670)+41*cos(x/319)
+    let apron: Float = max(0,max(1810-x,x-2360))
+    return min(natural,448+apron*0.85)
+  }
+  public static func bank(_ p:Point) -> Float {
+    min(shoreline(p.x)-p.y,
+        channelDistance(p,mainRiver,54),channelDistance(p,eastFork,32),
+        channelDistance(p,westFork,23),channelDistance(p,tidalArm,31))
+  }
+  public static func waterLevel(_ p: Point) -> Float { -4+max(0,-p.y-260)*0.012 }
+  private static func mix(_ a: Float,_ b: Float,_ t: Float) -> Float { a+(b-a)*min(1,max(0,t)) }
+  public static func ground(_ p: Point) -> Float {
+    let edge=max(abs(p.x),abs(p.y))-250
+    if edge<=0 { return 0 }
+    let bank=bank(p), water=waterLevel(p)
+    if bank<=0 { return water - min(8,0.3-bank*0.31) }
+    let north=max(0,(-p.y-840)/2100), east=min(1,max(0,(p.x+1200)/2100))
+    let ridge=abs(sin(p.x/249+p.y/401))*0.34+abs(sin(p.y/223-p.x/488))*0.31
+      + abs(sin(p.x/127-p.y/185))*0.13
+    let hills=5+max(0,-p.y)*0.027+5*sin(p.x/167)*cos(p.y/230)
+      + north*95 + simd_smoothstep(0,1,(-p.y-1990)/910)*(60+east*1050)*(0.32+ridge)
+    var hillside=hills
+    if p.y < -790 && p.y > -2000 && p.x > -650 && p.x < 1200 {
+      let step: Float=3.4, row=floor(hills/step), phase=hills/step-row
+      hillside=mix(hills,(row+simd_smoothstep(0.76,0.99,phase))*step,
+                   min(1,(bank-60)/80))
+    }
+    let natural=mix(water,mix(0,hillside,edge/155),bank/90)
+    let route=carriageway(p)
+    // In the river corridor the carriageway is an independent bridge deck.
+    let shaped=mix(route.height-0.16,natural,(route.distance-20)/(north>0.1 ? 115 : 50))
+    return mix(natural,shaped,(bank-5)/35)
+  }
+  /// Barycentric height of the exact 10 m triangles emitted by RegionalScenery.
+  public static func meshGround(_ p:Point) -> Float {
+    let o=Point(floor(p.x/10)*10,floor(p.y/10)*10), f=(p-o)/10
+    let a=ground(o),c=ground(o+[10,10])
+    if f.x<=f.y {
+      let b=ground(o+[0,10]);return a+(b-a)*f.y+(c-b)*f.x
+    }
+    let d=ground(o+[10,0]);return a+(d-a)*f.x+(c-d)*f.y
+  }
+  public static func surface(_ p: Point) -> Float {
+    if CityPlan.bounds.contains(p) { return 0 }
+    let r=carriageway(p)
+    if r.distance<=5.5 { return r.height+0.061 }
+    if r.distance<7.4 && bank(r.center)>=44 {
+      let outer=r.center+(p-r.center)*(7.4/r.distance)
+      return mix(r.height+0.061,meshGround(outer)+0.018,(r.distance-5.5)/1.9)
+    }
+    return meshGround(p)
+  }
+  public static func passable(_ p: Point, radius: Float) -> Bool {
+    guard bounds.contains(p,margin: -radius) else { return false }
+    if CityPlan.bounds.contains(p) { return true }
+    let r=carriageway(p)
+    if r.distance<=5.5-radius { return true }
+    if bank(p)<radius+1 { return false }
+    if let tree=tree(cellX:Int(floor(p.x/32)),cellZ:Int(floor(p.y/32))),
+       simd_distance(p,tree.center)<radius+(tree.mangrove ? 1.6 : 0.42) { return false }
+    if r.distance<7+radius && abs(r.height-ground(p))>0.42 { return false }
+    let dx=ground(p+[1,0])-ground(p-[1,0]), dz=ground(p+[0,1])-ground(p-[0,1])
+    return dx*dx+dz*dz < 1.2
+  }
+}

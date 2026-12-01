@@ -423,7 +423,7 @@ enum QuarterMotionQA {
 
   static func run(
     renderer: QuarterPlayRenderer, layout: StreetLayout, width: Int, height: Int,
-    export: SmokeFrameExport?, profileRenderPasses: Bool = false, locomotionOnly: Bool = false
+    export: SmokeFrameExport?, profileRenderPasses: Bool = false, locomotionOnly: Bool = false, regionalSurvey: Bool = false
   ) throws {
     let d = MTLTextureDescriptor.texture2DDescriptor(
       pixelFormat: .bgra8Unorm_srgb, width: width, height: height, mipmapped: false)
@@ -473,6 +473,19 @@ enum QuarterMotionQA {
     }
     if locomotionOnly {
       try locomotionFrames(layout: layout) { try render($0, $1) }
+      return
+    }
+    if regionalSurvey, let export {
+      try RegionalSurvey.overview(export)
+      try RegionalSurvey.drive(layout) { state, name in
+        try render(state,name)
+        print("\(name) · \(renderer.regionalBudget.sectors) resident sectors · \(renderer.regionalBudget.bytes) geometry bytes")
+      }
+      if let stats=FrameStatistics(milliseconds:timings,budget:1000/60) {
+        print(String(format:"Regional captures · %d×%d · %d completed GPU samples · p50 %.3f, p95 %.3f, max %.3f ms · Metal allocated %.1f MiB",
+          width,height,stats.count,stats.medianMilliseconds,stats.p95Milliseconds,stats.maxMilliseconds,
+          Double(renderer.device.currentAllocatedSize)/1048576))
+      }
       return
     }
     try replay(layout: layout, route: export == nil ? .through : .captureStudies) { state, name in

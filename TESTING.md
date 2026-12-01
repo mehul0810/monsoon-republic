@@ -405,3 +405,9 @@ The district spans −250 to +250 metres on both axes. Run `swift test --force-r
 Three original facade recipes bake linear R8 detail maps on Metal. Lime render uses 4096² over 4 metres, formed concrete 8192² over 8 metres and fired brick 16384² over 8 metres. The full mip chains total 448 MiB of logical texels. Tint, windows, trim and other existing materials use the play renderer's own shading.
 
 Regenerate the application icon with `Scripts/build-app-icon.sh` on macOS. It scales the approved square PNG at `Art/Identity/MonsoonRepublic.png` to Apple's standard icon sizes, preserving the canvas. The packager embeds the resulting ICNS before signing.
+
+## Regional survey
+
+The native play layout spans x = −3,000…3,000 and z = −3,000…1,000 metres. Run the packaged executable with `--regional-survey --output-dir NEW_DIRECTORY` to produce a north-up terrain survey and ordinary-camera samples. The replay places the initial hatchback at Sagar Harbour, enters with E, uses the normal WASD steering and braking path through Varsha, Western Gate, Sangam Rail Town and Kesar Pass, exits, and resets. A branch of the same arrival stops and walks to the Sangam toll lodge. The camera-level images use the packaged Metal renderer. The survey image is cartographic.
+
+`swift test --force-resolved-versions --filter RegionalAtlasTests` checks all 600 sector addresses, the 25-sector detailed working set, grade, footprint clearance, bridge decks, walking both river crossings and shore collision. The distant ridge is a coarse underlay. Sampled GPU times exclude sector preparation and window presentation. The shared 500 m city art and resident packages stay resident separately from regional mesh buffers.

@@ -18,22 +18,25 @@ do {
 }
 let isQuarter: Bool
 switch arguments {
-case .play, .presentationReplay, .benchmark, .districtFrames, .spatialComparison, .windowSmoke: isQuarter = true
+case .play, .presentationReplay, .benchmark, .districtFrames, .regionalSurvey, .spatialComparison, .windowSmoke: isQuarter = true
 default: isQuarter = false
 }
-let layout = try isQuarter ? DistrictLayout.loadQuarter() : DistrictLayout.loadBootstrap()
+let layout = try isQuarter ? DistrictLayout.loadRegion() : DistrictLayout.loadBootstrap()
 let pointLight = DistrictLayout.bootstrapPointLight(in: layout)
 let awning = try DistrictDecoration.roomAwning()
 let cameraOccluders = try DistrictDecoration.roomAwningCameraOccluders(for: awning)
 let decoration = try isQuarter ? DistrictDecoration.quarterArt() : DistrictDecoration.routeDecoration()
 let appearance = try isQuarter ? QuarterAppearance() : nil
 switch arguments {
-case .districtFrames(let path, let locomotionOnly):
+case .regionalSurvey(let path), .districtFrames(let path, _):
+    let regional: Bool
+    if case .regionalSurvey = arguments { regional = true } else { regional = false }
+    let gaitOnly: Bool
+    if case .districtFrames(_, let value) = arguments { gaitOnly = value } else { gaitOnly = false }
     do {
         guard let appearance else { throw QuarterAppearance.Failure.invalidMaterial }
         let renderer = try QuarterPlayRenderer(layout: layout, art: decoration, appearance: appearance, occluders: cameraOccluders)
-        try QuarterMotionQA.run(renderer: renderer, layout: layout, width: 1024, height: 576,
-                                export: SmokeFrameExport(path: path), locomotionOnly: locomotionOnly)
+        try QuarterMotionQA.run(renderer: renderer, layout: layout, width: 1024, height: 576, export: SmokeFrameExport(path: path), locomotionOnly: gaitOnly, regionalSurvey: regional)
     } catch {
         FileHandle.standardError.write(Data("District capture failed: \(error)\n".utf8))
         exit(1)

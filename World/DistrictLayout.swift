@@ -22,6 +22,12 @@ public enum DistrictLayout {
                             interiors: core.interiors)
     }
 
+    public static func loadRegion() throws -> StreetLayout {
+        let city = try loadQuarter()
+        return StreetLayout(footprint: RegionalAtlas.bounds, buildings: city.buildings + RegionalAtlas.sites.map(\.bounds),
+                            playerStart: city.playerStart, carStart: city.carStart, goal: city.goal, interiors: city.interiors)
+    }
+
     private static func load(_ resource: String) throws -> StreetLayout {
         guard let url = Bundle.module.url(forResource: resource, withExtension: "json",
                                           subdirectory: "Districts")
