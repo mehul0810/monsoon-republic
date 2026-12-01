@@ -280,6 +280,18 @@ median and p95 elapsed renderer encoding and GPU command time for those 315 fram
 timing excludes the command completion wait and PNG writing. These serial offscreen times
 do not measure native window presentation cadence.
 
+The 150 `look-*` frames add a five-second front three-quarter view. The scripted player
+moves the mouse left and right, looks up and down, walks, and turns. The observation angle
+is fixed after each simulation step, so compare head, shoulders, back and hands across builds.
+
+To check hand clearance against the outfit, run `swift test --filter HandFitCaptureTests`
+with `HAND_FIT_MANIFEST` set to a fresh JSON file path. Open the approved V14 workbench
+in background Blender with auto-execution disabled and run
+`--python-exit-code 1 --python Scripts/check-gait-hand-clearance.py -- MANIFEST.json`.
+Use the path written by the test. The check compares hand triangles against the outfit
+and selected body surfaces through stride blends, turns, curbs and a regional road grade.
+It samples discrete poses. It also reports hand-vertex distances for close approaches.
+
 Compare the `curb-up-root-height` and `curb-up-fitted` images, then the corresponding
 `curb-down-*` pair. Each pair uses the same camera, stride phase and lighting. In live play,
 walk from the road toward Varsha Tea and back across both slopes. Check the raised shoe,
@@ -412,3 +424,9 @@ The district spans −250 to +250 metres on both axes. Run `swift test --force-r
 Three original facade recipes bake linear R8 detail maps on Metal. Lime render uses 4096² over 4 metres, formed concrete 8192² over 8 metres and fired brick 16384² over 8 metres. The full mip chains total 448 MiB of logical texels. Tint, windows, trim and other existing materials use the play renderer's own shading.
 
 Regenerate the application icon with `Scripts/build-app-icon.sh` on macOS. It scales the approved square PNG at `Art/Identity/MonsoonRepublic.png` to Apple's standard icon sizes, preserving the canvas. The packager embeds the resulting ICNS before signing.
+
+## Regional survey
+
+The native play layout spans x = −3,000…3,000 and z = −3,000…1,000 metres. Run the packaged executable with `--regional-survey --output-dir NEW_DIRECTORY` to produce a north-up terrain survey and ordinary-camera samples. The replay places the initial hatchback at Sagar Harbour, enters with E, uses the normal WASD steering and braking path through Varsha, Western Gate, Sangam Rail Town and Kesar Pass, exits, and resets. A branch of the same arrival stops and walks to the Sangam toll lodge. The camera-level images use the packaged Metal renderer. The survey image is cartographic.
+
+`swift test --force-resolved-versions --filter RegionalAtlasTests` checks all 600 sector addresses, the 25-sector detailed working set, grade, footprint clearance, bridge decks, walking both river crossings and shore collision. The distant ridge is a coarse underlay. Sampled GPU times exclude sector preparation and window presentation. The shared 500 m city art and resident packages stay resident separately from regional mesh buffers.

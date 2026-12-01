@@ -328,7 +328,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         s.scene.player.position, margin: -0.28) == true
       ? "Nira Hospital"
       : s.layout.interiors[QuarterLandmarks.tickets]?.bounds.contains(
-        s.scene.player.position, margin: -0.28) == true ? "City Tickets" : CityPlan.neighborhood(at: s.scene.driving ? s.scene.car.position : s.scene.player.position)
+        s.scene.player.position, margin: -0.28) == true ? "City Tickets" : RegionalAtlas.name(at: s.scene.driving ? s.scene.car.position : s.scene.player.position)
     let controls =
       s.cityClock.display + " · " + place + " · "
       + (boarding == nil ? help : "Mouse to look")

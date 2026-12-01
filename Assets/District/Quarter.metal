@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bodyMotion, waistPivot, neckPivot; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct FootFit { float4x4 joints[6]; float4 enabled; };
 struct VertexOut { float4 position [[position]]; float clip [[clip_distance]]; float3 world, normal; float2 uv; float3 color; float4 light; };
@@ -47,6 +47,39 @@ float3x2 poseSample(device const PackedPose *poses,uint id,int count,int clip,fl
     float3 n=mix(float3(a.norm),float3(b.norm),f)/32767.;
     return float3x2(float2(p.x,n.x),float2(p.y,n.y),float2(p.z,n.z));
 }
+float2 yawPlane(float2 p, float angle) {
+    float c = cos(angle), s = sin(angle);
+    return float2(c*p.x + s*p.y, c*p.y - s*p.x);
+}
+
+void upperBody(thread float3 &p, thread float3 &n, float3 bind,
+               float4 motion, float3 waist, float3 neck) {
+    // Rotate the head about the current authored neck. The bind-space mask
+    // follows the same vertices through a crouch or a rising shoulder.
+    float head = smoothstep(1.295,1.408,bind.y) * (1. - smoothstep(.105,.165,abs(bind.x)));
+    if(head>0.) {
+        float3 d = p - neck;
+        d.yz = yawPlane(d.yz,-head*motion.w);
+        n.yz = yawPlane(n.yz,-head*motion.w);
+        d.xz = yawPlane(d.xz,head*motion.z);
+        n.xz = yawPlane(n.xz,head*motion.z);
+        p = neck + d;
+    }
+    // Turn and lean the rib cage through horizontal slices. Hands, trousers
+    // and cloth at the same height receive exactly the same planar transform.
+    float span = max(.12,neck.y-waist.y);
+    float t = saturate((p.y-waist.y)/span);
+    if(t>0.) {
+        float w = t*t*(3.-2.*t), dw = 6.*t*(1.-t)/span;
+        float twist = .23*motion.z;
+        float2 lean = span*(motion.xy + float2(0.,.12*motion.w));
+        float2 arm = yawPlane(p.xz-waist.xz, w*twist);
+        p.xz = waist.xz + arm + w*lean;
+        n.xz = yawPlane(n.xz,w*twist);
+        n.y -= dot(n.xz,dw*(twist*float2(arm.y,-arm.x)+lean));
+    }
+}
+
 VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const PackedPose *poses,
                  constant FootFit &fit,device const uchar *legWeights) {
     Vtx a=v[id];float3 p=a.p.xyz,n=a.n.xyz;
@@ -98,6 +131,8 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
             }
         }
     }
+    if(u.waistPivot.w>0. && u.phase.z>0. && u.interaction.w==0.)
+        upperBody(p,n,a.p.xyz,u.bodyMotion,u.waistPivot.xyz,u.neckPivot.xyz);
     int finish=int(u.surface.z);
     if(finish==17) {
         float fill=u.interaction.y;
@@ -235,6 +270,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
     float3 sun=u.sunlight.xyz, h=normalize(sun+v);
     float3 base=i.color;int kind=int(u.surface.z);
+    if(kind==28 && distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
     if(kind==1) {
         float3 grain=albedo.sample(tile,i.uv).rgb;
@@ -442,7 +478,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(kind==12) rgb+=base*1.65;
     if(kind==14 && u.color.w>.5) rgb+=float3(1.68,.035,.013);
     if(kind==15 && u.color.w>.5) rgb+=float3(1.22,1.17,.97);
-    float fog=1.-exp(-length(i.world-u.eye.xyz)*.0033);
+    float fog=1.-exp(-length(i.world-u.eye.xyz)*(kind==28 ? .00036 : .0033));
     return half4(half3(mix(rgb,mix(float3(.53,.59,.60),float3(.24,.21,.23),u.sunlight.w),fog)),half(alpha));
 }
 

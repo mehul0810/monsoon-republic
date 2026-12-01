@@ -41,7 +41,7 @@ Rebuild the paired body and outfit streams with the Kavya export commands above.
 The same export writes two `.feet` resources for the curb fit. The body pack records
 the hip, knee, ankle, heel and toe in each baked sample and the original leg weights.
 The outfit pack uses its barycentric binding to carry those weights. The game probes
-the authored pavement under the heel and toe, bounds ankle pitch on the bevel and
+the city pavement and regional terrain under the heel and toe, bounds ankle pitch on slopes and
 uses AEGIS's local two-bone solve to correct the leg. Each support foot retains a
 ground reference through a turn. The correction eases out at toe-off and limits
 how far the leg reaches during a reversal. Straight travel on flat ground uses
@@ -52,7 +52,12 @@ The source rig has a single bone for each hand and no separate finger bones.
 The bake adds a gradual finger curl and keeps the four finger tracks closer together
 at rest and at each locomotion pace. The thumb remains open. The upper arm swings
 opposite the foot on the same side. Elbow and wrist rotations follow it at
-different times, and the ankle
-relaxes during swing. The serving, seated, squat, airborne, latch and landing
+different times, and the ankle relaxes during swing. The serving, seated, squat, airborne, latch and landing
 samples retain their separate authored hand shapes. The reduced mesh limits how
 closely these procedural deformations can represent individual finger joints.
+
+The same bake records the lumbar and neck pivots in `kavya.look`. Looking left,
+right, up or down turns the head about its current neck position. The rib cage
+follows part of the turn, and acceleration and braking shift the upper body
+over the hips. The player mesh, fitted clothing, shadow and reflected image all
+use the same deformation.

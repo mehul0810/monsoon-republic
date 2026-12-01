@@ -1,6 +1,7 @@
 import AegisCore
 import Darwin
 import Foundation
+import MonsoonWorld
 import simd
 
 /// The three corrective transforms for each leg, in the character's posed space.
@@ -9,6 +10,23 @@ struct QuarterFootFit {
   var leftThigh = identity, leftShin = identity, leftShoe = identity
   var rightThigh = identity, rightShin = identity, rightShoe = identity
   var enabled = SIMD4<Float>.zero
+}
+
+func readExactPoseBytes(from url: URL, expected: Int) throws -> Data? {
+  let descriptor = url.path.withCString { open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
+  guard descriptor >= 0 else { return nil }
+  let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+  defer { try? file.close() }
+  var info = stat()
+  guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+        info.st_size == expected else { return nil }
+  var data = Data()
+  data.reserveCapacity(expected)
+  while data.count <= expected {
+    guard let part = try file.read(upToCount: expected + 1 - data.count), !part.isEmpty else { break }
+    data.append(part)
+  }
+  return data.count == expected ? data : nil
 }
 
 struct QuarterFootContact {
@@ -34,19 +52,7 @@ struct QuarterFootContact {
   static func read(from url: URL, vertices: Int, hasSamples: Bool) throws -> Self? {
     guard (1...4096).contains(vertices) else { return nil }
     let expected = 16 + (hasSamples ? 12 * 12 * 60 : 0) + vertices * 8
-    let descriptor = url.path.withCString { open($0, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) }
-    guard descriptor >= 0 else { return nil }
-    let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-    defer { try? file.close() }
-    var info = stat()
-    guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
-          info.st_size == expected else { return nil }
-    var data = Data()
-    data.reserveCapacity(expected)
-    while data.count <= expected {
-      guard let part = try file.read(upToCount: expected + 1 - data.count), !part.isEmpty else { break }
-      data.append(part)
-    }
+    guard let data = try readExactPoseBytes(from: url, expected: expected) else { return nil }
     return Self(data: data, vertices: vertices, hasSamples: hasSamples)
   }
 
@@ -86,7 +92,7 @@ struct QuarterFootContact {
     func key(_ delta: Int) -> Leg { samples[base + 2 * ((index + delta + 12) % 12) + leg] }
     let fraction = phase - Float(index)
     let start = key(0), end = key(1)
-    guard clip == 1 || clip == 10 || clip == 2 || clip == 4 else {
+    guard QuarterGaitSample.curved(clip) else {
       return start.blended(with: end, weight: fraction)
     }
     // The Metal skin pass samples the same bounded curve between gait keys.
@@ -111,19 +117,7 @@ struct QuarterFootContact {
   }
 
   private func stance(_ leg: Int, _ gait: QuarterGaitSample) -> Leg {
-    let pace = gait.pace, cycle = gait.cycle, breath = gait.breath
-    let from = pace <= 1 ? 1 : 10
-    let to = pace <= 1 ? 10 : 2
-    let fraction = pace <= 1 ? pace : pace - 1
-    var moving = sample(leg, from, cycle)
-    if fraction > 0 { moving = moving.blended(with: sample(leg, to, cycle), weight: fraction) }
-    var result = sample(leg, 0, breath).blended(with: moving, weight: gait.stride)
-    if gait.crouch > 0 {
-      let crouching = sample(leg, 3, breath).blended(
-        with: sample(leg, 4, cycle), weight: gait.stride)
-      result = result.blended(with: crouching, weight: gait.crouch)
-    }
-    return result
+    gait.locomotion({ sample(leg, $0, $1) }, blend: { $0.blended(with: $1, weight: $2) })
   }
 
   private struct Turn {
@@ -173,15 +167,22 @@ struct QuarterFootContact {
     let rightWeight = session.rightPlant?.weight(at: root, gait: gait) ?? 0
     let turning = max(leftWeight, rightWeight) > 0.001
     let nearCurb = abs(abs(root.position.x) - 8.5) < 1.90
-    guard nearCurb || turning else { return (QuarterFootFit(), 0) }
+    // The city interior is flat except at these curb bands. Probe both sides
+    // of its boundary as well as regional road and terrain surfaces.
+    let regional = !CityPlan.bounds.contains(root.position, margin: -1)
+    guard nearCurb || regional || turning else { return (QuarterFootFit(), 0) }
     let left = stance(0, session)
     let right = stance(1, session)
     let leftTurn = turn(0, base: left, plant: session.leftPlant, weight: leftWeight, root: root, gait: gait)
     let rightTurn = turn(1, base: right, plant: session.rightPlant, weight: rightWeight, root: root, gait: gait)
     func height(_ local: V3) -> Float {
-      guard nearCurb else { return floorHeight }
+      guard nearCurb || regional else { return floorHeight }
       let world = model * V4(local, 1)
-      return QuarterSession.floor(at: [world.x, world.z])
+      let sample = QuarterSession.floor(at: [world.x, world.z])
+      // A nearby bridge edge can expose water many metres below the deck.
+      // Treat discontinuities larger than a step as unsupported, not as an
+      // instruction to pull the whole character toward that lower surface.
+      return abs(sample - floorHeight) <= 0.32 ? sample : floorHeight
     }
     let leftHeel = height(leftTurn.sole(left.heel, about: left.ankle))
     let leftToe = height(leftTurn.sole(left.toe, about: left.ankle))
@@ -190,7 +191,7 @@ struct QuarterFootContact {
     let high = max(leftHeel, leftToe, rightHeel, rightToe, floorHeight)
     let low = min(leftHeel, leftToe, rightHeel, rightToe, floorHeight)
     guard high - low > 0.003 || turning else { return (QuarterFootFit(), 0) }
-    let hipOffset = min(0, min(max(leftHeel, leftToe), max(rightHeel, rightToe)) - floorHeight)
+    let hipOffset = max(-0.32, min(0, min(max(leftHeel, leftToe), max(rightHeel, rightToe)) - floorHeight))
     let rootHeight = floorHeight + hipOffset
     let l = correction(left, turn: leftTurn, heelHeight: leftHeel - rootHeight, toeHeight: leftToe - rootHeight)
     let r = correction(right, turn: rightTurn, heelHeight: rightHeel - rootHeight, toeHeight: rightToe - rootHeight)

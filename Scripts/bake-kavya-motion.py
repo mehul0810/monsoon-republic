@@ -152,8 +152,11 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
             support_angle = clock_angle - 2 * math.pi * GAITS[mode][1] * .44
             shift = {'walk':.030, 'run':.022, 'sprint':.017}[mode] * math.cos(support_angle)
             roll = {'walk':.039, 'run':.032, 'sprint':.028}[mode] * math.cos(support_angle)
+        tilt = {'walk':.018, 'run':.025, 'sprint':.030, 'creep':.012}.get(mode, 0.)
+        tilt *= math.sin(2*clock_angle-.35)
         turn = (Matrix.Translation(pivot + Vector((shift,0,0))) @ Matrix.Rotation(twist, 4, 'Y')
-                @ Matrix.Rotation(roll, 4, 'Z') @ Matrix.Translation(-pivot))
+                @ Matrix.Rotation(roll, 4, 'Z') @ Matrix.Rotation(tilt, 4, 'X')
+                @ Matrix.Translation(-pivot))
         drop = {'walk':.045, 'run':.063, 'sprint':.078, 'low':.31, 'creep':.31,
                 'squat':.41, 'tuck':.06, 'land':.15}[mode]
         if mode in GAITS and mode != 'creep':
@@ -166,7 +169,10 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                 # Place a sample inside each brief run flight interval at 12 samples per cycle.
                 clock = (cycle + clock_shift + (.5 if sign < 0 else 0.)) % 1.
                 stance, advance, clearance, pitch = gait_foot(clock, mode)
-                lateral = .125 + .035 * clearance
+                # Keep the stance track fixed; let the swinging leg open gently
+                # away from the supporting leg before returning for contact.
+                swing = max(0., (clock-GAITS[mode][1])/(1.-GAITS[mode][1]))
+                lateral = .125 + .035 * clearance + .012 * math.sin(math.pi*swing)**2
             elif mode == 'tuck':
                 # Point the boot on takeoff, then dorsiflex the ankle ahead of landing.
                 stance, advance, clearance, pitch = False, sign * .10 * fold, .12 * fold, .32 - .53 * air
@@ -224,7 +230,7 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                 wrist_swing = sign * math.cos(clock - 1.04)
                 shoulder = {'walk':.30, 'run':.52, 'sprint':.68, 'creep':.23}[mode]
                 elbow = {'walk':-.34, 'run':-.76, 'sprint':-.98, 'creep':-.47}[mode]
-                follow = {'walk':.11, 'run':.17, 'sprint':.21, 'creep':.09}[mode]
+                follow = {'walk':.11, 'run':.17, 'sprint':.21, 'creep':.14}[mode]
                 angles['collar'+suffix] = .045 * arm_swing
                 angles['upper_arm'+suffix] = (-.18 if bend else 0) + shoulder * arm_swing
                 angles['forearm'+suffix] = elbow - follow * forearm_swing
@@ -270,10 +276,29 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                 local = hips
             # For the playable lead, load the stance-side waist and let the upper chest
             # counterbalance it. Neither leg nor the grounded simulation root is displaced.
-            if lead and mode in ('walk','run','sprint') and b.name in ('lumbar','chest','neck'):
-                lean = math.cos(phase-.30)*(.052 if mode=='walk' else .075)
-                lean *= {'lumbar':1.,'chest':-.58,'neck':-.36}[b.name]
-                local = local @ Matrix.Translation(pivot) @ Matrix.Rotation(lean,4,'Z') @ Matrix.Translation(-pivot)
+            if use_gait:
+                clock = phase + (2 * math.pi * .055 if mode == 'run' else 0.)
+                side = 1 if b.name.endswith('.L') else -1
+                rotation = Matrix.Identity(4)
+                if b.name in ('lumbar','chest','neck','head'):
+                    pace = {'walk':.052, 'run':.075, 'sprint':.080, 'creep':.033}[mode]
+                    lean = math.cos(clock-.30)*pace
+                    lean *= {'lumbar':1.,'chest':-.58,'neck':-.30,'head':-.12}[b.name]
+                    pitch = math.sin(2*clock-.40)*{'lumbar':.018,'chest':-.014,'neck':-.008,'head':.004}[b.name]
+                    yaw = math.cos(clock-.18)*{'lumbar':.024,'chest':-.025,'neck':.018,'head':-.012}[b.name]
+                    rotation = Matrix.Rotation(yaw,4,'Y') @ Matrix.Rotation(lean,4,'Z') @ Matrix.Rotation(pitch,4,'X')
+                elif b.name.startswith('collar.'):
+                    # Shoulders trace a small sideways arc as each arm swings.
+                    sweep = side*(.040 + .014*math.sin(clock-side*.25))
+                    rotation = Matrix.Rotation(sweep,4,'Z') @ Matrix.Rotation(-side*.025*math.cos(clock-.5),4,'Y')
+                elif b.name.startswith('upper_arm.'):
+                    # Keep the relaxed hands outside the shirt and hips. The
+                    # lateral opening is eased through the arm's own follow-through.
+                    opening = side*(.28 + .025*math.sin(clock-side*.30))
+                    rotation = Matrix.Rotation(opening,4,'Z') @ Matrix.Rotation(-side*.022*math.cos(clock-.75),4,'Y')
+                elif b.name.startswith('hand.'):
+                    rotation = Matrix.Rotation(side*.025*math.sin(clock-1.1),4,'Z')
+                local = local @ Matrix.Translation(pivot) @ rotation @ Matrix.Translation(-pivot)
             if shop_resident and mode=='welcome' and b.name in ('head','chest'):
                 glance=(.12+.065*math.sin(phase))*(1 if b.name=='head' else -.30)
                 local = local @ Matrix.Translation(pivot) @ Matrix.Rotation(glance,4,'Y') @ Matrix.Translation(-pivot)
@@ -304,6 +329,7 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
         modes=['idle','walk']
     samples=12
     contact_frames = array.array('h')
+    look_frames = bytearray()
     with destination.open('wb') as out:
         out.write(struct.pack('<4sIII',b'KVP1',len(vertices),len(modes),samples))
         for mode in modes:
@@ -374,6 +400,10 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                     packed.extend(round(max(-1,min(1,x))*32767) for x in n)
                 out.write(packed.tobytes())
                 if lead:
+                    for name in ('lumbar', 'neck'):
+                        bone = names.index(name)
+                        point = mats[bone] @ bind[bone].translation - offset
+                        look_frames.extend(struct.pack('<hhh', *(round(x*1000) for x in point)))
                     for (_, (thigh, shin, foot, _), _), (heel, toe) in zip(legs, contact_sites):
                         sites = [(thigh, bind[thigh].translation), (shin, bind[shin].translation),
                                  (foot, bind[foot].translation), (foot, heel), (foot, toe)]
@@ -400,3 +430,6 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
             contacts.write(struct.pack('<4sIII', b'KFC1', len(vertices), len(modes) * samples, 8))
             contacts.write(contact_frames.tobytes())
             contacts.write(packed_weights)
+        with destination.with_suffix('.look').open('wb') as anchors:
+            anchors.write(struct.pack('<4sIII', b'KLA1', len(modes) * samples, 2, 6))
+            anchors.write(look_frames)

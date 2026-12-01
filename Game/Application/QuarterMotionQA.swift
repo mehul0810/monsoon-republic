@@ -451,11 +451,43 @@ enum QuarterMotionQA {
         }
       }
     }
+    // Exercise ordinary mouse look, then walk and turn, while the observing
+    // camera stays at the same front three-quarter angle after each simulation step.
+    var looking = QuarterSession(layout)
+    looking.scene.player.position = [-1, 34]
+    looking.yaw = .pi
+    looking.facing = looking.yaw
+    looking.pitch = 0.11
+    looking.shoulderView = false
+    for step in 0..<300 {
+      switch step {
+      case 12..<42: looking.look(dx: 0.75 / (0.0028 * 30), dy: 0)
+      case 42..<102: looking.look(dx: -1.5 / (0.0028 * 60), dy: 0)
+      case 102..<132: looking.look(dx: 0.75 / (0.0028 * 30), dy: 0)
+      case 132..<152: looking.look(dx: 0, dy: 0.5 / (0.0025 * 20))
+      case 152..<192: looking.look(dx: 0, dy: -0.8 / (0.0025 * 40))
+      case 192..<212: looking.look(dx: 0, dy: 0.3 / (0.0025 * 20))
+      case 222: looking.input.key(13, pressed: true)
+      case 252:
+        looking.input.key(13, pressed: false)
+        looking.input.key(2, pressed: true)
+      case 282: looking.input.key(2, pressed: false)
+      default: break
+      }
+      looking.advance(StreetSimulation.fixedStep)
+      if step.isMultiple(of: 2) {
+        var observer = looking
+        observer.yaw = 0.25
+        observer.pitch = 0.05
+        observer.zoomScale = 0.60
+        try sample(observer, String(format: "look-%04d", step / 2))
+      }
+    }
   }
 
   static func run(
     renderer: QuarterPlayRenderer, layout: StreetLayout, width: Int, height: Int,
-    export: SmokeFrameExport?, profileRenderPasses: Bool = false, locomotionOnly: Bool = false
+    export: SmokeFrameExport?, profileRenderPasses: Bool = false, locomotionOnly: Bool = false, regionalSurvey: Bool = false
   ) throws {
     let d = MTLTextureDescriptor.texture2DDescriptor(
       pixelFormat: .bgra8Unorm_srgb, width: width, height: height, mipmapped: false)
@@ -523,6 +555,19 @@ enum QuarterMotionQA {
       }
       report("Turn encode", turnEncodeTimes)
       report("Turn GPU", turnGPUTimes)
+      return
+    }
+    if regionalSurvey, let export {
+      try RegionalSurvey.overview(export)
+      try RegionalSurvey.drive(layout) { state, name in
+        try render(state,name)
+        print("\(name) · \(renderer.regionalBudget.sectors) resident sectors · \(renderer.regionalBudget.bytes) geometry bytes")
+      }
+      if let stats=FrameStatistics(milliseconds:timings,budget:1000/60) {
+        print(String(format:"Regional captures · %d×%d · %d completed GPU samples · p50 %.3f, p95 %.3f, max %.3f ms · Metal allocated %.1f MiB",
+          width,height,stats.count,stats.medianMilliseconds,stats.p95Milliseconds,stats.maxMilliseconds,
+          Double(renderer.device.currentAllocatedSize)/1048576))
+      }
       return
     }
     try replay(layout: layout, route: export == nil ? .through : .captureStudies) { state, name in

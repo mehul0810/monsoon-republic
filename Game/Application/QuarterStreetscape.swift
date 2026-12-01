@@ -29,7 +29,7 @@ struct QuarterStreetscape {
     case lampDiffuser
     case cupGlass = 16
     case tea, stream, tapLever, displayGlass, streetLamp
-    case limeRender = 25, castConcrete, firedBrick
+    case limeRender = 25, castConcrete, firedBrick, distantLand
   }
   // Only the near street-facing planes contribute to the hatch's local reflection.
   // Bounds, height, bay spacing and pigment come from the same visible facade.
@@ -174,6 +174,8 @@ struct QuarterStreetscape {
         .plaster, [0.48, 0.38, 0.265])
     }
   }
+
+  init() {}
 
   init(_ layout: StreetLayout) {
     let curb: V3 = [0.39, 0.365, 0.31]

@@ -1,10 +1,73 @@
 import AegisCore
 import Metal
 import MonsoonAssets
+import MonsoonWorld
+@testable import MonsoonApplication
 import XCTest
 import simd
 
 final class QuarterGaitSamplingTests: XCTestCase {
+  func testLookMovesTheFaceInFourDirectionsAroundTheAnimatedNeck() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
+    let url = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
+    let probe = """
+    kernel void probeBody(constant float4 *params [[buffer(0)]], device float4 *output [[buffer(1)]],
+                          uint i [[thread_position_in_grid]]) {
+        float3 p=params[3+i].xyz, n=float3(0.,0.,1.);
+        upperBody(p,n,p,params[0],params[1].xyz,params[2].xyz);
+        output[i]=float4(p,1.);
+    }
+    """
+    let library = try device.makeLibrary(source: String(contentsOf: url, encoding: .utf8) + "\n" + probe, options: nil)
+    let pipeline = try device.makeComputePipelineState(function: XCTUnwrap(library.makeFunction(name: "probeBody")))
+    let queue = try XCTUnwrap(device.makeCommandQueue())
+    let layout = try DistrictLayout.loadRegion()
+    let look = try Data(contentsOf: DistrictDecoration.quarterResource("kavya", extension: "look"))
+    let rig = try XCTUnwrap(QuarterLookRig(data: look))
+    XCTAssertNil(QuarterLookRig(data: look.dropLast()))
+    var malformed = look
+    malformed[8] = 3
+    XCTAssertNil(QuarterLookRig(data: malformed))
+    var coincident = look
+    coincident.replaceSubrange(22..<28, with: look[16..<22])
+    XCTAssertNil(QuarterLookRig(data: coincident))
+    let head = V4(0, 1.54, 0.05, 1), boot = V4(0.12, 0.03, 0.1, 1)
+    var s = QuarterSession(layout)
+    let rest = rig.pivots(s)
+    for (dx, dy) in [(450, 0), (-450, 0), (0, 360), (0, -360)] {
+      s = QuarterSession(layout)
+      s.look(dx: Float(dx), dy: Float(dy))
+      s.advance(StreetSimulation.fixedStep)
+      let first = simd_length(s.upperBody.angles)
+      for _ in 0..<60 { s.advance(StreetSimulation.fixedStep) }
+      XCTAssertLessThan(first, 0.13 * simd_length(s.upperBody.angles))
+      let pivots = rig.pivots(s)
+      let params = [s.upperBody.angles, V4(pivots.waist, 1), V4(pivots.neck, 1), head, boot]
+      let output = try XCTUnwrap(device.makeBuffer(length: 2 * MemoryLayout<V4>.stride, options: .storageModeShared))
+      let command = try XCTUnwrap(queue.makeCommandBuffer())
+      let encoder = try XCTUnwrap(command.makeComputeCommandEncoder())
+      encoder.setComputePipelineState(pipeline)
+      params.withUnsafeBytes { encoder.setBytes($0.baseAddress!, length: $0.count, index: 0) }
+      encoder.setBuffer(output, offset: 0, index: 1)
+      encoder.dispatchThreads(MTLSize(width: 2, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 2, height: 1, depth: 1))
+      encoder.endEncoding()
+      command.commit()
+      command.waitUntilCompleted()
+      XCTAssertEqual(command.status, .completed)
+      let points = output.contents().bindMemory(to: V4.self, capacity: 2)
+      if dx != 0 { XCTAssertLessThan((points[0].x - head.x) * (dx > 0 ? 1 : -1), -0.05) }
+      if dy != 0 { XCTAssertLessThan((points[0].y - head.y) * (dy > 0 ? 1 : -1), -0.014) }
+      XCTAssertEqual(points[1], boot)
+    }
+    s.input.control = true
+    for _ in 0..<60 { s.advance(StreetSimulation.fixedStep) }
+    let low = rig.pivots(s)
+    XCTAssertGreaterThan(rest.neck.y - low.neck.y, 0.26)
+    XCTAssertGreaterThan(rest.waist.y - low.waist.y, 0.22)
+    s.focusLost()
+    XCTAssertEqual(s.upperBody.angles, .zero)
+  }
+
   func testMetalGaitArcsAgreeWithCPUAndEaseThroughKeyPoses() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
     let url = try DistrictDecoration.quarterResource("Quarter", extension: "metal")

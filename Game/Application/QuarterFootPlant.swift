@@ -24,6 +24,25 @@ struct QuarterGaitSample {
     let t = cycle + 0.055 * runWeight * (1 - crouch) + Float(leg) * 0.5
     return t - floor(t)
   }
+
+  /// CPU landmarks must use the same clip and blend order as the rendered player.
+  func locomotion<T>(_ sample: (Int, Float) -> T, blend: (T, T, Float) -> T) -> T {
+    var result = sample(0, breath)
+    if stride > 0 && crouch < 1 {
+      let slow = pace <= 1, fraction = slow ? pace : pace - 1
+      var moving = sample(slow ? 1 : 10, cycle)
+      if fraction > 0 { moving = blend(moving, sample(slow ? 10 : 2, cycle), fraction) }
+      result = blend(result, moving, stride)
+    }
+    if crouch > 0 {
+      var low = sample(3, breath)
+      if stride > 0 { low = blend(low, sample(4, cycle), stride) }
+      result = blend(result, low, crouch)
+    }
+    return result
+  }
+
+  static func curved(_ clip: Int) -> Bool { clip == 1 || clip == 10 || clip == 2 || clip == 4 }
 }
 
 /// A support foot remembers its ground reference across simulation ticks, including

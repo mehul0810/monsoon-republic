@@ -4,6 +4,35 @@ import XCTest
 import simd
 
 final class GaitArtTests: XCTestCase {
+  func testSpineMovesInBothDirectionsWithoutExcessiveLean() throws {
+    let url = try DistrictDecoration.quarterResource("kavya", extension: "look")
+    let data = try Data(contentsOf: url)
+    XCTAssertEqual(data.count, 16 + 144 * 12)
+    guard data.count == 16 + 144 * 12 else { return }
+    XCTAssertEqual(data.prefix(4), Data("KLA1".utf8))
+    for (name, clip) in [("walk", 1), ("run", 10), ("sprint", 2), ("crouch walk", 4)] {
+      var sideways: [Float] = [], forward: [Float] = []
+      for frame in 0..<12 {
+        let offset = 16 + (clip * 12 + frame) * 12
+        let (lumbar, neck): (SIMD3<Float>, SIMD3<Float>) = data.withUnsafeBytes { bytes in
+          func point(_ start: Int) -> SIMD3<Float> {
+            SIMD3(Float(bytes.loadUnaligned(fromByteOffset: start, as: Int16.self)),
+                  Float(bytes.loadUnaligned(fromByteOffset: start + 2, as: Int16.self)),
+                  Float(bytes.loadUnaligned(fromByteOffset: start + 4, as: Int16.self))) / 1000
+          }
+          return (point(offset), point(offset + 6))
+        }
+        sideways.append(neck.x - lumbar.x)
+        forward.append(neck.z - lumbar.z)
+      }
+      XCTAssertLessThan(sideways.min()!, -0.008, name)
+      XCTAssertGreaterThan(sideways.max()!, 0.008, name)
+      XCTAssertLessThan(sideways.max()! - sideways.min()!, 0.09, name)
+      XCTAssertGreaterThan(forward.max()! - forward.min()!, 0.018, name)
+      XCTAssertLessThan(forward.max()! - forward.min()!, 0.06, name)
+    }
+  }
+
   func testArmsCounterTheLegsAndElbowsFlexThroughTheGaits() throws {
     let mesh = try DistrictDecoration.authoredMesh("kavya")
     let data = try Data(contentsOf: DistrictDecoration.quarterResource("kavya", extension: "poses"))
