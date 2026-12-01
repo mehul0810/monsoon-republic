@@ -75,7 +75,7 @@ def body_weights(scene, body, vertices, triangle_budget=3000):
         bpy.data.meshes.remove(mesh)
 
 
-def bake(scene, body, vertices, body_count, floor, destination, shop_resident=False, pedestrian=False):
+def bake(scene, body, vertices, body_count, floor, destination, shop_resident=False, pedestrian=False, accessory_bones=None):
     rig = body.parent
     skin = body_weights(scene, body, vertices[:body_count], 1150 if pedestrian else 2450 if shop_resident else 3000)
     bones = list(rig.pose.bones)
@@ -108,7 +108,7 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
     weights = []
     for i, v in enumerate(pos):
         if i >= body_count:
-            weights.append([(names.index('head'),1.)])
+            weights.append([(names.index((accessory_bones or {}).get(i, 'head')),1.)])
             continue
         w = [(names.index(name), weight) for name,weight in skin[i] if name in names]
         w = sorted(w,key=lambda x:-x[1])[:4]

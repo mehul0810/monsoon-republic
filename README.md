@@ -21,6 +21,8 @@ From the tea shop, follow the cross street at z = 26 east to the homes and schoo
 
 To leave town by car, take the cross street at z = 26. East leads to Sagar Harbour. West leads across the estuary approach to Western Gate, then east across the Sangam toll bridge to the rail town and uphill to Kesar Pass. R returns you to Varsha Tea. The toll lodges are exterior landmarks. Snowfields, mangrove channels and distant urban blocks are first-pass scenery.
 
+Twelve original V14 adults appear in the region, including playable Kavya. Dev, Mei, Amara and Ritu keep their Varsha routines. Meet Idris on the harbour apron, Elena near the western courtyards, Mahesh at the toll lodge, Lin at Sangam station, Bisi on the field margin, Sofia on the estuary approach and Omar at the pass. Approach on foot where they can see you and press E when their name appears. Their walking routes, waits, replies and workwear follow their occupations.
+
 | Action | Control |
 |---|---|
 | Walk forward, backward or sideways relative to the camera | WASD or arrow keys |

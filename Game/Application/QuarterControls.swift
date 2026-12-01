@@ -129,6 +129,7 @@ struct QuarterSession {
     return -min(progress / 0.25, (1 - progress) / 0.75)
   }
   var squat: Float = 0
+  var regionalLife = RegionalLife()
   var encounters = Array(repeating: NeighborEncounter(), count: QuarterAdult.allCases.count)
   var cityClock: QuarterCityClock { QuarterCityClock(seconds: daylightSeconds) }
   private func seesPlayer(
@@ -325,6 +326,7 @@ struct QuarterSession {
       !TeaResident.stool.contains(p, margin: radius),
       !QuarterLandmarks.furniture.contains(where: { $0.contains(p, margin: radius) }),
       !QuarterLandmarks.parking.contains(where: { $0.contains(p, margin: radius) }),
+      !regionalLife.local.contains(where: { simd_distance(p,$0.pose.position)<0.62 }),
       !Self.serviceCounter.contains(p, margin: radius),
       !Self.benchLegs.contains(where: { $0.contains(p, margin: radius) }),
       !(height > Self.shelfHeight && Self.shelf.contains(p, margin: radius))
@@ -358,7 +360,7 @@ struct QuarterSession {
         return false
       }
     }
-    for resident in [dev.position] + walkers.map(\.position) {
+    for resident in [dev.position] + walkers.map(\.position) + regionalLife.local.map({ $0.pose.position }) {
       let d = resident - pose.position
       if abs(simd_dot(d, f)) < 2.43 && abs(simd_dot(d, side)) < 1.15 { return false }
     }
@@ -371,11 +373,13 @@ struct QuarterSession {
   }
   enum Interaction {
     case greet(QuarterAdult)
+    case greetRegional(Int)
     case enter
     case leave(SIMD2<Float>)
     case unavailable(String)
     var prompt: String? {
       switch self {
+      case .greetRegional(let i): "E · Greet \(RegionalResident.roster[i].name) · \(RegionalResident.roster[i].job)"
       case .greet(let adult): "E · Greet \(adult.name)"
       case .enter: "E · Enter hatchback"
       case .leave: "E · Leave hatchback"
@@ -385,6 +389,7 @@ struct QuarterSession {
   }
   var interaction: Interaction {
     guard transfer == nil && jumpHeight == 0 else { return .unavailable("") }
+    if !scene.driving, let i=regionalLife.eligible { return .greetRegional(i) }
     if canGreetDev { return .greet(.dev) }
     if let neighbor = walkers.filter({
       available($0.adult) && seesPlayer(at: $0.position, heading: $0.heading, range: 1.85)
@@ -426,6 +431,8 @@ struct QuarterSession {
     switch interaction {
     case .unavailable(let reason):
       if !reason.isEmpty { message(reason) }
+    case .greetRegional(let i):
+      message(regionalLife.greet(i,time:time),spoken:true)
     case .greet(let adult):
       greet(adult)
     case .leave(let point):
@@ -480,6 +487,11 @@ struct QuarterSession {
     daylightSeconds = (daylightSeconds + dt).truncatingRemainder(dividingBy: 720)
     weather.advance(dt)
     time += dt
+    if layout.footprint == RegionalAtlas.bounds {
+      let line=regionalLife.tick(dt,time:time,observer:scene.controlledPose.position,
+        onFoot:!scene.driving && transfer==nil,blockers:layout.pedestrianObstacles)
+      if let line { message(line,spoken:true) }
+    }
     landingRecovery = max(0, landingRecovery - dt)
     eventTime = max(0, eventTime - dt)
     if var active = transfer {
