@@ -35,6 +35,24 @@ struct QuarterUpperBody {
   }
 }
 
+/// Most face and groom vertices are fully attached to the skull. Their two
+/// joint rotations compose into one rigid transform shared by every render pass.
+struct QuarterSkullTransform {
+  let rotation: V4
+  let origin: V3
+
+  init(angles: V4, headAngles: V4, neck: V3, head: V3) {
+    func rotation(_ yaw: Float, _ pitch: Float, _ roll: Float) -> simd_quatf {
+      simd_quatf(angle: -roll, axis: [0, 0, 1])
+        * simd_quatf(angle: yaw, axis: [0, 1, 0])
+        * simd_quatf(angle: pitch, axis: [1, 0, 0])
+    }
+    let lower = rotation(0.55 * angles.z, 0.45 * angles.w, headAngles.w)
+    self.rotation = (lower * rotation(headAngles.x, headAngles.y, headAngles.z)).vector
+    origin = neck + lower.act(head - neck)
+  }
+}
+
 /// Landmarks share the pose stream's clip, interpolation and blend order.
 struct QuarterLookRig {
   struct Pivots {

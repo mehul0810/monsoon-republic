@@ -29,7 +29,7 @@ private struct PlayUniform {
     interaction = V4.zero, posture = V4.zero, weather = V4.zero, sunlight = V4.zero,
     carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero,
     bodyMotion = V4.zero, waistPivot = V4.zero, neckPivot = V4.zero,
-    headPivot = V4.zero, headAngles = V4.zero
+    headPivot = V4.zero, headAngles = V4.zero, skullRotation = V4.zero, skullOrigin = V4.zero
 }
 private struct PlayDraw {
   let vertices: any MTLBuffer
@@ -547,6 +547,10 @@ final class QuarterPlayRenderer {
       u.neckPivot = V4(pivots.neck, 1)
       u.headPivot = V4(pivots.head, 1)
       u.headAngles = V4(s.upperBody.headAngles + pivots.counterTilt, s.upperBody.neckRoll) * (1 - s.teaReach)
+      let skull = QuarterSkullTransform(angles: u.bodyMotion, headAngles: u.headAngles,
+                                        neck: pivots.neck, head: pivots.head)
+      u.skullRotation = skull.rotation
+      u.skullOrigin = V4(skull.origin, 1)
     }
     let car = s.scene.car
     let f = s.scene.driving ? car.forward : SIMD2<Float>.zero

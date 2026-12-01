@@ -13,8 +13,13 @@ final class QuarterGaitSamplingTests: XCTestCase {
     let probe = """
     kernel void probeBody(constant float4 *params [[buffer(0)]], device float4 *output [[buffer(1)]],
                           uint i [[thread_position_in_grid]]) {
-        float3 p=params[5+i].xyz, n=float3(0.,0.,1.);
-        upperBody(p,n,float2(0.,params[5+i].w),params[0],params[1].xyz,params[2].xyz,params[3].xyz,params[4]);
+        float3 p=params[7+i].xyz, n=float3(0.,0.,1.);
+        float3 expected=p, expectedNormal=n;
+        rotateJoint(expected,expectedNormal,params[3].xyz,params[4].xyz);
+        rotateJoint(expected,expectedNormal,params[2].xyz,float3(.55*params[0].z,.45*params[0].w,params[4].w));
+        output[3+i]=float4(distance(expected,params[6].xyz+rotateSkull(params[5],p-params[3].xyz)),
+                           distance(expectedNormal,rotateSkull(params[5],n)),0.,0.);
+        upperBody(p,n,float2(0.,params[7+i].w),params[0],params[1].xyz,params[2].xyz,params[3].xyz,params[4],params[5],params[6].xyz);
         output[i]=float4(p,1.);
     }
     """
@@ -36,7 +41,7 @@ final class QuarterGaitSamplingTests: XCTestCase {
     let braid = V4(0.005, 1.403, -0.204, 1)
     var s = QuarterSession(layout)
     let rest = rig.pivots(s)
-    for (dx, dy) in [(450, 0), (-450, 0), (0, 360), (0, -360)] {
+    for (dx, dy) in [(450, 0), (-450, 0), (0, 360), (0, -360), (450, 360)] {
       s = QuarterSession(layout)
       s.look(dx: Float(dx), dy: Float(dy))
       s.advance(StreetSimulation.fixedStep)
@@ -44,9 +49,12 @@ final class QuarterGaitSamplingTests: XCTestCase {
       for _ in 0..<60 { s.advance(StreetSimulation.fixedStep) }
       XCTAssertLessThan(first, 0.13 * simd_length(s.upperBody.angles))
       let pivots = rig.pivots(s)
+      var gaze = V4(s.upperBody.headAngles + pivots.counterTilt, s.upperBody.neckRoll)
+      if dx != 0 && dy != 0 { gaze.z = -0.035; gaze.w = 0.05 }
+      let skull = QuarterSkullTransform(angles: s.upperBody.angles, headAngles: gaze, neck: pivots.neck, head: pivots.head)
       let params = [s.upperBody.angles, V4(pivots.waist, 1), V4(pivots.neck, 1), V4(pivots.head, 1),
-                    V4(s.upperBody.headAngles + pivots.counterTilt, s.upperBody.neckRoll), head, boot, braid]
-      let output = try XCTUnwrap(device.makeBuffer(length: 3 * MemoryLayout<V4>.stride, options: .storageModeShared))
+                    gaze, skull.rotation, V4(skull.origin, 1), head, boot, braid]
+      let output = try XCTUnwrap(device.makeBuffer(length: 6 * MemoryLayout<V4>.stride, options: .storageModeShared))
       let command = try XCTUnwrap(queue.makeCommandBuffer())
       let encoder = try XCTUnwrap(command.makeComputeCommandEncoder())
       encoder.setComputePipelineState(pipeline)
@@ -57,7 +65,8 @@ final class QuarterGaitSamplingTests: XCTestCase {
       command.commit()
       command.waitUntilCompleted()
       XCTAssertEqual(command.status, .completed)
-      let points = output.contents().bindMemory(to: V4.self, capacity: 3)
+      let points = output.contents().bindMemory(to: V4.self, capacity: 6)
+      for i in 3..<6 { XCTAssertLessThan(simd_length(points[i]), 0.000001) }
       if dx != 0 { XCTAssertLessThan((points[0].x - head.x) * (dx > 0 ? 1 : -1), -0.05) }
       if dy != 0 { XCTAssertLessThan((points[0].y - head.y) * (dy > 0 ? 1 : -1), -0.014) }
       XCTAssertEqual(points[1], V4(boot.x, boot.y, boot.z, 1))
