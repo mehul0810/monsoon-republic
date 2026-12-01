@@ -4,6 +4,16 @@ import XCTest
 
 final class GameArgumentsTests: XCTestCase {
     func testDefaultsAndMalformedArguments() throws {
+        XCTAssertEqual(try GameArguments.parse(["--regional-survey", "--output-dir", "frames"]),
+                       .regionalSurvey(outputDirectory: "frames"))
+        XCTAssertEqual(try GameArguments.parse(["--regional-survey", "--output-dir", "frames", "--capture-pass-motion"]),
+                       .regionalSurvey(outputDirectory: "frames", capturePassMotion: true))
+        for args in [["--capture-pass-motion"], ["--regional-survey", "--capture-pass-motion"],
+                     ["--regional-survey", "--output-dir", "", "--capture-pass-motion"],
+                     ["--regional-survey", "--output-dir", "frames", "--capture-pass-motion", "--capture-pass-motion"],
+                     ["--district-frames", "--output-dir", "frames", "--capture-pass-motion"]] {
+            XCTAssertThrowsError(try GameArguments.parse(args))
+        }
         XCTAssertEqual(try GameArguments.parse([]), .play(intervalsURL: nil))
         XCTAssertEqual(try GameArguments.parse(["--smoke"]), .smoke(outputDirectory: nil))
         XCTAssertEqual(try GameArguments.parse(["--doorway-qa"]), .doorwayQA(outputDirectory: nil))

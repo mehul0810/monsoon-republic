@@ -487,7 +487,8 @@ enum QuarterMotionQA {
 
   static func run(
     renderer: QuarterPlayRenderer, layout: StreetLayout, width: Int, height: Int,
-    export: SmokeFrameExport?, profileRenderPasses: Bool = false, locomotionOnly: Bool = false, regionalSurvey: Bool = false
+    export: SmokeFrameExport?, profileRenderPasses: Bool = false, locomotionOnly: Bool = false,
+    regionalSurvey: Bool = false, capturePassMotion: Bool = false
   ) throws {
     let d = MTLTextureDescriptor.texture2DDescriptor(
       pixelFormat: .bgra8Unorm_srgb, width: width, height: height, mipmapped: false)
@@ -509,7 +510,7 @@ enum QuarterMotionQA {
     var fragmentTimings = [[Double]](repeating: [], count: passNames.count)
     var expectedPassSamples = [Int](repeating: 0, count: passNames.count)
     func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true,
-                timingOnly: Bool = false, timingTarget: (any MTLTexture)? = nil) throws {
+                timingOnly: Bool = false, timingTarget: (any MTLTexture)? = nil, recordTiming: Bool = true) throws {
       guard export == nil || name != nil || timingOnly else { return }
       guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
       let encodeStart = ProcessInfo.processInfo.systemUptime
@@ -521,7 +522,7 @@ enum QuarterMotionQA {
       cmd.waitUntilCompleted()
       guard cmd.status == .completed else { throw Failure.gpu }
       let ms = (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
-      if ms > 0 && ms.isFinite { timings.append(ms) }
+      if recordTiming && ms > 0 && ms.isFinite { timings.append(ms) }
       if name?.hasPrefix("turn-") == true {
         turnEncodeTimes.append(encodeMilliseconds)
         if ms > 0 && ms.isFinite { turnGPUTimes.append(ms) }
@@ -568,8 +569,15 @@ enum QuarterMotionQA {
       full.storageMode = .private
       guard let fullResolution = renderer.device.makeTexture(descriptor: full) else { throw Failure.gpu }
       try RegionalSurvey.overview(export)
-      try RegionalSurvey.drive(layout) { state, name in
+      let passCapture: ((QuarterSession,Int) throws -> Void)? = capturePassMotion ? { state, frame in
+        try render(state, String(format: "pass-motion-%04d", frame), recordTiming: false)
+      } : nil
+      try RegionalSurvey.drive(layout, capturePassMotion: passCapture) { state, name in
         try render(state,name)
+        let budget = renderer.regionalBudget
+        if name == "kesar-pass" || name == "pass-on-foot" {
+          print("\(name) · \(budget.rocks) scanned rock instances · \(budget.rockTextureBytes) rock texture bytes")
+        }
         print("\(name) · \(renderer.regionalBudget.sectors) resident sectors · \(renderer.regionalBudget.bytes) geometry bytes")
         if name == "kesar-pass" || name == "pass-on-foot" {
           for target in [image, fullResolution] {

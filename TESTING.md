@@ -440,6 +440,14 @@ at 1024 × 576 and again at 3840 × 2160. Compare GPU time, CPU command encoding
 time and resident sector geometry for the same pose and resolution in both builds.
 The 4K samples use an offscreen target. The exported camera images are 1024 × 576.
 
+After the car arrives, a copy of the on-foot session walks up to a scanned
+boulder, stops against its footprint, then backs away. The survey exports
+approach, contact and retreat views, plus matched dry-day and wet-dusk
+material checks. To export the movement continuously, append
+`--capture-pass-motion` to `--regional-survey --output-dir NEW_DIRECTORY`.
+The numbered `pass-motion-%04d.png` frames run at 30 fps and are excluded
+from the survey's timing samples.
+
 The native play layout spans x = −3,000…3,000 and z = −3,000…1,000 metres. Run the packaged executable with `--regional-survey --output-dir NEW_DIRECTORY` to produce a north-up terrain survey and ordinary-camera samples. The replay places the initial hatchback at Sagar Harbour, enters with E, uses the normal WASD steering and braking path through Varsha, Western Gate, Sangam Rail Town and Kesar Pass, exits, and resets. A branch of the same arrival stops and walks to the Sangam toll lodge. The camera-level images use the packaged Metal renderer. The survey image is cartographic.
 
 `swift test --force-resolved-versions --filter RegionalAtlasTests` checks all 600 sector addresses, the 25-sector detailed working set, grade, footprint clearance, bridge decks, walking both river crossings and shore collision. The distant ridge is a coarse underlay. Sampled GPU times exclude sector preparation and window presentation. The shared 500 m city art and resident packages stay resident separately from regional mesh buffers.

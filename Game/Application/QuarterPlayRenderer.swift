@@ -23,11 +23,11 @@ private func look(_ eye: V3, _ target: V3) -> simd_float4x4 {
     V4(x, -simd_dot(x, eye)), V4(y, -simd_dot(y, eye)), V4(z, -simd_dot(z, eye)), [0, 0, 0, 1],
   ])
 }
-private struct PlayUniform {
+struct PlayUniform {
   var vp = identity, light = identity, model = identity, inverseVP = identity
   var eye = V4.zero, color = V4(repeating: 1), surface = V4.zero, motion = V4.zero, phase = V4.zero,
     interaction = V4.zero, posture = V4.zero, weather = V4.zero, sunlight = V4.zero,
-    carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero
+    carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero, bedrock = V4.zero
 }
 private struct PlayerJointUniform {
   var bodyMotion = V4.zero, waistPivot = V4.zero, neckPivot = V4.zero,
@@ -175,10 +175,14 @@ final class QuarterPlayRenderer {
   private var sectorAnchor: SIMD2<Int>?
   private var regionalDraws: [PlayDraw] = []
   private var ridgeDraws: [PlayDraw] = []
-  var regionalBudget: (sectors: Int, bytes: Int) {
-    (activeSectors.count, regionalDraws.reduce(0) { $0+$1.vertices.length } + ridgeDraws.reduce(0) { $0+$1.vertices.length })
+  var regionalBudget: (sectors: Int, bytes: Int, rocks: Int, rockTextureBytes: Int) {
+    let rocks = outcrop?.budget
+    let ground = regionalDraws.reduce(0) { $0 + $1.vertices.length } + ridgeDraws.reduce(0) { $0 + $1.vertices.length }
+    return (activeSectors.count, ground + (rocks?.bytes ?? 0), rocks?.instances ?? 0, rocks?.textureBytes ?? 0)
   }
   private let layout: StreetLayout
+  private let outcrop: KesarRockRenderer?
+  private let passOccluders: CameraOccluders
   private let occluders: CameraOccluders
 
   init(
@@ -225,6 +229,11 @@ final class QuarterPlayRenderer {
     air = try pipeline("quarterSky", "quarterAir")
     shadowPass = try pipeline("quarterShadow", nil)
     contactDepthPass = try pipeline("quarterContactDepth", nil)
+    if layout.footprint == RegionalAtlas.bounds {
+      passOccluders = try KesarRockRenderer.cameraOccluders()
+      outcrop = try KesarRockRenderer(device: dev, color: pipeline("quarterRockVertex", "quarterSurface"),
+                                     depth: pipeline("quarterRockDepth", nil))
+    } else { outcrop = nil; passOccluders = .empty }
     contactOcclusion = try ScreenSpaceContactOcclusionPass(device: dev)
     let ds = MTLDepthStencilDescriptor()
     ds.depthCompareFunction = .lessEqual
@@ -239,27 +248,7 @@ final class QuarterPlayRenderer {
     }
     readDepth = read
     func texture<Bytes: ContiguousBytes>(_ w: Int, _ h: Int, _ bytes: Bytes, _ srgb: Bool) throws -> any MTLTexture {
-      let d = MTLTextureDescriptor.texture2DDescriptor(
-        pixelFormat: srgb ? .rgba8Unorm_srgb : .rgba8Unorm, width: w, height: h, mipmapped: w > 1)
-      d.usage = .shaderRead
-      d.storageMode = .shared
-      guard let tex = dev.makeTexture(descriptor: d) else { throw QuarterDrawError.allocation }
-      bytes.withUnsafeBytes {
-        tex.replace(
-          region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: $0.baseAddress!,
-          bytesPerRow: w * 4)
-      }
-      if tex.mipmapLevelCount > 1 {
-        guard let cmd = queue.makeCommandBuffer(), let blit = cmd.makeBlitCommandEncoder() else {
-          throw QuarterDrawError.command
-        }
-        blit.generateMipmaps(for: tex)
-        blit.endEncoding()
-        cmd.commit()
-        cmd.waitUntilCompleted()
-        guard cmd.status == .completed else { throw QuarterDrawError.command }
-      }
-      return tex
+      try quarterTexture(w, h, bytes, srgb, device: dev, queue: queue)
     }
     complexion = try texture(128, 128, DistrictDecoration.quarterRaster("kavya-complexion", size: 128), true)
     white = try texture(1, 1, [UInt8](repeating: 255, count: 4), true)
@@ -417,8 +406,10 @@ final class QuarterPlayRenderer {
     guard layout.footprint == RegionalAtlas.bounds else { return }
     let coordinate = (p-RegionalAtlas.bounds.lower)/RegionalAtlas.sectorSize
     let anchor = SIMD2(Int(floor(coordinate.x)),Int(floor(coordinate.y)))
+    outcrop?.collectUnusedPrefetch()
     guard anchor != sectorAnchor else { return }
     let order = RegionalAtlas.nearby(p), wanted = Set(order)
+    try outcrop?.prepare(anchor: anchor, active: wanted)
     activeSectors = activeSectors.filter { wanted.contains($0.key) }
     for sector in order where activeSectors[sector] == nil {
       activeSectors[sector] = try upload(QuarterStreetscape(region: sector))
@@ -513,7 +504,9 @@ final class QuarterPlayRenderer {
                            cached: upscale == nil ? nativeTargets : spatialTargets)
     if upscale == nil { nativeTargets = main } else { spatialTargets = main }
     try prepareRegion(near: s.scene.controlledPose.position)
-    let view = QuarterViewpoint.follow(s, occluders: occluders)
+    let passCenter = SIMD2(passOccluders.origin.x, passOccluders.origin.z)
+    let nearRocks = outcrop != nil && simd_distance_squared(s.scene.controlledPose.position, passCenter) < 120*120
+    let view = QuarterViewpoint.follow(s, occluders: nearRocks ? passOccluders : occluders)
     let target = view.target
     let eye = view.eye
     var u = PlayUniform()
@@ -529,6 +522,10 @@ final class QuarterPlayRenderer {
     u.vp = projection * look(eye, target)
     u.inverseVP = u.vp.inverse
     u.eye = V4(eye, 1)
+    if outcrop?.cliffMaps != nil {
+      // XZ origin, exposure radius in metres, and tile repeats per metre.
+      u.bedrock = [passCenter.x, passCenter.y, 160, 1 / 1.5]
+    }
     let cover = s.weather.cover
     let rain = s.weather.rain
     let wetness = s.weather.wetness
@@ -628,7 +625,7 @@ final class QuarterPlayRenderer {
     }
     let hinge = DriverEntry.hinge
     let modelDoor = modelCar * translate(hinge) * rotate(doorAngle, [0, 1, 0]) * translate(-hinge)
-    func scene(_ enc: any MTLRenderCommandEncoder, depthOnly: Bool, uniforms: PlayUniform) {
+    func scene(_ enc: any MTLRenderCommandEncoder, depthOnly: Bool, uniforms: PlayUniform, rockDepth: simd_float4x4? = nil) {
       enc.setVertexBytes(&joints, length: MemoryLayout<PlayerJointUniform>.stride, index: 5)
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
@@ -722,6 +719,7 @@ final class QuarterPlayRenderer {
           draw(wheels, model, 0)
         }
       }
+      outcrop?.draw(enc, uniforms: uniforms, depth: rockDepth)
       if !depthOnly {
         enc.setRenderPipelineState(glass)
         enc.setDepthStencilState(readDepth)
@@ -730,7 +728,7 @@ final class QuarterPlayRenderer {
         draw(door, modelDoor, 0, transparent: true)
       }
     }
-    func encodeDepth(_ texture: any MTLTexture, pipeline: any MTLRenderPipelineState, label: String) throws {
+    func encodeDepth(_ texture: any MTLTexture, pipeline: any MTLRenderPipelineState, matrix: simd_float4x4, label: String) throws {
       let pass = MTLRenderPassDescriptor()
       pass.depthAttachment.texture = texture
       pass.depthAttachment.loadAction = .clear
@@ -742,10 +740,10 @@ final class QuarterPlayRenderer {
       }
       encoder.label = label
       encoder.setRenderPipelineState(pipeline)
-      scene(encoder, depthOnly: true, uniforms: u)
+      scene(encoder, depthOnly: true, uniforms: u, rockDepth: matrix)
       encoder.endEncoding()
     }
-    try encodeDepth(shadow, pipeline: shadowPass, label: "Varsha sun shadow")
+    try encodeDepth(shadow, pipeline: shadowPass, matrix: u.light, label: "Varsha sun shadow")
 
     var contact: (any MTLTexture)?
     if contactEnabled {
@@ -759,7 +757,7 @@ final class QuarterPlayRenderer {
       let targets = try contactTargets(
         width: width, height: height, cached: upscale == nil ? nativeContactTargets : spatialContactTargets)
       if upscale == nil { nativeContactTargets = targets } else { spatialContactTargets = targets }
-      try encodeDepth(targets.depth, pipeline: contactDepthPass, label: "Varsha contact depth")
+      try encodeDepth(targets.depth, pipeline: contactDepthPass, matrix: u.vp, label: "Varsha contact depth")
       guard contactOcclusion.encode(depth: targets.depth, output: targets.visibility,
                                     configuration: configuration, command: command, profiler: profiler)
       else { throw QuarterDrawError.command }
@@ -799,6 +797,9 @@ final class QuarterPlayRenderer {
       enc.setFragmentTexture(cityMaterials[.limeRender], index: 6)
       enc.setFragmentTexture(asphaltNormal, index: 7)
       enc.setFragmentTexture(terrainNormal, index: 8)
+      enc.setFragmentTexture(white, index: 9)
+      enc.setFragmentTexture(outcrop?.cliffMaps?.color ?? white, index: 10)
+      enc.setFragmentTexture(outcrop?.cliffMaps?.normal ?? white, index: 11)
       reflectedFacades.withUnsafeBytes { data in
         enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
       }

@@ -31,15 +31,17 @@ let cameraOccluders = try DistrictDecoration.roomAwningCameraOccluders(for: awni
 let decoration = try isQuarter ? DistrictDecoration.quarterArt() : DistrictDecoration.routeDecoration()
 let appearance = try isQuarter ? QuarterAppearance() : nil
 switch arguments {
-case .regionalSurvey(let path), .districtFrames(let path, _):
+case .regionalSurvey(let path, _), .districtFrames(let path, _):
     let regional: Bool
     if case .regionalSurvey = arguments { regional = true } else { regional = false }
     let gaitOnly: Bool
     if case .districtFrames(_, let value) = arguments { gaitOnly = value } else { gaitOnly = false }
+    let passMotion: Bool
+    if case .regionalSurvey(_, let value) = arguments { passMotion = value } else { passMotion = false }
     do {
         guard let appearance else { throw QuarterAppearance.Failure.invalidMaterial }
         let renderer = try QuarterPlayRenderer(layout: layout, art: decoration, appearance: appearance, occluders: cameraOccluders)
-        try QuarterMotionQA.run(renderer: renderer, layout: layout, width: 1024, height: 576, export: SmokeFrameExport(path: path), locomotionOnly: gaitOnly, regionalSurvey: regional)
+        try QuarterMotionQA.run(renderer: renderer, layout: layout, width: 1024, height: 576, export: SmokeFrameExport(path: path), locomotionOnly: gaitOnly, regionalSurvey: regional, capturePassMotion: passMotion)
     } catch {
         FileHandle.standardError.write(Data("District capture failed: \(error)\n".utf8))
         exit(1)

@@ -2,11 +2,11 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock; };
 struct PlayerJointUniform { float4 bodyMotion, waistPivot, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct FootFit { float4x4 joints[6]; float4 enabled; };
-struct VertexOut { float4 position [[position]]; float clip [[clip_distance]]; float3 world, normal; float2 uv; float3 color; float4 light; };
+struct VertexOut { float4 position [[position]]; float clip [[clip_distance]]; float3 world, normal; float2 uv; float4 color; float4 light; };
 
 float hash2(float2 p) { return fract(sin(dot(p,float2(127.1,311.7)))*4375.5453); }
 float noise2(float2 p) {
@@ -175,7 +175,7 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
     o.position=u.vp*float4(o.world,1);
     o.clip=dot(u.clipPlane,float4(o.world,1));
     o.light=u.light*float4(o.world,1);
-    o.normal=normalize((u.model*float4(n,0)).xyz);o.uv=a.uv.xy;o.color=(finish==23 || finish==24) ? a.p.xyz : a.tint.xyz*u.color.xyz;
+    o.normal=normalize((u.model*float4(n,0)).xyz);o.uv=a.uv.xy;o.color=float4((finish==23 || finish==24) ? a.p.xyz : a.tint.xyz*u.color.xyz,1.);
     return o;
 }
 vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
@@ -195,6 +195,25 @@ vertex float4 quarterContactDepth(uint id [[vertex_id]], device const Vtx *v [[b
                                   constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]],
                             constant PlayerJointUniform &joints [[buffer(5)]]) {
     return placed(id,v,u,poses,fit,legWeights,joints).position;
+}
+// Static scan geometry shares one vertex/index pair for all placements of each rock.
+vertex VertexOut quarterRockVertex(uint id [[vertex_id]], uint instance [[instance_id]],
+        device const Vtx *v [[buffer(0)]], constant Uniforms &u [[buffer(1)]],
+        device const float4x4 *placements [[buffer(2)]]) {
+    Vtx a=v[id];
+    float4x4 model=placements[instance];
+    float4 world=model*a.p;
+    VertexOut o;
+    o.world=world.xyz; o.position=u.vp*world; o.light=u.light*world;
+    o.clip=dot(u.clipPlane,world); o.uv=a.uv.xy;
+    o.normal=normalize((model*float4(a.n.xyz,0.)).xyz);
+    o.color=float4(normalize((model*float4(a.tint.xyz,0.)).xyz),a.tint.w);
+    return o;
+}
+vertex float4 quarterRockDepth(uint id [[vertex_id]], uint instance [[instance_id]],
+        device const Vtx *v [[buffer(0)]], constant float4x4 &viewProjection [[buffer(1)]],
+        device const float4x4 *placements [[buffer(2)]]) {
+    return viewProjection*(placements[instance]*v[id].p);
 }
 vertex float4 quarterSky(uint id [[vertex_id]]) {return float4(id==1?3.:-1.,id==2?3.:-1.,.99999,1.);}
 float3 weatherSky(float3 dir, float4 weather, float dusk) {
@@ -330,6 +349,62 @@ void regionalRock(thread float3 &base, thread float3 &n, thread float &rough,
     rough=mix(rough,clamp(pigment.a-.17*wetness,.38,.97),revealed);
 }
 
+// On the pass face the rock strata follow a common strike. Project onto the
+// sloping bedding plane so that details keep their scale as the hillside turns.
+void exposedBedrock(thread float3 &base, thread float3 &n, thread float &rough,
+                    float3 surfaceNormal, float3 world, float snow, float wetness, float4 field,
+                    texture2d<float> colorMap, texture2d<float> normalMap) {
+    if(field.z<=0.) return;
+    constexpr sampler rock(coord::normalized,address::repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
+    const float3 strike=float3(.22723,0.,-.97384);
+    const float3 updip=float3(-.77907,.60,-.18178);
+    float3 local=float3(world.x-field.x,world.y,world.z-field.y);
+    float2 plane=float2(dot(local,strike),-dot(local,updip));
+    float2 uv=plane*field.w;
+    float2 dx=dfdx(uv), dy=dfdy(uv);
+    float range=1.-smoothstep(field.z*.54,field.z,length(local.xz));
+    float slope=smoothstep(.025,.16,1.-surfaceNormal.y);
+    float possible=range*slope*(1.-snow);
+    if(possible<.001) return;
+
+    // Break the exposure into weathered faces and scree pockets. A common
+    // strike keeps the stone coherent without painting regularly spaced bands.
+    float breakup=noise2(plane*.075);
+    float2 warped=plane+float2(5.*breakup,6.*noise2(plane*.041+17.));
+    float face=noise2(warped*float2(.040,.095))*.72+noise2(warped*.18)*.28;
+    float amount=possible*smoothstep(.26,.68,face+.17*slope);
+    if(amount<.001) return;
+
+    // Three neighboring projections of the same physical scan break the
+    // repeated features on broad faces. All share derivatives and bedding direction.
+    float2 cellCoord=uv*.42;
+    float2 cell=floor(cellCoord), f=fract(cellCoord);
+    bool lower=f.x+f.y<1.;
+    float2 corner=lower ? float2(0.) : float2(1.);
+    float3 w=lower ? float3(1.-f.x-f.y,f.x,f.y) : float3(f.x+f.y-1.,1.-f.y,1.-f.x);
+    w*=w;
+    w/=max(dot(w,float3(1.)),.0001);
+    float4 pigment=0.;
+    float3 relief=0.;
+    for(int k=0;k<3;k++){
+        float2 key=cell+(k==0 ? corner : k==1 ? float2(1,0) : float2(0,1));
+        float2 offset=fract(sin(float2(dot(key,float2(41.13,17.71)),dot(key,float2(23.24,61.17))))*43758.54);
+        float flip=offset.y<.5 ? -1. : 1.;
+        float2 axis=float2(flip,1.), sampleUV=uv*axis+offset;
+        pigment+=w[k]*colorMap.sample(rock,sampleUV,gradient2d(dx*axis,dy*axis));
+        float3 bump=normalMap.sample(rock,sampleUV,gradient2d(dx*axis,dy*axis)).rgb*2.-1.;
+        relief+=w[k]*bump*float3(axis,1.);
+    }
+    float3 t=normalize(strike-surfaceNormal*dot(strike,surfaceNormal));
+    float3 b=cross(surfaceNormal,t);
+    float3 stoneNormal=normalize(t*relief.x+b*relief.y+surfaceNormal*max(.05,relief.z));
+    float luminance=dot(pigment.rgb,float3(.2126,.7152,.0722));
+    float3 stone=mix(float3(luminance),pigment.rgb,.52)*(.81+.14*breakup)*(1.-.18*wetness);
+    base=mix(base,stone,amount);
+    n=normalize(mix(n,stoneNormal,amount));
+    rough=mix(rough,clamp(pigment.a-.16*wetness,.32,1.),amount);
+}
+
 fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[buffer(1)]],
                              texture2d<float> albedo [[texture(0)]], depth2d<float> shadow [[texture(1)]],
                              texture2d<float> roughMap [[texture(2)]], texture2d<float> complexion [[texture(3)]],
@@ -338,17 +413,30 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                              texture2d<float> lime [[texture(6)]],
                              texture2d<float> asphaltNormal [[texture(7)]],
                              texture2d<float> terrainNormal [[texture(8)]],
+                             texture2d<float> rockNormal [[texture(9)]],
+                             texture2d<float> cliffColor [[texture(10)]],
+                             texture2d<float> cliffNormal [[texture(11)]],
                              constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     constexpr sampler cmp(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
     float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
     float3 geometricNormal=n;
     float3 sun=u.sunlight.xyz, h=normalize(sun+v);
-    float3 base=i.color;int kind=int(u.surface.z);
+    float3 base=i.color.xyz;int kind=int(u.surface.z);
     if(kind==28 && distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
-    if(kind==32) {
+    if(kind==33) {
+        constexpr sampler rock(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(4));
+        float4 scan=albedo.sample(rock,i.uv);
+        base=u.color.rgb*scan.rgb*(1.-.20*u.weather.z);
+        rough=clamp(rough*scan.a-.16*u.weather.z,.25,1.);
+        float3 detail=rockNormal.sample(rock,i.uv).xyz*2.-1.;
+        float3 t=normalize(i.color.xyz-n*dot(i.color.xyz,n));
+        float3 b=cross(n,t)*i.color.w;
+        n=normalize(t*detail.x+b*detail.y+n*detail.z);
+    } else if(kind==32) {
         regionalRock(base,n,rough,i.world,i.uv,u.weather.z,albedo,terrainNormal);
+        exposedBedrock(base,n,rough,geometricNormal,i.world,i.uv.y,u.weather.z,u.bedrock,cliffColor,cliffNormal);
     } else if(kind==29) {
         // Four-metre pour bays with worn joints and coarse exposed aggregate.
         float2 bay=i.world.xz/float2(4.,6.);
@@ -431,7 +519,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     } else if(kind==13) {
         base*=albedo.sample(tile,i.uv*14.).rgb;
     } else if(kind==23 || kind==24) {
-        float3 bind=i.color;
+        float3 bind=i.color.xyz;
         base=u.color.rgb*albedo.sample(tile,i.uv).rgb;
         constexpr sampler skinSampler(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear);
         float2 faceUV=(bind.xy-float2(-.089,1.423))/float2(.178,.186);
@@ -471,7 +559,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     }
     // Ground is an opaque upper surface. At a grazing angle a bump can face
     // away from the camera without exposing the underside of the hillside.
-    bool terrain=kind==32 || kind==28;
+    bool terrain=kind==32 || kind==28 || kind==33;
     if(!terrain && dot(v,n)<0)n=-n;
     float3 r=reflect(-v,n);
     float3 env=mix(float3(.115,.13,.111),weatherSky(r,u.weather,u.sunlight.w),smoothstep(-.05,.33,r.y));

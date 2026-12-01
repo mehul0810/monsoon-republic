@@ -7,13 +7,13 @@ let package = Package(
     products: [.executable(name: "monsoon-republic", targets: ["MonsoonApplication"])],
     dependencies: [
         .package(url: "https://github.com/mehul0810/aegis-engine.git",
-                 revision: "73ea13042ade37f51c0d85b15080240866c2fd12")
+                 revision: "e7f6e49aac61b7960c88235c6328c23dd831288b")
     ],
     targets: [
         .target(name: "MonsoonWorld", dependencies: [
             .product(name: "AegisCore", package: "aegis-engine"),
             .product(name: "AegisAssets", package: "aegis-engine"),
-        ], path: "World", sources: ["DistrictLayout.swift", "CityPlan.swift", "RegionalAtlas.swift", "RegionalSites.swift"], resources: [.copy("Districts")]),
+        ], path: "World", sources: ["DistrictLayout.swift", "CityPlan.swift", "RegionalAtlas.swift", "RegionalSites.swift", "KesarOutcrop.swift"], resources: [.copy("Districts")]),
         .target(name: "MonsoonAssets", dependencies: [
             .product(name: "AegisCore", package: "aegis-engine"),
             .product(name: "AegisAssets", package: "aegis-engine"),

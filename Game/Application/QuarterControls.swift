@@ -325,6 +325,7 @@ struct QuarterSession {
   private func clearWalk(_ p: SIMD2<Float>, height: Float, car: Bool = true) -> Bool {
     let radius: Float = 0.28
     guard (layout.footprint != RegionalAtlas.bounds || RegionalAtlas.passable(p, radius: radius)),
+      (layout.footprint != RegionalAtlas.bounds || !KesarOutcrop.blocksWalk(from: scene.player.position, to: p, radius: radius)),
       layout.footprint.contains(p, margin: -radius),
       !layout.pedestrianObstacles.contains(where: { $0.contains(p, margin: radius) }),
       simd_distance_squared(p, dev.position) >= 0.59 * 0.59,
@@ -348,6 +349,10 @@ struct QuarterSession {
     let f = pose.forward
     let side = SIMD2(-f.y, f.x)
     let half = abs(f) * 2.18 + abs(side) * 0.90
+    if layout.footprint == RegionalAtlas.bounds
+      && KesarOutcrop.blocksCar(center: pose.position, forward: f, halfWidth: 0.90, halfLength: 2.18) {
+      return false
+    }
     if layout.footprint == RegionalAtlas.bounds && !CityPlan.bounds.contains(pose.position,margin:-3) {
       for x: Float in [-0.90,0.90] { for z: Float in [-2.18,2.18] {
         if !RegionalAtlas.passable(pose.position + side*x + f*z,radius:0.05) { return false }

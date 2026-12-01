@@ -12,6 +12,7 @@ enum RegionalSurvey {
   /// Seed only the initial parked car at the harbour. After entry all position,
   /// heading and speed changes come from the normal player controller at 60 Hz.
   @discardableResult static func drive(_ layout: StreetLayout,
+      capturePassMotion: ((QuarterSession,Int) throws -> Void)? = nil,
       sample: (QuarterSession,String) throws -> Void) throws -> Int {
     let nodes=RegionalAtlas.road.map { SIMD2($0.x,$0.z) }
     var s=QuarterSession(layout)
@@ -90,6 +91,64 @@ enum RegionalSurvey {
     for _ in 0..<150 { s.advance(StreetSimulation.fixedStep) }
     guard !s.scene.driving && s.transfer == nil else { throw Interrupted(description:"pass exit failed") }
     try sample(s,"pass-on-foot")
+    // Branch from the real arrival. Movement and camera changes use the same
+    // input path as play, leaving the main drive and reset state untouched.
+    var visitor = s
+    let rock = KesarOutcrop.instances[0]
+    let startFoot = visitor.scene.player.position
+    var motionSteps = 0
+    func captureStep() throws {
+      guard let capturePassMotion else { return }
+      motionSteps += 1
+      if motionSteps.isMultiple(of: 2) {
+        let frame = motionSteps / 2 - 1
+        guard frame < 210 else { throw Interrupted(description:"outcrop motion exceeds 210 frames") }
+        try capturePassMotion(visitor, frame)
+      }
+    }
+    visitor.input.key(13,pressed:true)
+    var contact = false
+    for tick in 0..<900 {
+      let position = visitor.scene.player.position
+      let toward = rock.center - position
+      let direction = simd_normalize(toward)
+      let heading = atan2(direction.x, -direction.y)
+      visitor.look(dx:atan2(sin(heading-visitor.yaw),cos(heading-visitor.yaw))/0.0028,
+                   dy:tick == 0 ? (0.12-visitor.pitch)/0.0025 : 0)
+      visitor.advance(StreetSimulation.fixedStep)
+      try captureStep()
+      if tick == 60 { try sample(visitor,"pass-outcrop-approach") }
+      let next = visitor.scene.player.position
+      if simd_distance(next,rock.center) < 3
+          && simd_distance(position,next) < 0.003
+          && KesarOutcrop.blocksWalk(from: next, to: next + direction * 0.08, radius: 0.28) {
+        contact = true
+        break
+      }
+    }
+    visitor.input.key(13,pressed:false)
+    guard contact, simd_distance(startFoot,visitor.scene.player.position) > 1 else {
+      throw Interrupted(description:"outcrop approach failed at \(visitor.scene.player.position)")
+    }
+    let touch = visitor.scene.player.position
+    try sample(visitor,"pass-outcrop-contact")
+    var lightCheck = visitor
+    lightCheck.daylightSeconds = 0
+    lightCheck.weather = QuarterWeather()
+    try sample(lightCheck,"pass-outcrop-dry-day")
+    lightCheck.daylightSeconds = 360
+    lightCheck.weather.advance(62)
+    try sample(lightCheck,"pass-outcrop-wet-dusk")
+    visitor.input.key(1,pressed:true)
+    for _ in 0..<120 {
+      visitor.advance(StreetSimulation.fixedStep)
+      try captureStep()
+    }
+    visitor.input.key(1,pressed:false)
+    guard simd_distance(touch,visitor.scene.player.position) > 1 else {
+      throw Interrupted(description:"outcrop retreat failed at \(visitor.scene.player.position)")
+    }
+    try sample(visitor,"pass-outcrop-retreat")
     s.input.key(15,pressed:true);s.advance(StreetSimulation.fixedStep)
     guard s.scene.player.position==layout.playerStart && !s.scene.driving else {
       throw Interrupted(description:"regional restart failed")

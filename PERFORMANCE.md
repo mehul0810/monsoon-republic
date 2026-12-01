@@ -164,3 +164,35 @@ The windowed replay at the preceding gameplay commit `271ef06` presented all
 the median, p95 and p99 were 16.667 ms and the maximum was 25.000 ms.
 The final `de122d1` window replay lost focus and the recorder rejected it.
 Window pacing for that exact revision remains unverified.
+
+## Kesar outcrop, 1.4.14 (28)
+
+The signed 1.4.13 and 1.4.14 apps each drove 53,006 simulation steps from Sagar
+Harbour to Kesar Pass. Both followed the same line within 2.730 m of the road
+centre. In 1.4.14 Kavya also exited the car, walked up to a boulder, stopped
+against it and backed away. A separate geometry check found triangles crossing
+the terrain on all 14 placements. Some mid-slope cast shadows still appear
+detached in the parked-car view.
+
+Each row summarizes 24 warm, offscreen Metal commands from the same camera
+and lighting on an M1 Max at 3840 × 2160. The runs exclude initial streaming,
+PNG export and display presentation. All timings are milliseconds.
+
+| Kesar pose | 1.4.13 GPU median / p95 | 1.4.14 GPU median / p95 | 1.4.14 CPU encode median / p95 |
+| --- | ---: | ---: | ---: |
+| Parked car | 4.038 / 5.157 | 4.907 / 5.453 | 0.306 / 0.723 |
+| On foot | 4.313 / 5.059 | 5.218 / 5.741 | 0.269 / 0.392 |
+
+With 25 sectors resident at Kesar, geometry increased from 7,673,088 to
+7,967,296 bytes. The new scan and bedrock textures occupied 33,914,880 Metal
+bytes. The renderer test returned to town, observed zero resident outcrop
+textures and instances, and verified that both reloaded on returning to Kesar.
+
+The separate 265-command shop and driving route measured 6.325 ms median,
+8.051 ms p95 and 20.957 ms maximum GPU time at 4K. The maximum exceeded the
+16.67 ms budget for 60 Hz. The 315 turning poses at 1024 × 576 measured
+3.771 ms median and 5.593 ms p95 on the GPU. All 705 locomotion PNGs matched
+the signed 1.4.13 captures byte for byte. The head-turn, reversal and gait
+tests passed, and the hand-clearance diagnostic found zero crossing triangle
+pairs in the sampled body and garment geometry. The nearest queried hand
+vertex across the 190 controller poses was 21.75 mm from a tested surface.
