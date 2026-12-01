@@ -138,6 +138,9 @@ final class QuarterPlayRenderer {
   private var outfit: [PlayDraw] = []
   private let poseBuffer: any MTLBuffer
   private let poseCount: Int
+  private let footContact: QuarterFootContact
+  private let bodyLegWeights: any MTLBuffer
+  private let outfitLegWeights: any MTLBuffer
   private let white: any MTLTexture
   private let plaster: any MTLTexture
   private let roughness: any MTLTexture
@@ -325,6 +328,22 @@ final class QuarterPlayRenderer {
     let clothes = try DistrictDecoration.authoredMesh("kavya-outfit")
     outfitCount = clothes.vertices.count
     outfitPoses = try readPoses("kavya-outfit", count: outfitCount)
+    func readFootContact(_ name: String, vertices: Int, hasSamples: Bool) throws -> QuarterFootContact {
+      let url = try DistrictDecoration.quarterResource(name, extension: "feet")
+      guard let data = try QuarterFootContact.read(from: url, vertices: vertices, hasSamples: hasSamples)
+      else { throw QuarterDrawError.invalidPose }
+      return data
+    }
+    func legBuffer(_ weights: Data) throws -> any MTLBuffer {
+      guard let buffer = weights.withUnsafeBytes({
+        dev.makeBuffer(bytes: $0.baseAddress!, length: $0.count)
+      }) else { throw QuarterDrawError.allocation }
+      return buffer
+    }
+    let contactRig = try readFootContact("kavya", vertices: poseCount, hasSamples: true)
+    footContact = contactRig
+    bodyLegWeights = try legBuffer(contactRig.weights)
+    outfitLegWeights = try legBuffer(readFootContact("kavya-outfit", vertices: outfitCount, hasSamples: false).weights)
     outfit = try draws(clothes, clothing: true)
     avatar = try draws(player, kavya: true)
     let apronMesh = try DistrictDecoration.authoredMesh("dev-apron")
@@ -429,7 +448,8 @@ final class QuarterPlayRenderer {
   @discardableResult func encode(
     _ s: QuarterSession, into output: any MTLTexture, command: any MTLCommandBuffer,
     profiler: SerialRenderPassProfiler? = nil, upscale: HDRSpatialUpscalePass? = nil,
-    roadReflectionMode: RoadReflectionMode = .bounded, contactEnabled: Bool = true
+    roadReflectionMode: RoadReflectionMode = .bounded, contactEnabled: Bool = true,
+    fitTerrainFeet: Bool = true
   ) throws -> Bool {
     let w = upscale?.inputWidth ?? output.width
     let h = upscale?.inputHeight ?? output.height
@@ -493,11 +513,12 @@ final class QuarterPlayRenderer {
       * rotate(s.pitchLoad, [1, 0, 0])
     var seatBlend: Float = s.scene.driving ? 1 : 0
     let driverAnchor = DriverEntry.seat
+    let playerFloor = QuarterSession.floor(at: s.scene.player.position)
     var modelPlayer =
       s.scene.driving
       ? modelCar * translate(driverAnchor) * rotate(.pi, [0, 1, 0])
       : translate([
-        s.scene.player.position.x, QuarterSession.floor(at: s.scene.player.position) + s.jumpHeight,
+        s.scene.player.position.x, playerFloor + s.jumpHeight,
         s.scene.player.position.y,
       ]) * rotate(.pi - s.facing, [0, 1, 0])
     var doorAngle: Float = 0
@@ -532,6 +553,13 @@ final class QuarterPlayRenderer {
       doorAngle = 1.04 * ease(progress / 0.35) * (1 - ease((progress - 0.76) / 0.24))
     }
     u.motion.w = seatBlend
+    var inactiveFit = QuarterFootFit()
+    var activeFit = QuarterFootFit()
+    if fitTerrainFeet {
+      let result = footContact.solve(s, model: modelPlayer, floorHeight: playerFloor)
+      activeFit = result.fit
+      modelPlayer.columns.3.y += result.hipOffset
+    }
     let hinge = DriverEntry.hinge
     let modelDoor = modelCar * translate(hinge) * rotate(doorAngle, [0, 1, 0]) * translate(-hinge)
     func scene(_ enc: any MTLRenderCommandEncoder, depthOnly: Bool, uniforms: PlayUniform) {
@@ -574,13 +602,24 @@ final class QuarterPlayRenderer {
         }
       }
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 2)
+      enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
+      enc.setVertexBuffer(bodyLegWeights, offset: 0, index: 4)
       enc.setDepthStencilState(depthState)
       draw(district, identity, 0)
       draw(roofCell, translate([16.6, 7.12, -17]), 0)
       draw(roofCell, translate([-16, 3.62, -14]), 0)
+      if activeFit.enabled.x > 0 {
+        enc.setVertexBytes(&activeFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
+      }
       draw(avatar, modelPlayer, poseCount)
       enc.setVertexBuffer(outfitPoses, offset: 0, index: 2)
+      if activeFit.enabled.x > 0 {
+        enc.setVertexBuffer(outfitLegWeights, offset: 0, index: 4)
+      }
       draw(outfit, modelPlayer, outfitCount)
+      if activeFit.enabled.x > 0 {
+        enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
+      }
       enc.setVertexBuffer(devPoses, offset: 0, index: 2)
       let pos = s.dev.position
       let residentModel =

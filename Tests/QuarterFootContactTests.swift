@@ -1,0 +1,86 @@
+import AegisCore
+import Foundation
+@testable import MonsoonApplication
+import MonsoonAssets
+import MonsoonWorld
+import XCTest
+import simd
+
+final class QuarterFootContactTests: XCTestCase {
+  func testCurbCorrectionsReduceSolePenetrationAndPreserveFlatGround() throws {
+    let mesh = try DistrictDecoration.authoredMesh("kavya")
+    let url = try DistrictDecoration.quarterResource("kavya", extension: "feet")
+    let rig = try XCTUnwrap(QuarterFootContact(
+      data: Data(contentsOf: url), vertices: mesh.vertices.count, hasSamples: true))
+    var session = QuarterSession(try DistrictLayout.loadQuarter())
+    session.stride = 1
+    func model(_ height: Float) -> simd_float4x4 {
+      var result = simd_float4x4(simd_quatf(angle: .pi - session.facing, axis: [0, 1, 0]))
+      let p = session.scene.player.position
+      result.columns.3 = [p.x, height, p.y, 1]
+      return result
+    }
+    func penetration(_ point: V3, model: simd_float4x4) -> Float {
+      let world = model * V4(point, 1)
+      return max(0, QuarterSession.floor(at: [world.x, world.z]) - world.y)
+    }
+    var before: Float = 0, after: Float = 0
+    var corrected = 0
+    for facing in [Float.pi / 2, -.pi / 2] {
+      session.facing = facing
+      for x: Float in [7.48, 7.60, 7.74, 7.83, 9.17, 9.36, 9.50] {
+        session.scene.player.position = [x, 4.3]
+        let ground = QuarterSession.floor(at: session.scene.player.position)
+        for cycle in 0..<12 {
+          session.gait = Float(cycle) * 2 * .pi / 12
+          let reference = model(ground)
+          let result = rig.solve(session, model: reference, floorHeight: ground)
+          let adjusted = model(ground + result.hipOffset)
+          if result.fit.enabled.x > 0 { corrected += 1 }
+          for leg in 0..<2 {
+            let stance = rig.stance(leg, session)
+            let shoe = leg == 0 ? result.fit.leftShoe : result.fit.rightShoe
+            let thigh = leg == 0 ? result.fit.leftThigh : result.fit.rightThigh
+            let fitKnee = thigh * V4(stance.knee, 1)
+            let fitAnkle = shoe * V4(stance.ankle, 1)
+            let reach = simd_normalize(V3(fitAnkle.x, fitAnkle.y, fitAnkle.z) - stance.hip)
+            let forward = V3(0, 0, 1) - reach * reach.z
+            let knee = V3(fitKnee.x, fitKnee.y, fitKnee.z) - stance.hip
+            XCTAssertGreaterThanOrEqual(simd_dot(knee, forward), -0.002)
+            for sole in [stance.heel, stance.toe] {
+              let fit = shoe * V4(sole, 1)
+              before += penetration(sole, model: reference)
+              after += penetration(V3(fit.x, fit.y, fit.z), model: adjusted)
+            }
+          }
+        }
+      }
+    }
+    XCTAssertGreaterThan(corrected, 120)
+    XCTAssertGreaterThan(before, 3)
+    XCTAssertLessThan(after, before * 0.25)
+    session.scene.player.position = [4, 4.3]
+    let ground = QuarterSession.floor(at: session.scene.player.position)
+    XCTAssertEqual(rig.solve(session, model: model(ground), floorHeight: ground).fit.enabled, .zero)
+    session.scene.player.position = [7.65, 4.3]
+    session.jumpHeight = 0.15
+    XCTAssertEqual(rig.solve(session, model: model(ground), floorHeight: ground).fit.enabled, .zero)
+  }
+
+  func testRejectsTruncationAndOverweightVertices() throws {
+    let url = try DistrictDecoration.quarterResource("kavya-outfit", extension: "feet")
+    let mesh = try DistrictDecoration.authoredMesh("kavya-outfit")
+    var data = try Data(contentsOf: url)
+    XCTAssertNotNil(QuarterFootContact(data: data, vertices: mesh.vertices.count, hasSamples: false))
+    XCTAssertNil(QuarterFootContact(data: data.dropLast(), vertices: mesh.vertices.count, hasSamples: false))
+    data[16] = 255
+    data[17] = 128
+    XCTAssertNil(QuarterFootContact(data: data, vertices: mesh.vertices.count, hasSamples: false))
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let oversized = directory.appendingPathComponent("oversized.feet")
+    try Data(count: 16 + mesh.vertices.count * 8 + 1).write(to: oversized)
+    XCTAssertNil(try QuarterFootContact.read(from: oversized, vertices: mesh.vertices.count, hasSamples: false))
+  }
+}

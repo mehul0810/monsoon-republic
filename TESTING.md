@@ -259,7 +259,7 @@ including rain, an evening doorway, interior and driving views. This mode saves 
 only and does not change the game's display path.
 
 The packaged executable is `Monsoon Republic.app/Contents/MacOS/monsoon-republic`. Run
-`--district-frames --output-dir NEW_DIRECTORY` for 85 PNGs at 1024 × 576. The scripted
+`--district-frames --output-dir NEW_DIRECTORY` for 89 PNGs at 1024 × 576. The scripted
 keys and mouse deltas flow through the playable simulation. The native window and image
 export use the same actor deformation, shadows, materials, camera and HDR resolve.
 The native objective and controls panel is an AppKit overlay and appears only in the window.
@@ -268,6 +268,12 @@ Compare the `walk-side-*`, `run-side-*` and `sprint-side-*` images for shoe spac
 heel contact, ankle roll and knee bend. Check `crouch-side-swing`, `squat`, `jump` and
 `landing-compression` for toe clearance and knee compression. The side views sample
 controlled phases on copies of the playable state.
+
+Compare the `curb-up-root-height` and `curb-up-fitted` images, then the corresponding
+`curb-down-*` pair. Each pair uses the same camera, stride phase and lighting. In live play,
+walk from the road toward Varsha Tea and back across both slopes. Check the raised shoe,
+forward knee bend and pant cuff from the side. The fit queries the existing curb height at
+each heel and toe. It applies to Kavya before the opaque, shadow and depth draws.
 
 The separate neighbor walk starts at the same spawn. It uses W, mouse yaw and E to meet Mei,
 Amara and Dev on the east pavement, then crosses to Ritu near City Tickets. Read the four local

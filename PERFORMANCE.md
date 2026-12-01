@@ -64,3 +64,7 @@ The highest sampled process footprint was 415,040,544 bytes and the highest samp
 On the same Mac and through-route, Metal display-link scheduling brought p95 and p99 from 25.00 ms to 16.67 ms. In the 6,788 captured intervals, 4 rounded to 25.0 ms or longer, compared with 436 in the original run. Average cadence stayed at approximately 60 presentations/s. All 6,789 recorded 3840 × 2160 drawables presented with zero missing callbacks or invalid timestamps. Sampled thermal state stayed nominal. Peak sampled Metal allocation rose from 284,229,632 to 317,931,520 bytes.
 
 Live window resizing switches back to MetalKit scheduling. A packaged zoom and restore run presented at 2200 × 1360 and 3456 × 1960, with three invalid timestamps and one outstanding callback at close. Input-to-display latency, a physical 4K output, and multi-display transitions remain unmeasured.
+
+### Curb contact correction
+
+Three alternating packaged 219-command offscreen 4K runs on the M1 Max measured GPU p95 of 5.558–5.631 ms in 1.4.2 and 5.611–5.632 ms in 1.4.3 with the curb fit. The median of the three p95 values was 5.576 ms and 5.624 ms respectively. These serial measurements include the same shop and driving route.

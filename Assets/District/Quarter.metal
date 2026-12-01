@@ -4,6 +4,7 @@ using namespace metal;
 struct Vtx { float4 p,n,uv,tint; };
 struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
+struct FootFit { float4x4 joints[6]; float4 enabled; };
 struct VertexOut { float4 position [[position]]; float clip [[clip_distance]]; float3 world, normal; float2 uv; float3 color; float4 light; };
 
 float hash2(float2 p) { return fract(sin(dot(p,float2(127.1,311.7)))*4375.5453); }
@@ -27,7 +28,8 @@ float3x2 poseSample(device const PackedPose *poses,uint id,int count,int clip,fl
     float3 n=mix(float3(a.norm),float3(b.norm),f)/32767.;
     return float3x2(float2(p.x,n.x),float2(p.y,n.y),float2(p.z,n.z));
 }
-VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const PackedPose *poses) {
+VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const PackedPose *poses,
+                 constant FootFit &fit,device const uchar *legWeights) {
     Vtx a=v[id];float3 p=a.p.xyz,n=a.n.xyz;
     if(u.interaction.w>0) {
         int count=int(u.phase.z);
@@ -62,6 +64,16 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         if(u.motion.w>0) result+=(poseSample(poses,id,count,5,0)-result)*u.motion.w;
         p=float3(result[0].x,result[1].x,result[2].x);n=float3(result[0].y,result[1].y,result[2].y);
     }
+    if(fit.enabled.x>0.) {
+        float3 baseP=p, baseN=n;
+        for(int i=0;i<6;i++) {
+            float w=float(legWeights[id*8+i])/255.;
+            if(w>0.) {
+                p+=w*((fit.joints[i]*float4(baseP,1)).xyz-baseP);
+                n+=w*((fit.joints[i]*float4(baseN,0)).xyz-baseN);
+            }
+        }
+    }
     int finish=int(u.surface.z);
     if(finish==17) {
         float fill=u.interaction.y;
@@ -84,11 +96,20 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
     o.normal=normalize((u.model*float4(n,0)).xyz);o.uv=a.uv.xy;o.color=(finish==23 || finish==24) ? a.p.xyz : a.tint.xyz*u.color.xyz;
     return o;
 }
-vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]]) {return placed(id,v,u,poses);}
-vertex float4 quarterShadow(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]]) {return placed(id,v,u,poses).light;}
+vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
+                               constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]],
+                               constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]]) {
+    return placed(id,v,u,poses,fit,legWeights);
+}
+vertex float4 quarterShadow(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
+                            constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]],
+                            constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]]) {
+    return placed(id,v,u,poses,fit,legWeights).light;
+}
 vertex float4 quarterContactDepth(uint id [[vertex_id]], device const Vtx *v [[buffer(0)]],
-                                  constant Uniforms &u [[buffer(1)]], device const PackedPose *poses [[buffer(2)]]) {
-    return placed(id,v,u,poses).position;
+                                  constant Uniforms &u [[buffer(1)]], device const PackedPose *poses [[buffer(2)]],
+                                  constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]]) {
+    return placed(id,v,u,poses,fit,legWeights).position;
 }
 vertex float4 quarterSky(uint id [[vertex_id]]) {return float4(id==1?3.:-1.,id==2?3.:-1.,.99999,1.);}
 float3 weatherSky(float3 dir, float4 weather, float dusk) {

@@ -271,3 +271,14 @@ with (DISTRICT/(garment+".poses")).open('wb') as out:
             p,n=wrap(frame[:,:3]*.001,frame[:,3:]/32767,clip==5)
             out.write(np.rint(np.column_stack([p*1000,np.clip(n,-1,1)*32767])).astype('<i2').tobytes())
 print(garment,len(bindings),'vertices',len(all_indices)//3,'triangles',len(mats),'materials')
+
+if actor == "Kavya":
+    contact = (DISTRICT / "kavya.feet").read_bytes()
+    magic, count, frames, pitch = struct.unpack_from('<4sIII', contact)
+    if magic != b'KFC1' or count != len(vertices) or frames != clips * 12 or pitch != 8:
+        raise ValueError("Kavya foot weights do not match the source motion")
+    influence = np.frombuffer(contact, offset=16 + frames * 60, dtype=np.uint8).reshape(count, 8)
+    # Use the garment's existing barycentric binding for the same correction as the body.
+    garment_weights = np.floor(np.einsum('ij,ijk->ik', weights, influence[ids])).astype(np.uint8)
+    (DISTRICT / (garment + ".feet")).write_bytes(
+        struct.pack('<4sIII', magic, len(bindings), 0, pitch) + garment_weights.tobytes())

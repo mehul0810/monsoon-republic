@@ -356,10 +356,11 @@ enum QuarterMotionQA {
     var vertexTimings = [[Double]](repeating: [], count: passNames.count)
     var fragmentTimings = [[Double]](repeating: [], count: passNames.count)
     var expectedPassSamples = [Int](repeating: 0, count: passNames.count)
-    func render(_ state: QuarterSession, _ name: String?) throws {
+    func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true) throws {
       guard export == nil || name != nil else { return }
       guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
-      let reflected = try renderer.encode(state, into: image, command: cmd, profiler: profiler)
+      let reflected = try renderer.encode(state, into: image, command: cmd, profiler: profiler,
+                                          fitTerrainFeet: fittedFeet)
       cmd.commit()
       cmd.waitUntilCompleted()
       guard cmd.status == .completed else { throw Failure.gpu }
@@ -398,6 +399,18 @@ enum QuarterMotionQA {
       }
     }
     if export != nil {
+      for (label, x, facing) in [("curb-up", Float(7.60), Float.pi / 2), ("curb-down", 7.68, -.pi / 2)] {
+        var study = QuarterSession(layout)
+        study.scene.player.position = [x, 4.3]
+        study.facing = facing
+        study.yaw = .pi
+        study.pitch = 0.12
+        study.zoomScale = 0.76
+        study.shoulderView = false
+        study.stride = 1
+        try render(study, label + "-root-height", fittedFeet: false)
+        try render(study, label + "-fitted")
+      }
       // Sample the same continuous route used by the optional presentation lap.
       try replay(layout: layout, route: .doorwayGreeting) { state, name in
         guard let name, ["noticed", "prompt", "gesture", "reply", "threshold", "seated"].contains(name) else { return }
@@ -407,7 +420,7 @@ enum QuarterMotionQA {
           print("Automated doorway interaction · " + name + " · " + cue)
         }
       }
-      try visitLandmarks(layout, sample: render)
+      try visitLandmarks(layout) { try render($0, $1) }
       try visitNeighbors(layout) { s, label in
         try render(s, label)
         print(s.cityClock.display + " · " + label + " · " + (s.eventTime > 0 ? s.event : "Routine resumed"))

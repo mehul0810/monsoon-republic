@@ -82,6 +82,7 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
     norm = [Vector(v[3:6]) for v in vertices]
     lead = not shop_resident and not pedestrian
     legs = []
+    contact_sites = []
     if lead:
         for sign, suffix in ((1, '.L'), (-1, '.R')):
             joints = tuple(names.index(part + suffix) for part in ('thigh', 'shin', 'foot', 'toe'))
@@ -90,6 +91,15 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
             if not sole:
                 raise ValueError("Kavya has no sole vertices for the gait bake")
             legs.append((sign, joints, sole))
+            samples = []
+            for heel in (True, False):
+                patch = [v for v in sole if (v.z <= .03 if heel else v.z > .12)]
+                if not patch:
+                    raise ValueError("Kavya has no heel or toe contact sample")
+                point = sum(patch, Vector()) / len(patch)
+                point.y = min(v.y for v in patch)
+                samples.append(ankle + point)
+            contact_sites.append(samples)
     weights = []
     for i, v in enumerate(pos):
         if i >= body_count:
@@ -256,6 +266,7 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
     if pedestrian:
         modes=['idle','walk']
     samples=12
+    contact_frames = array.array('h')
     with destination.open('wb') as out:
         out.write(struct.pack('<4sIII',b'KVP1',len(vertices),len(modes),samples))
         for mode in modes:
@@ -295,5 +306,30 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                     packed.extend(round(x*1000) for x in v-offset)
                     packed.extend(round(max(-1,min(1,x))*32767) for x in n)
                 out.write(packed.tobytes())
+                if lead:
+                    for (_, (thigh, shin, foot, _), _), (heel, toe) in zip(legs, contact_sites):
+                        sites = [(thigh, bind[thigh].translation), (shin, bind[shin].translation),
+                                 (foot, bind[foot].translation), (foot, heel), (foot, toe)]
+                        for bone, site in sites:
+                            contact_frames.extend(round(x * 1000) for x in mats[bone] @ site - offset)
                 heights.append(round(max(v.y for v in pp)-low,3))
             print(mode,min(heights),max(heights),flush=True)
+    if lead:
+        # Existing skin influences drive the corrective transforms for the baked legs.
+        # Six lanes hold thigh, shin and shoe weights for each side. Two lanes pad
+        # the stride to eight bytes for direct Metal buffer access.
+        lanes = {}
+        for index, (_, (thigh, shin, foot, toe), _) in enumerate(legs):
+            lanes.update({thigh: 3 * index, shin: 3 * index + 1,
+                          foot: 3 * index + 2, toe: 3 * index + 2})
+        packed_weights = bytearray()
+        for vertex in weights:
+            influences = [0.] * 8
+            for bone, weight in vertex:
+                if bone in lanes:
+                    influences[lanes[bone]] += weight
+            packed_weights.extend(int(255 * min(1., influence)) for influence in influences)
+        with destination.with_suffix('.feet').open('wb') as contacts:
+            contacts.write(struct.pack('<4sIII', b'KFC1', len(vertices), len(modes) * samples, 8))
+            contacts.write(contact_frames.tobytes())
+            contacts.write(packed_weights)
