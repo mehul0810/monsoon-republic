@@ -6,6 +6,36 @@ import bpy
 from mathutils import Matrix, Vector, kdtree
 
 
+GAITS = {
+    # Cycle distance, planted fraction, forward strike, swing clearance, toe-off pitch
+    'walk': (1.28, .58, .35, .115, .34),
+    'run': (1.87, .45, .38, .250, .40),
+    'sprint': (2.34, .37, .42, .290, .46),
+    'creep': (1.10, .64, .30, .065, .23),
+}
+
+
+def gait_foot(phase, mode):
+    """Return stance, fore-aft travel, ground clearance and pitch at a cycle fraction."""
+    travel, support, strike, lift, push_pitch = GAITS[mode]
+    if phase < support:
+        progress = phase / support
+        pitch = -.16 * max(0., 1. - progress / .25) ** 2
+        pitch += push_pitch * max(0., (progress - .65) / .35) ** 2
+        return True, strike - travel * phase, 0., pitch
+    swing = (phase - support) / (1. - support)
+    ease = swing * swing * (3. - 2. * swing)
+    reverse = swing * (1. - swing) * (1. - 2. * swing)
+    advance = strike - travel * support * (1. - ease) - travel * (1. - support) * reverse
+    pitch = push_pitch * (1. - ease) - .16 * ease
+    return False, advance, lift * math.sin(math.pi * swing) ** 2, pitch
+
+
+def move_bone(source, destination, original_axis, posed_axis):
+    rotation = original_axis.rotation_difference(posed_axis).to_matrix().to_4x4()
+    return Matrix.Translation(destination) @ rotation @ Matrix.Translation(-source)
+
+
 def body_weights(scene, body, vertices, triangle_budget=3000):
     # Read the actual reduced surface's interpolated groups. In the bind pose
     # a fingertip can be closer to the thigh than to its pre-decimation vertex.
@@ -50,6 +80,16 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
     bind = [conv @ rig.matrix_world @ b.matrix for b in bones]
     pos = [Vector(v[:3]) for v in vertices]
     norm = [Vector(v[3:6]) for v in vertices]
+    lead = not shop_resident and not pedestrian
+    legs = []
+    if lead:
+        for sign, suffix in ((1, '.L'), (-1, '.R')):
+            joints = tuple(names.index(part + suffix) for part in ('thigh', 'shin', 'foot', 'toe'))
+            ankle = bind[joints[2]].translation
+            sole = [v - ankle for v in pos[:body_count] if sign * v.x > .055 and v.y < .045]
+            if not sole:
+                raise ValueError("Kavya has no sole vertices for the gait bake")
+            legs.append((sign, joints, sole))
     weights = []
     for i, v in enumerate(pos):
         if i >= body_count:
@@ -79,13 +119,61 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
             j=names.index(name+suffix)
             seated[j]=level @ extend @ seated[j]
     scene.frame_set(1)
+
+    pelvis = names.index('pelvis')
+
+    def lead_legs(mode, phase):
+        cycle = phase / (2 * math.pi)
+        targets = []
+        pivot = bind[pelvis].translation
+        twist = -{'walk':.065, 'run':.085, 'sprint':.102, 'creep':.025}.get(mode, 0.) * math.cos(phase)
+        turn = Matrix.Translation(pivot) @ Matrix.Rotation(twist, 4, 'Y') @ Matrix.Translation(-pivot)
+        drop = {'walk':.045, 'run':.063, 'sprint':.078, 'low':.31, 'creep':.31,
+                'squat':.41, 'tuck':.06, 'land':.15}[mode]
+        if mode in GAITS and mode != 'creep':
+            drop += .014 * math.cos(phase * 2)
+        air = min(1., cycle * 12 / 11)
+        fold = math.sin(math.pi * air) if mode == 'tuck' else 0.
+        for sign, joints, sole in legs:
+            thigh, shin, foot, _ = joints
+            if mode in GAITS:
+                # Place a sample inside each brief run flight interval at 12 samples per cycle.
+                clock = (cycle + (.055 if mode == 'run' else 0.) + (.5 if sign < 0 else 0.)) % 1.
+                stance, advance, clearance, pitch = gait_foot(clock, mode)
+                lateral = .125 + .035 * clearance
+            elif mode == 'tuck':
+                # Point the boot on takeoff, then dorsiflex the ankle ahead of landing.
+                stance, advance, clearance, pitch = False, sign * .10 * fold, .12 * fold, .32 - .53 * air
+                lateral = .145
+            else:
+                # Crouch, squat and impact compression keep both soles flat.
+                stance, advance, clearance, pitch = True, 0., 0., 0.
+                lateral = .174 if mode == 'squat' else .159
+            h, k, a = (bind[i].translation for i in (thigh, shin, foot))
+            hip = turn @ h
+            ankle_rotation = Matrix.Rotation(pitch, 3, 'X')
+            lowest = min((ankle_rotation @ point).y for point in sole)
+            target = Vector((sign * lateral, clearance - lowest, a.z + advance))
+            upper, lower = (k - h).length, (a - k).length
+            reach = upper + lower - .006
+            horizontal = math.hypot(target.x - hip.x, target.z - hip.z)
+            if horizontal >= reach:
+                raise ValueError("Kavya's foot target exceeds leg reach")
+            # Lower the pelvis until the longest stance is reachable with a soft knee.
+            drop = max(drop, hip.y - target.y - math.sqrt(reach * reach - horizontal * horizontal))
+            targets.append((joints, target, ankle_rotation, stance))
+        return Matrix.Translation((0, -drop, 0)) @ turn, targets
     def matrices(mode, phase):
         if mode == 'seat':
-            return seated
+            return seated, True
+        use_gait = lead and mode in GAITS
+        use_leg_targets = lead and (use_gait or mode in ('low', 'squat', 'tuck', 'land'))
+        fast = mode in ('run', 'sprint')
         bend = mode in ('low','creep','squat','tuck')
-        amp = {'idle':0,'walk':.55,'run':.92,'low':0,'creep':.32,'pour':0,'welcome':0,'squat':0,'tuck':0,'latch':0}[mode]
+        amp = {'idle':0,'walk':.55,'run':.74,'sprint':.92,'low':0,'creep':.32,
+               'pour':0,'welcome':0,'squat':0,'tuck':0,'latch':0,'land':0}[mode]
         a = math.sin(phase)
-        angles = {'lumbar':(.30 if bend else (.13 if mode=='run' else .025))+.013*math.cos(phase),
+        angles = {'lumbar':(.30 if bend else (.13 if fast else .025))+.013*math.cos(phase),
                   'chest':-.07 if bend else .012*math.sin(phase),
                   'neck':-.19 if bend else -.022,'head':.012*math.cos(phase)}
         for sign,suffix in [(1,'.L'),(-1,'.R')]:
@@ -93,8 +181,10 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
             angles['thigh'+suffix]=(-.92 if bend else -.07)-amp*swing
             angles['shin'+suffix]=(1.75 if bend else .16)+amp*.72*max(0,-sign*math.cos(phase))
             angles['foot'+suffix]=-(angles['thigh'+suffix]+angles['shin'+suffix])*.82
-            angles['upper_arm'+suffix]=(-.28 if bend else 0)+amp*.77*swing
-            angles['forearm'+suffix]=-.28-(.75 if mode=='run' else .08)-amp*.11*swing
+            # The arm on the striking side goes back as that foot goes forward.
+            arm_swing = sign * math.cos(phase) if use_gait else swing
+            angles['upper_arm'+suffix]=(-.28 if bend else 0)+amp*.77*arm_swing
+            angles['forearm'+suffix]=-.28-(.75 if fast else .08)-amp*.11*arm_swing
         if mode in ('squat','tuck'):
             angles['lumbar']=.40
             for side in ('.L','.R'):
@@ -110,23 +200,30 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                 angles['thigh'+side]=-.36
                 angles['shin'+side]=.68
                 angles['foot'+side]=-.29
+        if mode == 'land':
+            angles.update({'lumbar':.20, 'chest':-.04, 'neck':-.11,
+                           'upper_arm.L':-.24, 'upper_arm.R':-.24})
         if mode == 'welcome':
             angles.update({'upper_arm.R':-.52,'forearm.R':-.91,'neck':.16,'head':.11})
         if mode == 'pour':
             # Right hand reaches to Varsha Tea's low service lever while both feet stay planted.
             angles.update({'lumbar':-.065, 'chest':-.045, 'upper_arm.R':-.92,
                            'forearm.R':-.79, 'hand.R':.14, 'neck':.18, 'head':.085})
+        hips, targets = lead_legs(mode, phase) if use_leg_targets else (None, [])
         palette=[]
         for i,b in enumerate(bones):
             pivot=bind[i].translation
             local=Matrix.Translation(pivot) @ Matrix.Rotation(angles.get(b.name,0),4,'X') @ Matrix.Translation(-pivot)
             # Dev's doorway gait was fitted before the pavement walk's counter-rotation.
-            if not shop_resident and mode in ('walk','run') and b.name in ('pelvis','chest'):
-                twist=(.065 if mode=='walk' else .102)*a*(1 if b.name=='pelvis' else -1.65)
+            if not shop_resident and mode in ('walk','run','sprint') and b.name in ('pelvis','chest'):
+                counter = -math.cos(phase) if use_gait else a
+                twist={'walk':.065, 'run':.085, 'sprint':.102}[mode]*counter*(1 if b.name=='pelvis' else -1.65)
                 local=local @ Matrix.Translation(pivot) @ Matrix.Rotation(twist,4,'Y') @ Matrix.Translation(-pivot)
+            if use_leg_targets and i == pelvis:
+                local = hips
             # For the playable lead, load the stance-side waist and let the upper chest
             # counterbalance it. Neither leg nor the grounded simulation root is displaced.
-            if not shop_resident and not pedestrian and mode in ('walk','run') and b.name in ('lumbar','chest','neck'):
+            if lead and mode in ('walk','run','sprint') and b.name in ('lumbar','chest','neck'):
                 lean = math.cos(phase-.30)*(.052 if mode=='walk' else .075)
                 lean *= {'lumbar':1.,'chest':-.58,'neck':-.36}[b.name]
                 local = local @ Matrix.Translation(pivot) @ Matrix.Rotation(lean,4,'Z') @ Matrix.Translation(-pivot)
@@ -134,10 +231,26 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                 glance=(.12+.065*math.sin(phase))*(1 if b.name=='head' else -.30)
                 local = local @ Matrix.Translation(pivot) @ Matrix.Rotation(glance,4,'Y') @ Matrix.Translation(-pivot)
             palette.append(palette[parents[i]] @ local if parents[i]>=0 else local)
-        return palette
+        for (thigh, shin, foot, toe), target, ankle_rotation, _ in targets:
+            # Find the knee in the bend plane with the original thigh and shin lengths.
+            h, k, a = (bind[i].translation for i in (thigh, shin, foot))
+            hip = palette[pelvis] @ h
+            upper, lower = (k - h).length, (a - k).length
+            line = target - hip
+            distance = line.length
+            axis = line / distance
+            pole = Vector((0., 0., 1.))
+            bend = (pole - axis * axis.dot(pole)).normalized()
+            along = (upper * upper - lower * lower + distance * distance) / (2 * distance)
+            knee = hip + axis * along + bend * math.sqrt(max(0., upper * upper - along * along))
+            palette[thigh] = move_bone(h, hip, k - h, knee - hip)
+            palette[shin] = move_bone(k, knee, a - k, target - knee)
+            palette[foot] = Matrix.Translation(target) @ ankle_rotation.to_4x4() @ Matrix.Translation(-a)
+            palette[toe] = palette[foot]
+        return palette, not use_leg_targets or any(target[-1] for target in targets)
     # Absolute positions in millimetres and unit normals in signed 16-bit storage.
     # Cyclic phase samples are blended in the playable render path.
-    modes=['idle','walk','run','low','creep','seat','pour','squat','tuck','latch']
+    modes=['idle','walk','sprint','low','creep','seat','pour','squat','tuck','latch','run','land']
     if shop_resident:
         modes=['idle','walk','seat','welcome']
     if pedestrian:
@@ -148,14 +261,14 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
         for mode in modes:
             heights=[]
             for f in range(samples):
-                mats=matrices(mode,2*math.pi*f/samples)
+                mats, grounded = matrices(mode,2*math.pi*f/samples)
                 normals=[m.to_3x3().inverted().transposed() for m in mats]
                 pp=[]; nn=[]
                 phase = 2*math.pi*f/samples
-                sway = (.21 if mode=='run' else .14)*math.sin(phase-.65)
+                sway = (.21 if mode in ('run','sprint') else .14)*math.sin(phase-.65)
                 hair_pivot = Vector((0.,1.505,-.16))
                 for index,(v,n,w) in enumerate(zip(pos,norm,weights)):
-                    if (not shop_resident and not pedestrian and mode in ('walk','run')
+                    if (lead and mode in ('walk','run','sprint')
                             and index>=body_count and v.y<hair_pivot.y and v.z<-.13):
                         # Bend the shell and the raised strands together in bind space.
                         # Ease from the nape into the free length, before head motion.
@@ -169,7 +282,7 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                         vn+=(normals[j] @ n)*weight
                     pp.append(vp);nn.append(vn.normalized())
                 low=min(v.y for v in pp)
-                offset=Vector((0,low,0))
+                offset=Vector((0,low if grounded else 0,0))
                 if mode=='seat' and shop_resident:
                     # Keep both shoe soles under their standing positions during the rise.
                     feet=[i for i,v in enumerate(pos) if v.y < .055]

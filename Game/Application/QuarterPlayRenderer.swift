@@ -292,7 +292,7 @@ final class QuarterPlayRenderer {
     }
     let player = try DistrictDecoration.authoredMesh("kavya")
     poseCount = player.vertices.count
-    func readPoses(_ name: String, count: Int, clips: Int = 10) throws -> any MTLBuffer {
+    func readPoses(_ name: String, count: Int, clips: Int = 12) throws -> any MTLBuffer {
       let url = try DistrictDecoration.quarterResource(name, extension: "poses")
       let data = try Data(contentsOf: url, options: .mappedIfSafe)
       let header = data.prefix(16)
@@ -469,8 +469,8 @@ final class QuarterPlayRenderer {
     let lightView = look(lightTarget + sun * 46, lightTarget)
     u.light = simd_float4x4(diagonal: [1 / 26, 1 / 26, -1 / 92, 1]) * lightView
     u.interaction = [s.teaReach, s.teaFill, s.dispensing ? 1 : 0, 0]
-    u.posture = [s.squat, min(1, s.jumpHeight * 2.1), 0, QuarterExpression.eyelid(at: s.time)]
-    u.motion = [s.crouch, s.stride, s.sprint, s.scene.driving ? 1 : 0]
+    u.posture = [s.squat, s.legPosePhase, 0, QuarterExpression.eyelid(at: s.time)]
+    u.motion = [s.crouch, s.stride, s.gaitBlend, s.scene.driving ? 1 : 0]
     u.phase = [s.time / 3.4, s.gait / (2 * Float.pi), 0, 0]
     let car = s.scene.car
     let f = s.scene.driving ? car.forward : SIMD2<Float>.zero

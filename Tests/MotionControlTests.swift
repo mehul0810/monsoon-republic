@@ -8,6 +8,9 @@ import simd
 @testable import MonsoonApplication
 
 final class MotionControlTests: XCTestCase {
+  private let sprintFlightFrames: Set<Int> = [29, 35]
+  private let leadPoseCount = 12 * 12
+
   func testTeaRequiresAStationaryReachAndResets() throws {
     var s = QuarterSession(try DistrictLayout.loadQuarter())
     s.input.key(3, pressed: true)
@@ -105,8 +108,8 @@ final class MotionControlTests: XCTestCase {
       contentsOf: DistrictDecoration.quarterResource("kavya-outfit", extension: "poses"))
     let count = mesh.vertices.count
     XCTAssertEqual(mesh.materials.count, 7)
-    XCTAssertEqual(data.count, 16 + 120 * count * 12)
-    guard data.count == 16 + 120 * count * 12 else { return }
+    XCTAssertEqual(data.count, 16 + leadPoseCount * count * 12)
+    guard data.count == 16 + leadPoseCount * count * 12 else { return }
     func heightRange(_ frame: Int) -> ClosedRange<Int> {
       let heights = (0..<count).map { i in
         Int(
@@ -118,7 +121,11 @@ final class MotionControlTests: XCTestCase {
     }
     for frame in 0..<60 {
       let h = heightRange(frame)
-      XCTAssertEqual(h.lowerBound, 0)
+      if sprintFlightFrames.contains(frame) {
+        XCTAssertTrue((5...25).contains(h.lowerBound))
+      } else {
+        XCTAssertEqual(h.lowerBound, 0)
+      }
       XCTAssertLessThan(h.upperBound, 1420)
     }
     for frame in 60..<72 {
@@ -127,13 +134,138 @@ final class MotionControlTests: XCTestCase {
       XCTAssertLessThan(h.upperBound + 560, 1480)
     }
   }
+  func testLeadGaitsHaveCompactFootTracksKneeFlexionAndAnkleRoll() throws {
+    let mesh = try DistrictDecoration.authoredMesh("kavya")
+    let data = try Data(contentsOf: DistrictDecoration.quarterResource("kavya", extension: "poses"))
+    let count = mesh.vertices.count
+    XCTAssertEqual(data.count, 16 + leadPoseCount * count * 12)
+    guard data.count == 16 + leadPoseCount * count * 12 else { return }
+
+    // Sample surface bands around the thigh, knee and shin in the original bind mesh.
+    let legs = try [-1 as Float, 1].map { side in
+      let bands = [0.68 as Float, 0.482, 0.235].map { height in
+        mesh.vertices.indices.filter { i in
+          let point = mesh.vertices[i].position
+          return (0.06...0.252).contains(side * point.x) && abs(point.y - height) < 0.038
+        }
+      }
+      let sole = mesh.vertices.indices.filter { i in
+        let point = mesh.vertices[i].position
+        return side * point.x > 0.025 && point.y < 0.04
+      }
+      XCTAssertTrue(bands.allSatisfy { !$0.isEmpty })
+      let heel = sole.filter { mesh.vertices[$0].position.z < -0.07 }
+      let toe = sole.filter { mesh.vertices[$0].position.z > 0.04 }
+      return try XCTUnwrap(sole.isEmpty || heel.isEmpty || toe.isEmpty
+        ? nil : (bands: bands, sole: sole, heel: heel, toe: toe))
+    }
+
+    data.withUnsafeBytes { bytes in
+      func point(clip: Int, frame: Int, vertex: Int) -> SIMD3<Float> {
+        let offset = 16 + 12 * ((clip * 12 + frame) * count + vertex)
+        return SIMD3(
+          Float(bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self)),
+          Float(bytes.loadUnaligned(fromByteOffset: offset + 2, as: Int16.self)),
+          Float(bytes.loadUnaligned(fromByteOffset: offset + 4, as: Int16.self))) / 1000
+      }
+      func center(_ indices: [Int], clip: Int, frame: Int) -> SIMD3<Float> {
+        indices.reduce(.zero) { $0 + point(clip: clip, frame: frame, vertex: $1) } / Float(indices.count)
+      }
+      for (clip, requiredBend, requiredLift) in [(1, 0.70 as Float, 0.10 as Float), (10, 0.77, 0.19), (2, 0.86, 0.27), (4, 0.80, 0.06)] {
+        var peakBends: [Float] = [0, 0]
+        var lift: [Float] = [0, 0]
+        var pitches: [[Float]] = [[], []]
+        for frame in 0..<12 {
+          let soles = legs.map { center($0.sole, clip: clip, frame: frame) }
+          XCTAssertTrue((0.22...0.31).contains(soles[1].x - soles[0].x))
+          if clip == 1 { XCTAssertLessThan(abs(soles[1].z - soles[0].z), 0.71) }
+          for (side, leg) in legs.enumerated() {
+            let points = leg.bands.map { center($0, clip: clip, frame: frame) }
+            let upper = simd_normalize(points[1] - points[0])
+            let lower = simd_normalize(points[2] - points[1])
+            let bend = acos(max(-1, min(1, simd_dot(upper, lower))))
+            peakBends[side] = max(peakBends[side], bend)
+            lift[side] = max(lift[side], soles[side].y)
+            let boot = center(leg.toe, clip: clip, frame: frame) - center(leg.heel, clip: clip, frame: frame)
+            pitches[side].append(atan2(boot.y, boot.z))
+          }
+        }
+        XCTAssertTrue(peakBends.allSatisfy { $0 > requiredBend }, "clip \(clip) bends \(peakBends)")
+        XCTAssertTrue(lift.allSatisfy { $0 > requiredLift }, "clip \(clip) clearance \(lift)")
+        for samples in pitches {
+          XCTAssertGreaterThan((samples.max() ?? 0) - (samples.min() ?? 0), 0.26, "clip \(clip) ankle roll")
+        }
+      }
+      for leg in legs {
+        for clip in [3, 7, 11] {
+          let floor = leg.sole.map { point(clip: clip, frame: 0, vertex: $0).y }.min()
+          XCTAssertEqual(floor, 0, "both feet are planted in clip \(clip)")
+        }
+        let boot: (Int) -> SIMD3<Float> = { frame in
+          center(leg.toe, clip: 8, frame: frame) - center(leg.heel, clip: 8, frame: frame)
+        }
+        let takeoff = boot(0)
+        let preLanding = boot(11)
+        XCTAssertGreaterThan(atan2(preLanding.y, preLanding.z) - atan2(takeoff.y, takeoff.z), 0.44)
+      }
+    }
+  }
+  func testPlayableRunSprintAndJumpLandingPhases() throws {
+    let layout = try DistrictLayout.loadQuarter()
+    for (option, shift, pace, distance) in [
+      (false, false, 0 as Float, 2.25 as Float),
+      (true, false, 1, 3.65),
+      (true, true, 2, 5.5)
+    ] {
+      var session = QuarterSession(layout)
+      session.input.option = option
+      session.input.shift = shift
+      session.input.key(13, pressed: true)
+      for _ in 0..<60 { session.advance(StreetSimulation.fixedStep) }
+      XCTAssertEqual(session.gaitBlend, pace, accuracy: 0.001)
+      XCTAssertEqual(simd_distance(layout.playerStart, session.scene.player.position), distance, accuracy: 0.001)
+      session.focusLost()
+      XCTAssertFalse(session.input.option)
+    }
+    var jumper = QuarterSession(layout)
+    jumper.input.key(49, pressed: true)
+    var air: [Float] = []
+    var contact: [Float] = []
+    for _ in 0..<75 {
+      jumper.advance(StreetSimulation.fixedStep)
+      if jumper.jumpHeight > 0 { air.append(jumper.legPosePhase) }
+      else { contact.append(jumper.legPosePhase) }
+    }
+    XCTAssertLessThan(try XCTUnwrap(air.first), 0.1)
+    XCTAssertGreaterThan(try XCTUnwrap(air.last), 0.9)
+    XCTAssertLessThan(try XCTUnwrap(contact.min()), -0.85)
+    XCTAssertEqual(contact.last, 0)
+  }
+  func testLandingCompressionDoesNotFollowKavyaIntoTheCar() throws {
+    var session = QuarterSession(try DistrictLayout.loadQuarter())
+    let car = session.scene.car
+    session.scene.player.position = car.position + SIMD2(-car.forward.y, car.forward.x) * 1.48
+    session.input.key(49, pressed: true)
+    for _ in 0..<60 where session.legPosePhase >= 0 { session.advance(StreetSimulation.fixedStep) }
+    XCTAssertLessThan(session.legPosePhase, 0)
+    session.input.key(14, pressed: true)
+    session.advance(StreetSimulation.fixedStep)
+    XCTAssertTrue(session.scene.driving)
+    XCTAssertEqual(session.legPosePhase, 0)
+    for _ in 0..<400 where session.transfer != nil { session.advance(StreetSimulation.fixedStep) }
+    session.input.key(14, pressed: false)
+    session.input.key(14, pressed: true)
+    session.advance(StreetSimulation.fixedStep)
+    XCTAssertFalse(session.scene.driving)
+    XCTAssertEqual(session.legPosePhase, 0)
+  }
   func testPourKeepsFabricAndSkinTogetherWithHandOnLever() throws {
     for name in ["kavya", "kavya-outfit"] {
       let mesh = try DistrictDecoration.authoredMesh(name)
       let data = try Data(contentsOf: DistrictDecoration.quarterResource(name, extension: "poses"))
       let count = mesh.vertices.count
-      XCTAssertEqual(data.count, 16 + 120 * count * 12)
-      guard data.count == 16 + 120 * count * 12 else { continue }
+      XCTAssertEqual(data.count, 16 + leadPoseCount * count * 12)
+      guard data.count == 16 + leadPoseCount * count * 12 else { continue }
       let pose = data.withUnsafeBytes { bytes in
         (0..<count).map { i -> SIMD3<Float> in
           let start = 16 + (72 * count + i) * 12
@@ -375,8 +507,8 @@ final class MotionControlTests: XCTestCase {
     let data = try Data(contentsOf: DistrictDecoration.quarterResource("kavya", extension: "poses"))
     let count = mesh.vertices.count
     XCTAssertEqual(data.prefix(4), Data("KVP1".utf8))
-    XCTAssertEqual(data.count, 16 + count * 12 * 120)
-    guard data.count == 16 + count * 12 * 120 else { return }
+    XCTAssertEqual(data.count, 16 + count * 12 * leadPoseCount)
+    guard data.count == 16 + count * 12 * leadPoseCount else { return }
     func position(_ clip: Int, _ frame: Int, _ v: Int, _ axis: Int) -> Int {
       let offset = 16 + ((clip * 12 + frame) * count + v) * 12 + axis * 2
       return Int(data.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: offset, as: Int16.self) })
@@ -385,7 +517,12 @@ final class MotionControlTests: XCTestCase {
       for frame in 0..<12 {
         let ys = (0..<count).map { position(clip, frame, $0, 1) }
         if clip < 5 {
-          XCTAssertEqual(ys.min(), 0)
+          let floor = try XCTUnwrap(ys.min())
+          if sprintFlightFrames.contains(clip * 12 + frame) {
+            XCTAssertTrue((5...25).contains(floor))
+          } else {
+            XCTAssertEqual(floor, 0)
+          }
           XCTAssertGreaterThan(ys.max()!, 1300)
           if clip == 3 { XCTAssertLessThan(ys.max()!, 1380) }
         } else {

@@ -41,13 +41,23 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
     } else if(u.phase.z>0) {
         int count=int(u.phase.z);
         float3x2 idle=poseSample(poses,id,count,0,u.phase.x);
-        float3x2 walk=poseSample(poses,id,count,1,u.phase.y), run=poseSample(poses,id,count,2,u.phase.y);
+        // Lead clips 1, 10 and 2 use the same phase for walk, run and sprint.
+        int from=u.motion.z<=1. ? 1 : 10, to=u.motion.z<=1. ? 10 : 2;
+        float blend=u.motion.z<=1. ? u.motion.z : u.motion.z-1.;
+        float3x2 stride=poseSample(poses,id,count,blend==1. ? to : from,u.phase.y);
+        if(blend>0. && blend<1.) stride+=(poseSample(poses,id,count,to,u.phase.y)-stride)*blend;
         float3x2 low=poseSample(poses,id,count,3,u.phase.x), creep=poseSample(poses,id,count,4,u.phase.y);
-        float3x2 upright=idle+(walk+(run-walk)*u.motion.z-idle)*u.motion.y;
+        float3x2 upright=idle+(stride-idle)*u.motion.y;
         float3x2 result=upright+(low+(creep-low)*u.motion.y-upright)*u.motion.x;
         if(u.posture.z>0) result+=(poseSample(poses,id,count,9,0)-result)*u.posture.z;
         if(u.posture.x>0) result+=(poseSample(poses,id,count,7,u.phase.x)-result)*u.posture.x;
-        if(u.posture.y>0) result+=(poseSample(poses,id,count,8,u.phase.x)-result)*u.posture.y;
+        if(u.posture.y>0) {
+            float t=u.posture.y;
+            float weight=smoothstep(0.,.14,t)*(1.-smoothstep(.85,1.,t));
+            result+=(poseSample(poses,id,count,8,t*(11./12.))-result)*weight;
+        } else if(u.posture.y<0) {
+            result+=(poseSample(poses,id,count,11,0)-result)*(-u.posture.y);
+        }
         if(u.interaction.x>0) result+=(poseSample(poses,id,count,6,u.phase.x)-result)*u.interaction.x;
         if(u.motion.w>0) result+=(poseSample(poses,id,count,5,0)-result)*u.motion.w;
         p=float3(result[0].x,result[1].x,result[2].x);n=float3(result[0].y,result[1].y,result[2].y);

@@ -37,6 +37,14 @@ enum QuarterMotionQA {
       try steps(count, name)
       s.input.key(key, pressed: false)
     }
+    func gaitStudy(_ state: QuarterSession, _ name: String, cycle: Float) throws {
+      var observer = state
+      observer.gait = cycle * 2 * .pi
+      observer.yaw = observer.facing + .pi / 2
+      observer.pitch = 0.12
+      observer.zoomScale = 0.90
+      try sample(observer, name)
+    }
     try steps(1, "idle")
     if route == .doorwayGreeting {
       // Walk straight from spawn using the default shoulder camera. Once Dev sees
@@ -95,8 +103,23 @@ enum QuarterMotionQA {
       s.look(dx: -1.5 * Float.pi / 0.0028, dy: 18)
       try hold(2, 68, "walk-a")
       try hold(2, 9, "walk-b")
+      if captureStudies {
+        try gaitStudy(s, "walk-side-contact", cycle: 0)
+        try gaitStudy(s, "walk-side-swing", cycle: 0.26)
+        var runner = s
+        runner.input.option = true
+        runner.input.key(2, pressed: true)
+        for _ in 0..<30 { runner.advance(StreetSimulation.fixedStep) }
+        guard runner.gaitBlend == 1 else { throw Failure.route }
+        try gaitStudy(runner, "run-side-contact", cycle: 0)
+        try gaitStudy(runner, "run-side-swing", cycle: 0.24)
+      }
       s.input.shift = true
       try hold(2, 48, "sprint")
+      if captureStudies {
+        try gaitStudy(s, "sprint-side-contact", cycle: 0.1)
+        try gaitStudy(s, "sprint-side-swing", cycle: 0.22)
+      }
       s.input.shift = false
       if captureStudies {
         var motion = s
@@ -105,7 +128,15 @@ enum QuarterMotionQA {
         for _ in 0..<22 { motion.advance(StreetSimulation.fixedStep) }
         guard motion.jumpHeight > 0.55 else { throw Failure.route }
         try sample(motion, "jump")
-        for _ in 0..<45 { motion.advance(StreetSimulation.fixedStep) }
+        var capturedLanding = false
+        for _ in 0..<45 {
+          motion.advance(StreetSimulation.fixedStep)
+          if !capturedLanding, motion.legPosePhase < -0.85 {
+            try gaitStudy(motion, "landing-compression", cycle: 0)
+            capturedLanding = true
+          }
+        }
+        guard capturedLanding else { throw Failure.route }
         guard motion.jumpHeight == 0 else { throw Failure.route }
         motion.input.key(6, pressed: true)
         for _ in 0..<30 { motion.advance(StreetSimulation.fixedStep) }
@@ -144,6 +175,7 @@ enum QuarterMotionQA {
     s.input.key(8, pressed: true)
     try steps(40, "crouch-idle")
     try hold(13, 28, "crouch-walk")
+    if captureStudies { try gaitStudy(s, "crouch-side-swing", cycle: 0.25) }
     s.input.key(8, pressed: false)
     try steps(38)
     if captureStudies {

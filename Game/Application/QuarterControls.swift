@@ -10,6 +10,7 @@ struct QuarterInput {
   var changeView = false
   var reset = false
   var shift = false
+  var option = false
   var control = false
 
   mutating func key(_ code: UInt16, pressed: Bool, repeated: Bool = false) {
@@ -31,6 +32,7 @@ struct QuarterInput {
     changeView = false
     reset = false
     shift = false
+    option = false
     control = false
   }
   // A fresh keyDown after focus returns is authoritative even if keyUp occurred in another app.
@@ -83,7 +85,7 @@ struct QuarterSession {
   var crouch: Float = 0
   var gait: Float = 0
   var stride: Float = 0
-  var sprint: Float = 0
+  var gaitBlend: Float = 0
   var daylightSeconds: Float = 0
   var dusk: Float {
     let phase = daylightSeconds.truncatingRemainder(dividingBy: 720)
@@ -111,6 +113,17 @@ struct QuarterSession {
   var walkers = PavementWalker.initial
   var jumpHeight: Float = 0
   var verticalSpeed: Float = 0
+  private var landingRecovery: Float = 0
+  private static let jumpSpeed: Float = 3.75
+  private static let landingDuration: Float = 0.22
+  var legPosePhase: Float {
+    if jumpHeight > 0 {
+      return min(1, max(0.001, (Self.jumpSpeed - verticalSpeed) / (2 * Self.jumpSpeed)))
+    }
+    guard landingRecovery > 0 else { return 0 }
+    let progress = 1 - landingRecovery / Self.landingDuration
+    return -min(progress / 0.25, (1 - progress) / 0.75)
+  }
   var squat: Float = 0
   var encounters = Array(repeating: NeighborEncounter(), count: QuarterAdult.allCases.count)
   var cityClock: QuarterCityClock { QuarterCityClock(seconds: daylightSeconds) }
@@ -423,6 +436,7 @@ struct QuarterSession {
       scene.speed = 0
       crouch = 0
       squat = 0
+      landingRecovery = 0
       input.clear()
       message("Driving")
     }
@@ -450,6 +464,7 @@ struct QuarterSession {
     daylightSeconds = (daylightSeconds + dt).truncatingRemainder(dividingBy: 720)
     weather.advance(dt)
     time += dt
+    landingRecovery = max(0, landingRecovery - dt)
     eventTime = max(0, eventTime - dt)
     if var active = transfer {
       let previous = active.progress
@@ -475,12 +490,16 @@ struct QuarterSession {
       && !input.squat
       && !Self.shelf.contains(scene.player.position, margin: 0.28)
     {
-      verticalSpeed = 3.75
+      verticalSpeed = Self.jumpSpeed
+      landingRecovery = 0
     }
     if jumpHeight > 0 || verticalSpeed > 0 {
       verticalSpeed -= 9.81 * dt
       jumpHeight = max(0, jumpHeight + verticalSpeed * dt)
-      if jumpHeight == 0 { verticalSpeed = 0 }
+      if jumpHeight == 0 {
+        verticalSpeed = 0
+        landingRecovery = Self.landingDuration
+      }
     }
     let squatting = input.squat && jumpHeight == 0
     squat += max(-dt * 4, min(dt * 3.4, (squatting ? 1 : 0) - squat))
@@ -489,7 +508,8 @@ struct QuarterSession {
       squatting || input.crouch || Self.shelf.contains(scene.player.position, margin: 0.28)
     let target: Float = wantsLow ? 1 : 0
     crouch += min(dt * 5, max(-dt * 5, target - crouch))
-    let speed: Float = crouch > 0.05 ? 1.30 : (input.shift ? 5.5 : 2.25)
+    let pace: Float = input.shift ? 2 : (input.option ? 1 : 0)
+    let speed: Float = crouch > 0.05 ? 1.30 : (input.shift ? 5.5 : (input.option ? 3.65 : 2.25))
     let forward = Pose(position: .zero, heading: yaw).forward
     var wish =
       (forward * axes.y + SIMD2(-forward.y, forward.x) * axes.x) / max(1, simd_length(axes))
@@ -509,10 +529,15 @@ struct QuarterSession {
     let d = p - start
     lastWalkVelocity = d / dt
     let velocity = simd_length(d) / dt
-    let strideLength: Float = crouch > 0.1 ? 1.10 : (input.shift ? 2.78 : 1.66)
+    // Cycle distances in the authored stance curves. Advance by actual movement after collision.
+    let targetGait: Float = velocity > 2.8 && crouch <= 0.05 ? pace : 0
+    gaitBlend += min(dt * 8, max(-dt * 8, targetGait - gaitBlend))
+    let uprightCycleDistance: Float = gaitBlend <= 1
+      ? 1.28 + (1.87 - 1.28) * gaitBlend
+      : 1.87 + (2.34 - 1.87) * (gaitBlend - 1)
+    let strideLength: Float = crouch > 0.1 ? 1.10 : uprightCycleDistance
     gait = (gait + simd_length(d) * 2 * .pi / strideLength).remainder(dividingBy: 2 * .pi)
     stride += (min(1, velocity / 1.2) - stride) * min(1, dt * 13)
-    sprint += ((input.shift && velocity > 3 ? 1 : 0) - sprint) * min(1, dt * 10)
     if velocity > 0.01 {
       let wanted = atan2(d.x, -d.y)
       let diff = atan2(sin(wanted - facing), cos(wanted - facing))

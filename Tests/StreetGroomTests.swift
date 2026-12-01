@@ -5,7 +5,7 @@ import simd
 
 final class StreetGroomTests: XCTestCase {
   func testLayeredLocksStayAttachedToTheUndercoatThroughBakedMotion() throws {
-    for (name, clips) in [("kavya", 10), ("dev", 4)] {
+    for (name, clips) in [("kavya", 12), ("dev", 4)] {
       let mesh = try DistrictDecoration.authoredMesh(name)
       func group(width: Int) throws -> [Int] {
         let material = try XCTUnwrap(mesh.materials.first { $0.baseColor?.width == width })
@@ -54,11 +54,11 @@ final class StreetGroomTests: XCTestCase {
             let displacement = simd_distance(tipInHead(point), tipInHead { mesh.vertices[$0].position })
             switch frame / 12 {
             case 1: largestWalk = max(largestWalk, displacement)
-            case 2: largestRun = max(largestRun, displacement)
+            case 2, 10: largestRun = max(largestRun, displacement)
             default: XCTAssertLessThan(displacement, 0.004)
             }
           }
-          let flexible = movingTail && (12..<36).contains(frame)
+          let flexible = movingTail && [1, 2, 10].contains(frame / 12)
           for (a, b) in pairs + (flexible ? [] : [(coat[1], locks[0])]) {
             XCTAssertEqual(
               simd_distance(point(a), point(b)),

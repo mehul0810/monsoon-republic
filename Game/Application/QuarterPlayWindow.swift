@@ -14,6 +14,7 @@ extension QuarterInput {
     case .keyUp: key(event.keyCode, pressed: false)
     case .flagsChanged:
       shift = event.modifierFlags.contains(.shift)
+      option = event.modifierFlags.contains(.option)
       control = event.modifierFlags.contains(.control)
     default: break
     }
@@ -299,7 +300,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     let help =
       s.scene.driving
       ? "\(s.scene.speed < -0.03 ? "R · " : "")\(Int((abs(s.scene.speed)*3.6).rounded())) km/h · W accelerate · S brake / reverse · A D steer"
-      : "WASD move · Shift sprint · C / Ctrl crouch · Z squat · Space jump · V view"
+      : "WASD move · Option run · Shift sprint · C / Ctrl crouch · Z squat · Space jump · V view"
     let visitingCounter =
       !s.scene.driving && objective.stage == .driveToMarker
       && s.layout.interiors[DistrictLayout.bootstrapRoomIndex]?.bounds.contains(

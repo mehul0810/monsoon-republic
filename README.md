@@ -23,7 +23,7 @@ the right-hand door to step out. The lower-left guide tracks the objective.
 | Look around | Click the scene, then move the mouse or trackpad. Q/X also rotate the view. |
 | Walking camera | V switches between shoulder and centered wide views. Scroll adjusts distance. |
 | Jump / stationary squat | Space jumps once. Hold Z to squat and release it to stand. |
-| Sprint / crouch | Hold Shift / hold C or Control |
+| Run / sprint / crouch | Hold Option / hold Shift / hold C or Control while moving |
 | Enter or leave the car | E, close to the car or nearly stopped |
 | Drive | W accelerates, S brakes to a short standstill then reverses, A/D steer about the rear axle |
 | Pour cutting chai at Varsha Tea | Stand near the counter tap and hold F. Hold G for the optional counter view. |
@@ -31,7 +31,7 @@ the right-hand door to step out. The lower-left guide tracks the objective.
 | Restart | R |
 | Release mouse / close | Escape releases captured input. A second Escape closes the window. |
 
-Kavya uses baked V14 vertex poses for standing, walking, running, crouching, squatting, jumping, sitting, reaching for the door handle and working the tea tap.
+Kavya uses baked V14 vertex poses for standing, walking, running, sprinting, crouching, squatting, jumping, landing, sitting, reaching for the door handle and working the tea tap.
 A separate original canvas overshirt, twill trousers and shoes follow the same baked motion. Dev gets up from his stool to meet an arriving visitor, yields in the doorway and returns to his seat. Mei makes deliveries on the east pavement and usually has time for only a quick reply. Amara takes longer breaks by the tea frontage. Across the road, Ritu walks from her waiting spot to City Tickets to check the queue. Their pauses follow the district clock. Passing normally leaves them to their errands. If someone asks for room, back off a few steps and let them continue. Kavya’s tea-and-driving route stays under your control. The car has an articulated right-hand
 door, curved shell, laminated glazing, wrapped lamps, steered front wheels and a fitted driver seat. On entry Kavya walks to the driver’s door, grips the handle as the door cracks open, releases it and takes her seat. Mouse look stays available throughout.
 The unbranded body, rims and fictional VQ 204 plates are authored locally with
