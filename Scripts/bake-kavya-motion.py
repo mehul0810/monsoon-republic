@@ -149,13 +149,15 @@ def body_weights(scene, body, vertices, triangle_budget=3000):
         bpy.data.meshes.remove(mesh)
 
 
-def bake(scene, body, vertices, body_count, floor, destination, shop_resident=False, pedestrian=False, accessory_bones=None, body_triangles=None):
-    rig = body.parent
-    skin = body_weights(scene, body, vertices[:body_count], 1150 if pedestrian else 2450 if shop_resident else 3000)
+def bake(scene, body, vertices, body_count, floor, destination, shop_resident=False, pedestrian=False,
+         accessory_bones=None, body_triangles=None, photo_rig=None, photo_skin=None, photo_center=(0,0), photo_walk_only=False):
+    rig = photo_rig if photo_rig is not None else body.parent
+    skin = photo_skin if photo_skin is not None else body_weights(
+        scene, body, vertices[:body_count], 1150 if pedestrian else 2450 if shop_resident else 3000)
     bones = list(rig.pose.bones)
     names = [b.name for b in bones]
     parents = [names.index(b.parent.name) if b.parent else -1 for b in bones]
-    conv = Matrix.Translation((0,-floor,0)) @ Matrix.Rotation(-math.pi/2,4,'X')
+    conv = Matrix.Translation((-photo_center[0],-floor,-photo_center[1])) @ Matrix.Rotation(-math.pi/2,4,'X')
     bind = [conv @ rig.matrix_world @ b.matrix for b in bones]
     pos = [Vector(v[:3]) for v in vertices]
     norm = [Vector(v[3:6]) for v in vertices]
@@ -171,8 +173,14 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                 raise ValueError("Kavya has no sole vertices for the gait bake")
             legs.append((sign, joints, sole))
             samples = []
+            front = max(v.z for v in sole)
+            back = min(v.z for v in sole)
             for heel in (True, False):
-                patch = [v for v in sole if (v.z <= .03 if heel else v.z > .12)]
+                if photo_rig is not None:
+                    limit = back + (front-back)*(.23 if heel else .77)
+                else:
+                    limit = .03 if heel else .12
+                patch = [v for v in sole if (v.z <= limit if heel else v.z > limit)]
                 if not patch:
                     raise ValueError("Kavya has no heel or toe contact sample")
                 point = sum(patch, Vector()) / len(patch)
@@ -193,7 +201,7 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
     def actual(frame):
         scene.frame_set(frame)
         return [conv @ rig.matrix_world @ b.matrix @ ref.inverted() for b,ref in zip(bones,bind)]
-    seated = actual(81)
+    seated = actual(73 if photo_rig is not None else 81)
     # The workbench bench pose has vertical shins. Extend its lower legs into
     # the car footwell around the actual posed knees, retaining level shoes.
     for suffix in (() if shop_resident else ('.L','.R')):
@@ -210,6 +218,49 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
     scene.frame_set(1)
 
     pelvis = names.index('pelvis')
+    steering_steps = (0, 1, 2, 3, 4, 5, 5, -5, -4, -3, -2, -1)
+
+    def photo_seat(frame):
+        """Place the preview palms at the car rim with the source arm lengths."""
+        root = seated[pelvis] @ bind[pelvis].translation
+        center = root + Vector((0,.31,.365))
+        wheel = Matrix.Rotation(steering_steps[frame] * math.pi / 20, 3,
+                                Vector((0,.055,-.1735)).normalized())
+        up = Vector((0,.1735,.055)).normalized()
+        placed = seated.copy()
+        for side, suffix in ((1,'.L'),(-1,'.R')):
+            upper, fore, hand = (names.index(part+suffix) for part in ('upper_arm','forearm','hand'))
+            a,b,c = (bind[i].translation for i in (upper,fore,hand))
+            shoulder = seated[upper] @ a
+            rim = center + wheel @ (Vector((side*.145,0,0)) + up*.095)
+            palm = Vector((side*.025,-.058,.025))
+            aim = wheel @ Vector((side*.012,-.025,.060))
+            turn = palm.rotation_difference(aim).to_matrix().to_4x4()
+            wrist = rim - (turn.to_3x3() @ palm)
+            upper_length, fore_length = (b-a).length,(c-b).length
+            line = wrist - shoulder
+            axis = line.normalized()
+            distance = min(upper_length+fore_length-.005, line.length)
+            wrist = shoulder + axis*distance
+            pole = Vector((side*.62,-1,-.25))
+            bend = (pole-axis*axis.dot(pole)).normalized()
+            along = (upper_length**2-fore_length**2+distance**2)/(2*distance)
+            elbow = shoulder + axis*along + bend*math.sqrt(max(0.,upper_length**2-along**2))
+            placed[upper] = move_bone(a,shoulder,b-a,elbow-shoulder)
+            placed[fore] = move_bone(b,elbow,c-b,wrist-elbow)
+            placed[hand] = Matrix.Translation(wrist) @ turn @ Matrix.Translation(-c)
+        return placed
+
+    def photo_fingers(v, n, side, amount):
+        hand = bind[names.index('hand' + ('.L' if side > 0 else '.R'))].translation
+        axis = Vector((side*.22,-.97,.10)).normalized()
+        base = hand+axis*.075
+        depth = (v-base).dot(axis)
+        if depth <= 0:
+            return v,n
+        hinge = axis.cross(Vector((-side,0,.25))).normalized()
+        rotation = Matrix.Rotation(amount*min(1.,depth/.105),3,hinge)
+        return base+rotation@(v-base),rotation@n
 
     def lead_legs(mode, phase):
         cycle = phase / (2 * math.pi)
@@ -242,10 +293,12 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                 # Place a sample inside each brief run flight interval at 12 samples per cycle.
                 clock = (cycle + clock_shift + (.5 if sign < 0 else 0.)) % 1.
                 stance, advance, clearance, pitch = gait_foot(clock, mode)
+                if photo_rig is not None:
+                    advance *= {'walk':.86,'run':.76,'sprint':.72,'creep':.86}[mode]
                 # Keep the stance track fixed; let the swinging leg open gently
                 # away from the supporting leg before returning for contact.
                 swing = max(0., (clock-GAITS[mode][1])/(1.-GAITS[mode][1]))
-                lateral = .125 + .035 * clearance + .012 * math.sin(math.pi*swing)**2
+                lateral = (.115 if photo_rig is not None else .125) + .035 * clearance + .012 * math.sin(math.pi*swing)**2
             elif mode == 'tuck':
                 # Point the boot on takeoff, then dorsiflex the ankle ahead of landing.
                 stance, advance, clearance, pitch = False, sign * .10 * fold, .12 * fold, .32 - .53 * air
@@ -268,7 +321,7 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
             reach = upper + lower - .006
             horizontal = math.hypot(target.x - hip.x, target.z - hip.z)
             if horizontal >= reach:
-                raise ValueError("Kavya's foot target exceeds leg reach")
+                raise ValueError(f"{mode} foot target exceeds leg reach: horizontal={horizontal} reach={reach}")
             # Lower the pelvis until the longest stance is reachable with a soft knee.
             needed = hip.y - target.y - math.sqrt(reach * reach - horizontal * horizontal)
             # Round the transition between the weight trajectory and the reach limit.
@@ -278,6 +331,8 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
         return Matrix.Translation((0, -drop, 0)) @ turn, targets
     def matrices(mode, phase):
         if mode == 'seat':
+            if photo_rig is not None:
+                return photo_seat(round(phase * 12 / (2 * math.pi)) % 12), True
             return seated, True
         use_gait = lead and mode in GAITS
         use_leg_targets = lead and (use_gait or mode in ('low', 'squat', 'tuck', 'land'))
@@ -347,6 +402,10 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                 local=local @ Matrix.Translation(pivot) @ Matrix.Rotation(twist,4,'Y') @ Matrix.Translation(-pivot)
             if use_leg_targets and i == pelvis:
                 local = hips
+            if photo_rig is not None and b.name.startswith('upper_arm.'):
+                side = 1 if b.name.endswith('.L') else -1
+                inward = .22 + (.28 if use_gait else 0.)
+                local = local @ Matrix.Translation(pivot) @ Matrix.Rotation(-side*inward,4,'Z') @ Matrix.Translation(-pivot)
             # For the playable lead, load the stance-side waist and let the upper chest
             # counterbalance it. Neither leg nor the grounded simulation root is displaced.
             if use_gait:
@@ -398,11 +457,10 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
     modes=['idle','walk','sprint','low','creep','seat','pour','squat','tuck','latch','run','land']
     if shop_resident:
         modes=['idle','walk','seat','welcome']
-    if pedestrian:
+    if pedestrian or photo_walk_only:
         modes=['idle','walk']
     samples=12
     grip_samples = {}
-    steering_steps = (0, 1, 2, 3, 4, 5, 5, -5, -4, -3, -2, -1)
     contact_frames = array.array('h')
     look_frames = bytearray()
     with destination.open('wb') as out:
@@ -425,9 +483,15 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                         curl = Matrix.Rotation(sway*fall*fall,3,'Z')
                         v = hair_pivot + curl @ (v-hair_pivot)
                         n = curl @ n
-                    if lead and mode in HAND_MOTION and index < body_count:
+                    if lead and mode in HAND_MOTION and index < body_count and photo_rig is None:
                         hand_weight = sum(weight for j,weight in w if names[j] in ('hand.L','hand.R'))
                         v,n = shape_hand(v,n,hand_weight,mode,phase)
+                    if photo_rig is not None and any(names[j].startswith('hand.') for j,_ in w):
+                        hand_side = 1 if v.x > 0 else -1
+                        grip = {'seat':1.12,'walk':.47,'run':.60,'sprint':.68,'creep':.58}.get(mode,.38)
+                        if mode in GAITS:
+                            grip *= 1+.18*math.sin(phase-.82+(0 if hand_side > 0 else math.pi))
+                        v,n = photo_fingers(v,n,hand_side,grip)
                     vp=Vector((0,0,0)); vn=Vector((0,0,0))
                     for j,weight in w:
                         vp+=(mats[j] @ v)*weight
@@ -496,7 +560,7 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                             contact_frames.extend(round(x * 1000) for x in mats[bone] @ site - offset)
                 heights.append(round(max(v.y for v in pp)-low,3))
             print(mode,min(heights),max(heights),flush=True)
-    if lead:
+    if lead and not photo_walk_only:
         # Existing disjoint skin influences drive the leg and look corrections.
         # Six lanes hold thigh, shin and shoe weights for each side. The final
         # two hold the neck and head weights from the same normalized skin.

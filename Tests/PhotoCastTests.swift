@@ -1,0 +1,78 @@
+import Foundation
+import MonsoonAssets
+import simd
+import XCTest
+
+@testable import MonsoonApplication
+
+final class PhotoCastTests: XCTestCase {
+  func testPhotoWalkStaysUprightAndAlternatesGroundContacts() throws {
+    for actor in ["kavya-photo", "idris-photo"] {
+      let mesh = try DistrictDecoration.authoredMesh(actor)
+      let count = mesh.vertices.count
+      XCTAssertLessThanOrEqual(count, 4096)
+      let file = try Data(contentsOf: DistrictDecoration.quarterResource(actor, extension: "poses"))
+      let samples = 12, frameBytes = count * 12
+      XCTAssertEqual(file.prefix(4), Data("KVP1".utf8))
+      let clipCount = actor == "kavya-photo" ? 12 : 2
+      guard file.count == 16 + frameBytes * samples * clipCount else {
+        XCTFail("Unexpected pose bank size for \(actor)")
+        continue
+      }
+      let boneBase = file.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) }
+      XCTAssertEqual(boneBase, UInt32(count))
+
+      func profile(clip: Int, sample: Int) -> (head: Int16, minimum: Int16, leftSole: Int16, rightSole: Int16) {
+        let start = 16 + (clip * samples + sample) * frameBytes
+        return file.withUnsafeBytes { bytes in
+          var head = Int16.min, minimum = Int16.max
+          var left = Int16.max, right = Int16.max
+          for (index, vertex) in mesh.vertices.enumerated() {
+            let y = Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: start + index * 12 + 2, as: Int16.self))
+            head = max(head, y)
+            minimum = min(minimum, y)
+            if vertex.position.y < 0.035 {
+              if vertex.position.x > 0.05 { left = min(left, y) }
+              if vertex.position.x < -0.05 { right = min(right, y) }
+            }
+          }
+          return (head, minimum, left, right)
+        }
+      }
+      let standing = profile(clip: 0, sample: 0).head
+      var leftSwings = false, rightSwings = false
+      for step in 0..<samples {
+        let frame = profile(clip: 1, sample: step)
+        XCTAssertEqual(frame.minimum, 0, actor)
+        XCTAssertLessThan(Int(standing) - Int(frame.head), 95, actor)
+        leftSwings = leftSwings || (frame.leftSole > 40 && frame.rightSole < 12)
+        rightSwings = rightSwings || (frame.rightSole > 40 && frame.leftSole < 12)
+      }
+      XCTAssertTrue(leftSwings && rightSwings, actor)
+    }
+  }
+
+  func testSustainedRainWetsAndShelterDriesClothingWhileWindChangesHeading() {
+    var weather = QuarterWeather()
+    var exposed = CastClimate()
+    var sheltered = CastClimate()
+    weather.advance(44)
+    for _ in 0..<720 {
+      exposed.advance(weather: weather, covered: false, dt: 1/60)
+      sheltered.advance(weather: weather, covered: true, dt: 1/60)
+    }
+    XCTAssertGreaterThan(exposed.moisture, 0.75)
+    XCTAssertLessThan(exposed.moisture, 1)
+    XCTAssertEqual(sheltered.moisture, 0)
+    XCTAssertLessThan(simd_length(sheltered.wind), 0.09 * simd_length(exposed.wind))
+    let bearing = simd_normalize(exposed.wind)
+    weather.advance(80)
+    for _ in 0..<720 {
+      exposed.advance(weather: weather, covered: true, dt: 1/60)
+      sheltered.advance(weather: weather, covered: false, dt: 1/60)
+    }
+    XCTAssertLessThan(exposed.moisture, 0.44)
+    XCTAssertGreaterThan(exposed.moisture, 0)
+    XCTAssertLessThan(simd_dot(bearing, simd_normalize(sheltered.wind)), 0.65)
+  }
+}

@@ -28,7 +28,7 @@ struct PlayUniform {
   var eye = V4.zero, color = V4(repeating: 1), surface = V4.zero, motion = V4.zero, phase = V4.zero,
     interaction = V4.zero, posture = V4.zero, weather = V4.zero, sunlight = V4.zero,
     carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero, bedrock = V4.zero,
-    teaMinimum = V4.zero, teaMaximum = V4.zero, roomLight = V4.zero, roomBounds = V4.zero, homeWindow = V4.zero, homeOpening = V4.zero
+    teaMinimum = V4.zero, teaMaximum = V4.zero, roomLight = V4.zero, roomBounds = V4.zero, homeWindow = V4.zero, homeOpening = V4.zero, castClimate = V4.zero
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -84,6 +84,8 @@ private struct PlayDraw {
   let color: V3
   let surface: V4
   var texture: (any MTLTexture)?
+  var detailNormal: (any MTLTexture)?
+  var detailRoughness: (any MTLTexture)?
 }
 
 struct QuarterViewpoint {
@@ -191,6 +193,7 @@ final class QuarterPlayRenderer {
     let count: Int
   }
   private let regionalPeople: [WalkingMesh]
+  private let photoIdris: WalkingMesh?
   private let pedestrians: [[WalkingMesh]]
   private let outfitPoses: any MTLBuffer
   private let outfitCount: Int
@@ -336,7 +339,8 @@ final class QuarterPlayRenderer {
     sd.storageMode = .private
     guard let sm = dev.makeTexture(descriptor: sd) else { throw QuarterDrawError.allocation }
     shadow = sm
-    func draws(_ mesh: SceneMesh, car: Bool = false, clothing: Bool = false, kavya: Bool = false) throws -> [PlayDraw] {
+    func draws(_ mesh: SceneMesh, car: Bool = false, clothing: Bool = false, kavya: Bool = false,
+               photo: String? = nil) throws -> [PlayDraw] {
       let vertices = mesh.vertices.map { QuarterVertex($0.position, $0.normal, $0.uv, [1, 1, 1]) }
       guard
         let vb = dev.makeBuffer(
@@ -347,6 +351,15 @@ final class QuarterPlayRenderer {
         uniqueKeysWithValues: mesh.materials.map { m in
           (m.handle, (m, try m.baseColor.map { try texture($0.width, $0.height, $0.rgba, true) }))
         })
+      var photoMaps = [UInt16:(any MTLTexture, any MTLTexture, any MTLTexture)]()
+      if let photo {
+        for (id, region): (UInt16,String) in [(0,"body"),(1,"head")] {
+          let prefix = photo+"-"+region+"-"
+          photoMaps[id] = try (texture(512,512,DistrictDecoration.quarterRaster(prefix+"base", size:512),true),
+                               texture(512,512,DistrictDecoration.quarterRaster(prefix+"normal", size:512),false),
+                               texture(512,512,DistrictDecoration.quarterRaster(prefix+"roughness", size:512),false))
+        }
+      }
       return mesh.submeshes.map { sub in
         let (m, tex) = materials[sub.material]!
         let tint = m.linearColor
@@ -364,22 +377,35 @@ final class QuarterPlayRenderer {
           default: break
           }
         }
+        if photo != nil {
+          switch sub.material.rawValue {
+          case 0,1: finish = 40
+          case 2: finish = 38
+          case 3,4,5: finish = 39
+          default: break
+          }
+        }
         if car && sub.material.rawValue == 3 { finish = 22 }
         if car && sub.material.rawValue == 4 { finish = 14 }
         if car && sub.material.rawValue == 9 { finish = 15 }
         return PlayDraw(
           vertices: vb, indices: ib, offset: sub.indexRange.lowerBound * 2,
           count: sub.indexRange.count, color: tint,
-          surface: [f?.roughness ?? 0.78, f?.metallic ?? 0, finish, alpha], texture: tex)
+          surface: [f?.roughness ?? 0.78, f?.metallic ?? 0, finish, alpha],
+          texture: photoMaps[sub.material.rawValue]?.0 ?? tex,
+          detailNormal: photoMaps[sub.material.rawValue]?.1,detailRoughness:photoMaps[sub.material.rawValue]?.2)
       }
     }
-    let player = try DistrictDecoration.authoredMesh("kavya")
+    let preview = PhotoCastPreview.enabled
+    let playerName = preview ? "kavya-photo" : "kavya"
+    let player = try DistrictDecoration.authoredMesh(playerName)
     poseCount = player.vertices.count
     func readPoses(_ name: String, count: Int, clips: Int = 12) throws -> any MTLBuffer {
       let url = try DistrictDecoration.quarterResource(name, extension: "poses")
-      let data = try Data(contentsOf: url, options: .mappedIfSafe)
+      guard let data = try readExactDistrictBytes(from: url, expected: 16 + count * clips * 12 * 12)
+      else { throw QuarterDrawError.invalidPose }
       let header = data.prefix(16)
-      guard data.count == 16 + count * clips * 12 * 12, header.prefix(4) == Data("KVP1".utf8),
+      guard header.prefix(4) == Data("KVP1".utf8),
         header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) }) == count,
         header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self) }) == clips,
         header.withUnsafeBytes({ $0.loadUnaligned(fromByteOffset: 12, as: UInt32.self) }) == 12,
@@ -393,6 +419,12 @@ final class QuarterPlayRenderer {
       let name=person.name.lowercased(), mesh=try DistrictDecoration.authoredMesh(name)
       return WalkingMesh(parts:try draws(mesh),poses:try readPoses(name,count:mesh.vertices.count,clips:2),count:mesh.vertices.count)
     }
+    if preview && layout.footprint == RegionalAtlas.bounds {
+      let name = "idris-photo"
+      let mesh = try DistrictDecoration.authoredMesh(name)
+      photoIdris = try WalkingMesh(parts:draws(mesh,photo:name),
+                                 poses:readPoses(name,count:mesh.vertices.count,clips:2),count:mesh.vertices.count)
+    } else { photoIdris = nil }
     pedestrians = try PavementWalker.initial.map { walker in
       try (walker.adult == .ritu ? [""] : ["", "-outfit"]).map { suffix in
         let name = walker.name + suffix
@@ -408,10 +440,7 @@ final class QuarterPlayRenderer {
     devCount = shopkeeper.vertices.count
     resident = try draws(shopkeeper)
     devPoses = try readPoses("dev", count: devCount, clips: 4)
-    poseBuffer = try readPoses("kavya", count: poseCount)
-    let clothes = try DistrictDecoration.authoredMesh("kavya-outfit")
-    outfitCount = clothes.vertices.count
-    outfitPoses = try readPoses("kavya-outfit", count: outfitCount)
+    poseBuffer = try readPoses(playerName, count: poseCount)
     func readFootContact(_ name: String, vertices: Int, hasSamples: Bool) throws -> QuarterFootContact {
       let url = try DistrictDecoration.quarterResource(name, extension: "feet")
       guard let data = try QuarterFootContact.read(from: url, vertices: vertices, hasSamples: hasSamples)
@@ -424,16 +453,25 @@ final class QuarterPlayRenderer {
       }) else { throw QuarterDrawError.allocation }
       return buffer
     }
-    let contactRig = try readFootContact("kavya", vertices: poseCount, hasSamples: true)
+    let contactRig = try readFootContact(playerName, vertices: poseCount, hasSamples: true)
     footContact = contactRig
-    let lookURL = try DistrictDecoration.quarterResource("kavya", extension: "look")
+    let lookURL = try DistrictDecoration.quarterResource(playerName, extension: "look")
     guard let lookData = try readExactDistrictBytes(from: lookURL, expected: QuarterLookRig.byteCount),
           let lookRig = QuarterLookRig(data: lookData) else { throw QuarterDrawError.invalidPose }
     self.lookRig = lookRig
     bodyLegWeights = try legBuffer(contactRig.weights)
-    outfitLegWeights = try legBuffer(readFootContact("kavya-outfit", vertices: outfitCount, hasSamples: false).weights)
-    outfit = try draws(clothes, clothing: true)
-    avatar = try draws(player, kavya: true)
+    if preview {
+      outfitCount = 0
+      outfitPoses = poseBuffer
+      outfitLegWeights = bodyLegWeights
+    } else {
+      let clothes = try DistrictDecoration.authoredMesh("kavya-outfit")
+      outfitCount = clothes.vertices.count
+      outfitPoses = try readPoses("kavya-outfit",count:outfitCount)
+      outfitLegWeights = try legBuffer(readFootContact("kavya-outfit",vertices:outfitCount,hasSamples:false).weights)
+      outfit = try draws(clothes,clothing:true)
+    }
+    avatar = try draws(player,kavya:!preview,photo:preview ? playerName : nil)
     let apronMesh = try DistrictDecoration.authoredMesh("dev-apron")
     apron = try WalkingMesh(parts: draws(apronMesh, clothing: true),
                             poses: readPoses("dev-apron", count: apronMesh.vertices.count, clips: 4),
@@ -722,7 +760,7 @@ final class QuarterPlayRenderer {
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
         transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil,
-        scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1]
+        scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1], climate: V4 = .zero
       ) {
         var material = uniforms
         if residentPose {
@@ -741,6 +779,7 @@ final class QuarterPlayRenderer {
           material.phase.y = walker.cycle
         }
         material.model = model
+        material.castClimate = climate
         material.phase.z = Float(animatedCount)
         material.phase.w = Float(reflectedFacades.count)
         for item in items where (item.surface.w < 1) == transparent {
@@ -753,6 +792,10 @@ final class QuarterPlayRenderer {
           if !depthOnly {
             enc.setFragmentBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
             enc.setFragmentTexture(item.texture ?? white, index: 0)
+            if let normal = item.detailNormal, let roughness = item.detailRoughness {
+              enc.setFragmentTexture(normal,index:16)
+              enc.setFragmentTexture(roughness,index:17)
+            }
           }
           if let ib = item.indices {
             enc.drawIndexedPrimitives(
@@ -777,7 +820,7 @@ final class QuarterPlayRenderer {
       if activeFit.enabled.x > 0 {
         enc.setVertexBytes(&activeFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
       }
-      draw(avatar, modelPlayer, poseCount)
+      draw(avatar, modelPlayer, poseCount, climate:s.kavyaClimate.uniforms)
       enc.setVertexBuffer(outfitPoses, offset: 0, index: 2)
       enc.setVertexBuffer(outfitLegWeights, offset: 0, index: 4)
       draw(outfit, modelPlayer, outfitCount)
@@ -824,10 +867,14 @@ final class QuarterPlayRenderer {
         }
       }
       for actor in s.regionalLife.local {
-        let p=actor.pose.position, mesh=regionalPeople[actor.index]
+        let p=actor.pose.position
+        let experimental = actor.index == 0 ? photoIdris : nil
+        let mesh = experimental ?? regionalPeople[actor.index]
         let model=translate([p.x,QuarterSession.floor(at:p),p.y])*rotate(.pi-actor.pose.heading,[0,1,0])
         enc.setVertexBuffer(mesh.poses,offset:0,index:2)
-        draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,actor.pose.cycle))
+        let cycle = experimental == nil ? actor.pose.cycle : actor.pose.cycle * (2 * .pi / (4.85 * 1.22 * 0.86))
+        draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,cycle),
+             climate:experimental == nil ? .zero : s.idrisClimate.uniforms)
       }
       draw(body, modelCar, 0)
       draw(steeringWheel, modelSteering, 0)
@@ -929,6 +976,8 @@ final class QuarterPlayRenderer {
       enc.setFragmentTexture(teaDaylight.z, index: 13)
       enc.setFragmentTexture(apartmentRooms, index: 14)
       enc.setFragmentTexture(skyLight, index: 15)
+      enc.setFragmentTexture(white,index:16)
+      enc.setFragmentTexture(white,index:17)
       reflectedFacades.withUnsafeBytes { data in
         enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
       }

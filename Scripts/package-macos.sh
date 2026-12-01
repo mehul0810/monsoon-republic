@@ -30,6 +30,14 @@ metadata=$(LC_ALL=C awk '
     }
 ' "$versions")
 read -r version build <<< "$metadata"
+preview=false
+bundle_identifier=com.monsoonrepublic.varsha.arrival
+display_name="Monsoon Republic"
+if [[ "${MONSOON_PACKAGE_PHOTO_PREVIEW:-0}" == 1 ]]; then
+    preview=true
+    bundle_identifier=com.monsoonrepublic.varsha.photocast
+    display_name="Monsoon Republic Photo Cast Preview"
+fi
 [[ "$(lipo -archs "$products/monsoon-republic")" == arm64 ]]
 mkdir -m 700 "$destination"
 app="$destination/Monsoon Republic.app"
@@ -43,16 +51,17 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>com.monsoonrepublic.varsha.arrival</string>
+<key>CFBundleIdentifier</key><string>$bundle_identifier</string>
 <key>CFBundleIconFile</key><string>MonsoonRepublic.icns</string>
 <key>CFBundleExecutable</key><string>monsoon-republic</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleName</key><string>Monsoon Republic</string>
-<key>CFBundleDisplayName</key><string>Monsoon Republic</string>
+<key>CFBundleDisplayName</key><string>$display_name</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$build</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>MonsoonPhotoCast</key><$preview/>
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"

@@ -783,6 +783,26 @@ enum QuarterMotionQA {
       report("Turn GPU", turnGPUTimes)
       return
     }
+    if regionalSurvey && environment["MONSOON_PHOTO_CAST_QA"] == "1", export != nil {
+      let full = MTLTextureDescriptor.texture2DDescriptor(
+        pixelFormat: .bgra8Unorm_srgb, width: 3840, height: 2160, mipmapped: false)
+      full.usage = .renderTarget
+      full.storageMode = .private
+      guard let target = renderer.device.makeTexture(descriptor: full) else { throw Failure.gpu }
+      try PhotoCastSurvey.run(layout) { state, name, viewpoint in
+        try render(state, name, observation: viewpoint)
+        guard name == "kavya-rain-wet-cloth" || name == "idris-rain-wet-cloth" else { return }
+        for _ in 0..<4 { try render(state, nil, timingOnly: true, timingTarget: target, observation: viewpoint) }
+        let start = timings.count
+        for _ in 0..<24 { try render(state, nil, timingOnly: true, timingTarget: target, observation: viewpoint) }
+        let samples = Array(timings[start...])
+        guard samples.count == 24, let stats = FrameStatistics(milliseconds: samples, budget: 1000/60)
+        else { throw Failure.gpu }
+        print(String(format: "%@ · 3840×2160 · 24 warm GPU commands · p50 %.3f, p95 %.3f, max %.3f ms",
+                     name, stats.medianMilliseconds, stats.p95Milliseconds, stats.maxMilliseconds))
+      }
+      return
+    }
     if regionalSurvey && environment["MONSOON_REGIONAL_HOMES_QA"] == "1", export != nil {
       try RegionalHomeSurvey.run(layout) { try render($0, $1) }
       return

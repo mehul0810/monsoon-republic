@@ -99,6 +99,8 @@ struct QuarterSession {
   private var greetingLook: (eyes: V3, until: Float)?
   private var suppressPendingGlance = false
   var daylightSeconds: Float = 0
+  var kavyaClimate = CastClimate()
+  var idrisClimate = CastClimate()
   private(set) var blindDown = false
   private(set) var blindPosition: Float = 0
   var dusk: Float {
@@ -659,6 +661,13 @@ struct QuarterSession {
     blindPosition += min(dt*1.55,max(-dt*1.55,(blindDown ? 1 : 0) - blindPosition))
     daylightSeconds = (daylightSeconds + dt).truncatingRemainder(dividingBy: 720)
     weather.advance(dt)
+    if PhotoCastPreview.enabled {
+      let p = scene.controlledPose.position
+      kavyaClimate.advance(weather:weather,covered:scene.driving || PhotoCastPreview.sheltered(p,layout:layout),dt:dt)
+      if let idris = regionalLife.local.first(where: { $0.index == 0 }) {
+        idrisClimate.advance(weather:weather,covered:PhotoCastPreview.sheltered(idris.pose.position,layout:layout),dt:dt)
+      }
+    }
     time += dt
     if layout.footprint == RegionalAtlas.bounds {
       let line=regionalLife.tick(dt,time:time,observer:scene.controlledPose.position,
@@ -763,10 +772,12 @@ struct QuarterSession {
     let sprintWeight = (velocity - Self.runSpeed) / (Self.sprintSpeed - Self.runSpeed)
     let targetGait = max(0, min(1, runWeight)) + max(0, min(1, sprintWeight))
     gaitBlend += min(dt * 8, max(-dt * 8, targetGait - gaitBlend))
-    let uprightCycleDistance: Float = gaitBlend <= 1
-      ? 1.22 + (2.06 - 1.22) * gaitBlend
-      : 2.06 + (2.60 - 2.06) * (gaitBlend - 1)
-    let strideLength: Float = crouch > 0.1 ? 1.10 : uprightCycleDistance
+    let sizes: SIMD3<Float> = PhotoCastPreview.enabled
+      ? [1.22*0.86,2.06*0.76,2.60*0.72] : [1.22,2.06,2.60]
+    let uprightCycleDistance = gaitBlend <= 1
+      ? sizes.x + (sizes.y-sizes.x)*gaitBlend
+      : sizes.y + (sizes.z-sizes.y)*(gaitBlend-1)
+    let strideLength: Float = crouch > 0.1 ? (PhotoCastPreview.enabled ? 1.10*0.86 : 1.10) : uprightCycleDistance
     gait = (gait + travelDistance * 2 * .pi / strideLength).remainder(dividingBy: 2 * .pi)
     stride += (min(1, velocity / 1.2) - stride) * min(1, dt * 13)
     let previousFacing = facing

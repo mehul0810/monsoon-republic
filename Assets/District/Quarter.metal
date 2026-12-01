@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct FootFit { float4x4 joints[6]; float4 enabled; };
@@ -176,6 +176,14 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
     }
     VertexOut o;
     o.world=(u.model*float4(p,1)).xyz;
+    if(finish==38) {
+        // The groom is bound to the head. Only authored free lengths respond,
+        // in world wind direction, so the roots stay on the moving scalp.
+        float mobility=clamp(a.uv.y,0.,1.);
+        float phase=u.weather.w*1.88495559+a.p.y*19.+a.p.x*15.;
+        float scale=mobility*mobility*(.052+.018*sin(phase));
+        o.world.xz+=u.castClimate.xy*scale;
+    }
     o.position=u.vp*float4(o.world,1);
     o.clip=dot(u.clipPlane,float4(o.world,1));
     o.light=u.light*float4(o.world,1);
@@ -580,6 +588,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                              texture3d<float> openingZ [[texture(13)]],
                              texturecube_array<float> apartmentRooms [[texture(14)]],
                              texture2d<half> skyLight [[texture(15)]],
+                             texture2d<float> castNormal [[texture(16)]],
+                             texture2d<float> castRoughness [[texture(17)]],
                              constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
@@ -687,6 +697,30 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float reed=noise2(uv*float2(10.,85.));
         base*=.84+threads+.25*reed;
         rough=.84;
+    } else if(kind==40) {
+        base*=albedo.sample(tile,i.uv).rgb;
+        rough=clamp(castRoughness.sample(tile,i.uv).g,.32,.9);
+        float3 dx=dfdx(i.world), dy=dfdy(i.world);
+        float2 ux=dfdx(i.uv), uy=dfdy(i.uv);
+        float det=ux.x*uy.y-ux.y*uy.x;
+        if(abs(det)>1.e-10) {
+            float3 projected=(dx*uy.y-dy*ux.y)*sign(det);
+            projected-=n*dot(n,projected);
+            float length2=dot(projected,projected);
+            if(length2>1.e-16) {
+                float3 t=projected*rsqrt(length2);
+                float3 b=cross(n,t);
+                float3 bitangent=(dy*ux.x-dx*uy.x)*sign(det);
+                if(dot(b,bitangent)<0.) b=-b;
+                float3 detail=castNormal.sample(tile,i.uv).xyz*2.-1.;
+                n=normalize(n*max(.35,detail.z)+.60*(t*detail.x+b*detail.y));
+            }
+        }
+    } else if(kind==39) {
+        float wet=saturate(u.castClimate.z);
+        float roughCloth=noise2(i.uv*512.)*.045;
+        base*=mix(1.,.57,wet)*(.93+roughCloth);
+        rough=mix(max(.6,rough),.41,wet);
     } else if(kind==13) {
         base*=albedo.sample(tile,i.uv*14.).rgb;
     } else if(kind==23 || kind==24) {
