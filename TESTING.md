@@ -595,3 +595,14 @@ Compare `face-close`, `sprint` and the seated entry frames from
 `MONSOON_PATIL_QA=1` with the regional survey adds matched side and back
 views of Kavya by the window. The hand-fit manifest and `--steering`
 Blender sweep also apply to the revised outfit.
+
+### Shadow comparisons and reflected sky
+
+`QuarterLightingLookupTests` compares four packed hardware samples against
+the original nine across a varying depth map, including the edges. It also
+compares the reflected sky texture with the analytic sky across the azimuth
+seam, just below the horizon and near the pole under three weather states.
+Use `--benchmark-offscreen 3840 2160 --profile-render-passes` for the same
+shop and driving route before and after shader changes. The command timing
+includes the sky texture update. The individual render-stage timings cover
+render encoders and do not sum to the command timing.

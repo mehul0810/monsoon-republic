@@ -230,6 +230,24 @@ float3 weatherSky(float3 dir, float4 weather, float dusk) {
     float3 deck=mix(float3(.16,.20,.234),float3(.43,.48,.50),cloudMass);
     return mix(fair,deck*(1.-.64*dusk),weather.x*.90);
 }
+// Receiver reflections share one weather evaluation in solid-angle
+// coordinates. Keep the visible sky analytic so cloud silhouettes stay crisp.
+constant float skyLow = -.0625;
+constant float skyTau = 6.28318530718;
+kernel void quarterReflectedSky(texture2d<half,access::write> target [[texture(0)]],
+                               constant Uniforms &u [[buffer(1)]], uint2 id [[thread_position_in_grid]]) {
+    float2 uv=(float2(id)+.5)/float2(target.get_width(),target.get_height());
+    float y=mix(skyLow,1.,uv.y);
+    float angle=(uv.x-.5)*skyTau;
+    float radius=sqrt(max(0.,1.-y*y));
+    float3 dir=float3(cos(angle)*radius,y,sin(angle)*radius);
+    target.write(half4(half3(weatherSky(dir,u.weather,u.sunlight.w)),1.),id);
+}
+float3 reflectedSky(texture2d<half> sky, float3 dir) {
+    constexpr sampler lookup(coord::normalized,s_address::repeat,t_address::clamp_to_edge,filter::linear);
+    float2 uv=float2(atan2(dir.z,dir.x)/skyTau+.5,(dir.y-skyLow)/(1.-skyLow));
+    return float3(sky.sample(lookup,uv,level(0.)).rgb);
+}
 struct RainVertex { float4 position [[position]]; float alpha; };
 struct RainShelter { float4 bounds; float ceiling; };
 
@@ -528,6 +546,23 @@ float3 quarterAerialPerspective(float3 rgb,float3 world,constant Uniforms &u) {
     return mix(rgb,air,fog);
 }
 
+// Three equally weighted linear-comparison taps per axis cover four texels,
+// with weights [1-f, 1, 1, f] at fractional position f. Combine adjacent
+// pairs using the sampler's bilinear interpolation. The four samples cover
+// the original footprint, including clamp-to-edge at the map boundary.
+float quarterShadowVisibility(depth2d<float> map, float2 uv, float reference) {
+    constexpr sampler comparison(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
+    float2 size=float2(map.get_width(),map.get_height());
+    float2 texel=uv*size-.5, grid=floor(texel), f=texel-grid;
+    float2 low=2.-f, high=1.+f;
+    float2 a=(grid-.5+1./low)/size;
+    float2 b=(grid+1.5+f/high)/size;
+    return (low.x*low.y*map.sample_compare(comparison,a,reference) +
+            high.x*low.y*map.sample_compare(comparison,float2(b.x,a.y),reference) +
+            low.x*high.y*map.sample_compare(comparison,float2(a.x,b.y),reference) +
+            high.x*high.y*map.sample_compare(comparison,b,reference))/9.;
+}
+
 fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[buffer(1)]],
                              texture2d<float> albedo [[texture(0)]], depth2d<float> shadow [[texture(1)]],
                              texture2d<float> roughMap [[texture(2)]], texture2d<float> complexion [[texture(3)]],
@@ -542,9 +577,9 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                              texture3d<float> openingXY [[texture(12)]],
                              texture3d<float> openingZ [[texture(13)]],
                              texturecube_array<float> apartmentRooms [[texture(14)]],
+                             texture2d<half> skyLight [[texture(15)]],
                              constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
-    constexpr sampler cmp(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
     float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
     float3 geometricNormal=n;
     float3 sun=u.sunlight.xyz, h=normalize(sun+v);
@@ -696,7 +731,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     bool terrain=kind==32 || kind==28 || kind==33;
     if(!terrain && dot(v,n)<0)n=-n;
     float3 r=reflect(-v,n);
-    float3 env=mix(float3(.115,.13,.111),weatherSky(r,u.weather,u.sunlight.w),smoothstep(-.05,.33,r.y));
+    float3 env=float3(.115,.13,.111);
+    if (r.y>-.05) env=mix(env,reflectedSky(skyLight,r),smoothstep(-.05,.33,r.y));
     if(kind==4 || kind==10 || alpha<.9) {
         float skyline=.07+.16*noise2(float2(atan2(r.z,r.x)*15.,2));
         env*=mix(.27,1.,smoothstep(skyline-.01,skyline+.025,r.y));
@@ -723,8 +759,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float shade=1.;
     if(all(uv>0.)&&all(uv<1.)&&q.z>0.&&q.z<1.) {
         float bias=.00048+.0010*(1.-ndl);
-        shade=0.;
-        for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++)shade+=shadow.sample_compare(cmp,uv+float2(x,y)/float(shadow.get_width()),q.z-bias)/9.;
+        shade=quarterShadowVisibility(shadow,uv,q.z-bias);
     }
     float3 amb=mix(float3(.23,.214,.18),float3(.51,.56,.58),n.y*.5+.5);
     amb*=mix(float3(1.),float3(.43,.47,.57),u.sunlight.w);

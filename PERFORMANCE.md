@@ -576,3 +576,36 @@ the new groom material IDs. Background CPU load varied during these runs.
 The ranges do not isolate a cause for the slower tails in the signed-app
 comparison. Presentation and sustained frame pacing are outside these
 offscreen samples.
+
+## Reused reflected sky and shadow samples in 1.4.29 (43)
+
+Monsoon Republic updates a 512 × 128 RGBA16F sky texture once per render
+command. The opaque scene and the mirrored street use the same sky lighting.
+The sky visible above the street still uses the analytic cloud shader.
+Four bilinear shadow comparisons cover the original nine-tap footprint.
+
+The 4K profile below used the same 265-command shop-and-driving replay on
+the M1 Max. The middle row changed only the shadow shader in a signed
+study copy. The GPU command includes the sky texture update. The HDR
+column measures the fragment stage, and stages can overlap.
+
+| Variant | HDR fragment p50 / p95 | GPU command p50 / p95 | Maximum GPU command |
+| --- | --- | --- | --- |
+| Build 42 | 5.015 / 5.443 ms | 6.837 / 8.589 ms | 20.149 ms |
+| Four shadow comparisons | 4.789 / 5.156 ms | 6.416 / 8.233 ms | 25.670 ms |
+| Build 43 | 2.722 / 2.953 ms | 4.321 / 5.760 ms | 11.682 ms |
+
+Unprofiled signed-app runs were more variable. Across all six runs per
+build, GPU command p95 ranged from 8.120–59.966 ms in build 42 and
+5.679–63.168 ms in build 43. A Blender workload and desktop activity were
+present during parts of testing. These measurements do not isolate the
+cause of the slow commands. The windowed replay reached setup for the
+2,789-step lap, but its window closed before the recording completed.
+Sustained presentation cadence remains unverified.
+
+The GPU tests compare 5,063 shadow queries and 9,040 sky directions for
+each of three weather states. In ten matched 1024 × 576 game views, the
+mean per-channel RGB difference was at most 0.010 on an 8-bit scale.
+The separate signed regional survey completed its drive, on-foot visits
+and 38 timed captures. At Kesar Pass it measured 5.855 ms GPU p95 driving
+and 4.709 ms on foot, each from 24 warm 4K commands at a fixed view.
