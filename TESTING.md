@@ -587,3 +587,11 @@ with ordinary movement, lowers the blind with E, leaves, re-enters and raises
 it. The raised and lowered views use the same camera and time of day.
 `PatilWindowTests` also checks the actual aperture, window collision and
 interaction attempts from outside or facing away.
+
+### Kavya’s collar, sleeves and hair
+
+Compare `face-close`, `sprint` and the seated entry frames from
+`--district-frames` and the moving views from `--locomotion-frames`.
+`MONSOON_PATIL_QA=1` with the regional survey adds matched side and back
+views of Kavya by the window. The hand-fit manifest and `--steering`
+Blender sweep also apply to the revised outfit.

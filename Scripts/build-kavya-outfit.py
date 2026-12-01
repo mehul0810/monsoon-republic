@@ -46,6 +46,13 @@ arm = np.asarray(arm)
 if actor!="Kavya": y=y*1.65938/y.max()
 hem = .816 + .152*arm + .016*(np.abs(x)/.23)**2
 neckline = 1.361 - .052*np.maximum(0,nz)*np.exp(-(x/.061)**2)
+if actor == "Kavya":
+    # The opening follows the base of the neck rather than slicing the
+    # same horizontal plane through the upper shoulder and sleeve heads.
+    shoulder = np.clip((np.abs(x)-.047)/.062,0,1)
+    shoulder = shoulder*shoulder*(3-2*shoulder)
+    neckline = 1.373 + .047*shoulder - .052*np.maximum(0,nz)*np.exp(-(x/.057)**2)
+
 if actor=="Amara": hem=hem-.096*(1-arm)+.045*arm
 shirt = [y-hem, neckline-y]
 trousers = [y-.084, .895-y, .26-arm]
@@ -109,8 +116,11 @@ else:
     # Let the back hem fall away from the waist. Gentle folds converge at the armhole.
     shirt_ease += .009*fold(.86,.07) + .006*np.sin(y*82+z*22)*arm*fold(1.095,.079)
     if actor=="Kavya":
-        # The overshirt hangs from a sewn yoke. Two sides of the inverted box pleat
-        # release gradually below the seam rather than stretching the waist sideways.
+        # Keep canvas ease below the shoulder cap where the inverted pleat
+        # releases. Up at the neckline and sleeve head, fit closer to the body.
+        cap = np.clip((y-1.265)/.10,0,1)
+        cap = cap*cap*(3-2*cap)
+        shirt_ease = shirt_ease * (1-cap*.44)
         back = np.maximum(-nz,0)*(1-arm)
         length = np.clip((1.25-y)/.055,0,1)*np.clip((y-.85)/.085,0,1)
         shirt_ease += back*length*(.013*np.exp(-((np.abs(x)-.029)/.014)**2)+.005)
@@ -129,12 +139,13 @@ else:
     pocket = [x-.033,.118-x,y-1.105-.36*np.abs(x-.076),1.229-y,nz-.33]
     layer(canvas,shirt+pocket,shirt_ease+.009,"patch pocket")
     layer(rib,shirt+pocket+[y-1.217],shirt_ease+.011,"pocket welt")
-    layer(rib,shirt+[y-1.241+.13*np.abs(x),1.257-y-.13*np.abs(x), -nz-.32,.46-arm],
-          shirt_ease+.003,"back yoke seam")
     if actor=="Kavya":
-        yoke = shirt+[y-1.251+.13*np.abs(x),-nz-.30,.49-arm]
-        layer(canvas,yoke,shirt_ease+.008,"double shoulder yoke")
+        layer(canvas,shirt+[y-1.247+.13*np.abs(x),1.253-y-.13*np.abs(x),-nz-.32,.46-arm],
+              shirt_ease+.0025,"topstitched back yoke")
         layer(canvas,shirt+pocket+[y-1.197],shirt_ease+.014,"folded pocket flap")
+    else:
+        layer(rib,shirt+[y-1.241+.13*np.abs(x),1.257-y-.13*np.abs(x),-nz-.32,.46-arm],
+              shirt_ease+.003,"back yoke seam")
     # Two collar leaves turn over from the stand at the front neckline.
     for side in (-1,1):
         along=x*side

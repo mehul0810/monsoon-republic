@@ -679,7 +679,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             base*=1.-.43*lash;
             rough=mix(.25,.59,lid);
         }
-    } else if(kind==0) {
+    } else if(kind==0 || kind==36 || kind==37) {
         base*=albedo.sample(tile,i.uv).rgb;
     }
     float wetRoad=(kind==2 || kind==8) ? u.weather.z : 0.;
@@ -783,7 +783,27 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     }
     float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*(1.-.79*u.weather.x)*mix(float3(1.32,1.27,1.13),float3(.91,.48,.25),u.sunlight.w);
     float3 grazingReflectance=terrain ? max(f0,float3(1.-rough)) : float3(1.);
-    rgb+=env*(f0+(grazingReflectance-f0)*pow(1.-ndv,5.))*(1.-rough*.60);
+    if(kind==36 || kind==37) {
+        // Opaque shell and locks share one response. Infer the strand axis
+        // from each mesh's actual UV flow. Bound degenerate projections at
+        // seams by blending back to the smooth dielectric lobe.
+        float2 du= dfdx(i.uv), dv= dfdy(i.uv);
+        float3 px= dfdx(i.world), py= dfdy(i.world);
+        float3 axis=kind==36 ? px*dv.y-py*du.y : py*du.x-px*dv.x;
+        axis-=n*dot(axis,n);
+        float extent=dot(axis,axis);
+        float denom=max(1.e-16, extent);
+        float axial=abs(dot(axis,h))*rsqrt(denom);
+        float strand=exp2(-18.*axial*axial);
+        float flow=smoothstep(2.e-17,2.e-16,extent);
+        float light=ndl*shade*(1.-.79*u.weather.x);
+        float3 direct=mix(float3(.93,.75,.59),float3(.70,.41,.25),u.sunlight.w);
+        rgb=base*amb+light*(base*.8+mix(f*ggx*vis*.33,direct*.043*strand,flow));
+        float rim=.17*pow(1.-ndv,4.);
+        rgb+=env*mix(float3(.022),float3(.42,.34,.27),rim);
+    } else {
+        rgb+=env*(f0+(grazingReflectance-f0)*pow(1.-ndv,5.))*(1.-rough*.60);
+    }
     if(wetRoad>0.) {
         float grazing=pow(1.-ndv,3.);
         float sheen=wetRoad*(.02+.09*pool+.16*pool*grazing);

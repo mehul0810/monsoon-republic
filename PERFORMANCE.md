@@ -554,3 +554,25 @@ the moving blind. The average 8-bit grayscale value of a sampled wall patch
 fell from 150 to 96 and a floor patch from 132 to 92 when the blind closed.
 These are display-encoded readbacks. The timing study excludes presentation
 and does not establish sustained frame rate.
+
+## Kavya’s fitted shoulders and groom in 1.4.28 (42)
+
+The outfit went from 3,087 to 2,950 vertices and from 3,917 to 3,770
+triangles. The pose and weight streams together dropped by 237,832 bytes.
+
+Three alternating runs of the signed 265-command shop-and-driving replay
+at 3840 × 2160 offscreen on M1 Max produced these GPU timings.
+
+| Build | GPU p95 across three runs | Slowest command |
+| --- | --- | --- |
+| 1.4.27 (41) | 8.395–8.843 ms | 48.393 ms |
+| 1.4.28 (42) | 8.806–12.610 ms | 38.731 ms |
+
+A separate diagnostic alternated the build 42 executable and outfit with
+the previous and current Metal shader resource. The respective GPU p95
+ranges were 10.423–11.020 ms and 10.370–11.093 ms. This diagnostic holds the
+pose and geometry fixed. The previous shader uses its generic fallback for
+the new groom material IDs. Background CPU load varied during these runs.
+The ranges do not isolate a cause for the slower tails in the signed-app
+comparison. Presentation and sustained frame pacing are outside these
+offscreen samples.

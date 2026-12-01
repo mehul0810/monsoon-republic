@@ -83,3 +83,13 @@ pace’s average posture. Inspect the `look` and `turn` sequences from the
 packaged `--locomotion-frames` replay for the front and three-quarter views.
 
 The regional roster uses seven additional derivatives of the same original clothed V14 source, with bounded idle/walk vertex poses. Run the existing background Blender exporter with `-- Idris Elena Mahesh Lin Bisi Omar Sofia`. The exporter checks the original workbench SHA before reading the actors. The private game stores only the baked runtime meshes, poses and original generator. Role equipment is bound to the chest or pelvis before pose baking. No new body master or reference image is packaged. Regional roles draw on the approved City & Heritage and Coast, Rail & Highlands concepts. Kavya and Dev retain their existing identities.
+
+In build 42, the overshirt collar follows the base of Kavya’s neck instead
+of cutting a flat edge through the shoulders. The shoulder cap fits closer
+to her body and the back yoke uses a shallow stitched seam. Rebuild only
+the outfit with `Scripts/build-kavya-outfit.py -- Kavya` after loading the
+approved workbench in background Blender. The body, inherited joint
+weights, steering clip and shoe contacts remain as authored in V14.
+Kavya’s existing groom undercoat and raised locks retain their geometry.
+Their highlights follow the U and V directions of their respective hair
+textures.

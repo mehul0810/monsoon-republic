@@ -354,6 +354,8 @@ final class QuarterPlayRenderer {
           // Slots in the authored Kavya pack: clothed body, sclera and iris.
           switch sub.material.rawValue {
           case 0: finish = 23
+          case 2: finish = 36 // Opaque groom, flow along U.
+          case 3: finish = 37 // Raised locks and plait, flow along V.
           case 4, 5: finish = 24
           default: break
           }
