@@ -282,17 +282,17 @@ enum QuarterMotionQA {
       throw QuarterDrawError.allocation
     }
     var timings = [Double]()
-    let passNames = ["Sun shadow", "HDR scene", "SDR resolve"]
+    let passNames = ["Sun shadow", "Road reflection", "HDR scene", "SDR resolve"]
     let profiler = profileRenderPasses
       ? try SerialRenderPassProfiler(device: renderer.device, maximumPasses: passNames.count)
       : nil
     var vertexTimings = [[Double]](repeating: [], count: passNames.count)
     var fragmentTimings = [[Double]](repeating: [], count: passNames.count)
-    var profiledCommands = 0
+    var expectedPassSamples = [Int](repeating: 0, count: passNames.count)
     func render(_ state: QuarterSession, _ name: String?) throws {
       guard export == nil || name != nil else { return }
       guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
-      try renderer.encode(state, into: image, command: cmd, profiler: profiler)
+      let reflected = try renderer.encode(state, into: image, command: cmd, profiler: profiler)
       cmd.commit()
       cmd.waitUntilCompleted()
       guard cmd.status == .completed else { throw Failure.gpu }
@@ -300,9 +300,10 @@ enum QuarterMotionQA {
       if ms > 0 && ms.isFinite { timings.append(ms) }
       if let profiler {
         let measured = try profiler.readCompletedCommand()
-        guard measured.count == passNames.count else { throw Failure.gpu }
-        profiledCommands += 1
-        for (index, stage) in measured.enumerated() {
+        let indices = reflected ? [0, 1, 2, 3] : [0, 2, 3]
+        guard measured.count == indices.count else { throw Failure.gpu }
+        for (index, stage) in zip(indices, measured) {
+          expectedPassSamples[index] += 1
           if let value = stage.vertexMilliseconds { vertexTimings[index].append(value) }
           if let value = stage.fragmentMilliseconds { fragmentTimings[index].append(value) }
         }
@@ -350,10 +351,10 @@ enum QuarterMotionQA {
         for (stage, samples) in [("vertex", vertexTimings[index]), ("fragment", fragmentTimings[index])] {
           if let stats = FrameStatistics(milliseconds: samples, budget: 1000 / 60) {
             print(String(format: "%@ %@ | %d/%d commands | p50 %.3f ms | p95 %.3f | p99 %.3f | max %.3f",
-                         pass, stage, stats.count, profiledCommands, stats.medianMilliseconds,
+                         pass, stage, stats.count, expectedPassSamples[index], stats.medianMilliseconds,
                          stats.p95Milliseconds, stats.p99Milliseconds, stats.maxMilliseconds))
           } else {
-            print("\(pass) \(stage) | 0/\(profiledCommands) valid samples | unavailable")
+            print("\(pass) \(stage) | 0/\(expectedPassSamples[index]) valid samples | unavailable")
           }
         }
       }

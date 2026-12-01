@@ -19,6 +19,8 @@ struct QuarterVertex {
 
 // Game-owned kit for the existing 43 surveyed lots. Sizes and recesses are metres.
 struct QuarterStreetscape {
+  static let roadSurfaceY: Float = 0.036
+  static let roadHalfExtent: SIMD2<Float> = [7.9, 125]
   enum Finish: Int, CaseIterable {
     case plaster = 1
     case asphalt, cement, window, painted, metal, wood, marking, glazedTile
@@ -175,7 +177,9 @@ struct QuarterStreetscape {
     let curb: V3 = [0.39, 0.365, 0.31]
     let iron: V3 = [0.072, 0.084, 0.085]
     wall(layout.footprint, -0.21, 0, .cement, [0.31, 0.269, 0.201])
-    box([0, 0.018, 0], [15.8, 0.036, 250], .asphalt, [0.082, 0.089, 0.089])
+    let road = Self.roadHalfExtent
+    box([0, Self.roadSurfaceY / 2, 0], [2 * road.x, Self.roadSurfaceY, 2 * road.y],
+        .asphalt, [0.082, 0.089, 0.089])
     for side: Float in [-1, 1] {
       // Lower the pavement at side streets. Sample the same bevel and curb cuts as the wheels and feet.
       let knots = Set(

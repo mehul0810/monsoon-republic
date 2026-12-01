@@ -245,7 +245,8 @@ Keep inputs and results private; this check does not measure motion or presentat
 Use `--benchmark-offscreen 3840 2160 --profile-render-passes` to identify costly parts of the
 scripted route on a Metal device that supports stage boundary timestamps. The optional profile
 reports vertex and fragment distributions and sample counts for the sun shadow, HDR scene, and
-SDR resolve. Run the same command without the flag to measure the uninstrumented command
+SDR resolve. It also reports the mirrored pass for wet frames with projected road coverage. Run
+the same command without the flag to measure the uninstrumented command
 distribution. Metal stages can overlap, so their percentiles cannot be added to estimate frame
 time. These runs are serial offscreen and exclude real display presentation.
 
@@ -275,6 +276,13 @@ Inspect the paired daylight/evening threshold, pour, drive and tea-display frame
 crouch and car transfer. Inspect the stationary front-quarter and rear-quarter car views for lamp, seal and panel continuity, and compare the oblique storefront view at the threshold. Check the coast, brake and reverse samples for the rear lamps and parked grip. Compare the front and rear tires with the road in the parked
 side view. Check end walls and street openings at the intersection. The straight intersection
 sample branches from the completed drive before the parking turn.
+
+For wet-road reflections, compare the feet, car, poles and shop doorway in `street-shower`
+and `after-shower` against the dry `idle` view. The main road and its paint sample the
+mirrored HDR scene through patches of surface water. During play, turn across the street
+and drive north through the rain to check alignment, road edges and receding detail.
+The Swift Metal readback test compares the bounded pass against a full-frame capture in
+two viewport sizes and checks that the capture stops after the road dries.
 
 `--benchmark-offscreen 1280 720` and `--benchmark-offscreen 3840 2160` serialize Metal
 commands on the V14-06 through-route without stopping to greet Dev. They sample at named checkpoints and every twelfth fixed step of the main route. The output

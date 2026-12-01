@@ -38,3 +38,9 @@ The spatial path stays in the offscreen diagnostic. A playable quality decision 
 Three packaged 219-command native 4K replays on the M1 Max compared the same character asset revision before and after the shop update. GPU p95 ranged from 4.333–4.381 ms before and 4.347–4.377 ms after. The runs completed the same shop, chai, drive, exit and restart sequence. These measurements are serial and offscreen.
 
 The packaged AppKit run confirmed the same sequence through the native controls. The capture recorded 8,048 intervals with observed 2200 × 1360 drawables and two callbacks still pending at close. The sampled thermal state stayed nominal. Peak sampled process footprint was 220,005,360 bytes and peak sampled Metal allocation was 122,175,488 bytes. These peaks can overlap in unified memory.
+
+## Wet-road reflections
+
+On the M1 Max, three alternating packaged runs of the 219-command native 4K route measured GPU p95 of 4.315–4.445 ms before and 4.946–5.102 ms with reflections. Both versions used the same facial animation and apron assets. The profiled run encoded the mirrored scene on 102 of 219 commands. Its reflection vertex p95 was 0.421 ms and fragment p95 was 0.612 ms. Stage intervals can overlap with each other.
+
+For 3840 × 2160 internal rendering, the private reflection color and depth targets are 1920 × 1080 and total 24,883,200 logical bytes before driver padding. The renderer reuses the allocation through the wet and dry phases. The capture only runs when the road is wet and its projected bounds cover the view. The 4K spatial comparison retains a separate capture size for the reconstructed path. These measurements describe serial offscreen work.

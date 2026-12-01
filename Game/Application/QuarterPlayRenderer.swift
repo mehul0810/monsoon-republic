@@ -26,7 +26,7 @@ private struct PlayUniform {
   var vp = identity, light = identity, model = identity, inverseVP = identity
   var eye = V4.zero, color = V4(repeating: 1), surface = V4.zero, motion = V4.zero, phase = V4.zero,
     interaction = V4.zero, posture = V4.zero, weather = V4.zero, sunlight = V4.zero,
-    carLamps = V4.zero
+    carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero
 }
 private struct PlayDraw {
   let vertices: any MTLBuffer
@@ -103,6 +103,10 @@ enum QuarterDrawError: Error { case unavailable, resource, invalidPose, command,
 
 /// Varsha's play pass shares the actor pose, opaque shadows and world depth before AEGIS's HDR resolve.
 final class QuarterPlayRenderer {
+  enum RoadReflectionMode {
+    case bounded, fullFrame, disabled
+  }
+
   let device: any MTLDevice
   let queue: any MTLCommandQueue
   private let shading: any MTLRenderPipelineState
@@ -142,6 +146,8 @@ final class QuarterPlayRenderer {
   }
   private var nativeTargets: Targets?
   private var spatialTargets: Targets?
+  private var nativeReflectionTargets: Targets?
+  private var spatialReflectionTargets: Targets?
   private var district: [PlayDraw] = [], avatar: [PlayDraw] = [], body: [PlayDraw] = [],
     door: [PlayDraw] = [], wheels: [PlayDraw] = []
   private let layout: StreetLayout
@@ -342,10 +348,67 @@ final class QuarterPlayRenderer {
     }
   }
 
-  func encode(
+  private func targets(width: Int, height: Int, usage: MTLTextureUsage, cached: Targets?) throws
+    -> Targets
+  {
+    if let cached, cached.hdr.width == width, cached.hdr.height == height,
+       cached.hdr.usage.contains(usage) { return cached }
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(
+      pixelFormat: ToneMapPass.sceneFormat, width: width, height: height, mipmapped: false)
+    descriptor.storageMode = .private
+    descriptor.usage = usage
+    guard let hdr = device.makeTexture(descriptor: descriptor) else { throw QuarterDrawError.allocation }
+    descriptor.pixelFormat = .depth32Float
+    descriptor.usage = .renderTarget
+    guard let depth = device.makeTexture(descriptor: descriptor) else { throw QuarterDrawError.allocation }
+    return Targets(hdr: hdr, depth: depth)
+  }
+
+  private func reflectionScissor(
+    _ viewProjection: simd_float4x4, width: Int, height: Int
+  ) -> MTLScissorRect? {
+    let extent = QuarterStreetscape.roadHalfExtent
+    let y = QuarterStreetscape.roadSurfaceY
+    let corners = [
+      V4(-extent.x, y, -extent.y, 1), V4(extent.x, y, -extent.y, 1),
+      V4(extent.x, y, extent.y, 1), V4(-extent.x, y, extent.y, 1),
+    ].map { viewProjection * $0 }
+    let size = SIMD2(Float(width), Float(height))
+    var lower = SIMD2<Float>(repeating: .infinity)
+    var upper = -lower
+    func include(_ clip: V4) {
+      let pixels = (SIMD2(clip.x, -clip.y) * (0.5 / clip.w) + 0.5) * size
+      lower = simd_min(lower, pixels)
+      upper = simd_max(upper, pixels)
+    }
+    // Clip behind-eye corners conservatively before the perspective divide.
+    // This plane is closer than the render camera's near clip.
+    let minimumW: Float = 0.01
+    var previous = corners[3]
+    for corner in corners {
+      if (corner.w >= minimumW) != (previous.w >= minimumW) {
+        let t = (minimumW - previous.w) / (corner.w - previous.w)
+        var clipped = previous + (corner - previous) * t
+        clipped.w = minimumW
+        include(clipped)
+      }
+      if corner.w >= minimumW { include(corner) }
+      previous = corner
+    }
+    // Allow for ripple displacement, roughness taps and bilinear filtering.
+    lower = simd_max(.zero, floor(lower - 6))
+    upper = simd_min(size, ceil(upper + 6))
+    guard upper.x > lower.x, upper.y > lower.y else { return nil }
+    return MTLScissorRect(x: Int(lower.x), y: Int(lower.y),
+                          width: Int(upper.x - lower.x), height: Int(upper.y - lower.y))
+  }
+
+  /// Returns whether this command includes a mirrored road capture before the main scene.
+  @discardableResult func encode(
     _ s: QuarterSession, into output: any MTLTexture, command: any MTLCommandBuffer,
-    profiler: SerialRenderPassProfiler? = nil, upscale: HDRSpatialUpscalePass? = nil
-  ) throws {
+    profiler: SerialRenderPassProfiler? = nil, upscale: HDRSpatialUpscalePass? = nil,
+    roadReflectionMode: RoadReflectionMode = .bounded
+  ) throws -> Bool {
     let w = upscale?.inputWidth ?? output.width
     let h = upscale?.inputHeight ?? output.height
     guard (1...8192).contains(w), (1...8192).contains(h) else { throw QuarterDrawError.allocation }
@@ -354,24 +417,9 @@ final class QuarterPlayRenderer {
       else { throw QuarterDrawError.allocation }
     }
     let inputUsage: MTLTextureUsage = [.renderTarget, .shaderRead, upscale?.requiredInputUsage ?? []]
-    let cached = upscale == nil ? nativeTargets : spatialTargets
-    let targets: Targets
-    if let cached, cached.hdr.width == w, cached.hdr.height == h, cached.hdr.usage.contains(inputUsage) {
-      targets = cached
-    } else {
-      let d = MTLTextureDescriptor.texture2DDescriptor(
-        pixelFormat: ToneMapPass.sceneFormat, width: w, height: h, mipmapped: false)
-      d.storageMode = .private
-      d.usage = inputUsage
-      guard let hdr = device.makeTexture(descriptor: d) else { throw QuarterDrawError.allocation }
-      d.pixelFormat = .depth32Float
-      d.usage = .renderTarget
-      guard let depth = device.makeTexture(descriptor: d) else { throw QuarterDrawError.allocation }
-      targets = Targets(hdr: hdr, depth: depth)
-      if upscale == nil { nativeTargets = targets } else { spatialTargets = targets }
-    }
-    let hdr = targets.hdr
-    let depth = targets.depth
+    let main = try targets(width: w, height: h, usage: inputUsage,
+                           cached: upscale == nil ? nativeTargets : spatialTargets)
+    if upscale == nil { nativeTargets = main } else { spatialTargets = main }
     let view = QuarterViewpoint.follow(s, occluders: occluders)
     let target = view.target
     let eye = view.eye
@@ -388,7 +436,10 @@ final class QuarterPlayRenderer {
     u.vp = projection * look(eye, target)
     u.inverseVP = u.vp.inverse
     u.eye = V4(eye, 1)
-    u.weather = [s.weather.cover, s.weather.rain, s.weather.wetness, s.weather.seconds]
+    let cover = s.weather.cover
+    let rain = s.weather.rain
+    let wetness = s.weather.wetness
+    u.weather = [cover, rain, wetness, s.weather.seconds]
     let lightTarget = V3(round(target.x * 16) / 16, 2, round(target.z * 16) / 16)
     let sun = simd_normalize(
       simd_mix(V3(-0.54, 0.80, -0.28), V3(-0.77, 0.34, 0.31), V3(repeating: s.dusk)))
@@ -461,62 +512,61 @@ final class QuarterPlayRenderer {
     u.motion.w = seatBlend
     let hinge = DriverEntry.hinge
     let modelDoor = modelCar * translate(hinge) * rotate(doorAngle, [0, 1, 0]) * translate(-hinge)
-    func draw(
-      _ enc: any MTLRenderCommandEncoder, _ items: [PlayDraw], _ model: simd_float4x4,
-      _ animatedCount: Int, _ depthOnly: Bool, _ transparent: Bool = false,
-      residentPose: Bool = false, walker: PavementWalker? = nil
-    ) {
-      var material = u
-      if residentPose {
-        material.interaction = [0, 0, 0, 1]
-        material.motion = [0, s.dev.stride, s.dev.gesture, s.dev.seated]
-        material.phase.y = s.dev.cycle
-      }
-      if let walker {
-        material.interaction = [0, 0, 0, 2]
-        material.motion = [0, walker.pace, 0, 0]
-        material.phase.y = walker.cycle
-      }
-      material.model = model
-      material.phase.z = Float(animatedCount)
-      material.phase.w = Float(reflectedFacades.count)
-      for item in items where (item.surface.w < 1) == transparent {
-        let energized =
-          (item.surface.z == 14 && s.brakeLights) || (item.surface.z == 15 && s.scene.speed < -0.03)
-        material.color = V4(item.color, energized ? 1 : 0)
-        material.surface = item.surface
-        enc.setVertexBuffer(item.vertices, offset: 0, index: 0)
-        enc.setVertexBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
-        if !depthOnly {
-          enc.setFragmentBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
-          enc.setFragmentTexture(item.texture ?? white, index: 0)
+    func scene(_ enc: any MTLRenderCommandEncoder, _ shadowing: Bool, _ uniforms: PlayUniform) {
+      func draw(
+        _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
+        transparent: Bool = false, residentPose: Bool = false, walker: PavementWalker? = nil
+      ) {
+        var material = uniforms
+        if residentPose {
+          material.interaction = [0, 0, 0, 1]
+          material.motion = [0, s.dev.stride, s.dev.gesture, s.dev.seated]
+          material.phase.y = s.dev.cycle
         }
-        if let ib = item.indices {
-          enc.drawIndexedPrimitives(
-            type: .triangle, indexCount: item.count, indexType: .uint16, indexBuffer: ib,
-            indexBufferOffset: item.offset)
-        } else {
-          enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: item.count)
+        if let walker {
+          material.interaction = [0, 0, 0, 2]
+          material.motion = [0, walker.pace, 0, 0]
+          material.phase.y = walker.cycle
+        }
+        material.model = model
+        material.phase.z = Float(animatedCount)
+        material.phase.w = Float(reflectedFacades.count)
+        for item in items where (item.surface.w < 1) == transparent {
+          let energized =
+            (item.surface.z == 14 && s.brakeLights) || (item.surface.z == 15 && s.scene.speed < -0.03)
+          material.color = V4(item.color, energized ? 1 : 0)
+          material.surface = item.surface
+          enc.setVertexBuffer(item.vertices, offset: 0, index: 0)
+          enc.setVertexBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
+          if !shadowing {
+            enc.setFragmentBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
+            enc.setFragmentTexture(item.texture ?? white, index: 0)
+          }
+          if let ib = item.indices {
+            enc.drawIndexedPrimitives(
+              type: .triangle, indexCount: item.count, indexType: .uint16, indexBuffer: ib,
+              indexBufferOffset: item.offset)
+          } else {
+            enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: item.count)
+          }
         }
       }
-    }
-    func scene(_ enc: any MTLRenderCommandEncoder, _ shadowing: Bool) {
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 2)
       enc.setDepthStencilState(depthState)
-      draw(enc, district, identity, 0, shadowing)
-      draw(enc, roofCell, translate([16.6, 7.12, -17]), 0, shadowing)
-      draw(enc, roofCell, translate([-16, 3.62, -14]), 0, shadowing)
-      draw(enc, avatar, modelPlayer, poseCount, shadowing)
+      draw(district, identity, 0)
+      draw(roofCell, translate([16.6, 7.12, -17]), 0)
+      draw(roofCell, translate([-16, 3.62, -14]), 0)
+      draw(avatar, modelPlayer, poseCount)
       enc.setVertexBuffer(outfitPoses, offset: 0, index: 2)
-      draw(enc, outfit, modelPlayer, outfitCount, shadowing)
+      draw(outfit, modelPlayer, outfitCount)
       enc.setVertexBuffer(devPoses, offset: 0, index: 2)
       let pos = s.dev.position
       let residentModel =
         translate([pos.x, QuarterSession.floor(at: pos), pos.y])
         * rotate(.pi - s.dev.heading, [0, 1, 0])
-      draw(enc, resident, residentModel, devCount, shadowing, residentPose: true)
+      draw(resident, residentModel, devCount, residentPose: true)
       enc.setVertexBuffer(apron.poses, offset: 0, index: 2)
-      draw(enc, apron.parts, residentModel, apron.count, shadowing, residentPose: true)
+      draw(apron.parts, residentModel, apron.count, residentPose: true)
       for (walker, meshes) in zip(s.walkers, pedestrians) {
         let pos = walker.position
         let model =
@@ -524,26 +574,26 @@ final class QuarterPlayRenderer {
           * rotate(.pi - walker.heading, [0, 1, 0])
         for mesh in meshes {
           enc.setVertexBuffer(mesh.poses, offset: 0, index: 2)
-          draw(enc, mesh.parts, model, mesh.count, shadowing, walker: walker)
+          draw(mesh.parts, model, mesh.count, walker: walker)
         }
       }
-      draw(enc, body, modelCar, 0, shadowing)
-      draw(enc, door, modelDoor, 0, shadowing)
+      draw(body, modelCar, 0)
+      draw(door, modelDoor, 0)
       for z: Float in [-1.26, 1.26] {
         let steering: Float = z < 0 ? -s.steerAngle : 0
         for side: Float in [-1, 1] {
           let model =
             flatCar * translate([side * 0.793, contact(side * 0.793, z) + QuarterSession.tire, z])
             * attitude * rotate(steering, [0, 1, 0]) * rotate(-s.wheelAngle, [1, 0, 0])
-          draw(enc, wheels, model, 0, shadowing)
+          draw(wheels, model, 0)
         }
       }
       if !shadowing {
         enc.setRenderPipelineState(glass)
         enc.setDepthStencilState(readDepth)
-        draw(enc, district, identity, 0, false, true)
-        draw(enc, body, modelCar, 0, false, true)
-        draw(enc, door, modelDoor, 0, false, true)
+        draw(district, identity, 0, transparent: true)
+        draw(body, modelCar, 0, transparent: true)
+        draw(door, modelDoor, 0, transparent: true)
       }
     }
     let sp = MTLRenderPassDescriptor()
@@ -557,60 +607,98 @@ final class QuarterPlayRenderer {
     }
     se.label = "Varsha sun shadow"
     se.setRenderPipelineState(shadowPass)
-    scene(se, true)
+    scene(se, true, u)
     se.endEncoding()
-    let pass = MTLRenderPassDescriptor()
-    pass.colorAttachments[0].texture = hdr
-    pass.colorAttachments[0].loadAction = .clear
-    pass.colorAttachments[0].storeAction = .store
-    pass.depthAttachment.texture = depth
-    pass.depthAttachment.loadAction = .clear
-    pass.depthAttachment.storeAction = .dontCare
-    pass.depthAttachment.clearDepth = 1
-    guard profiler?.attach(to: pass, command: command) != false,
-          let enc = command.makeRenderCommandEncoder(descriptor: pass) else {
-      throw QuarterDrawError.command
-    }
-    enc.label = "Varsha HDR scene"
-    enc.setRenderPipelineState(air)
-    enc.setDepthStencilState(readDepth)
-    var sky = u
-    sky.phase.z = Float(w)
-    sky.phase.w = Float(h)
-    enc.setFragmentBytes(&sky, length: MemoryLayout<PlayUniform>.stride, index: 1)
-    enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-    enc.setRenderPipelineState(shading)
-    enc.setFragmentTexture(shadow, index: 1)
-    enc.setFragmentTexture(roughness, index: 2)
-    enc.setFragmentTexture(complexion, index: 3)
-    reflectedFacades.withUnsafeBytes { data in
-      enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
-    }
-    scene(enc, false)
-    if s.weather.rain > 0.01 {
-      var droplets = u
-      droplets.phase.w = Float(rainShelters.count)
-      enc.setRenderPipelineState(showers)
-      enc.setDepthStencilState(readDepth)
-      enc.setVertexBytes(&droplets, length: MemoryLayout<PlayUniform>.stride, index: 1)
-      rainShelters.withUnsafeBytes { bytes in
-        enc.setVertexBytes(bytes.baseAddress!, length: bytes.count, index: 3)
+    func encodeColor(
+      _ targets: Targets, _ uniforms: PlayUniform, road: (any MTLTexture)? = nil,
+      scissor: MTLScissorRect? = nil
+    ) throws {
+      let pass = MTLRenderPassDescriptor()
+      pass.colorAttachments[0].texture = targets.hdr
+      pass.colorAttachments[0].loadAction = .clear
+      pass.colorAttachments[0].storeAction = .store
+      pass.depthAttachment.texture = targets.depth
+      pass.depthAttachment.loadAction = .clear
+      pass.depthAttachment.storeAction = .dontCare
+      pass.depthAttachment.clearDepth = 1
+      guard profiler?.attach(to: pass, command: command) != false,
+            let enc = command.makeRenderCommandEncoder(descriptor: pass) else {
+        throw QuarterDrawError.command
       }
-      enc.drawPrimitives(
-        type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: Int(1200 * s.weather.rain))
+      enc.label = scissor == nil ? "Varsha HDR scene" : "Varsha road reflection"
+      if let scissor { enc.setScissorRect(scissor) }
+      enc.setRenderPipelineState(air)
+      enc.setDepthStencilState(readDepth)
+      var sky = uniforms
+      sky.phase.z = Float(targets.hdr.width)
+      sky.phase.w = Float(targets.hdr.height)
+      enc.setFragmentBytes(&sky, length: MemoryLayout<PlayUniform>.stride, index: 1)
+      enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+      enc.setRenderPipelineState(shading)
+      enc.setFragmentTexture(shadow, index: 1)
+      enc.setFragmentTexture(roughness, index: 2)
+      enc.setFragmentTexture(complexion, index: 3)
+      enc.setFragmentTexture(road ?? white, index: 4)
+      reflectedFacades.withUnsafeBytes { data in
+        enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
+      }
+      scene(enc, false, uniforms)
+      if scissor == nil && rain > 0.01 {
+        var droplets = uniforms
+        droplets.phase.w = Float(rainShelters.count)
+        enc.setRenderPipelineState(showers)
+        enc.setDepthStencilState(readDepth)
+        enc.setVertexBytes(&droplets, length: MemoryLayout<PlayUniform>.stride, index: 1)
+        rainShelters.withUnsafeBytes { bytes in
+          enc.setVertexBytes(bytes.baseAddress!, length: bytes.count, index: 3)
+        }
+        enc.drawPrimitives(
+          type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: Int(1200 * rain))
+      }
+      enc.endEncoding()
     }
-    enc.endEncoding()
+
+    var road: (any MTLTexture)?
+    let surfaceY = QuarterStreetscape.roadSurfaceY
+    if roadReflectionMode != .disabled, wetness > 0.01, let mirror = PlanarReflectionView(
+      viewProjection: u.vp, eye: eye, pointOnPlane: [0, surfaceY, 0], normal: [0, 1, 0],
+      clipOffset: 0.016
+    ) {
+      // At most 2,073,600 pixels and 1920 on either axis, including unusual viewport shapes.
+      let scale = min(0.5, 1920 / Double(max(w, h)), sqrt(2_073_600 / Double(w * h)))
+      let captureWidth = max(1, Int(Double(w) * scale))
+      let captureHeight = max(1, Int(Double(h) * scale))
+      let scissor = roadReflectionMode == .fullFrame
+        ? MTLScissorRect(x: 0, y: 0, width: captureWidth, height: captureHeight)
+        : reflectionScissor(u.vp, width: captureWidth, height: captureHeight)
+      if let scissor {
+        let previous = upscale == nil ? nativeReflectionTargets : spatialReflectionTargets
+        let capture = try targets(width: captureWidth, height: captureHeight,
+                                  usage: [.renderTarget, .shaderRead], cached: previous)
+        if upscale == nil { nativeReflectionTargets = capture } else { spatialReflectionTargets = capture }
+        var reflected = u
+        reflected.vp = mirror.viewProjection
+        reflected.inverseVP = mirror.inverseViewProjection
+        reflected.eye = V4(mirror.eye, 1)
+        reflected.clipPlane = mirror.clipPlane
+        try encodeColor(capture, reflected, scissor: scissor)
+        road = capture.hdr
+        u.roadReflection = [Float(w), Float(h), surfaceY, 1]
+      }
+    }
+    try encodeColor(main, u, road: road)
     let source: any MTLTexture
     if let upscale {
-      guard let reconstructed = upscale.encode(source: hdr, command: command) else {
+      guard let reconstructed = upscale.encode(source: main.hdr, command: command) else {
         throw QuarterDrawError.command
       }
       source = reconstructed
     } else {
-      source = hdr
+      source = main.hdr
     }
     guard resolve.encode(source: source, output: output, command: command, profiler: profiler) else {
       throw QuarterDrawError.command
     }
+    return road != nil
   }
 }

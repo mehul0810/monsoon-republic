@@ -71,7 +71,7 @@ enum QuarterSpatialQA {
     let nativeTargetBytes = outputWidth * outputHeight * 12
     let spatialTargetBytes = scaler.inputWidth * scaler.inputHeight * 12 + scaler.logicalOutputBytes
     print("Logical color/depth and spatial output bytes | native \(nativeTargetBytes) | spatial \(spatialTargetBytes)")
-    print("Common output, driver padding and MetalFX scratch are excluded from the logical estimate.")
+    print("Common SDR output, road-reflection targets, driver padding and MetalFX scratch are excluded from the logical estimate.")
     print("Peak allocation of either path cannot be inferred from this paired run because both target sets are resident.")
     for (label, values) in [("native 3840×2160", native), ("spatial 2560×1440", spatial)] {
       guard let stats = FrameStatistics(milliseconds: values, budget: 1000 / 60) else {

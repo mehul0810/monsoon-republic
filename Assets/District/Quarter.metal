@@ -2,9 +2,9 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
-struct VertexOut { float4 position [[position]]; float3 world, normal; float2 uv; float3 color; float4 light; };
+struct VertexOut { float4 position [[position]]; float clip [[clip_distance]]; float3 world, normal; float2 uv; float3 color; float4 light; };
 
 float hash2(float2 p) { return fract(sin(dot(p,float2(127.1,311.7)))*4375.5453); }
 float noise2(float2 p) {
@@ -69,6 +69,7 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
     VertexOut o;
     o.world=(u.model*float4(p,1)).xyz;
     o.position=u.vp*float4(o.world,1);
+    o.clip=dot(u.clipPlane,float4(o.world,1));
     o.light=u.light*float4(o.world,1);
     o.normal=normalize((u.model*float4(n,0)).xyz);o.uv=a.uv.xy;o.color=(finish==23 || finish==24) ? a.p.xyz : a.tint.xyz*u.color.xyz;
     return o;
@@ -144,7 +145,8 @@ float3 streetReflection(float3 world, float3 ray, float roughness, float3 sky,
 }
 fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[buffer(1)]],
                              texture2d<float> albedo [[texture(0)]], depth2d<float> shadow [[texture(1)]],
-                             texture2d<float> roughMap [[texture(2)]], texture2d<float> complexion [[texture(3)]], constant RouteFace *faces [[buffer(2)]]) {
+                             texture2d<float> roughMap [[texture(2)]], texture2d<float> complexion [[texture(3)]],
+                             texture2d<float> road [[texture(4)]], constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     constexpr sampler cmp(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
     float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
@@ -241,7 +243,33 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     amb*=mix(float3(1.),float3(.43,.47,.57),u.sunlight.w);
     float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*(1.-.79*u.weather.x)*mix(float3(1.32,1.27,1.13),float3(.91,.48,.25),u.sunlight.w);
     rgb+=env*(f0+(1.-f0)*pow(1.-ndv,5.))*(1.-rough*.60);
-    if(wetRoad>0.) rgb=mix(rgb,env,wetRoad*(.02+.09*pool+.16*pool*pow(1.-ndv,3.)));
+    if(wetRoad>0.) {
+        float grazing=pow(1.-ndv,3.);
+        float sheen=wetRoad*(.02+.09*pool+.16*pool*grazing);
+        float3 film=env;
+        float detail=1.-smoothstep(.09,.48,length(fwidth(i.world.xz)));
+        if(u.roadReflection.w>0. && pool>.025 && n.y>.94 && detail>0.) {
+            constexpr sampler reflected(coord::normalized,address::clamp_to_edge,filter::linear);
+            float2 reflectedUV=i.position.xy/u.roadReflection.xy;
+            if(kind==8) {
+                float4 projected=u.vp*float4(i.world.x,u.roadReflection.z,i.world.z,1);
+                reflectedUV=projected.xy/projected.w*float2(.5,-.5)+.5;
+            }
+            float2 edge=min(reflectedUV,1.-reflectedUV);
+            float weight=detail*smoothstep(.025,.22,pool)*smoothstep(0.,.028,min(edge.x,edge.y));
+            float2 ripple=sin(i.world.xz*float2(18.,21.)+u.weather.w*float2(12.,-9.));
+            reflectedUV+=ripple*(.00065*u.weather.y);
+            float2 texel=1./float2(road.get_width(),road.get_height());
+            float2 spread=texel*mix(2.6,.85,pool);
+            float2 offset=spread*float2(.8,.60);
+            float3 mirror=.5*road.sample(reflected,reflectedUV,level(0.)).rgb
+                +.25*road.sample(reflected,reflectedUV+offset,level(0.)).rgb
+                +.25*road.sample(reflected,reflectedUV-offset,level(0.)).rgb;
+            film=mix(film,mirror,weight);
+            sheen+=.36*weight*wetRoad*pool*grazing;
+        }
+        rgb=mix(rgb,film,sheen);
+    }
     if(kind==4) rgb=mix(rgb,env,.49);
     // A second dielectric interface sits above the pigmented automotive finish.
     if(kind==10) {
