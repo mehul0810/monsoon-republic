@@ -942,6 +942,22 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float patch=cloud(i.uv*.65);
         float fade=1.-smoothstep(.018,.08,length(fwidth(i.uv)));
         base*=.82+.27*patch+.22*(fleck-.5)*fade;
+    } else if(kind==48) {
+        // Original procedural oak boards: staggered long joints, subtle grain
+        // and per-board tonal variation; derivatives suppress distant shimmer.
+        float2 p=i.world.xz;
+        float row=floor(p.x/.19);
+        float along=p.y/1.8+hash2(float2(row,7.));
+        float2 board=float2(p.x/.19,along);
+        float2 edge=.5-abs(fract(board)-.5);
+        float2 aa=max(fwidth(board),float2(.0001));
+        float2 coverage=smoothstep(float2(.006)-aa*.5,float2(.006)+aa*.5,edge);
+        float seam=1.-min(coverage.x,coverage.y);
+        float tone=.90+.18*hash2(float2(row,floor(along)));
+        float grain=noise2(float2(p.x*42.,p.y*2.4)+float2(row*3.,0.));
+        float detail=1.-smoothstep(.03,.25,max(fwidth(p.x*42.),fwidth(p.y*2.4)));
+        base*=tone*(1.+(grain-.5)*.22*detail)*(1.-.23*seam);
+        rough=mix(.65,.82,seam);
     } else if(kind==11) {
         // Square oxide-cement tiles, narrow flush joints and restrained mottling at walking scale.
         float2 tileUV=i.world.xz/.305;

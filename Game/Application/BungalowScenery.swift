@@ -65,6 +65,12 @@ extension QuarterStreetscape {
       for edge: Float in [-1,1] { s.box([x,1.22,z+edge*0.98],[0.26,2.36,0.08],.wood,trim) }
     }}
     s.box([50,0.04,0],[18,0.04,16],.shopFloor,[0.71,0.70,0.66])
+    // A distinct timber finish softens the living and sleeping rooms. The
+    // flush overlays do not alter the walkable floor or any door collider.
+    for z: (Float, Float) in [(-7.8,-0.1),(0.1,7.8)] {
+      s.quad([41.2,0.061,z.0],[41.2,0.061,z.1],
+             [48.7,0.061,z.1],[48.7,0.061,z.0],.bungalowOak,[0.57,0.39,0.24])
+    }
     s.box([50,3.08,0],[18.5,0.16,16.5],.cement,[0.52,0.48,0.40])
     // Low, flat roof and a shallow parapet establish a modern profile. The
     // existing solid ceiling remains the weather and camera boundary.
