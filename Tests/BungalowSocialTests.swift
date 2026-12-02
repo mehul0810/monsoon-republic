@@ -136,6 +136,9 @@ final class BungalowSocialTests: XCTestCase {
       session.advance(StreetSimulation.fixedStep)
     }
     visit(0, in: &session)
+    XCTAssertTrue(session.bungalowConversation(with: 0, choice: .beFriends))
+    XCTAssertEqual(session.bungalowRelationshipLabel, "Idris · Friend")
+    XCTAssertEqual(session.bungalowNeighbors.history[.idris].formerRelationship, .partner)
     XCTAssertTrue(session.bungalowConversation(with: 0, choice: .reconnect))
     XCTAssertEqual(session.bungalowRelationshipLabel, "Idris · Dating")
   }

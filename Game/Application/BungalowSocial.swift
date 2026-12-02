@@ -67,6 +67,7 @@ struct BungalowSocialHistory: Codable, Equatable {
 
   struct Record: Codable, Equatable {
     var relationship: Relationship = .neighbor
+    var formerRelationship: Relationship?
     var takingSpace = false
     var exclusive = false
     var outfitMemory: OutfitMemory?
@@ -79,6 +80,7 @@ struct BungalowSocialHistory: Codable, Equatable {
   var isValid: Bool {
     for (id, record) in records {
       if let memory = record.outfitMemory, memory.outfit != id.outfit { return false }
+      if let former = record.formerRelationship, !former.romantic { return false }
       if record.exclusive && record.relationship != .partner { return false }
       if record.takingSpace && !record.relationship.romantic { return false }
     }
@@ -106,7 +108,7 @@ struct BungalowSocialHistory: Codable, Equatable {
     if visiting {
       switch record.relationship {
       case .neighbor: options.append(.beFriends)
-      case .friend: options.append(.date)
+      case .friend: options.append(record.formerRelationship == nil ? .date : .reconnect)
       case .dating: options.append(.commit)
       case .partner: options.append(record.exclusive ? .endExclusivity : .beExclusive)
       case .exPartner: options += [.beFriends, .reconnect]
@@ -143,7 +145,9 @@ struct BungalowSocialHistory: Codable, Equatable {
       reply = id.outfitReply
     case .beFriends:
       record.relationship = .friend
-      reply = "I’d like that. It’s good to have someone nearby I can drop in on."
+      reply = record.formerRelationship == nil
+        ? "I’d like that. It’s good to have someone nearby I can drop in on."
+        : "I’d like to keep seeing you as a friend. It might take a little getting used to."
     case .date, .reconnect:
       guard id != .mahesh else { return "I enjoy our visits. Friendship is what feels right for me." }
       record.relationship = .dating
@@ -164,6 +168,7 @@ struct BungalowSocialHistory: Codable, Equatable {
       record.takingSpace = false
       reply = "I’m glad you brought it up. I’d like to start with a quiet visit."
     case .breakUp:
+      record.formerRelationship = record.relationship
       record.relationship = .exPartner
       record.takingSpace = false
       record.exclusive = false
