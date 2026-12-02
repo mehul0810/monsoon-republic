@@ -161,6 +161,9 @@ struct QuarterViewpoint {
         blockers:layout.pedestrianObstacles,occluders:SagarWorkShelterView.cameraOccluders)
     }
     eye.y = max(ground + 0.20, eye.y)
+    if KavyaBungalow.isLayout(layout), KavyaBungalow.house.contains([eye.x,eye.z]) {
+      eye.y = min(QuarterSession.floor(at:[eye.x,eye.z]) + 2.75, eye.y)
+    }
     if layout.interiors.values.contains(where: { $0.bounds.contains([eye.x, eye.z]) }) {
       let eyeXZ = SIMD2(eye.x,eye.z)
       let ceiling = InhabitedRooms.at(eyeXZ)?.clearHeight ?? 3.4
@@ -312,6 +315,10 @@ final class QuarterPlayRenderer {
         RainShelter(bounds:V4(SagarWorkShelter.roof.lower.x,SagarWorkShelter.roof.lower.y,
                               SagarWorkShelter.roof.upper.x,SagarWorkShelter.roof.upper.y),
                     ceiling:[SagarWorkShelter.lowRoof,SagarWorkShelter.highRoof])
+      ] : []) + (KavyaBungalow.isLayout(layout) ? [
+        RainShelter(bounds: V4(KavyaBungalow.house.lower.x, KavyaBungalow.house.lower.y,
+                               KavyaBungalow.house.upper.x, KavyaBungalow.house.upper.y),
+                    ceiling: SIMD2(repeating: 3.0))
       ] : [])
     self.occluders = occluders
     guard let dev = MTLCreateSystemDefaultDevice(), let queue = dev.makeCommandQueue() else {
@@ -537,7 +544,7 @@ final class QuarterPlayRenderer {
       photoIdris = nil
       photoIdrisGreeting = nil
     }
-    pedestrians = try PavementWalker.initial.map { walker in
+    pedestrians = try (KavyaBungalow.isLayout(layout) ? [] : PavementWalker.initial).map { walker in
       try (walker.adult == .ritu ? [""] : ["", "-outfit"]).map { suffix in
         let name = walker.name + suffix
         let mesh = try DistrictDecoration.authoredMesh(name)
@@ -547,7 +554,7 @@ final class QuarterPlayRenderer {
           count: mesh.vertices.count)
       }
     }
-    roofCell = try draws(DistrictDecoration.authoredMesh("quarter-rooftop-cell"))
+    roofCell = try KavyaBungalow.isLayout(layout) ? [] : draws(DistrictDecoration.authoredMesh("quarter-rooftop-cell"))
     let shopkeeper = try DistrictDecoration.authoredMesh("dev")
     devCount = shopkeeper.vertices.count
     resident = try draws(shopkeeper)
@@ -598,10 +605,14 @@ final class QuarterPlayRenderer {
     apron = try WalkingMesh(parts: draws(apronMesh, clothing: true),
                             poses: readPoses("dev-apron", count: apronMesh.vertices.count, clips: 4),
                             count: apronMesh.vertices.count)
-    body = try draws(DistrictDecoration.authoredMesh("quarter-hatch"), car: true)
-    steeringWheel = try draws(DistrictDecoration.authoredMesh("quarter-steering"), car: true)
-    door = try draws(DistrictDecoration.authoredMesh("quarter-door"), car: true)
-    wheels = try draws(DistrictDecoration.authoredMesh("quarter-wheel"))
+    if KavyaBungalow.isLayout(layout) {
+      body = []; steeringWheel = []; door = []; wheels = []
+    } else {
+      body = try draws(DistrictDecoration.authoredMesh("quarter-hatch"), car: true)
+      steeringWheel = try draws(DistrictDecoration.authoredMesh("quarter-steering"), car: true)
+      door = try draws(DistrictDecoration.authoredMesh("quarter-door"), car: true)
+      wheels = try draws(DistrictDecoration.authoredMesh("quarter-wheel"))
+    }
     if layout.footprint == RegionalAtlas.bounds {
       parkedVehicles = try ParkedVehicle.allCases.map { vehicle in
         let catalog = try vehicle.load()
@@ -617,10 +628,13 @@ final class QuarterPlayRenderer {
           sector: RegionalAtlas.Sector(Int(floor(cell.x)), Int(floor(cell.y))))
       }
     }
-    district = try draws(art)
-    district += try draws(DistrictDecoration.authoredMesh("tea-counter"))
-    district += try draws(DistrictDecoration.authoredMesh("tea-urn"))
-    let kit = QuarterStreetscape(layout.footprint == RegionalAtlas.bounds ? try DistrictLayout.loadQuarter() : layout)
+    if !KavyaBungalow.isLayout(layout) {
+      district = try draws(art)
+      district += try draws(DistrictDecoration.authoredMesh("tea-counter"))
+      district += try draws(DistrictDecoration.authoredMesh("tea-urn"))
+    }
+    let kit = try KavyaBungalow.isLayout(layout) ? QuarterStreetscape.bungalow() :
+      QuarterStreetscape(layout.footprint == RegionalAtlas.bounds ? DistrictLayout.loadQuarter() : layout)
     reflectedFacades = kit.reflectedFacades
     apartmentRooms = try ApartmentRoomMaps.load(queue: queue, needed: kit.batches[.apartmentWindow] != nil)
     district += try upload(kit)
@@ -673,6 +687,7 @@ final class QuarterPlayRenderer {
   }
 
   private func prepareRooms(near position: SIMD2<Float>) throws {
+    guard !KavyaBungalow.isLayout(layout) else { return }
     let cell = SIMD2(Int(floor(position.x/8)),Int(floor(position.y/8)))
     guard cell != furnishingCell else { return }
     let center = SIMD2(Float(cell.x)*8+4,Float(cell.y)*8+4)
@@ -791,6 +806,21 @@ final class QuarterPlayRenderer {
     if upscale == nil { nativeTargets = main } else { spatialTargets = main }
     try prepareRegion(near: s.scene.controlledPose.position)
     try prepareRooms(near:s.scene.controlledPose.position)
+    // Frame-local immutable buffer: Metal retains it for the command's lifetime,
+    // so in-flight frames never overwrite a previous garment pose.
+    var wardrobeDraws: [PlayDraw] = []
+    if let wardrobe = s.wardrobeDisplay, WardrobeDisplay.isActive(at: s.scene.player.position) {
+      let vertices = wardrobe.vertices()
+      if !vertices.isEmpty {
+        guard vertices.count <= 5 * 960,
+              let buffer = device.makeBuffer(bytes: vertices,
+                    length: vertices.count * MemoryLayout<QuarterVertex>.stride) else {
+          throw QuarterDrawError.allocation
+        }
+        wardrobeDraws = [PlayDraw(vertices: buffer, count: vertices.count, color: [1,1,1],
+                                 surface: [0.9,0,Float(QuarterStreetscape.Finish.painted.rawValue),1])]
+      }
+    }
     let passCenter = SIMD2(passOccluders.origin.x, passOccluders.origin.z)
     let nearRocks = outcrop != nil && simd_distance_squared(s.scene.controlledPose.position, passCenter) < 120*120
     let view = observation ?? QuarterViewpoint.follow(s, occluders: nearRocks ? passOccluders : occluders)
@@ -807,7 +837,11 @@ final class QuarterPlayRenderer {
       * simd_float4x4(diagonal:[1,blindDrop,1,1])
     u.teaMinimum = teaDaylight.minimum
     u.teaMaximum = teaDaylight.maximum
-    if let room = InhabitedRooms.nearestFixture(to: s.scene.controlledPose.position) {
+    if KavyaBungalow.isLayout(layout) {
+      u.roomLight = V4(50,2.65,0,0)
+      u.roomBounds = V4(KavyaBungalow.house.lower.x,KavyaBungalow.house.lower.y,
+                        KavyaBungalow.house.upper.x,KavyaBungalow.house.upper.y)
+    } else if let room = InhabitedRooms.nearestFixture(to: s.scene.controlledPose.position) {
       u.roomLight = V4(room.fixture, room.floor)
       u.roomBounds = V4(room.bounds.lower.x, room.bounds.lower.y, room.bounds.upper.x, room.bounds.upper.y)
     }
@@ -1012,6 +1046,7 @@ final class QuarterPlayRenderer {
       }
       if CityPlan.bounds.contains(s.scene.controlledPose.position,margin:400) { draw(district, identity, 0) }
       draw(nearbyFurnishings, identity, 0)
+      draw(wardrobeDraws, identity, 0)
       if s.physicsWorld != nil {
         let crateModel = translate(s.physicsCrate.position) * simd_float4x4(s.physicsCrate.orientation)
         draw(physicsCrate, crateModel, 0)
@@ -1113,6 +1148,7 @@ final class QuarterPlayRenderer {
         draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,cycle),climate:climate)
         enc.setVertexBuffer(bodyLegWeights,offset:0,index:6)
       }
+      if !KavyaBungalow.isLayout(layout) {
       draw(body, modelCar, 0)
       draw(steeringWheel, modelSteering, 0)
       draw(door, modelDoor, 0)
@@ -1125,13 +1161,16 @@ final class QuarterPlayRenderer {
           draw(wheels, model, 0)
         }
       }
+      }
       outcrop?.draw(enc, uniforms: uniforms, depth: rockDepth)
       if !depthOnly {
         enc.setRenderPipelineState(glass)
         enc.setDepthStencilState(readDepth)
         draw(district, identity, 0, transparent: true)
-        draw(body, modelCar, 0, transparent: true)
-        draw(door, modelDoor, 0, transparent: true)
+        if !KavyaBungalow.isLayout(layout) {
+          draw(body, modelCar, 0, transparent: true)
+          draw(door, modelDoor, 0, transparent: true)
+        }
       }
     }
     func encodeDepth(_ texture: any MTLTexture, pipeline: any MTLRenderPipelineState, matrix: simd_float4x4, label: String) throws {

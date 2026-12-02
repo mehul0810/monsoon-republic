@@ -1,14 +1,28 @@
 # Monsoon Republic
 
-Native macOS game project built on [AEGIS Engine](https://github.com/mehul0810/aegis-engine). The playable region spans 6,000 m east–west and 4,000 m north–south. Varsha Quarter remains its detailed 500 × 500 metre coastal district. The original bootstrap district remains available for regression tests.
+Native macOS game project built on [AEGIS Engine](https://github.com/mehul0810/aegis-engine). The default development scene is Kavya’s bungalow and its bounded front and back gardens. The preserved larger playable region spans 6,000 m east–west and 4,000 m north–south. Varsha Quarter remains its detailed 500 × 500 metre coastal district. The original bootstrap district remains available for regression tests.
 
 On Apple Silicon with macOS 14+ and Xcode/Swift 6:
 
     swift test
     swift run -c release monsoon-republic
     swift run -c release monsoon-republic --smoke
+    swift run -c release monsoon-republic --full-world
 
 The engine dependency is pinned to an exact remote revision in Package.swift; no adjacent checkout is necessary. Keep source checkouts adjacent when working on both, and update the checked-in revision and lockfile only after testing the candidate engine. GitHub-hosted CI is not enabled on this private game repository; verify changes locally before pushing.
+
+## Bungalow development scene
+
+The default launch starts Kavya in front of a single-storey home. Walk through the
+central hall to the living room, kitchen, bedroom and bathroom, or leave through
+the rear door to the pool garden. The pool rim is solid in this prototype;
+swimming and water entry are not implemented. R returns to the front garden.
+The game uses its existing movement and camera controls described below. The
+furnished structure and materials are a game-owned development scene, not
+finished production art. The wardrobe shows five original hanging fabric panel
+studies. Their limited simulation is not sewn, wearable clothing or realistic
+body/self-collision. The full regional route is preserved behind `--full-world`
+for separate testing.
 
 ## Varsha Quarter on Mac
 

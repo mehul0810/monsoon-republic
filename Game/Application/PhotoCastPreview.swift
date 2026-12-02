@@ -15,6 +15,7 @@ enum PhotoCastPreview {
   }()
 
   static func sheltered(_ at: SIMD2<Float>, layout: StreetLayout) -> Bool {
+    if KavyaBungalow.isLayout(layout) && KavyaBungalow.house.contains(at) { return true }
     if teaAwning?.contains(at) == true { return true }
     if layout.interiors.values.contains(where: { $0.bounds.contains(at) }) { return true }
     if layout.footprint == RegionalAtlas.bounds && SagarWorkShelter.roof.contains(at) { return true }

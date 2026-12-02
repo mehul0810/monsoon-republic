@@ -1,0 +1,52 @@
+import AegisCore
+import simd
+
+/// Temporary, game-owned home plot. All dimensions are metres. The original
+/// region is not modified; this layout is selected only by the home play mode.
+public enum KavyaBungalow {
+  public static let plot = Bounds([35, -22], [65, 21])
+  public static let house = Bounds([41, -8], [59, 8])
+  public static let frontDoor = Bounds([49, -8], [51, -7.8])
+  public static let backDoor = Bounds([49, 7.8], [51, 8])
+  public static let pool = Bounds([52, 11], [59, 17])
+  public static let wardrobe = Bounds([44.8, 7.0], [47.8, 7.7])
+  public static let bed = Bounds([42.0, 3.2], [44.05, 5.25])
+  public static let toilet = Bounds([56.7, 5.8], [57.65, 7.2])
+  public static let washbasin = Bounds([53.0, 7.0], [54.3, 7.7])
+
+  /// Segmented walls leave front and back doors, and two openings on each side
+  /// of the central hall. Visual wall geometry is emitted from these same bounds.
+  public static let walls: [Bounds] = [
+    Bounds([41,-8],[49,-7.8]), Bounds([51,-8],[59,-7.8]),
+    Bounds([41,7.8],[49,8]), Bounds([51,7.8],[59,8]),
+    Bounds([41,-8],[41.2,8]), Bounds([58.8,-8],[59,8]),
+    Bounds([48.7,-7.8],[48.9,-5.4]), Bounds([48.7,-3.4],[48.9,2]),
+    Bounds([48.7,4],[48.9,7.8]),
+    Bounds([51.1,-7.8],[51.3,-5.4]), Bounds([51.1,-3.4],[51.3,2]),
+    Bounds([51.1,4],[51.3,7.8]),
+    Bounds([41.2,-0.1],[48.7,0.1]), Bounds([51.3,-0.1],[58.8,0.1]),
+  ]
+  public static let sofa = Bounds([41.5,-6.8],[42.7,-3.4])
+  public static let coffeeTable = Bounds([44,-5.4],[45.4,-4.4])
+  public static let kitchenCounter = Bounds([53,-7.65],[58.6,-6.65])
+  public static let kitchenIsland = Bounds([54,-4.7],[56,-3.8])
+  public static let furniture = [sofa,coffeeTable,kitchenCounter,kitchenIsland,bed,wardrobe,toilet,washbasin]
+  // Until a swimming controller is available, the pool edge is solid, so the
+  // walking controller cannot pretend the water is a walkable solid surface.
+  public static let poolEdge: [Bounds] = [
+    Bounds([51.9,10.9],[59.1,11.1]), Bounds([51.9,16.9],[59.1,17.1]),
+    Bounds([51.9,11.1],[52.1,16.9]), Bounds([58.9,11.1],[59.1,16.9]),
+  ]
+  public static let start = SIMD2<Float>(50,-14)
+  public static let wardrobeApproach = SIMD2<Float>(46.3,6.25)
+  public static let layout = StreetLayout(footprint: plot, buildings: walls + furniture + poolEdge,
+    playerStart: start, carStart: [2000,2000], goal: [2000,2000])
+
+  public static func isLayout(_ layout: StreetLayout) -> Bool { layout.footprint == plot }
+  public static func place(at p: SIMD2<Float>) -> String {
+    if !house.contains(p) { return p.y < -8 ? "Front garden" : "Backyard" }
+    if p.x < 48.7 { return p.y < 0 ? "Living room" : "Bedroom" }
+    if p.x > 51.3 { return p.y < 0 ? "Kitchen" : "Bathroom" }
+    return "Hall"
+  }
+}

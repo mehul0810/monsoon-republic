@@ -16,6 +16,9 @@ final class GameArgumentsTests: XCTestCase {
         }
         XCTAssertEqual(try GameArguments.parse([]), .play(intervalsURL: nil))
         XCTAssertEqual(try GameArguments.parse(["--meet-idris"]), .meetIdris)
+        XCTAssertEqual(try GameArguments.parse(["--full-world"]), .fullWorld)
+        XCTAssertEqual(try GameArguments.parse(["--bungalow-frames", "--output-dir", "frames"]), .bungalowFrames(outputDirectory:"frames"))
+        XCTAssertThrowsError(try GameArguments.parse(["--bungalow-frames", "--output-dir", ""]))
         XCTAssertThrowsError(try GameArguments.parse(["--meet-idris", "--record-presentation", "capture.txt"]))
         XCTAssertEqual(try GameArguments.parse(["--smoke"]), .smoke(outputDirectory: nil))
         XCTAssertEqual(try GameArguments.parse(["--doorway-qa"]), .doorwayQA(outputDirectory: nil))

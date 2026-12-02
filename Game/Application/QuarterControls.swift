@@ -89,6 +89,7 @@ struct QuarterSession {
   private(set) var physicsFailure: String?
   private let experimentalPhysics: Bool
   var input = QuarterInput()
+  private(set) var wardrobeDisplay: WardrobeDisplay?
   var yaw: Float = .pi / 2
   var shoulderView = true
   var zoomScale: Float = 1
@@ -183,7 +184,7 @@ struct QuarterSession {
   private(set) var devClockDelay: Float = 0
   private var householdGreetingAfter: [String: Float] = [:]
   /// Small fixture layouts retain their original always-present shopkeeper.
-  var devAtWork: Bool { layout.footprint != RegionalAtlas.bounds || householdLife.devAtWork }
+  var devAtWork: Bool { !KavyaBungalow.isLayout(layout) && (layout.footprint != RegionalAtlas.bounds || householdLife.devAtWork) }
   var encounters = Array(repeating: NeighborEncounter(), count: QuarterAdult.allCases.count)
   var cityClock: QuarterCityClock { QuarterCityClock(seconds: daylightSeconds) }
   private func seesPlayer(
@@ -442,10 +443,16 @@ struct QuarterSession {
          ?? (Bundle.main.object(forInfoDictionaryKey: "MonsoonExperimentalPhysics") as? Bool == true)) {
     self.layout = layout
     self.phoneAvailable = phoneAvailable
-    self.experimentalPhysics = experimentalPhysics
+    self.experimentalPhysics = experimentalPhysics && !KavyaBungalow.isLayout(layout)
     scene = StreetSimulation(layout: layout).snapshot
+    if KavyaBungalow.isLayout(layout) {
+      wardrobeDisplay = WardrobeDisplay()
+      yaw = .pi
+      facing = .pi
+      walkers = []
+    }
     scene.player.heading = facing
-    if experimentalPhysics {
+    if self.experimentalPhysics {
       do {
         physicsWorld = try QuarterPhysicsWorld(layout: layout, player: scene.player.position)
       } catch {
@@ -818,6 +825,7 @@ struct QuarterSession {
       message("Route restarted")
       return
     }
+    wardrobeDisplay?.advance(dt, player: scene.player.position, velocity: lastWalkVelocity)
     preparePhysics()
     defer { stepPhysics(dt) }
     if input.changeView {
@@ -887,7 +895,7 @@ struct QuarterSession {
               >= simd_distance(a,b)-0.0001
         }
     }
-    advanceNeighbors(dt)
+    if !KavyaBungalow.isLayout(layout) { advanceNeighbors(dt) }
     let jumpPressed = input.jump
     input.jump = false
     blindPosition += min(dt*1.55,max(-dt*1.55,(blindDown ? 1 : 0) - blindPosition))
