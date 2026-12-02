@@ -6,6 +6,8 @@ enum DistrictFrameStudy { case district, locomotion, hands }
 enum GameArguments: Equatable {
     case play(intervalsURL: URL?)
     case meetIdris
+    case fullWorld
+    case bungalowFrames(outputDirectory: String, fullResolution: Bool = false)
     case presentationReplay(intervalsURL: URL, visitDev: Bool = false)
     case windowSmoke(intervalsURL: URL?)
     case smoke(outputDirectory: String?)
@@ -17,11 +19,16 @@ enum GameArguments: Equatable {
     case districtFrames(outputDirectory: String, study: DistrictFrameStudy = .district)
     case materialQA(outputDirectory: String)
 
-    static let usage = "Usage: monsoon-republic [--meet-idris | --record-presentation NEW_FILE | --replay-presentation-4k NEW_FILE [--visit-dev] | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT [--profile-render-passes] | --compare-spatial-4k [--output-dir NEW_DIRECTORY] | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--trace | --coverage] [--output-dir NEW_DIRECTORY] | --regional-survey --output-dir NEW_DIRECTORY [--capture-pass-motion] | --district-frames --output-dir NEW_DIRECTORY | --locomotion-frames --output-dir NEW_DIRECTORY | --hand-motion-frames --output-dir NEW_DIRECTORY | --material-qa --output-dir NEW_DIRECTORY]"
+    static let usage = "Usage: monsoon-republic [--bungalow-frames --output-dir NEW_DIRECTORY | --bungalow-4k --output-dir NEW_DIRECTORY | --full-world | --meet-idris | --record-presentation NEW_FILE | --replay-presentation-4k NEW_FILE [--visit-dev] | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT [--profile-render-passes] | --compare-spatial-4k [--output-dir NEW_DIRECTORY] | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--trace | --coverage] [--output-dir NEW_DIRECTORY] | --regional-survey --output-dir NEW_DIRECTORY [--capture-pass-motion] | --district-frames --output-dir NEW_DIRECTORY | --locomotion-frames --output-dir NEW_DIRECTORY | --hand-motion-frames --output-dir NEW_DIRECTORY | --material-qa --output-dir NEW_DIRECTORY]"
 
     static func parse(_ args: [String]) throws -> GameArguments {
         switch args {
         case []: return .play(intervalsURL: nil)
+        case ["--full-world"]: return .fullWorld
+        case let a where a.count == 3 && a[0] == "--bungalow-frames" && a[1] == "--output-dir" && !a[2].isEmpty:
+            return .bungalowFrames(outputDirectory:a[2])
+        case let a where a.count == 3 && a[0] == "--bungalow-4k" && a[1] == "--output-dir" && !a[2].isEmpty:
+            return .bungalowFrames(outputDirectory:a[2], fullResolution:true)
         case ["--meet-idris"]: return .meetIdris
         case ["--window-smoke"]: return .windowSmoke(intervalsURL: nil)
         case ["--smoke"]: return .smoke(outputDirectory: nil)

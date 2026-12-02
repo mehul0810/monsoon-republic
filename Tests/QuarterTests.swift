@@ -80,6 +80,17 @@ final class QuarterTests: XCTestCase {
         }
     }
 
+    func testSelectedMasonryBakesOnlyRequestedFinish() throws {
+        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue()
+        else { throw XCTSkip("Metal unavailable") }
+        let shader = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
+        let library = try device.makeLibrary(source: String(contentsOf: shader, encoding: .utf8), options: nil)
+        let maps = try CityMaterials.bake(device: device, queue: queue, library: library,
+                                          requiredFinishes: [.limeRender])
+        XCTAssertEqual(Set(maps.keys), [.limeRender])
+        XCTAssertEqual(maps[.limeRender]?.width, 4096)
+    }
+
     func testReturnFromMarkerToShopAndRestart() throws {
         let layout = try DistrictLayout.loadQuarter()
         let room = try XCTUnwrap(layout.interiors[DistrictLayout.bootstrapRoomIndex])

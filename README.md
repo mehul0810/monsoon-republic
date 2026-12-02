@@ -1,14 +1,34 @@
 # Monsoon Republic
 
-Native macOS game project built on [AEGIS Engine](https://github.com/mehul0810/aegis-engine). The playable region spans 6,000 m east–west and 4,000 m north–south. Varsha Quarter remains its detailed 500 × 500 metre coastal district. The original bootstrap district remains available for regression tests.
+Native macOS game project built on [AEGIS Engine](https://github.com/mehul0810/aegis-engine). The default development scene is Kavya’s bungalow and its bounded front and back gardens. The preserved larger playable region spans 6,000 m east–west and 4,000 m north–south. Varsha Quarter remains its detailed 500 × 500 metre coastal district. The original bootstrap district remains available for regression tests.
 
 On Apple Silicon with macOS 14+ and Xcode/Swift 6:
 
     swift test
     swift run -c release monsoon-republic
     swift run -c release monsoon-republic --smoke
+    swift run -c release monsoon-republic --full-world
 
 The engine dependency is pinned to an exact remote revision in Package.swift; no adjacent checkout is necessary. Keep source checkouts adjacent when working on both, and update the checked-in revision and lockfile only after testing the candidate engine. GitHub-hosted CI is not enabled on this private game repository; verify changes locally before pushing.
+
+## Bungalow development scene
+
+The default launch starts Kavya in front of a single-storey home. Walk through the
+central hall to the living room, kitchen, bedroom and bathroom, or leave through
+the rear door to the pool garden. The pool rim is solid in this prototype;
+swimming and water entry are not implemented. R returns to the front garden.
+Face an interior room door and press E to open or close it. A moving door stops
+before reaching Kavya; move clear and press E to retry it. R resets doors to
+their open position. The game uses its existing movement and camera controls
+described below. The furnished structure and materials are a game-owned
+development scene, not finished production art. The wardrobe shows five original hanging fabric panel
+studies. Their limited simulation is not sewn, wearable clothing or realistic
+body/self-collision. The full regional route is preserved behind `--full-world`
+for separate testing.
+
+For fixed offscreen inspection views, run `monsoon-republic --bungalow-frames
+--output-dir NEW_DIRECTORY`. Use `--bungalow-4k` in place of `--bungalow-frames`
+for 3840 × 2160 images. These captures do not measure interactive frame rate.
 
 ## Varsha Quarter on Mac
 
@@ -45,7 +65,7 @@ For the private photo-cast playtest, launch the app with `--meet-idris` to start
 on foot at Sagar Harbour facing Idris. Press **E** to greet him, then step to
 one side to watch him walk to his covered work station. Rain wets the actors’
 clothes outside, and a few seconds under the roof lets you see them begin to dry.
-Opening the app normally starts in Varsha Quarter.
+Start the larger region with `--full-world`.
 
 Kavya uses baked V14 vertex poses for standing, walking, running, sprinting, crouching, squatting, jumping, landing, sitting, reaching for the door handle and working the tea tap.
 When you change direction on foot, her head turns toward the new path ahead of

@@ -59,7 +59,7 @@ final class QuarterPlayView: MTKView {
   }
   override func mouseDragged(with event: NSEvent) { mouseMoved(with: event) }
   override func keyDown(with event: NSEvent) {
-    if event.keyCode == 46, !replaysRoute, !event.isARepeat, event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
+    if event.keyCode == 46, !KavyaBungalow.isLayout(session.layout), !replaysRoute, !event.isARepeat, event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
       openMap?()
       return
     }
@@ -136,7 +136,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       withTitle: "Quit Monsoon Republic", action: #selector(NSApplication.terminate(_:)),
       keyEquivalent: "q")
     NSApp.mainMenu = menu
-    window.title = "Monsoon Republic · Varsha Quarter"
+    window.title = KavyaBungalow.isLayout(view.session.layout) ? "Monsoon Republic · Kavya’s Bungalow" : "Monsoon Republic · Varsha Quarter"
     window.minSize = NSSize(width: 660, height: 440)
     window.delegate = self
     window.acceptsMouseMovedEvents = true
@@ -336,6 +336,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     }
     let s = view.session
     let title =
+      KavyaBungalow.isLayout(s.layout) ? "Explore Kavya’s bungalow and garden" :
       idrisStart && s.restartCount == 0 ? "Meet Idris at Sagar Harbour" :
       objective.stage == .visitRoom && !s.scene.driving
       ? "Enter Varsha Tea under the teal awning"
@@ -367,8 +368,9 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     let phone = PhotoCastPreview.enabled && s.phoneIsHeld ? s.phoneReadout : nil
     let fallback = (s.eventTime > 0 ? s.event + "   ·   " : "")
       + (visitingCounter && s.teaFill < 1 ? "Try the copper tea urn, or return to the car" : title)
+    let homeEvent = KavyaBungalow.isLayout(s.layout) && s.eventTime > 0 && !s.event.isEmpty ? s.event : nil
     let text = s.physicsFailure != nil ? "Physics paused · R to restart"
-      : (boarding ?? spoken ?? phone ?? service ?? contextAction ?? fallback)
+      : (boarding ?? spoken ?? phone ?? service ?? homeEvent ?? contextAction ?? fallback)
     if summary.stringValue != text { summary.stringValue = text }
     let landmark =
       s.layout.interiors[QuarterLandmarks.hospital]?.bounds.contains(
@@ -376,7 +378,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       ? "Nira Hospital"
       : s.layout.interiors[QuarterLandmarks.tickets]?.bounds.contains(
         s.scene.player.position, margin: -0.28) == true ? "City Tickets" : RegionalAtlas.name(at: s.scene.driving ? s.scene.car.position : s.scene.player.position)
-    let place = InhabitedRooms.at(s.scene.controlledPose.position)?.name ?? landmark
+    let place = KavyaBungalow.isLayout(s.layout) ? KavyaBungalow.place(at:s.scene.player.position) : (InhabitedRooms.at(s.scene.controlledPose.position)?.name ?? landmark)
     let controls =
       s.cityClock.display + " · " + place + " · "
       + (boarding == nil ? help : "Mouse to look")
@@ -386,7 +388,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     let routeHint = guidance?.hint(at:observer,driving:s.scene.driving) ?? ""
     if directions.stringValue != routeHint { directions.stringValue = routeHint }
     directions.isHidden = routeHint.isEmpty
-    let visibleHint = replay == nil ? controls + " · M map" : "4K presentation replay · " + s.cityClock.display
+    let visibleHint = replay == nil ? controls + (KavyaBungalow.isLayout(s.layout) ? "" : " · M map") : "4K presentation replay · " + s.cityClock.display
     if hint.stringValue != visibleHint { hint.stringValue = visibleHint }
     guard slots.wait(timeout: .now()) == .success else { return }
     guard let drawable = nextDrawable(), let command = renderer.queue.makeCommandBuffer()

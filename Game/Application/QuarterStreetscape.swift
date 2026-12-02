@@ -33,6 +33,7 @@ struct QuarterStreetscape {
     case apartmentWindow = 34
     case sangamWallTile = 42
     case phoneScreen = 43
+    case bungalowOak = 48
     case wovenBamboo = 35
     case sangamTerrazzo = 41
   }

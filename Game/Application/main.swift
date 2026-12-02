@@ -18,19 +18,34 @@ do {
 }
 let isQuarter: Bool
 switch arguments {
-case .play, .meetIdris, .presentationReplay, .benchmark, .districtFrames, .regionalSurvey, .spatialComparison, .windowSmoke: isQuarter = true
+case .play, .fullWorld, .bungalowFrames, .meetIdris, .presentationReplay, .benchmark, .districtFrames, .regionalSurvey, .spatialComparison, .windowSmoke: isQuarter = true
 default: isQuarter = false
 }
 let layout = switch arguments {
 case .windowSmoke: try DistrictLayout.loadQuarterFixture()
+case .play, .bungalowFrames: KavyaBungalow.layout
 default: try isQuarter ? DistrictLayout.loadRegion() : DistrictLayout.loadBootstrap()
 }
 let pointLight = DistrictLayout.bootstrapPointLight(in: layout)
 let awning = try DistrictDecoration.roomAwning()
-let cameraOccluders = try DistrictDecoration.roomAwningCameraOccluders(for: awning)
-let decoration = try isQuarter ? DistrictDecoration.quarterArt() : DistrictDecoration.routeDecoration()
+let cameraOccluders = try KavyaBungalow.isLayout(layout) ? .empty : DistrictDecoration.roomAwningCameraOccluders(for: awning)
+let decoration = try KavyaBungalow.isLayout(layout) ? awning : (isQuarter ? DistrictDecoration.quarterArt() : DistrictDecoration.routeDecoration())
 let appearance = try isQuarter ? QuarterAppearance() : nil
 switch arguments {
+case .bungalowFrames(let path, let fullResolution):
+    do {
+        guard let appearance else { throw QuarterAppearance.Failure.invalidMaterial }
+        let start = ProcessInfo.processInfo.systemUptime
+        let renderer = try QuarterPlayRenderer(layout: layout, art: decoration, appearance: appearance, occluders: cameraOccluders)
+        let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
+        print(String(format: "Bungalow renderer initialization %.2f ms; masonry maps %d, logical mip bytes %d; device-reported allocation %llu bytes.",
+                     elapsed, renderer.masonryBudget.textures, renderer.masonryBudget.logicalBytes,
+                     renderer.device.currentAllocatedSize))
+        try BungalowQA.run(renderer:renderer,export:SmokeFrameExport(path:path),fullResolution:fullResolution)
+    } catch {
+        FileHandle.standardError.write(Data("Bungalow capture failed: \(error)\n".utf8))
+        exit(1)
+    }
 case .regionalSurvey(let path, _), .districtFrames(let path, _):
     let regional: Bool
     if case .regionalSurvey = arguments { regional = true } else { regional = false }
@@ -116,8 +131,9 @@ case .windowSmoke(let intervalsURL):
         print("Monsoon Republic window smoke failed: \(error). Use an unlocked Mac desktop session.")
         exit(1)
     }
-case .play, .meetIdris, .presentationReplay:
-    guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else {
+case .play, .fullWorld, .meetIdris, .presentationReplay:
+    let objectiveLayout = try KavyaBungalow.isLayout(layout) ? DistrictLayout.loadBootstrap() : layout
+    guard let room = objectiveLayout.interiors[DistrictLayout.bootstrapRoomIndex] else {
         print("The bootstrap district is missing its objective room.")
         exit(1)
     }
@@ -127,6 +143,8 @@ case .play, .meetIdris, .presentationReplay:
         switch arguments {
         case .play(let intervalsURL):
             QuarterPlayWindow.run(renderer: renderer, layout: layout, room: room, output: intervalsURL)
+        case .fullWorld:
+            QuarterPlayWindow.run(renderer: renderer, layout: layout, room: room, output: nil)
         case .meetIdris:
             let session = try IdrisPlaytestStart.session(layout)
             QuarterPlayWindow.run(renderer: renderer, layout: layout, room: room, output: nil,

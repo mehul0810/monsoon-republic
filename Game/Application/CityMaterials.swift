@@ -2,13 +2,15 @@ import Metal
 
 /// Shared linear height/pigment masks. Each facade uses a metric repeat with a full mip pyramid.
 enum CityMaterials {
-  static func bake(device: MTLDevice, queue: MTLCommandQueue, library: MTLLibrary) throws
+  static func bake(device: MTLDevice, queue: MTLCommandQueue, library: MTLLibrary,
+                   requiredFinishes: Set<QuarterStreetscape.Finish>? = nil) throws
     -> [QuarterStreetscape.Finish: MTLTexture] {
     guard let function = library.makeFunction(name: "cityMasonry") else { throw QuarterDrawError.allocation }
     let pipeline = try device.makeComputePipelineState(function: function)
     var maps = [QuarterStreetscape.Finish: MTLTexture]()
     let recipes: [(QuarterStreetscape.Finish, Int)] = [(.limeRender,4096),(.castConcrete,8192),(.firedBrick,16384)]
     for (finish, edge) in recipes {
+      if let requiredFinishes, !requiredFinishes.contains(finish) { continue }
       let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: edge, height: edge, mipmapped: true)
       descriptor.storageMode = .private
       descriptor.usage = [.shaderRead,.shaderWrite]
