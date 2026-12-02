@@ -78,42 +78,55 @@ extension RegionalSurvey {
   }
 
   /// Two short approaches from the open loading lane, using the normal follow cameras.
-  static func serviceBay(_ layout: StreetLayout,
+  static func serviceBay(_ layout: StreetLayout, vehicle: HarbourVehicle = .ambulance,
     sample: (QuarterSession, String) throws -> Void) throws {
-    let ambulance = try SagarAmbulance.load()
+    let catalog = try vehicle.load()
+    let fromEast: Float = vehicle == .ambulance ? 1 : -1
+    let label = vehicle == .ambulance ? "ambulance-" : "freight-"
     for driving in [false, true] {
       var state = QuarterSession(layout)
-      let bay = ambulance.parkedXZ
-      let heading = -Float.pi / 2
-      state.scene.car = Pose(position: bay + [13, 0], heading: heading)
-      state.scene.player = Pose(position: bay + [8, 0], heading: heading)
+      let bay = catalog.parkedXZ
+      let heading = -fromEast * Float.pi / 2
+      state.scene.car = Pose(position: bay + [fromEast * 13, 0], heading: heading)
+      state.scene.player = Pose(position: bay + [fromEast * 8, 0], heading: heading)
       state.scene.driving = driving
       state.yaw = heading
+      if vehicle == .freight && !driving {
+        // Standing on the lane edge, looking past the cab toward the container.
+        var viewer = state
+        viewer.scene.player.position = bay + [-7, -9]
+        viewer.yaw = atan2(7, -8)
+        viewer.scene.player.heading = viewer.yaw
+        try sample(viewer, "freight-cab-day")
+        viewer.daylightSeconds = 360
+        viewer.weather.advance(62)
+        try sample(viewer, "freight-cab-wet-dusk")
+      }
       let mode = driving ? "drive" : "walk"
-      let edge = ambulance.footprint.upper.x
+      let edge = fromEast > 0 ? catalog.footprint.upper.x : catalog.footprint.lower.x
       let extent: Float = driving ? 2.18 : 0.28
-      func gap() -> Float { state.scene.controlledPose.position.x - extent - edge }
+      func gap() -> Float { fromEast * (state.scene.controlledPose.position.x - edge) - extent }
       state.input.key(13, pressed: true)
       var sawApproach = false
       for _ in 0..<540 {
         state.advance(StreetSimulation.fixedStep)
         if !sawApproach && gap() < (driving ? 5 : 4) {
-          try sample(state, "ambulance-" + mode + "-day")
+          try sample(state, label + mode + "-day")
           var wet = state
           wet.daylightSeconds = 360
           wet.weather.advance(62)
-          try sample(wet, "ambulance-" + mode + "-wet-dusk")
+          try sample(wet, label + mode + "-wet-dusk")
           sawApproach = true
         }
       }
       guard sawApproach, (-0.002...0.12).contains(gap()) else {
-        throw Interrupted(description: "Ambulance " + mode + " clearance: " + String(gap()) + " m")
+        throw Interrupted(description: label + mode + " clearance: " + String(gap()) + " m")
       }
       state.input.key(13, pressed: false)
-      try sample(state, "ambulance-" + mode + "-contact")
+      try sample(state, label + mode + "-contact")
       state.input.key(1, pressed: true)
       for _ in 0..<240 { state.advance(StreetSimulation.fixedStep) }
-      guard gap() > 1 else { throw Interrupted(description: "Could not back away from the ambulance") }
+      guard gap() > 1 else { throw Interrupted(description: "Could not back away from " + vehicle.rawValue) }
     }
   }
 }
