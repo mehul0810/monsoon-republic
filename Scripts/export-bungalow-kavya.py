@@ -836,7 +836,10 @@ def main():
                         elif name == 'bendBackward': target = Vector((sign*0.29,0.07,0.99))
                         elif name == 'handsKnees': target = Vector((sign*0.23,-0.48,0.05))
                         elif side == 'L': target = Vector((0.24,-0.12,0.61))
-                        else: target = Vector((0.005,-0.473,0.458))
+                        else:
+                            # The notebook sits flat; approach its near edge
+                            # with the wrist raised above the cover.
+                            target = Vector((0.005,-0.453,0.504))
                         matrix.translation = matrix.translation.lerp(target,eased)
                         hand.matrix = matrix
                         if name == 'bookReach' and side == 'R':
