@@ -2,10 +2,14 @@ import AegisAssets
 import AegisCore
 import Foundation
 
-/// Parked nose toward −Z. Each vehicle has one shipped source for its render and collision fit.
-package enum HarbourVehicle: String, CaseIterable {
+/// Local mesh noses point toward −Z. Each vehicle has one shipped source for its render and collision fit.
+package enum ParkedVehicle: String, CaseIterable {
     case ambulance = "SagarAmbulance"
     case freight = "SagarContainerHauler"
+
+    case cityBus = "WestStationBus"
+
+    package enum Facing: String, Decodable { case north, east }
 
     package struct Envelope: Decodable {
         package let min, max: SIMD3<Float>
@@ -13,14 +17,20 @@ package enum HarbourVehicle: String, CaseIterable {
 
     package struct Catalog: Decodable {
         package let parkedXZ: SIMD2<Float>
+        private let facing: Facing?
+        package var yaw: Float { facing == .east ? -.pi / 2 : 0 }
+        package func worldXZ(_ local: SIMD3<Float>) -> SIMD2<Float> {
+            parkedXZ + (facing == .east ? SIMD2(-local.z, local.x) : SIMD2(local.x, local.z))
+        }
+
         package let wheels: [SIMD3<Float>]
         package let wheelRadius: Float
         package let contactBox, clearanceBox: Envelope
         fileprivate let body, wheel: String
 
         package var footprint: Bounds {
-            Bounds(parkedXZ + SIMD2(contactBox.min.x, contactBox.min.z),
-                   parkedXZ + SIMD2(contactBox.max.x, contactBox.max.z))
+            let a = worldXZ(contactBox.min), b = worldXZ(contactBox.max)
+            return Bounds([min(a.x,b.x), min(a.y,b.y)], [max(a.x,b.x), max(a.y,b.y)])
         }
     }
 

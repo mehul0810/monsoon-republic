@@ -5,8 +5,8 @@ import XCTest
 
 final class SagarFreightTests: XCTestCase {
   func testContainerRigFitsTheYardAndKeepsTheLoadingLaneOpen() throws {
-    let catalog = try HarbourVehicle.freight.load()
-    let meshes = try HarbourVehicle.freight.meshes(catalog)
+    let catalog = try ParkedVehicle.freight.load()
+    let meshes = try ParkedVehicle.freight.meshes(catalog)
     let layout = try DistrictLayout.loadRegion()
     let envelope = catalog.clearanceBox
     XCTAssertEqual(envelope.max.z - envelope.min.z, 10.996, accuracy: 0.002)

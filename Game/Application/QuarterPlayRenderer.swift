@@ -265,13 +265,13 @@ final class QuarterPlayRenderer {
   private var spatialContactTargets: ContactTargets?
   private var district: [PlayDraw] = [], avatar: [PlayDraw] = [], body: [PlayDraw] = [], steeringWheel: [PlayDraw] = [],
     door: [PlayDraw] = [], wheels: [PlayDraw] = []
-  private struct ParkedVehicle {
+  private struct ParkedVehicleDraws {
     let body, wheel: [PlayDraw]
     let transform: simd_float4x4
     let wheelTransforms: [simd_float4x4]
     let sector: RegionalAtlas.Sector
   }
-  private var parkedVehicles: [ParkedVehicle] = []
+  private var parkedVehicles: [ParkedVehicleDraws] = []
   private var furnishedRooms: [String: [PlayDraw]] = [:]
   private var patilBlind: [PlayDraw] = []
   private var nearbyFurnishings: [PlayDraw] = []
@@ -602,13 +602,13 @@ final class QuarterPlayRenderer {
     door = try draws(DistrictDecoration.authoredMesh("quarter-door"), car: true)
     wheels = try draws(DistrictDecoration.authoredMesh("quarter-wheel"))
     if layout.footprint == RegionalAtlas.bounds {
-      parkedVehicles = try HarbourVehicle.allCases.map { vehicle in
+      parkedVehicles = try ParkedVehicle.allCases.map { vehicle in
         let catalog = try vehicle.load()
         let meshes = try vehicle.meshes(catalog)
         let point = catalog.parkedXZ
-        let model = translate([point.x, RegionalAtlas.surface(point), point.y])
+        let model = translate([point.x, RegionalAtlas.surface(point), point.y]) * rotate(catalog.yaw, [0,1,0])
         let cell = (point - RegionalAtlas.bounds.lower) / RegionalAtlas.sectorSize
-        return try ParkedVehicle(
+        return try ParkedVehicleDraws(
           body: draws(meshes.body), wheel: draws(meshes.wheel), transform: model,
           wheelTransforms: catalog.wheels.map { center in
             model * translate(center) * rotate(center.x < 0 ? .pi : 0, [0, 1, 0])

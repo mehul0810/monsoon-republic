@@ -11,13 +11,13 @@ import simd
 
 final class SagarAmbulanceTests: XCTestCase {
   typealias V = SIMD3<Float>
-  func load() throws -> (HarbourVehicle.Catalog, SceneMesh, SceneMesh) {
-    let catalog = try HarbourVehicle.ambulance.load()
-    let meshes = try HarbourVehicle.ambulance.meshes(catalog)
+  func load() throws -> (ParkedVehicle.Catalog, SceneMesh, SceneMesh) {
+    let catalog = try ParkedVehicle.ambulance.load()
+    let meshes = try ParkedVehicle.ambulance.meshes(catalog)
     return (catalog, meshes.body, meshes.wheel)
   }
 
-  func contains(_ box: HarbourVehicle.Envelope, _ point: V) -> Bool {
+  func contains(_ box: ParkedVehicle.Envelope, _ point: V) -> Bool {
     (0..<3).allSatisfy { point[$0] >= box.min[$0] - 0.0001 && point[$0] <= box.max[$0] + 0.0001 }
   }
 

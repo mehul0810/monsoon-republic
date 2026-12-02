@@ -78,7 +78,7 @@ extension RegionalSurvey {
   }
 
   /// Two short approaches from the open loading lane, using the normal follow cameras.
-  static func serviceBay(_ layout: StreetLayout, vehicle: HarbourVehicle = .ambulance,
+  static func serviceBay(_ layout: StreetLayout, vehicle: ParkedVehicle = .ambulance,
     sample: (QuarterSession, String) throws -> Void) throws {
     let catalog = try vehicle.load()
     let fromEast: Float = vehicle == .ambulance ? 1 : -1

@@ -9,7 +9,7 @@ public struct CityFootways: Sendable {
     }
     /// Shared by city UI, commute planning and scenery for the checked-in city.
     public static let shared: CityFootways? = {
-        guard let layout = try? DistrictLayout.loadQuarter() else { return nil }
+        guard let layout = try? DistrictLayout.loadRegion() else { return nil }
         return CityFootways(layout: layout)
     }()
     private static let lower = -249

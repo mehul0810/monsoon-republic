@@ -1,0 +1,59 @@
+{
+  "id": "west-station-city-bus",
+  "role": "parked city bus",
+  "facing": "east",
+  "noseAxis": "-Z",
+  "parkedXZ": [
+    -150,
+    -20
+  ],
+  "body": "body.mesh.json",
+  "wheel": "wheel.mesh.json",
+  "wheelRadius": 0.465,
+  "wheels": [
+    [
+      -1.064,
+      0.465,
+      -2.79
+    ],
+    [
+      1.064,
+      0.465,
+      -2.79
+    ],
+    [
+      -1.064,
+      0.465,
+      2.72
+    ],
+    [
+      1.064,
+      0.465,
+      2.72
+    ]
+  ],
+  "contactBox": {
+    "min": [
+      -1.279,
+      0,
+      -5.3775
+    ],
+    "max": [
+      1.24,
+      3.2705,
+      5.27
+    ]
+  },
+  "clearanceBox": {
+    "min": [
+      -1.483,
+      0,
+      -5.3775
+    ],
+    "max": [
+      1.483,
+      3.2705,
+      5.27
+    ]
+  }
+}
