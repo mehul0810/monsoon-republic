@@ -85,6 +85,12 @@ struct QuarterSession {
   let layout: StreetLayout
   var scene: SceneSnapshot
   var bungalowDoors = BungalowDoors()
+  private(set) var homePerformance = BungalowCharacterPerformance()
+  private struct HomeBasinApproach {
+    static let stance = SIMD2<Float>(53.45, 6.66)
+    var crossing = false
+  }
+  private var homeBasinApproach: HomeBasinApproach?
   private(set) var bungalowActivities = BungalowActivities()
   var physicsCrate = QuarterPhysicsCrate()
   private(set) var physicsWorld: QuarterPhysicsWorld?
@@ -540,6 +546,8 @@ struct QuarterSession {
   }
   mutating func focusLost() {
     input.loseFocus()
+    homeBasinApproach = nil
+    homePerformance.interrupt()
     suppressPendingGlance = false
     upperBody = QuarterUpperBody()
     greetingLook = nil
@@ -717,7 +725,7 @@ struct QuarterSession {
 
   var interaction: Interaction {
     if KavyaBungalow.isLayout(layout) {
-      guard transfer == nil, jumpHeight == 0 else { return .unavailable("") }
+      guard transfer == nil, jumpHeight == 0, homeBasinApproach == nil else { return .unavailable("") }
       let player = scene.player.position
       let door = bungalowDoors.candidate(player: player, facing: yaw)
       if let fixture = BungalowActivities.candidate(player: player, yaw: yaw, doors: bungalowDoors),
@@ -775,11 +783,33 @@ struct QuarterSession {
     return .enter
   }
   private mutating func interact() {
+    if homeBasinApproach != nil {
+      homeBasinApproach = nil
+      return
+    }
     switch interaction {
-    case .bungalowDoor(let room, _):
+    case .bungalowDoor(let room, let opening):
+      let delta = room.threshold - scene.player.position
+      facing = atan2(delta.x, -delta.y)
+      scene.player.heading = facing
+      homePerformance.beginDoor(room, opening: opening, player: scene.player.position,
+                                progress: bungalowDoors.progress(room))
       bungalowDoors.toggle(room)
     case .bungalowFixture(let fixture, _):
-      bungalowActivities.use(fixture)
+      if fixture == .basin {
+        guard clearWalk(HomeBasinApproach.stance, height: 1.66) else {
+          message("Move clear of the basin, then press E")
+          return
+        }
+        homePerformance.interrupt()
+        homeBasinApproach = HomeBasinApproach()
+      } else {
+        let delta = fixture.point - scene.player.position
+        facing = atan2(delta.x, -delta.y)
+        scene.player.heading = facing
+        homePerformance.beginReach()
+        bungalowActivities.use(fixture)
+      }
     case .patilBlind(let lower):
       blindDown = lower
       message(lower ? "Blind lowered" : "Blind raised")
@@ -918,6 +948,7 @@ struct QuarterSession {
     if KavyaBungalow.isLayout(layout) {
       bungalowActivities.advance(dt)
       if let blocked = bungalowDoors.advance(dt, player: scene.player.position) {
+        homePerformance.doorBlocked(blocked)
         message("\(blocked.name.capitalized) door blocked · Move clear, then press E")
       }
     }
@@ -1042,6 +1073,10 @@ struct QuarterSession {
         return
       }
     }
+    if homeBasinApproach != nil && (input.axes != .zero || input.turn != 0 || input.crouch
+      || input.squat || jumpPressed || jumpHeight > 0) {
+      homeBasinApproach = nil
+    }
     advanceGreetingGesture(dt, jumped:jumpPressed)
     advancePhone(dt, jumped:jumpPressed)
     yaw += input.turn * dt * 2
@@ -1081,7 +1116,15 @@ struct QuarterSession {
     let requested = wish * speed
     let motion: SIMD2<Float>
     aligningToTap = canServeTea && input.serveTea && teaFill < 1
-    if aligningToTap {
+    if var approach = homeBasinApproach {
+      let position = scene.player.position
+      if abs(position.y - HomeBasinApproach.stance.y) < 0.01 { approach.crossing = true }
+      homeBasinApproach = approach
+      let destination = approach.crossing ? HomeBasinApproach.stance :
+        SIMD2<Float>(position.x, HomeBasinApproach.stance.y)
+      let delta = destination - position
+      motion = delta / max(dt, simd_length(delta) / 0.9)
+    } else if aligningToTap {
       let delta = Self.servingStance - scene.player.position
       // The interaction must stop exactly at the handle alignment point.
       motion = delta / max(dt, simd_length(delta) / 0.84)
@@ -1165,6 +1208,31 @@ struct QuarterSession {
       facing += min(8 * dt, max(-8 * dt, diff))
     }
     scene.player = Pose(position: p, heading: facing)
+    if let approach = homeBasinApproach {
+      if wasBlocked {
+        homeBasinApproach = nil
+        message("Basin approach blocked · Move clear, then press E")
+      } else if approach.crossing && simd_distance(p, HomeBasinApproach.stance) < 0.01 {
+        homeBasinApproach = nil
+        // Face squarely toward the counter; the slight lateral offset aligns
+        // the authored wash pose with the stream.
+        let targetFacing: Float = .pi
+        if BungalowActivities.candidate(player: p, yaw: targetFacing, doors: bungalowDoors) == .basin,
+           bungalowActivities.action(for: .basin) != nil {
+          facing = targetFacing
+          scene.player.heading = facing
+          lastWalkVelocity = .zero
+          homePerformance.beginWashHands()
+          bungalowActivities.use(.basin)
+        }
+      }
+    }
+    if KavyaBungalow.isLayout(layout) {
+      homePerformance.advance(dt, velocity: lastWalkVelocity, facing: facing,
+                              crouch: crouch, squat: squat, jumpPhase: max(0, legPosePhase),
+                              interrupted: input.axes != .zero || input.turn != 0 || input.crouch
+                                || input.squat || jumpPressed || jumpHeight > 0)
+    }
     // The held handset sits to Kavya's right and below her eyes. Match the
     // signed speaker-angle convention and let the existing neck and head
     // dampers carry the glance into and out of the phone pose.

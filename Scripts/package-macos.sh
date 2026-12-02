@@ -49,6 +49,18 @@ if [[ $# == 4 ]]; then
     done
     skeletal=true
 fi
+# The home pack is a local derivative of the artist's Blender file. Copy only
+# the single compiled runtime asset, independently of the regional player pack.
+home_pack=${MONSOON_PACKAGE_KAVYA_HOME:-}
+if [[ -n "$home_pack" ]]; then
+    home_file="$home_pack/kavya-home.bin"
+    [[ -f "$home_file" && ! -L "$home_file" && -s "$home_file" ]] || {
+        echo "The compiled Kavya home character is missing." >&2; exit 2;
+    }
+    [[ "$(head -c 8 "$home_file")" == "KAVYAH01" && "$(stat -f %z "$home_file")" -le 268435456 ]] || {
+        echo "The Kavya home character has an invalid header or exceeds its size limit." >&2; exit 2;
+    }
+fi
 # Each row records a distributable build. Validate the history before creating anything.
 versions="$(dirname "$0")/../Configuration/game-versions.tsv"
 metadata=$(LC_ALL=C awk '
@@ -93,6 +105,10 @@ if [[ "$skeletal" == true ]]; then
     bundle_identifier=com.monsoonrepublic.varsha.skeletal
     display_name="Monsoon Republic Skeletal Fit Playtest"
 fi
+if [[ -n "$home_pack" ]]; then
+    bundle_identifier=com.monsoonrepublic.kavya.home
+    display_name="Monsoon Republic"
+fi
 [[ "$(lipo -archs "$products/monsoon-republic")" == arm64 ]]
 mkdir -m 700 "$destination"
 app="$destination/Monsoon Republic.app"
@@ -113,6 +129,10 @@ if [[ "$skeletal" == true ]]; then
     for file in "${rig_files[@]}"; do
         install -m 644 "$rig_pack/$file" "$app/Contents/Resources/KavyaSkeleton/$file"
     done
+fi
+if [[ -n "$home_pack" ]]; then
+    install -d -m 755 "$app/Contents/Resources/KavyaHome"
+    install -m 644 "$home_file" "$app/Contents/Resources/KavyaHome/kavya-home.bin"
 fi
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

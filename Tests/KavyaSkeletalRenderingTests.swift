@@ -16,7 +16,7 @@ final class KavyaSkeletalRenderingTests: XCTestCase {
       device const float4 *greeting [[buffer(6)]], device const float4 *phone [[buffer(7)]],
       device const SkeletalInfluence *skin [[buffer(8)]], constant float4x4 *palette [[buffer(9)]],
       device float4 *out [[buffer(10)]]) {
-      out[0] = float4(placed(0,v,u,poses,fit,weights,joints,greeting,phone,skin,palette).world,1);
+      out[0] = float4(placed(0,v,u,poses,fit,weights,joints,greeting,phone,skin,palette,poses,poses).world,1);
     }
     """
     let library = try device.makeLibrary(source: source + "\n" + probe, options: nil)

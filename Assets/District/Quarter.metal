@@ -108,9 +108,14 @@ void upperBody(thread float3 &p, thread float3 &n, float2 weights,
 VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const PackedPose *poses,
                  constant FootFit &fit,device const uchar *legWeights,constant PlayerJointUniform &joints,
                  device const float4 *greeting,device const float4 *phoneSkin,
-                 device const SkeletalInfluence *skin,constant float4x4 *palette) {
+                 device const SkeletalInfluence *skin,constant float4x4 *palette,
+                 device const PackedPose *homeA,device const PackedPose *homeB) {
     Vtx a=v[id];float3 p=a.p.xyz,n=a.n.xyz;
-    if(u.skeletal.x>0.5) {
+    if(u.skeletal.y>0.5) {
+        p=mix(float3(homeA[id].pos),float3(homeB[id].pos),u.skeletal.z)*.001;
+        float3 normal=mix(float3(homeA[id].norm),float3(homeB[id].norm),u.skeletal.z)/32767.;
+        n=dot(normal,normal)>1e-8 ? normalize(normal) : float3(0.,1.,0.);
+    } else if(u.skeletal.x>0.5) {
         SkeletalInfluence influence=skin[id];
         float4x4 matrix=palette[influence.joints.x]*influence.weights.x
             +palette[influence.joints.y]*influence.weights.y
@@ -353,8 +358,9 @@ vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffe
                             device const float4 *greeting [[buffer(6)]],
                             device const float4 *phoneSkin [[buffer(7)]],
                             device const SkeletalInfluence *skin [[buffer(8)]],
-                            constant float4x4 *palette [[buffer(9)]]) {
-    return placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette);
+                            constant float4x4 *palette [[buffer(9)]],
+                            device const PackedPose *homeA [[buffer(10)]],device const PackedPose *homeB [[buffer(11)]]) {
+    return placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette,homeA,homeB);
 }
 vertex float4 quarterShadow(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
                             constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]],
@@ -363,8 +369,9 @@ vertex float4 quarterShadow(uint id [[vertex_id]],device const Vtx *v [[buffer(0
                             device const float4 *greeting [[buffer(6)]],
                             device const float4 *phoneSkin [[buffer(7)]],
                             device const SkeletalInfluence *skin [[buffer(8)]],
-                            constant float4x4 *palette [[buffer(9)]]) {
-    return placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette).light;
+                            constant float4x4 *palette [[buffer(9)]],
+                            device const PackedPose *homeA [[buffer(10)]],device const PackedPose *homeB [[buffer(11)]]) {
+    return placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette,homeA,homeB).light;
 }
 vertex float4 quarterContactDepth(uint id [[vertex_id]], device const Vtx *v [[buffer(0)]],
                                   constant Uniforms &u [[buffer(1)]], device const PackedPose *poses [[buffer(2)]],
@@ -373,8 +380,9 @@ vertex float4 quarterContactDepth(uint id [[vertex_id]], device const Vtx *v [[b
                             device const float4 *greeting [[buffer(6)]],
                             device const float4 *phoneSkin [[buffer(7)]],
                             device const SkeletalInfluence *skin [[buffer(8)]],
-                            constant float4x4 *palette [[buffer(9)]]) {
-    return placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette).position;
+                            constant float4x4 *palette [[buffer(9)]],
+                            device const PackedPose *homeA [[buffer(10)]],device const PackedPose *homeB [[buffer(11)]]) {
+    return placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette,homeA,homeB).position;
 }
 // Static scan geometry shares one vertex/index pair for all placements of each rock.
 vertex VertexOut quarterRockVertex(uint id [[vertex_id]], uint instance [[instance_id]],

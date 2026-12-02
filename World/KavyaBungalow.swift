@@ -19,7 +19,7 @@ public enum KavyaBungalow {
     Bounds([x - 0.25, 7.075], [x + 0.25, 7.625])
   }
   public static let toilet = Bounds([56.7, 5.8], [57.65, 7.2])
-  public static let washbasin = Bounds([53.0, 7.0], [54.3, 7.7])
+  public static let washbasin = Bounds([53.0, 6.95], [54.3, 7.7])
   public static let showerScreen = Bounds([57.6, 5.32], [58.80, 5.36])
 
   /// The rear bedroom opening leads through a private vestibule to the bathroom.

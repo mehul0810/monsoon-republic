@@ -107,7 +107,7 @@ struct BungalowActivities {
     case .cooktop: cooking == .heating ? "Turn off cooktop" : cooking == .cooked ? "Clear pan" : "Fry an egg"
     case .bed: bedMade ? "Fold back the bed runner" : "Lay out the bed runner"
     case .wardrobe: wardrobePanelShifted ? "Slide wardrobe panel right" : "Slide wardrobe panel left"
-    case .basin: washSeconds == 0 ? "Run bathroom tap" : nil
+    case .basin: washSeconds == 0 ? "Wash hands" : nil
     case .toilet: flushSeconds == 0 ? "Flush toilet" : nil
     case .shower: showerOn ? "Turn off shower" : "Run shower"
     default: nil

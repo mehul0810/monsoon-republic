@@ -256,12 +256,12 @@ extension QuarterStreetscape {
     }
     // Join the rectangular counter to the oval bowl without gaps at the corners.
     let rimColor: V3 = [0.95,0.95,0.92]
-    let sinkCenter: V3 = [53.65,0.89,7.30]
+    let sinkCenter: V3 = [53.65,0.89,7.20]
     for segment in 0..<24 {
       func points(_ angle: Float) -> (V3,V3) {
         let dir = SIMD2(cos(angle),sin(angle))
         let oval = dir * SIMD2<Float>(0.45,0.23)
-        let edge = dir / max(abs(dir.x),abs(dir.y)) * SIMD2<Float>(0.58,0.30)
+        let edge = dir / max(abs(dir.x),abs(dir.y)) * SIMD2<Float>(0.58,0.25)
         return (sinkCenter + V3(oval.x,0,oval.y), sinkCenter + V3(edge.x,0,edge.y))
       }
       let (a,b) = points(Float(segment) * .pi / 12)
@@ -269,13 +269,26 @@ extension QuarterStreetscape {
       s.quad(b,a,c,d,.bungalowCeramic,rimColor)
       s.quad(d,d - [0,0.13,0],b - [0,0.13,0],b,.bungalowCeramic,rimColor)
     }
-    s.bungalowRoundedBox([53.65,1.01,7.59],[0.065,0.28,0.065],radius:0.022,
+    s.box([53.65,0.825,7.56],[1.16,0.13,0.22],.bungalowCeramic,rimColor)
+    s.bungalowRoundedBox([53.65,1.08,7.52],[0.065,0.28,0.065],radius:0.022,
                          finish:.metal,color:brass)
-    s.bungalowRoundedBox([53.65,1.13,7.455],[0.055,0.055,0.294],radius:0.022,
+    s.bungalowRoundedBox([53.65,1.22,7.28],[0.055,0.055,0.48],radius:0.022,
                          finish:.metal,color:brass)
     ceramicBowl(sinkCenter,[0.45,0.23],[0.33,0.16],0.76,rimColor)
-    s.box([53.65,0.789,7.30],[0.33,0.014,0.15],.bungalowCeramic,rimColor)
-    s.box([53.65,0.798,7.30],[0.044,0.004,0.044],.metal,[0.25,0.27,0.27])
+    // Close the entire ellipse at the bottom of the bowl. Slope the ceramic
+    // gently from its seam down to the circular metal drain.
+    let drain = V3(sinkCenter.x,0.783,sinkCenter.z)
+    for index in 0..<24 {
+      let a = Float(index)*2 * .pi/24, b = Float(index+1)*2 * .pi/24
+      func bottom(_ angle: Float) -> V3 {
+        [drain.x+0.33*0.56*cos(angle),0.795,drain.z+0.16*0.56*sin(angle)]
+      }
+      func lip(_ angle: Float) -> V3 { drain + V3(cos(angle)*0.022,0,sin(angle)*0.022) }
+      s.quad(bottom(a),lip(a),lip(b),bottom(b),.bungalowCeramic,rimColor)
+      for p in [drain,lip(b),lip(a)] {
+        s.batches[.metal,default:[]].append(QuarterVertex(p,[0,1,0],[0,0],[0.31,0.30,0.27]))
+      }
+    }
     // Oval glass and concentric rings remain in front of the tile surface.
     // The softly lit outer ring is separate from the brushed brass trim.
     for segment in 0..<48 {

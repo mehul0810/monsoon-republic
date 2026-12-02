@@ -14,9 +14,10 @@ The engine dependency is pinned to an exact remote revision in Package.swift; no
 ## Bungalow development scene
 
 The default launch starts Kavya in front of a single-storey home. Walk through the
-central hall to the living room, kitchen, bedroom and bathroom, or leave through
-the rear door to the pool garden. The pool rim is solid in this prototype;
-swimming and water entry are not implemented. R returns to the front garden.
+central hall to the living room, kitchen or bedroom. The en-suite opens from
+the private vestibule beside the bed. Both the vestibule and the living room
+have routes to the pool garden. The pool rim is solid in this prototype;
+swimming and water entry are not implemented.
 Approach and face a door or fixture, then press **E** when its action appears.
 A door stops if Kavya is in its way. Move clear and press **E** to retry it.
 Each room has a light switch beside its door. **R** returns Kavya to the front
@@ -27,12 +28,17 @@ garden and resets the doors and fixtures.
 | Living room | Turn the TV on or off |
 | Kitchen | Run the tap, fry an egg, cancel cooking, or clear the finished pan |
 | Bedroom | Lay out or fold the bed runner, and slide the wardrobe panel |
-| Bathroom | Run the basin tap, flush the toilet, or switch the shower on or off |
+| Bathroom | Wash hands at the basin, flush the toilet, or switch the shower on or off |
 
-These actions animate or change the fixtures. Character hand contact, clothing
-changes and swimming remain outside the current interaction set. The wardrobe
-contains five hanging fabric studies with limited simulation. Start the original
-regional route with `--full-world`.
+The private Blender character pack gives Kavya authored movement, push, pull,
+reach and handwashing animations in the bungalow. The wardrobe has six hanging
+garments with cloth simulation. The regional route is available with `--full-world`.
+
+To rebuild the private player, open the artist’s `Kavya.blend` in background
+Blender using the command in `Scripts/export-bungalow-kavya.py`. Set
+`MONSOON_KAVYA_HOME` to the exported directory for a development run, or
+`MONSOON_PACKAGE_KAVYA_HOME` when running `Scripts/package-macos.sh` to include
+the pack in a local app. Checkouts without the pack use the bundled character.
 
 For offscreen room and fixture inspection images, run
 `monsoon-republic --bungalow-frames --output-dir NEW_DIRECTORY`. Use

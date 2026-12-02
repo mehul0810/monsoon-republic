@@ -5,7 +5,7 @@ import simd
 
 /// Offscreen same-build inspection views; these do not replace a native playtest.
 enum BungalowQA {
-  enum Failure: Error { case gpu, blank, fixture(BungalowActivities.Fixture) }
+  enum Failure: Error { case gpu, blank, fixture(BungalowActivities.Fixture), character(String) }
   struct FixtureView {
     let fixture: BungalowActivities.Fixture
     let name: String
@@ -114,9 +114,56 @@ enum BungalowQA {
       if shot.fixture == .wardrobe {
         for _ in 0..<40 { session.advance(StreetSimulation.fixedStep) }
       }
+      if shot.fixture == .basin {
+        for _ in 0..<180 {
+          if session.bungalowActivities.washSeconds > 0 { break }
+          session.advance(StreetSimulation.fixedStep)
+        }
+        guard session.bungalowActivities.washSeconds > 0 else { throw Failure.fixture(.basin) }
+      }
       try frame(session,shot.name+"-after",view:shot.view)
     }
+    var performanceFrames = 0
+    // Verify what the actual draw pass sampled, including the pose after an E
+    // action. A pack-free development build continues to exercise the usual views.
+    if renderer.sampledHomeClip != nil {
+      func capture(_ session: QuarterSession, _ expected: String, _ label: String,
+                   _ eye: SIMD3<Float>, _ target: SIMD3<Float>) throws {
+        try frame(session,label,view:.init(eye:eye,target:target))
+        guard renderer.sampledHomeClip == expected else { throw Failure.character(expected) }
+        performanceFrames += 1
+      }
+      var player = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+      player.scene.player.position = [46.73,4.88]
+      player.facing = 0
+      player.yaw = 0
+      let front = V3(46.73,1.40,1.85), focus = V3(46.73,1.04,4.88)
+      try capture(player,"idle","kavya-idle",front,focus)
+      player.input.key(13,pressed:true)
+      for _ in 0..<26 { player.advance(StreetSimulation.fixedStep) }
+      player.input.key(13,pressed:false)
+      try capture(player,"walk","kavya-walk",front,focus)
+
+      let sink = BungalowActivities.Fixture.basin
+      face(sink,from:[53.65,6.11],in:&player)
+      player.advance(StreetSimulation.fixedStep)
+      player.input.key(14,pressed:true)
+      player.advance(StreetSimulation.fixedStep)
+      player.input.key(14,pressed:false)
+      for _ in 0..<180 {
+        if player.bungalowActivities.washSeconds > 0 { break }
+        player.advance(StreetSimulation.fixedStep)
+      }
+      guard player.bungalowActivities.washSeconds > 0 else { throw Failure.fixture(.basin) }
+      let washEye = V3(55.40,1.48,6.34), washTarget = V3(53.56,1.10,7.01)
+      for _ in 0..<36 { player.advance(StreetSimulation.fixedStep) }
+      try capture(player,"washHands","kavya-wash-early",washEye,washTarget)
+      for _ in 0..<40 { player.advance(StreetSimulation.fixedStep) }
+      try capture(player,"washHands","kavya-wash",washEye,washTarget)
+      for _ in 0..<48 { player.advance(StreetSimulation.fixedStep) }
+      try capture(player,"washHands","kavya-wash-late",washEye,washTarget)
+    }
     let budget = renderer.regionalBudget
-    print("Bungalow: rendered \(shots.count+4+2*fixtureViews.count) scripted offscreen views at \(width)×\(height) on \(renderer.device.name), including fixture actions; regional sectors resident: \(budget.sectors).")
+    print("Bungalow: rendered \(shots.count+4+2*fixtureViews.count+performanceFrames) scripted offscreen views at \(width)×\(height) on \(renderer.device.name), including fixture actions; regional sectors resident: \(budget.sectors).")
   }
 }

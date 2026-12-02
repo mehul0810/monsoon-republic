@@ -14,6 +14,13 @@ final class BungalowActivitiesTests: XCTestCase {
     session.input.key(14, pressed: false)
   }
 
+  private func waitForBasin(_ session: inout QuarterSession) {
+    for _ in 0..<180 {
+      if session.bungalowActivities.washSeconds > 0 { return }
+      session.advance(StreetSimulation.fixedStep)
+    }
+  }
+
   func testEachFixtureTriggersFromItsApproachAndIgnoresFacingAway() throws {
     XCTAssertEqual(Set(BungalowQA.fixtureViews.map(\.fixture)), Set(BungalowActivities.Fixture.allCases))
     for shot in BungalowQA.fixtureViews {
@@ -30,6 +37,7 @@ final class BungalowActivitiesTests: XCTestCase {
       }
       XCTAssertEqual(selected, shot.fixture)
       pressE(&session)
+      if selected == .basin { waitForBasin(&session) }
       let state = session.bungalowActivities
       XCTAssertNotEqual(state.action(for: selected), action)
       if let index = selected.lightIndex {
@@ -63,6 +71,7 @@ final class BungalowActivitiesTests: XCTestCase {
       try approach(fixture)
       let action = try XCTUnwrap(session.bungalowActivities.action(for: fixture))
       pressE(&session)
+      if fixture == .basin { waitForBasin(&session) }
       XCTAssertNil(session.bungalowActivities.action(for: fixture))
       for _ in 0..<190 { session.advance(StreetSimulation.fixedStep) }
       XCTAssertEqual(session.bungalowActivities.action(for: fixture), action)

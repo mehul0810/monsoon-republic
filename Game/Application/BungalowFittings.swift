@@ -67,7 +67,7 @@ enum BungalowFitting: CaseIterable {
     case .kitchenWater:
       jet(from:[53.70,1.31,-7.26],to:[53.70,0.898,-7.26],radius:0.012)
     case .basinWater:
-      jet(from:[53.65,1.10,7.31],to:[53.65,0.83,7.31],radius:0.011)
+      jet(from:[53.65,1.19,7.04],to:[53.65,0.83,7.04],radius:0.011)
     case .showerWater:
       for column in 0..<5 { for row in 0..<4 {
         let offset = V3(Float(column - 2) * 0.028, 0, (Float(row) - 1.5) * 0.043)

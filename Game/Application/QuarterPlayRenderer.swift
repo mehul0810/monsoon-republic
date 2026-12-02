@@ -244,6 +244,11 @@ final class QuarterPlayRenderer {
   private(set) var sampledSkeletalJointCount = 0
   private var skeletalPlayer: KavyaSkeletalPlayer?
   private var skeletalInfluences: (any MTLBuffer)?
+  private var homePlayer: KavyaHomePlayer?
+  private var homeIndices: (any MTLBuffer)?
+  private var homeVertices: (any MTLBuffer)?
+  private var homeClips: [String: any MTLBuffer] = [:]
+  private(set) var sampledHomeClip: String?
   private let footContact: QuarterFootContact
   private let lookRig: QuarterLookRig
   private let bodyLegWeights: any MTLBuffer
@@ -303,7 +308,8 @@ final class QuarterPlayRenderer {
   private let occluders: CameraOccluders
 
   init(
-    layout: StreetLayout, art: SceneMesh, appearance: QuarterAppearance, occluders: CameraOccluders
+    layout: StreetLayout, art: SceneMesh, appearance: QuarterAppearance, occluders: CameraOccluders,
+    homePackDirectory: URL? = nil
   ) throws {
     self.layout = layout
     let awning = try DistrictDecoration.roomAwningCameraVolume(for: DistrictDecoration.roomAwning())
@@ -442,7 +448,24 @@ final class QuarterPlayRenderer {
     sd.storageMode = .private
     guard let sm = dev.makeTexture(descriptor: sd) else { throw QuarterDrawError.allocation }
     shadow = sm
-    let localWardrobe = PhotoCastPreview.enabled && DistrictDecoration.localKavyaPack != nil
+    if KavyaBungalow.isLayout(layout), var home = try KavyaHomePlayer.loadIfAvailable(from: homePackDirectory) {
+      guard let indexBuffer = dev.makeBuffer(bytes: home.indices,
+        length: home.indices.count * MemoryLayout<UInt16>.stride) else { throw QuarterDrawError.allocation }
+      let vertices = home.staticVertices()
+      guard let vertexBuffer = dev.makeBuffer(bytes: vertices,
+        length: vertices.count * MemoryLayout<QuarterVertex>.stride) else { throw QuarterDrawError.allocation }
+      for name in home.clipNames {
+        guard let buffer = home.withClipBytes(name, { bytes in
+          dev.makeBuffer(bytes: bytes.baseAddress!, length: bytes.count)
+        }) ?? nil else { throw QuarterDrawError.allocation }
+        homeClips[name] = buffer
+      }
+      home.discardUploadData()
+      homePlayer = home
+      homeIndices = indexBuffer
+      homeVertices = vertexBuffer
+    }
+    let localWardrobe = homePlayer == nil && PhotoCastPreview.enabled && DistrictDecoration.localKavyaPack != nil
     let detailName = "kavya-photo-skin-detail"
     if localWardrobe, let directory = DistrictDecoration.localKavyaPack,
        FileManager.default.fileExists(atPath: directory.appendingPathComponent(detailName + ".rgba").path) {
@@ -525,7 +548,7 @@ final class QuarterPlayRenderer {
           detailNormal: photoMaps[sub.material.rawValue]?.1,detailRoughness:photoMaps[sub.material.rawValue]?.2)
       }
     }
-    let preview = PhotoCastPreview.enabled
+    let preview = homePlayer == nil && PhotoCastPreview.enabled
     let playerName = preview ? "kavya-photo" : "kavya"
     let player = try DistrictDecoration.authoredMesh(playerName)
     let accessories = localWardrobe ? try ["face", "outfit", "shoes", "groom"].map {
@@ -624,7 +647,7 @@ final class QuarterPlayRenderer {
           let lookRig = QuarterLookRig(data: lookData) else { throw QuarterDrawError.invalidPose }
     self.lookRig = lookRig
     bodyLegWeights = try legBuffer(contactRig.weights)
-    if preview {
+    if preview || homePlayer != nil {
       outfitCount = 0
       outfitPoses = poseBuffer
       outfitLegWeights = bodyLegWeights
@@ -635,7 +658,9 @@ final class QuarterPlayRenderer {
       outfitLegWeights = try legBuffer(readFootContact("kavya-outfit",vertices:outfitCount,hasSamples:false).weights)
       outfit = try draws(clothes,clothing:true)
     }
-    if localWardrobe {
+    if homePlayer != nil {
+      avatar = []
+    } else if localWardrobe {
       let chunks = [player] + accessories
       let buffer = try vertexBuffer(chunks.flatMap(\.vertices))
       var first: UInt16 = 0
@@ -878,6 +903,18 @@ final class QuarterPlayRenderer {
       }
       wardrobeDraws = cachedWardrobeDraws
     }
+    var homeDraw: [PlayDraw] = []
+    var homeSample: (buffer: any MTLBuffer, sample: KavyaHomePlayer.Sample)?
+    sampledHomeClip = nil
+    if let homePlayer, let homeIndices, let homeVertices {
+      let clip = s.homePerformance.clip.rawValue
+      guard let sample = homePlayer.sample(clip: clip, time: s.homePerformance.time),
+            let buffer = homeClips[sample.clip] else { throw QuarterDrawError.invalidPose }
+      homeDraw = [PlayDraw(vertices: homeVertices, indices: homeIndices, count: homePlayer.indexCount,
+                           color: [1,1,1], surface: [0.82,0,0,1])]
+      homeSample = (buffer, sample)
+      sampledHomeClip = sample.clip
+    }
     let passCenter = SIMD2(passOccluders.origin.x, passOccluders.origin.z)
     let nearRocks = outcrop != nil && simd_distance_squared(s.scene.controlledPose.position, passCenter) < 120*120
     let view = observation ?? QuarterViewpoint.follow(s, occluders: nearRocks ? passOccluders : occluders)
@@ -1011,7 +1048,7 @@ final class QuarterPlayRenderer {
     var joints = PlayerJointUniform(session: s, lookRig: lookRig, seatedBlend: seatBlend, steering: steering)
     var inactiveFit = QuarterFootFit()
     var activeFit = QuarterFootFit()
-    let footResult = fitTerrainFeet ? footContact.solve(s, model: modelPlayer, floorHeight: playerFloor) : nil
+    let footResult = fitTerrainFeet && homePlayer == nil ? footContact.solve(s, model: modelPlayer, floorHeight: playerFloor) : nil
     let useSkeletal = skeletalPlayer != nil && footResult?.fit.enabled.x != 1 &&
       KavyaSkeletalPlayer.supported(
         stridePace: s.gaitBlend, seated: seatBlend, gesture: s.kavyaGreetingWeight,
@@ -1040,11 +1077,14 @@ final class QuarterPlayRenderer {
       enc.setVertexBytes(&defaultPalette, length: MemoryLayout<simd_float4x4>.stride, index: 9)
       enc.setVertexBuffer(bodyLegWeights, offset:0, index:6)
       enc.setVertexBuffer(bodyLegWeights, offset:0, index:7)
+      // Non-home draws bind valid placeholders for the optional home streams.
+      enc.setVertexBuffer(poseBuffer, offset: 0, index: 10)
+      enc.setVertexBuffer(poseBuffer, offset: 0, index: 11)
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
         transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil,
         scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1], climate: V4 = .zero,
-        phone: V4 = .zero, skeletal: Bool = false
+        phone: V4 = .zero, skeletal: Bool = false, homeBlend: Float? = nil
       ) {
         var material = uniforms
         if residentPose {
@@ -1066,6 +1106,8 @@ final class QuarterPlayRenderer {
         material.castClimate = climate
         material.phonePose = phone
         material.skeletal.x = skeletal ? 1 : 0
+        material.skeletal.y = homeBlend == nil ? 0 : 1
+        material.skeletal.z = homeBlend ?? 0
         material.phase.z = Float(animatedCount)
         material.phase.w = Float(reflectedFacades.count)
         for item in items where (item.surface.w < 1) == transparent {
@@ -1137,40 +1179,47 @@ final class QuarterPlayRenderer {
       if activeFit.enabled.x > 0 {
         enc.setVertexBytes(&activeFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
       }
-      var playerClimate = s.kavyaClimate.uniforms
-      if let greeting = photoKavyaGreeting {
-        enc.setVertexBuffer(greeting,offset:0,index:6)
-        playerClimate.w = s.kavyaGreetingWeight
-      }
-      if let skin = photoKavyaPhone { enc.setVertexBuffer(skin,offset:0,index:7) }
-      if let skeletalFrame, let influences = skeletalInfluences {
-        enc.setVertexBuffer(influences, offset: 0, index: 8)
-        skeletalFrame.palette.withUnsafeBytes { bytes in
-          enc.setVertexBytes(bytes.baseAddress!, length: bytes.count, index: 9)
-        }
-      }
-      draw(avatar, modelPlayer, poseCount, climate:playerClimate,
-           phone:phoneData, skeletal: skeletalFrame != nil)
-      if let skeletalFrame {
-        if let local = KavyaSkeletalPlayer.phoneTransform(socket: skeletalFrame.phone, weight: s.phonePoseWeight) {
-          draw(phoneProp, modelPlayer * local, 0,
-               phone: V4(0, 0, Float(s.cityClock.minute), Float(s.phoneWeatherCode)))
-        }
-      } else if let skin = phonePropSkin, photoKavyaPhone != nil, s.phonePoseWeight > 0 {
+      if let homeSample {
         enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
-        enc.setVertexBuffer(skin,offset:0,index:7)
-        var handset = phoneData
-        handset.y = 1
-        draw(phoneProp,modelPlayer,0,phone:handset)
-        if activeFit.enabled.x > 0 {
-          enc.setVertexBytes(&activeFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
+        enc.setVertexBuffer(homeSample.buffer, offset: homeSample.sample.firstOffset, index: 10)
+        enc.setVertexBuffer(homeSample.buffer, offset: homeSample.sample.secondOffset, index: 11)
+        draw(homeDraw, modelPlayer, 0, homeBlend: homeSample.sample.blend)
+      } else {
+        var playerClimate = s.kavyaClimate.uniforms
+        if let greeting = photoKavyaGreeting {
+          enc.setVertexBuffer(greeting,offset:0,index:6)
+          playerClimate.w = s.kavyaGreetingWeight
         }
+        if let skin = photoKavyaPhone { enc.setVertexBuffer(skin,offset:0,index:7) }
+        if let skeletalFrame, let influences = skeletalInfluences {
+          enc.setVertexBuffer(influences, offset: 0, index: 8)
+          skeletalFrame.palette.withUnsafeBytes { bytes in
+            enc.setVertexBytes(bytes.baseAddress!, length: bytes.count, index: 9)
+          }
+        }
+        draw(avatar, modelPlayer, poseCount, climate:playerClimate,
+             phone:phoneData, skeletal: skeletalFrame != nil)
+        if let skeletalFrame {
+          if let local = KavyaSkeletalPlayer.phoneTransform(socket: skeletalFrame.phone, weight: s.phonePoseWeight) {
+            draw(phoneProp, modelPlayer * local, 0,
+                 phone: V4(0, 0, Float(s.cityClock.minute), Float(s.phoneWeatherCode)))
+          }
+        } else if let skin = phonePropSkin, photoKavyaPhone != nil, s.phonePoseWeight > 0 {
+          enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
+          enc.setVertexBuffer(skin,offset:0,index:7)
+          var handset = phoneData
+          handset.y = 1
+          draw(phoneProp,modelPlayer,0,phone:handset)
+          if activeFit.enabled.x > 0 {
+            enc.setVertexBytes(&activeFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
+          }
+        }
+        enc.setVertexBuffer(bodyLegWeights,offset:0,index:6)
+        enc.setVertexBuffer(bodyLegWeights,offset:0,index:7)
+        enc.setVertexBuffer(outfitPoses, offset: 0, index: 2)
+        enc.setVertexBuffer(outfitLegWeights, offset: 0, index: 4)
+        draw(outfit, modelPlayer, outfitCount)
       }
-      enc.setVertexBuffer(bodyLegWeights,offset:0,index:6)
-      enc.setVertexBuffer(bodyLegWeights,offset:0,index:7)
-      enc.setVertexBuffer(outfitPoses, offset: 0, index: 2)
-      enc.setVertexBuffer(outfitLegWeights, offset: 0, index: 4)
-      draw(outfit, modelPlayer, outfitCount)
       if activeFit.enabled.x > 0 {
         enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
       }

@@ -5,3 +5,7 @@ DerivedData/
 *.xcuserstate
 .env
 .env.*
+
+# Private local character input and compiled playtest pack.
+Kavya.blend
+kavya-home.bin
