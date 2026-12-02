@@ -830,16 +830,16 @@ def main():
                     rig.pose.bones['spine'].rotation_euler.x += angle*eased
                     graph.update()
                     for side,sign in [('L',1),('R',-1)]:
-                        if name == 'bookReach' and side == 'L': continue
                         hand = rig.pose.bones['hand.ik.'+side]
                         matrix = hand.matrix.copy()
                         if name == 'bendForward': target = Vector((sign*0.24,-0.48,0.70))
                         elif name == 'bendBackward': target = Vector((sign*0.29,0.07,0.99))
                         elif name == 'handsKnees': target = Vector((sign*0.23,-0.48,0.05))
-                        else: target = Vector((-0.03,-0.55,0.45))
+                        elif side == 'L': target = Vector((0.24,-0.12,0.61))
+                        else: target = Vector((0.005,-0.473,0.458))
                         matrix.translation = matrix.translation.lerp(target,eased)
                         hand.matrix = matrix
-                        if name == 'bookReach':
+                        if name == 'bookReach' and side == 'R':
                             # Open while approaching, close around the book at
                             # contact, then keep the grasp as the arm returns.
                             # Reverse playback releases at the tabletop.

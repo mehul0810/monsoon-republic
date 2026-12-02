@@ -1431,8 +1431,24 @@ final class QuarterPlayRenderer {
         }
         if s.bungalowPickup.held {
           let hand = homeSample.flatMap { homePlayer?.handPosition(for:$0.sample,right:true) } ?? V3(-0.25,0.93,0.10)
-          // Contact offset matches the authored tabletop bookReach grip.
-          fitting(.book, modelPlayer * translate(hand + [0.0451,-0.0077,-0.0026]))
+          // Match the table orientation at contact and carry the notebook
+          // vertically outside the right hip as the arm comes back down.
+          let fraction = s.bungalowPickup.changing
+            ? min(1,max(0,(s.bungalowPickup.clipTime-BungalowPickup.contact)/BungalowPickup.contact))
+            : 1
+          let carry = fraction*fraction*(3-2*fraction)
+          let tabletop = simd_quatf(angle:.pi/2,axis:V3(0,1,0))
+          let hanging = simd_quatf(angle:.pi/2,axis:V3(0,0,1))
+          let turn = simd_float4x4(simd_slerp(tabletop,hanging,carry))
+          let contactPalm = homePlayer.flatMap { player in
+            player.sample(clip:"bookReach",time:BungalowPickup.contact).flatMap {
+              player.handPosition(for:$0,right:true)
+            }
+          } ?? V3(-0.01,0.455,0.475)
+          let tableOffset = V3(0,0.50-QuarterSession.floor(at:BungalowPickup.stance,layout:layout),
+                               simd_distance(BungalowPickup.stance,BungalowPickup.book)) - contactPalm
+          let offset = simd_mix(tableOffset,V3(-0.018,-0.068,0.077),V3(repeating:carry))
+          fitting(.book, modelPlayer * translate(hand+offset) * turn)
         } else {
           fitting(.book, translate([BungalowPickup.book.x,0.50,BungalowPickup.book.y]))
         }

@@ -35,9 +35,9 @@ enum BungalowFitting: CaseIterable {
 
     switch self {
     case .book:
-      kit.bungalowRoundedBox([0,0,0], [0.32,0.025,0.22], radius:0.008,
+      kit.bungalowRoundedBox([0,0,0], [0.21,0.025,0.14], radius:0.008,
                              finish:.painted, color:[0.20,0.26,0.25])
-      kit.box([0,0.016,0], [0.29,0.006,0.19], .painted, [0.84,0.81,0.72])
+      kit.box([0,0.016,0], [0.19,0.006,0.122], .painted, [0.84,0.81,0.72])
     case .screen:
       kit.quad([48.82,0.83,-0.803],[46.98,0.83,-0.803],
                [46.98,1.83,-0.803],[48.82,1.83,-0.803],.bungalowScreen,[1,1,1])

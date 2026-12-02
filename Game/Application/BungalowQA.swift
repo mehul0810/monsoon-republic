@@ -701,7 +701,7 @@ enum BungalowQA {
       reader.facing = reader.yaw
       reader.scene.player.heading = reader.yaw
       var keys = controls()
-      let view = QuarterViewpoint(eye:[46.48,1.49,-3.82],target:[45.23,0.79,-5.02])
+      let view = QuarterViewpoint(eye:[46.40,1.52,-6.14],target:[45.33,0.77,-5.02])
       try frame(reader,"book-on-table",view:view)
       guard keys.prompts(in:reader).contains(where: { $0.key == BungalowKeyControls.bookKey && $0.label == "Pick up book" }),
             keys.press(BungalowKeyControls.bookKey,in:&reader) else { throw Failure.character("book pickup") }
