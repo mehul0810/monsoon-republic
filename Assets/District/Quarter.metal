@@ -342,6 +342,7 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
     o.clip=dot(u.clipPlane,float4(o.world,1));
     o.light=u.light*float4(o.world,1);
     o.normal=normalize((u.model*float4(n,0)).xyz);o.uv=a.uv.xy;o.color=float4((finish==23 || finish==24) ? a.p.xyz : a.tint.xyz*u.color.xyz,1.);
+    if(finish==7) o.color.w=a.tint.w; // Crate boards use a vertex material marker.
     if(finish==34) o.color=a.tint; // Room dimensions and the bay's stable style.
     return o;
 }
@@ -918,6 +919,24 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float3 bump=mix(first,second,weight);
         float3 tangent=normalize(float3(n.y,-n.x,0.));
         n=normalize(tangent*bump.x+cross(n,tangent)*bump.y+n*bump.z);
+    } else if(kind==7 && i.color.w<.5) {
+        // UVs are local to the box and use half-metre scaling. Grain and seams
+        // therefore move with the crate as it translates and tumbles.
+        float2 local=i.uv*2.;
+        float2 footprint=max(fwidth(local),float2(.00001));
+        float board=(local.y+.3)/.2;
+        float edge=abs(fract(board+.5)-.5)*.2;
+        float boardFade=1.-smoothstep(.04,.2,footprint.y);
+        float seam=(1.-smoothstep(.001,.001+footprint.y,edge))*boardFade;
+        float boardTone=mix(.99,.91+.16*hash2(float2(floor(board),0.)),boardFade);
+        float boardVariation=noise2(local*float2(2.5,19.)+float2(3.,floor(board)*7.));
+        float variationFootprint=max(footprint.x*2.5,footprint.y*19.);
+        float variationFade=1.-smoothstep(.1,.8,variationFootprint);
+        float variation=mix(1.,.92+.16*boardVariation,variationFade*boardFade);
+        float grain=noise2(local*float2(13.,165.)+float2(0.,floor(board)*7.));
+        float fade=1.-smoothstep(.004,.025,max(footprint.x,footprint.y));
+        base*=boardTone*variation*(1.+(grain-.5)*.34*fade)*(1.-.30*seam);
+        rough=mix(.82,.94,seam);
     } else if(kind==3 || kind==7 || kind==8) {
         float fleck=noise2(i.uv*(kind==7?float2(4,42):float2(94)));
         float patch=cloud(i.uv*.65);
