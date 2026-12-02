@@ -16,6 +16,7 @@ public enum KavyaBungalow {
   public static let bed = Bounds([42.0, 3.2], [44.05, 5.25])
   public static let toilet = Bounds([56.7, 5.8], [57.65, 7.2])
   public static let washbasin = Bounds([53.0, 7.0], [54.3, 7.7])
+  public static let showerScreen = Bounds([57.6, 5.32], [58.80, 5.36])
 
   /// Segmented walls leave front and back doors, and two openings on each side
   /// of the central hall. Visual wall geometry is emitted from these same bounds.
@@ -43,7 +44,7 @@ public enum KavyaBungalow {
   /// Wall-mounted cabinets are included in walking/camera collision because
   /// their lower edge overlaps a standing character's height.
   public static let kitchenWallCabinet = Bounds([58.32,-5.8],[58.8,-2.2])
-  public static let furniture = [sofa,coffeeTable,televisionConsole,kitchenCounter,kitchenIsland,kitchenWallCabinet,bed,wardrobe,toilet,washbasin]
+  public static let furniture = [sofa,coffeeTable,televisionConsole,kitchenCounter,kitchenIsland,kitchenWallCabinet,bed,wardrobe,toilet,washbasin,showerScreen]
   // Until a swimming controller is available, the pool edge is solid, so the
   // walking controller cannot pretend the water is a walkable solid surface.
   public static let poolEdge: [Bounds] = [

@@ -18,6 +18,37 @@ extension QuarterStreetscape {
     func furnish(_ b: Bounds, _ low: Float, _ high: Float, _ material: Finish, _ tint: V3) {
       solid(b,low,high,material,tint)
     }
+    // Low polygon oval rims add a recognizable ceramic edge without extending
+    // either fixture beyond its walking footprint.
+    func ovalRim(_ center: V3, _ outer: SIMD2<Float>, _ inner: SIMD2<Float>, _ color: V3) {
+      for index in 0..<24 {
+        let a = Float(index) * 2 * .pi / 24
+        let b = Float(index + 1) * 2 * .pi / 24
+        let oa = center + V3(cos(a) * outer.x, 0, sin(a) * outer.y)
+        let ob = center + V3(cos(b) * outer.x, 0, sin(b) * outer.y)
+        let ia = center + V3(cos(a) * inner.x, 0, sin(a) * inner.y)
+        let ib = center + V3(cos(b) * inner.x, 0, sin(b) * inner.y)
+        s.quad(oa,ia,ib,ob,.bungalowCeramic,color)
+      }
+    }
+    func ceramicBowl(_ center: V3, _ outer: SIMD2<Float>, _ inner: SIMD2<Float>,
+                     _ baseHeight: Float, _ color: V3) {
+      ovalRim(center, outer, inner, color)
+      for index in 0..<24 {
+        let a = Float(index) * 2 * .pi / 24
+        let b = Float(index + 1) * 2 * .pi / 24
+        func point(_ angle: Float, _ radius: SIMD2<Float>, _ height: Float) -> V3 {
+          V3(center.x + cos(angle) * radius.x, height, center.z + sin(angle) * radius.y)
+        }
+        let lowerOuter = outer * 0.68
+        let lowerInner = inner * 0.56
+        s.quad(point(a,outer,center.y),point(b,outer,center.y),
+               point(b,lowerOuter,baseHeight),point(a,lowerOuter,baseHeight),.bungalowCeramic,color)
+        s.quad(point(b,inner,center.y),point(a,inner,center.y),
+               point(a,lowerInner,baseHeight + 0.035),point(b,lowerInner,baseHeight + 0.035),
+               .bungalowCeramic,color * 0.79)
+      }
+    }
     // Street edge, pavement, front garden, path and the sheltered rear terrace.
     solid(KavyaBungalow.plot,-0.14,0.025,.painted,[0.29,0.39,0.22])
     s.box([50,0.037,-20.0],[30,0.025,4],.asphalt,[0.115,0.12,0.12])
@@ -122,75 +153,34 @@ extension QuarterStreetscape {
     }
     // Ceiling lights and framed pieces are above the walkable path.
     for x: Float in [44.7,50,55.3] { for z: Float in [-4,4] {
-      s.box([x,2.97,z],[0.55,0.06,0.30],.lampDiffuser,[0.96,0.88,0.72])
+      s.box([x,2.97,z],[0.55,0.06,0.30],x == 50 ? .lampDiffuser : .bungalowLamp,[0.96,0.88,0.72])
     }}
+    for fixture in BungalowActivities.Fixture.allCases where fixture.lightIndex != nil {
+      let p = fixture.point
+      let offset: Float = p.x < 50 ? -0.009 : 0.009
+      s.box([p.x,1.29,p.y],[0.032,0.104,0.074],.painted,[0.81,0.79,0.74])
+      s.box([p.x+offset,1.29,p.y],[0.030,0.046,0.040],.bungalowCeramic,[0.92,0.89,0.82])
+    }
     // A framed abstract print on the living side wall stays clear of the
     // circulation zone. It is original geometric decoration, not imported art.
     s.box([41.23,1.76,-4.8],[0.045,0.90,1.45],.metal,trim)
     s.box([41.26,1.76,-4.8],[0.025,0.80,1.35],.painted,[0.57,0.61,0.56])
     s.box([41.28,1.70,-4.8],[0.018,0.16,1.25],.painted,[0.31,0.36,0.33])
-    // Living area: a low modular sofa, upholstered cushions, a slim media
-    // wall and coffee table. Every grounded part stays inside its collider.
-    let upholstery: V3 = [0.48,0.51,0.48]
-    furnish(KavyaBungalow.sofa,0.08,0.35,.wood,[0.28,0.25,0.21])
-    s.box([41.63,0.76,-5.1],[0.25,0.90,3.36],.painted,upholstery * 0.92)
-    for z: Float in [-6.2,-5.1,-4.0] {
-      s.box([42.14,0.44,z],[0.99,0.19,1.05],.painted,upholstery)
-      s.box([41.82,0.72,z],[0.26,0.46,1.02],.painted,upholstery * 1.05)
+    s.bungalowLivingFurniture()
+    s.bungalowRoundedBox([47.9,0.338,-1.0],[1.095,0.49,0.36],radius:0.028,finish:.wood,color:[0.34,0.22,0.14])
+    for x: Float in [47.65,48.15] {
+      s.bungalowRoundedBox([x,0.348,-1.181],[0.49,0.42,0.015],radius:0.006,finish:.wood,color:[0.41,0.28,0.17])
     }
-    for z: Float in [-6.69,-3.51] {
-      s.box([42.10,0.58,z],[1.12,0.48,0.17],.painted,upholstery * 0.96)
-    }
-    furnish(KavyaBungalow.coffeeTable,0.05,0.10,.metal,trim)
-    for x: Float in [44.08,45.32] { for z: Float in [-5.32,-4.48] {
-      s.box([x,0.25,z],[0.055,0.35,0.055],.metal,trim)
-    }}
-    s.box([44.7,0.46,-4.9],[1.38,0.08,0.96],.cement,[0.67,0.66,0.62])
-    s.box([46.4,0.058,-4.9],[3.8,0.012,4.2],.painted,[0.53,0.52,0.47])
-    furnish(KavyaBungalow.televisionConsole,0.125,0.61,.wood,wood)
-    s.box([47.9,0.63,-1.0],[1.10,0.06,0.42],.cement,[0.65,0.64,0.60])
-    // Television is wall mounted; it is decoration, not an interactive screen.
+    s.bungalowRoundedBox([47.9,0.63,-1.0],[1.10,0.06,0.42],radius:0.015,finish:.bungalowStone,color:[0.66,0.62,0.55])
+    // An off panel sits behind the separate powered screen.
     s.box([47.9,1.33,-0.76],[1.95,1.10,0.07],.metal,trim)
-    s.box([47.9,1.33,-0.715],[1.86,1.01,0.025],.window,[0.055,0.075,0.075])
-    // Flush-front kitchen cabinetry, integrated refrigerator, induction hob,
-    // inset sink and a compact island; fixtures fit the same collision bounds.
-    furnish(KavyaBungalow.kitchenCounter,0.04,0.88,.painted,[0.62,0.62,0.59])
-    s.box([55.8,0.91,-7.15],[5.55,0.06,0.92],.cement,[0.73,0.72,0.68])
-    for x: Float in [53.5,54.6,55.7,56.8] {
-      s.box([x,0.45,-6.63],[1.02,0.72,0.025],.painted,[0.65,0.65,0.61])
-      s.box([x+0.31,0.64,-6.605],[0.16,0.025,0.025],.metal,trim)
+    s.box([47.9,1.33,-0.799],[1.86,1.01,0.006],.window,[0.041,0.054,0.057])
+    for x: Float in [47.55,48.25] {
+      s.box([x,0.716,-0.773],[0.035,0.12,0.034],.metal,trim)
+      s.box([x,0.665,-0.866],[0.16,0.012,0.22],.metal,trim)
     }
-    s.box([58.12,1.22,-7.12],[0.91,2.36,0.94],.metal,[0.36,0.37,0.36])
-    s.box([58.12,1.38,-6.64],[0.88,0.028,0.025],.painted,trim)
-    s.box([57.84,1.62,-6.62],[0.035,0.45,0.03],.metal,trim)
-    s.box([53.7,0.951,-7.15],[1.0,0.02,0.53],.metal,[0.40,0.42,0.40])
-    s.box([53.7,1.15,-7.50],[0.06,0.45,0.06],.metal,[0.55,0.55,0.52])
-    s.box([53.7,1.34,-7.39],[0.06,0.06,0.27],.metal,[0.55,0.55,0.52])
-    // Upper cabinets sit on the solid east wall rather than covering the
-    // glazed opening. Their shared footprint also blocks walking and camera.
-    let upper = KavyaBungalow.kitchenWallCabinet
-    for z: Float in [-5.2,-4.05,-2.9] {
-      s.box([(upper.lower.x+upper.upper.x)/2,2.02,z],
-            [upper.upper.x-upper.lower.x,0.78,1.10],.wood,wood)
-      s.box([upper.lower.x+0.018,1.92,z+0.31],[0.03,0.18,0.035],.metal,trim)
-    }
-    furnish(KavyaBungalow.kitchenIsland,0.04,0.84,.wood,wood)
-    s.box([55,0.89,-4.25],[2.0,0.10,0.91],.cement,pale)
-    s.box([55,0.952,-4.25],[1.3,0.025,0.64],.window,[0.055,0.075,0.075])
-    for x: Float in [54.7,55.3] { s.box([x,0.97,-4.25],[0.33,0.015,0.33],.metal,[0.16,0.18,0.18]) }
-    s.box([55,2.64,-4.25],[1.42,0.16,0.78],.metal,[0.20,0.22,0.21])
-    s.box([55,2.83,-4.25],[0.56,0.22,0.34],.metal,[0.20,0.22,0.21])
-    // Bedroom: a 2.05 m king bed with distinct mattress, pillows and headboard.
-    furnish(KavyaBungalow.bed,0.04,0.35,.wood,wood)
-    s.box([43.025,0.45,4.225],[1.97,0.20,1.96],.painted,[0.79,0.77,0.69])
-    s.box([43.025,0.59,4.68],[1.92,0.10,0.95],.painted,[0.32,0.43,0.44])
-    for x: Float in [42.55,43.50] { s.box([x,0.60,3.49],[0.77,0.12,0.43],.painted,[0.88,0.84,0.75]) }
-    // Upholstered headboard, wall-mounted sconces and calm neutral bedding.
-    s.box([43.025,0.74,3.20],[2.05,1.20,0.12],.painted,[0.38,0.39,0.36])
-    for x: Float in [42.25,43.80] {
-      s.box([x,1.36,3.17],[0.08,0.40,0.06],.metal,trim)
-      s.box([x,1.18,3.13],[0.16,0.11,0.12],.lampDiffuser,[0.92,0.81,0.65])
-    }
+    s.bungalowKitchenFurniture()
+    s.bungalowBed()
     s.box([43,1.75,0.13],[1.7,0.95,0.04],.wood,trim)
     s.box([43,1.75,0.16],[1.56,0.81,0.04],.painted,[0.38,0.47,0.40])
     // Wardrobe remains a physical cabinet; its open front and rails provide a
@@ -203,18 +193,66 @@ extension QuarterStreetscape {
     s.box([46.3,1.92,7.25],[2.8,0.04,0.04],.metal,[0.57,0.56,0.51])
     s.box([46.3,0.48,7.35],[2.8,0.06,0.64],.wood,wood)
     // Bathroom: distinct toilet, seat, cistern, basin and wall-mounted taps.
-    furnish(KavyaBungalow.toilet,0.04,0.38,.painted,pale)
-    s.box([57.18,0.44,6.30],[0.68,0.12,0.85],.painted,[0.88,0.88,0.84])
-    s.box([57.18,0.75,7.01],[0.76,0.66,0.32],.painted,[0.85,0.85,0.80])
-    furnish(KavyaBungalow.washbasin,0.04,0.73,.wood,[0.55,0.50,0.43])
-    s.box([53.65,0.80,7.34],[1.16,0.16,0.60],.painted,[0.90,0.90,0.85])
-    s.box([53.65,1.01,7.60],[0.08,0.28,0.08],.metal,[0.55,0.55,0.52])
-    s.box([53.65,1.57,7.75],[1.05,0.90,0.05],.window,[0.35,0.46,0.45])
+    s.bungalowRoundedBox([57.18,0.17,6.52],[0.41,0.26,0.43],radius:0.09,finish:.bungalowCeramic,color:pale)
+    s.bungalowRoundedBox([57.18,0.33,6.72],[0.39,0.24,0.44],radius:0.108,finish:.bungalowCeramic,color:pale)
+    ceramicBowl([57.18,0.49,6.30],[0.34,0.425],[0.20,0.265],0.28,[0.91,0.91,0.88])
+    s.bungalowRoundedBox([57.18,0.744,7.011],[0.55,0.65,0.334],radius:0.056,
+                         finish:.bungalowCeramic,color:[0.92,0.91,0.86])
+    s.bungalowRoundedBox([57.18,1.071,7.011],[0.552,0.035,0.336],radius:0.015,
+                         finish:.bungalowCeramic,color:[0.94,0.93,0.89])
+    s.bungalowRoundedBox([57.18,1.091,7.02],[0.062,0.012,0.036],radius:0.005,
+                         finish:.metal,color:[0.63,0.63,0.60])
+    s.bungalowRoundedBox([53.65,0.49,7.35],[1.24,0.51,0.67],radius:0.027,
+                         finish:.wood,color:[0.38,0.27,0.18])
+    for y: Float in [0.37,0.60] {
+      s.bungalowRoundedBox([53.65,y,7.012],[1.22,0.218,0.023],radius:0.009,
+                           finish:.wood,color:[0.44,0.31,0.20])
+      s.box([53.65,y+0.066,7.001],[0.30,0.012,0.009],.metal,trim)
+    }
+    // Join the rectangular counter to the oval bowl without gaps at the corners.
+    let rimColor: V3 = [0.95,0.95,0.92]
+    let sinkCenter: V3 = [53.65,0.89,7.30]
+    for segment in 0..<24 {
+      func points(_ angle: Float) -> (V3,V3) {
+        let dir = SIMD2(cos(angle),sin(angle))
+        let oval = dir * SIMD2<Float>(0.45,0.23)
+        let edge = dir / max(abs(dir.x),abs(dir.y)) * SIMD2<Float>(0.58,0.30)
+        return (sinkCenter + V3(oval.x,0,oval.y), sinkCenter + V3(edge.x,0,edge.y))
+      }
+      let (a,b) = points(Float(segment) * .pi / 12)
+      let (c,d) = points(Float(segment+1) * .pi / 12)
+      s.quad(b,a,c,d,.bungalowCeramic,rimColor)
+      s.quad(d,d - [0,0.13,0],b - [0,0.13,0],b,.bungalowCeramic,rimColor)
+    }
+    s.bungalowRoundedBox([53.65,1.01,7.59],[0.065,0.28,0.065],radius:0.022,
+                         finish:.metal,color:[0.61,0.62,0.61])
+    s.bungalowRoundedBox([53.65,1.13,7.455],[0.055,0.055,0.294],radius:0.022,
+                         finish:.metal,color:[0.61,0.62,0.61])
+    ceramicBowl(sinkCenter,[0.45,0.23],[0.33,0.16],0.76,rimColor)
+    s.box([53.65,0.789,7.30],[0.33,0.014,0.15],.bungalowCeramic,rimColor)
+    s.box([53.65,0.798,7.30],[0.044,0.004,0.044],.metal,[0.25,0.27,0.27])
+    s.bungalowRoundedBox([53.65,1.66,7.756],[0.88,1.15,0.056],radius:0.026,finish:.metal,color:[0.34,0.28,0.21])
+    s.bungalowRoundedBox([53.65,1.66,7.726],[0.84,1.11,0.018],radius:0.008,finish:.window,color:[0.29,0.34,0.34])
+    s.bungalowRoundedBox([54.09,0.965,7.41],[0.091,0.15,0.079],radius:0.018,
+                         finish:.bungalowCeramic,color:[0.41,0.47,0.42])
+    s.box([54.09,1.05,7.385],[0.055,0.012,0.076],.metal,trim)
     // Wall-mounted shower fittings remain outside the circulation path.
     s.box([58.70,1.78,4.45],[0.04,1.30,0.04],.metal,[0.60,0.61,0.58])
     s.box([58.58,2.39,4.45],[0.26,0.05,0.05],.metal,[0.60,0.61,0.58])
     s.box([58.47,2.35,4.45],[0.22,0.06,0.30],.metal,[0.60,0.61,0.58])
     s.box([58.70,1.18,4.45],[0.06,0.12,0.12],.metal,[0.60,0.61,0.58])
+    s.box([58.786,1.13,4.49],[0.022,2.14,1.77],.bungalowStone,[0.69,0.72,0.70])
+    s.box([58.16,0.059,4.49],[1.25,0.006,1.76],.bungalowStone,[0.47,0.54,0.53])
+    let screen = KavyaBungalow.showerScreen
+    let screenZ = (screen.lower.y + screen.upper.y)*0.5
+    s.quad([screen.upper.x,0.08,screenZ],[screen.lower.x,0.08,screenZ],
+           [screen.lower.x,2.04,screenZ],[screen.upper.x,2.04,screenZ],.displayGlass,[0.84,0.91,0.89])
+    s.box([57.61,1.06,screenZ],[0.022,2.0,0.026],.metal,[0.36,0.38,0.38])
+    s.box([58.20,0.084,screenZ],[1.20,0.033,0.040],.metal,[0.33,0.35,0.35])
+    s.box([58.49,0.064,4.45],[0.068,0.009,0.76],.metal,[0.26,0.28,0.29])
+    for slot in 0..<10 {
+      s.box([58.49,0.069,4.11+Float(slot)*0.073],[0.045,0.002,0.024],.painted,trim)
+    }
     // Pool is a visible lined basin with water and coping. Walking is blocked
     // at its edge until swimming and water entry are implemented.
     let p = KavyaBungalow.pool

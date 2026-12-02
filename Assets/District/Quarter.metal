@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct SkeletalInfluence { ushort4 joints; float4 weights; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
@@ -841,6 +841,23 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float3 sun=u.sunlight.xyz, h=normalize(sun+v);
     float3 base=i.color.xyz;int kind=int(u.surface.z);
     if(kind==43) return half4(half3(phoneDisplay(i.uv,u.phonePose.z,u.phonePose.w)),1.);
+    if(kind==49) {
+        // Quiet, original landscape program on the living-room display.
+        float2 p=(i.world.xy-float2(46.98,.83))/float2(1.84,1.);
+        float ridge=.38+.08*sin(p.x*8.)+.036*cos(p.x*21.);
+        float cloudBank=smoothstep(.52,.70,cloud(float2(p.x*4.+u.phase.x*.025,p.y*8.)));
+        float3 sky=mix(float3(.27,.50,.72),float3(.74,.83,.88),.55*cloudBank);
+        float3 hills=mix(float3(.055,.14,.12),float3(.23,.39,.30),smoothstep(.1,.43,p.y));
+        return half4(half3(mix(hills,sky,smoothstep(ridge-.006,ridge+.006,p.y))),1.);
+    }
+    if(kind==50) {
+        bool bowl=abs(geometricNormal.y)>.7;
+        float band=bowl ? distance(i.world.xz,float2(57.18,6.30))*88. : i.world.y*33.;
+        float phase=band+u.phase.x*(bowl ? -23. : 43.);
+        float glint=.5+.5*sin(phase);
+        float density=(!bowl && i.world.x>58.) ? .12+.75*glint*glint : .38+.62*glint;
+        return half4(half3(base*(.72+.28*glint)),half(u.surface.w*density));
+    }
     if(kind==28 && distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
     float dielectricF0=.04;
@@ -883,11 +900,19 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         n=normalize(float3((.045*s+.03*chop)*nearby,1.,(.079*s-.027*chop)*nearby));
         rough=.21+.09*u.weather.x;
     } else if(kind==1) {
-        float3 grain=albedo.sample(tile,i.uv).rgb;
-        float weather=noise2(i.world.xz*.54+i.world.y*.03);
-        base*=mix(.88,1.12,lime.sample(tile,i.uv*.5).r)*grain*2.0*(.82+.25*weather);
-        float lower=1.-smoothstep(.10,1.12,i.world.y+.40*noise2(i.world.xz));
-        base*=1.-.17*lower;rough=roughMap.sample(tile,i.uv).g;
+        if(u.bungalowLighting.x>=0. && i.world.x>=41.19 && i.world.x<=58.81 && abs(i.world.z)<=7.81) {
+            // Smooth painted interior plaster. Wall-scale variation is subtle,
+            // and the roller grain falls away before it can alias.
+            float grainScale=1.-smoothstep(.20,.75,length(fwidth(i.uv*153.)));
+            base*=.975+.025*noise2(i.uv*6.)+.026*(noise2(i.uv*153.)-.5)*grainScale;
+            rough=.81;
+        } else {
+            float3 grain=albedo.sample(tile,i.uv).rgb;
+            float weather=noise2(i.world.xz*.54+i.world.y*.03);
+            base*=mix(.88,1.12,lime.sample(tile,i.uv*.5).r)*grain*2.0*(.82+.25*weather);
+            float lower=1.-smoothstep(.10,1.12,i.world.y+.40*noise2(i.world.xz));
+            base*=1.-.17*lower;rough=roughMap.sample(tile,i.uv).g;
+        }
     } else if(kind>=25 && kind<=27) {
         float2 mapped=i.uv*(kind==25 ? .5 : .25);
         float relief=albedo.sample(tile,mapped).r;
@@ -942,6 +967,23 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float patch=cloud(i.uv*.65);
         float fade=1.-smoothstep(.018,.08,length(fwidth(i.uv)));
         base*=.82+.27*patch+.22*(fleck-.5)*fade;
+    } else if(kind==54) {
+        // A honed mineral slab with large directional veins and fine grains.
+        float2 p=i.uv*float2(3.4,6.2);
+        float swirled=p.x+p.y*.8+cloud(p*.8)*2.5;
+        float seam=abs(fract(swirled)-.5);
+        float aa=max(.008,fwidth(swirled));
+        float vein=(1.-smoothstep(.026,.026+aa,seam))*smoothstep(.2,.65,cloud(p*.64+7.));
+        float detail=1.-smoothstep(.25,1.,length(fwidth(i.uv*170.)));
+        base*=.96+.08*cloud(p)-.115*vein+.032*(noise2(i.uv*170.)-.5)*detail;
+        rough=.44+.15*cloud(p*.55);
+    } else if(kind==51) {
+        // Thread-scale variation, gradually removed as the weave becomes subpixel.
+        float2 weave=i.uv*540.;
+        float visibility=1.-smoothstep(.20,.65,max(fwidth(weave.x),fwidth(weave.y)));
+        float yarn=cos(weave.x*6.283)*cos(weave.y*6.283);
+        base*=.94+.09*noise2(i.uv*58.)+.07*yarn*visibility;
+        rough=.86;
     } else if(kind==48) {
         // Original procedural oak boards: staggered long joints, subtle grain
         // and per-board tonal variation; derivatives suppress distant shimmer.
@@ -1234,6 +1276,19 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 && canopyHit.z >= u.shopCanopy.y && canopyHit.z <= u.shopCanopy.w;
             shopSun = throughDoor && !canopyBlocks ? 1. : 0.;
         }
+    }
+    if(u.bungalowLighting.x>=0. && i.world.x>=41.2 && i.world.x<=58.8 &&
+       abs(i.world.z)<=7.8 && i.world.y<=3. && (i.world.x<=48.7 || i.world.x>=51.3)) {
+        bool west=i.world.x<50., front=i.world.z<0.;
+        float enabled=u.bungalowLighting[(front ? 0 : 2)+(west ? 0 : 1)];
+        float3 lamp=float3(west ? 44.7 : 55.3,2.92,front ? -4. : 4.);
+        float3 ray=lamp-i.world;
+        float d2=max(.03,dot(ray,ray));
+        float towardLamp=max(0.,dot(ray,n)*rsqrt(d2));
+        float local=enabled*(.08+.98*towardLamp/(1.+.57*d2));
+        float window=front ? exp2(-.36*max(0.,i.world.z+7.8))*(1.-.69*u.sunlight.w) : 0.;
+        amb=.66*amb+local*float3(1.,.83,.65)+window*float3(.105,.139,.172);
+        if(kind==53) return half4(half3(base*(.27+1.39*enabled)),1.);
     }
     if (u.ambientContact.x > 0.0 && alpha >= 1.0) {
         amb *= ambientVisibility(i.position, u.ambientContact, contact);

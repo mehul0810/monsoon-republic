@@ -77,7 +77,7 @@ final class BungalowTests: XCTestCase {
   }
 
   func testInteractionDoesNotReferToHiddenCar() {
-    for location: SIMD2<Float> in [KavyaBungalow.start, [46,-4.4], KavyaBungalow.wardrobeApproach, [50,10]] {
+    for location: SIMD2<Float> in [KavyaBungalow.start, [46,-4.4], [50,10]] {
       var session = QuarterSession(KavyaBungalow.layout, phoneAvailable:false, experimentalPhysics:false)
       session.scene.player.position = location
       XCTAssertNil(session.interaction.prompt)

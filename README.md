@@ -17,18 +17,26 @@ The default launch starts Kavya in front of a single-storey home. Walk through t
 central hall to the living room, kitchen, bedroom and bathroom, or leave through
 the rear door to the pool garden. The pool rim is solid in this prototype;
 swimming and water entry are not implemented. R returns to the front garden.
-Face an interior room door and press E to open or close it. A moving door stops
-before reaching Kavya; move clear and press E to retry it. R resets doors to
-their open position. The game uses its existing movement and camera controls
-described below. The furnished structure and materials are a game-owned
-development scene, not finished production art. The wardrobe shows five original hanging fabric panel
-studies. Their limited simulation is not sewn, wearable clothing or realistic
-body/self-collision. The full regional route is preserved behind `--full-world`
-for separate testing.
+Approach and face a door or fixture, then press **E** when its action appears.
+A door stops if Kavya is in its way. Move clear and press **E** to retry it.
+Each room has a light switch beside its door. **R** returns Kavya to the front
+garden and resets the doors and fixtures.
 
-For fixed offscreen inspection views, run `monsoon-republic --bungalow-frames
---output-dir NEW_DIRECTORY`. Use `--bungalow-4k` in place of `--bungalow-frames`
-for 3840 × 2160 images. These captures do not measure interactive frame rate.
+| Room | Actions |
+|---|---|
+| Living room | Turn the TV on or off |
+| Kitchen | Run the tap, fry an egg, cancel cooking, or clear the finished pan |
+| Bedroom | Lay out or fold the bed runner, and slide the wardrobe panel |
+| Bathroom | Run the basin tap, flush the toilet, or switch the shower on or off |
+
+These actions animate or change the fixtures. Character hand contact, clothing
+changes and swimming remain outside the current interaction set. The wardrobe
+contains five hanging fabric studies with limited simulation. Start the original
+regional route with `--full-world`.
+
+For offscreen room and fixture inspection images, run
+`monsoon-republic --bungalow-frames --output-dir NEW_DIRECTORY`. Use
+`--bungalow-4k` in place of `--bungalow-frames` for 3840 × 2160 images.
 
 ## Varsha Quarter on Mac
 

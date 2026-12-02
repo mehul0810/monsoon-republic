@@ -34,6 +34,7 @@ struct QuarterStreetscape {
     case sangamWallTile = 42
     case phoneScreen = 43
     case bungalowOak = 48
+    case bungalowScreen = 49, bungalowWater, bungalowFabric, bungalowCeramic, bungalowLamp, bungalowStone
     case wovenBamboo = 35
     case sangamTerrazzo = 41
   }

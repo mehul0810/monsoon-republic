@@ -30,7 +30,7 @@ struct PlayUniform {
     carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero, bedrock = V4.zero,
     teaMinimum = V4.zero, teaMaximum = V4.zero, roomLight = V4.zero, roomBounds = V4.zero, homeWindow = V4.zero, homeOpening = V4.zero, castClimate = V4.zero,
     shopBounds = V4.zero, shopDoor = V4.zero, shopCanopy = V4.zero, shopHeight = V4.zero,
-    phonePose = V4.zero, skeletal = V4.zero
+    phonePose = V4.zero, skeletal = V4.zero, bungalowLighting = V4(repeating: -1)
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -216,6 +216,7 @@ final class QuarterPlayRenderer {
   private let roofCell: [PlayDraw]
   private var physicsCrate: [PlayDraw] = []
   private var bungalowDoorLeaf: [PlayDraw] = []
+  private var bungalowFittings: [BungalowFitting: [PlayDraw]] = [:]
   private(set) var wardrobeUploadCount = 0
   private var cachedWardrobeKey: UUID?
   private var cachedWardrobeDraws: [PlayDraw] = []
@@ -699,7 +700,10 @@ final class QuarterPlayRenderer {
       phoneProp = try upload(kit)
     }
     physicsCrate = try upload(QuarterPhysicsCrate.mesh())
-    if KavyaBungalow.isLayout(layout) { bungalowDoorLeaf = try upload(BungalowDoors.mesh()) }
+    if KavyaBungalow.isLayout(layout) {
+      bungalowDoorLeaf = try upload(BungalowDoors.mesh())
+      for fitting in BungalowFitting.allCases { bungalowFittings[fitting] = try upload(fitting.mesh()) }
+    }
     if layout.footprint.contains(PatilWindow.center) { patilBlind = try upload(PatilWindow.blindMesh) }
     if layout.footprint == RegionalAtlas.bounds { ridgeDraws = try upload(.regionalHorizon()) }
   }
@@ -712,14 +716,14 @@ final class QuarterPlayRenderer {
         let vb = device.makeBuffer(
           bytes: verts, length: verts.count * MemoryLayout<QuarterVertex>.stride)
       else { throw QuarterDrawError.allocation }
-      let rough: Float = finish == .window ? 0.18 : finish == .metal ? 0.46 : 0.8
+      let rough: Float = finish == .window ? 0.18 : finish == .metal ? 0.46 : finish == .bungalowCeramic ? 0.24 : 0.8
       let metal: Float = finish == .metal ? 0.67 : 0
       result.append(
         PlayDraw(
           vertices: vb, count: verts.count, color: [1, 1, 1],
           surface: [
             rough, metal, Float(finish.rawValue),
-            finish == .cupGlass ? 0.27 : finish == .displayGlass ? 0.13 : 1,
+            finish == .cupGlass ? 0.27 : finish == .displayGlass ? 0.13 : finish == .bungalowWater ? 0.62 : 1,
           ],
           texture: finish == .plaster ? plaster : cityMaterials[finish],
           detailNormal: finish == .sangamTerrazzo ? sangamTerrazzoNormal : nil,
@@ -933,6 +937,7 @@ final class QuarterPlayRenderer {
     u.posture = [s.squat, s.legPosePhase, 0, QuarterExpression.eyelid(at: s.time)]
     u.motion = [s.crouch, s.stride, s.gaitBlend, s.scene.driving ? 1 : 0]
     u.phase = [s.time / 3.4, s.gait / (2 * Float.pi), 0, 0]
+    if KavyaBungalow.isLayout(layout) { u.bungalowLighting = s.bungalowActivities.lights }
     let car = s.scene.car
     let f = s.scene.driving ? car.forward : SIMD2<Float>.zero
     u.carLamps = [car.position.x, car.position.y, f.x, f.y]
@@ -1098,6 +1103,17 @@ final class QuarterPlayRenderer {
           let model = translate([hinge.x, 0, hinge.y]) * rotate(s.bungalowDoors.angle(room), [0,1,0])
           draw(bungalowDoorLeaf, model, 0)
         }
+        let home = s.bungalowActivities
+        func fitting(_ piece: BungalowFitting, _ model: simd_float4x4 = identity) {
+          if let items = bungalowFittings[piece] { draw(items, model, 0) }
+        }
+        fitting(.pan)
+        if home.cooking == .heating { fitting(.heat); fitting(.rawEgg) }
+        if home.cooking == .cooked { fitting(.cookedEgg) }
+        fitting(home.bedMade ? .runner : .foldedRunner)
+        let slide = home.wardrobeSlide
+        fitting(.wardrobePanel, translate([47.04 - 1.47 * slide * slide * (3 - 2 * slide),0,0]))
+        if home.televisionOn && !depthOnly { fitting(.screen) }
       }
       draw(wardrobeDraws, identity, 0)
       if s.physicsCrateVisible {
@@ -1220,6 +1236,16 @@ final class QuarterPlayRenderer {
         enc.setRenderPipelineState(glass)
         enc.setDepthStencilState(readDepth)
         draw(district, identity, 0, transparent: true)
+        if KavyaBungalow.isLayout(layout) {
+          let home = s.bungalowActivities
+          func water(_ piece: BungalowFitting) {
+            if let items = bungalowFittings[piece] { draw(items, identity, 0, transparent: true) }
+          }
+          if home.kitchenTapOn { water(.kitchenWater) }
+          if home.washSeconds > 0 { water(.basinWater) }
+          if home.showerOn { water(.showerWater) }
+          if home.flushSeconds > 0 { water(.toiletWater) }
+        }
         if !KavyaBungalow.isLayout(layout) {
           draw(body, modelCar, 0, transparent: true)
           draw(door, modelDoor, 0, transparent: true)

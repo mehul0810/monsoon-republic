@@ -85,6 +85,7 @@ struct QuarterSession {
   let layout: StreetLayout
   var scene: SceneSnapshot
   var bungalowDoors = BungalowDoors()
+  private(set) var bungalowActivities = BungalowActivities()
   var physicsCrate = QuarterPhysicsCrate()
   private(set) var physicsWorld: QuarterPhysicsWorld?
   /// Keep the last validated crate visible and solid if the experiment pauses.
@@ -658,6 +659,7 @@ struct QuarterSession {
   }
   enum Interaction {
     case bungalowDoor(BungalowDoors.Room, opening: Bool)
+    case bungalowFixture(BungalowActivities.Fixture, action: String)
     case greet(QuarterAdult)
     case greetRegional(Int)
     case greetHousehold(id: String, name: String)
@@ -668,6 +670,7 @@ struct QuarterSession {
     var prompt: String? {
       switch self {
       case .bungalowDoor(let room, let opening): "E · \(opening ? "Open" : "Close") \(room.name) door"
+      case .bungalowFixture(_, let action): "E · \(action)"
       case .greetRegional(let i): "E · Greet \(RegionalResident.roster[i].name) · \(RegionalResident.roster[i].job)"
       case .patilBlind(let lower): lower ? "E · Lower blind" : "E · Raise blind"
       case .greetHousehold(_, let name): "E · Greet \(name)"
@@ -714,10 +717,16 @@ struct QuarterSession {
 
   var interaction: Interaction {
     if KavyaBungalow.isLayout(layout) {
-      guard transfer == nil, jumpHeight == 0,
-            let room = bungalowDoors.candidate(player: scene.player.position, facing: yaw)
-      else { return .unavailable("") }
-      return .bungalowDoor(room, opening: bungalowDoors.nextActionOpens(room))
+      guard transfer == nil, jumpHeight == 0 else { return .unavailable("") }
+      let player = scene.player.position
+      let door = bungalowDoors.candidate(player: player, facing: yaw)
+      if let fixture = BungalowActivities.candidate(player: player, yaw: yaw, doors: bungalowDoors),
+         door.map({ simd_distance_squared(player, fixture.point) < simd_distance_squared(player, $0.threshold) }) ?? true {
+        guard let action = bungalowActivities.action(for: fixture) else { return .unavailable("") }
+        return .bungalowFixture(fixture, action: action)
+      }
+      if let door { return .bungalowDoor(door, opening: bungalowDoors.nextActionOpens(door)) }
+      return .unavailable("")
     }
     guard transfer == nil && jumpHeight == 0 else { return .unavailable("") }
     if !scene.driving, layout.footprint.contains(PatilWindow.center),
@@ -769,6 +778,8 @@ struct QuarterSession {
     switch interaction {
     case .bungalowDoor(let room, _):
       bungalowDoors.toggle(room)
+    case .bungalowFixture(let fixture, _):
+      bungalowActivities.use(fixture)
     case .patilBlind(let lower):
       blindDown = lower
       message(lower ? "Blind lowered" : "Blind raised")
@@ -904,9 +915,11 @@ struct QuarterSession {
       message("Route restarted")
       return
     }
-    if KavyaBungalow.isLayout(layout),
-       let blocked = bungalowDoors.advance(dt, player: scene.player.position) {
-      message("\(blocked.name.capitalized) door blocked · Move clear, then press E")
+    if KavyaBungalow.isLayout(layout) {
+      bungalowActivities.advance(dt)
+      if let blocked = bungalowDoors.advance(dt, player: scene.player.position) {
+        message("\(blocked.name.capitalized) door blocked · Move clear, then press E")
+      }
     }
     wardrobeDisplay?.advance(dt, player: scene.player.position, velocity: lastWalkVelocity,
                              facing: facing, chestHeight: 1.38 - 0.295 * crouch - 0.4 * squat + jumpHeight)
