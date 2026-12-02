@@ -8,6 +8,7 @@ package enum ParkedVehicle: String, CaseIterable {
     case freight = "SagarContainerHauler"
 
     case cityBus = "WestStationBus"
+    case pickup = "ParcelPickup"
 
     package enum Facing: String, Decodable { case north, east }
 
