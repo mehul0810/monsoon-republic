@@ -94,13 +94,14 @@ struct QuarterViewpoint {
   let eye: V3, target: V3
   static func follow(_ s: QuarterSession, occluders: CameraOccluders) -> Self {
     let layout = s.layout
+    let blockers = layout.pedestrianObstacles + (KavyaBungalow.isLayout(layout) ? s.bungalowDoors.blockers : [])
     if s.observingTea {
       let p = s.scene.player.position
       let target = V3((p.x + QuarterSession.tap.x) / 2, 1.16, (p.y + QuarterSession.tap.y) / 2)
       let intended = V3(p.x - 0.56, 1.42, p.y + 1.34)
       let eye = FollowCamera.clearEye(
         anchor: p, target: target, eye: intended,
-        blockers: layout.pedestrianObstacles, occluders: occluders)
+        blockers: blockers, occluders: occluders)
       return Self(eye: eye, target: target)
     }
     let car = s.scene.car.position
@@ -130,7 +131,7 @@ struct QuarterViewpoint {
     let lateral = min(
       offset,
       FollowCamera.clearDistance(
-        from: anchor, toward: anchor + right * offset, blockers: layout.pedestrianObstacles,
+        from: anchor, toward: anchor + right * offset, blockers: blockers,
         padding: 0.15))
     let aim = anchor + right * lateral
     let onFoot = 1.23 - 0.14 * near - 0.37 * s.crouch + 0.32 * phone
@@ -141,10 +142,10 @@ struct QuarterViewpoint {
     let direction = V3(-f.x * cos(pitch), sin(pitch), -f.y * cos(pitch))
     let arm = FollowCamera.clearDistance(
       from: aim, toward: aim - f * distance * cos(pitch),
-      blockers: drive == 1 ? layout.buildings : layout.pedestrianObstacles, padding: 0.13)
+      blockers: drive == 1 ? layout.buildings : blockers, padding: 0.13)
     var eye = target + direction * max(0.12, arm / max(0.35, cos(pitch)))
     eye = FollowCamera.clearEye(
-      anchor: aim, target: target, eye: eye, blockers: layout.pedestrianObstacles,
+      anchor: aim, target: target, eye: eye, blockers: blockers,
       occluders: occluders)
     if let room = InhabitedRooms.at(anchor), drive < 1 {
       eye = FollowCamera.clearEye(anchor:aim,target:target,eye:eye,blockers:room.furniture,occluders:occluders)
@@ -153,12 +154,12 @@ struct QuarterViewpoint {
     if simd_distance_squared(anchor,shop.outside) < 20*20,
        layout.interiors.values.contains(where: { $0.bounds == shop.interior.bounds }) {
       eye = FollowCamera.clearEye(anchor:aim,target:target,eye:eye,
-        blockers:layout.pedestrianObstacles,occluders:SangamStorefront.cameraOccluders)
+        blockers:blockers,occluders:SangamStorefront.cameraOccluders)
     }
     if layout.footprint == RegionalAtlas.bounds,
        simd_distance_squared(anchor,SagarWorkShelter.center) < 20*20 {
       eye = FollowCamera.clearEye(anchor:aim,target:target,eye:eye,
-        blockers:layout.pedestrianObstacles,occluders:SagarWorkShelterView.cameraOccluders)
+        blockers:blockers,occluders:SagarWorkShelterView.cameraOccluders)
     }
     eye.y = max(ground + 0.20, eye.y)
     if KavyaBungalow.isLayout(layout), KavyaBungalow.house.contains([eye.x,eye.z]) {
@@ -192,6 +193,7 @@ final class QuarterPlayRenderer {
 
   let device: any MTLDevice
   let queue: any MTLCommandQueue
+  let masonryBudget: (textures: Int, logicalBytes: Int)
   private let shading: any MTLRenderPipelineState
   private let showers: any MTLRenderPipelineState
   private struct RainShelter {
@@ -213,6 +215,7 @@ final class QuarterPlayRenderer {
   private let devCount: Int
   private let roofCell: [PlayDraw]
   private var physicsCrate: [PlayDraw] = []
+  private var bungalowDoorLeaf: [PlayDraw] = []
   private(set) var wardrobeUploadCount = 0
   private var cachedWardrobeKey: UUID?
   private var cachedWardrobeDraws: [PlayDraw] = []
@@ -389,7 +392,21 @@ final class QuarterPlayRenderer {
     }
     complexion = try texture(128, 128, DistrictDecoration.quarterRaster("kavya-complexion", size: 128), true)
     white = try texture(1, 1, [UInt8](repeating: 255, count: 4), true)
-    var materials = try CityMaterials.bake(device: dev, queue: queue, library: library)
+    // Build the bounded scene once; bake only its masonry finishes. Lime is
+    // also sampled by the plaster shader, even when no lime batch is present.
+    let bungalowKit = KavyaBungalow.isLayout(layout) ? QuarterStreetscape.bungalow() : nil
+    // The opt-in baseline keeps the original complete set for matched QA.
+    let baseline = ProcessInfo.processInfo.environment["MONSOON_BUNGALOW_ALL_MASONRY"] == "1"
+    let requiredMasonry = baseline ? nil : bungalowKit.map { Set($0.batches.keys).union([.limeRender]) }
+    var materials = try CityMaterials.bake(device: dev, queue: queue, library: library,
+                                          requiredFinishes: requiredMasonry)
+    let masonryMaps = Array(materials.values)
+    let logicalBytes = masonryMaps.reduce(0) { total, map in
+      total + (0..<map.mipmapLevelCount).reduce(0) { bytes, level in
+        bytes + max(1, map.width >> level) * max(1, map.height >> level)
+      }
+    }
+    masonryBudget = (masonryMaps.count, logicalBytes)
     materials[.asphalt] = try texture(1024, 1024, DistrictDecoration.quarterRaster("asphalt-color-roughness", size: 1024), true)
     if KavyaBungalow.isLayout(layout) {
       // These regional surfaces are not present in the bungalow mesh.
@@ -657,8 +674,8 @@ final class QuarterPlayRenderer {
       district += try draws(DistrictDecoration.authoredMesh("tea-counter"))
       district += try draws(DistrictDecoration.authoredMesh("tea-urn"))
     }
-    let kit = try KavyaBungalow.isLayout(layout) ? QuarterStreetscape.bungalow() :
-      QuarterStreetscape(layout.footprint == RegionalAtlas.bounds ? DistrictLayout.loadQuarter() : layout)
+    let kit = try bungalowKit ?? QuarterStreetscape(
+      layout.footprint == RegionalAtlas.bounds ? DistrictLayout.loadQuarter() : layout)
     reflectedFacades = kit.reflectedFacades
     apartmentRooms = try ApartmentRoomMaps.load(queue: queue, needed: kit.batches[.apartmentWindow] != nil)
     district += try upload(kit)
@@ -682,6 +699,7 @@ final class QuarterPlayRenderer {
       phoneProp = try upload(kit)
     }
     physicsCrate = try upload(QuarterPhysicsCrate.mesh())
+    if KavyaBungalow.isLayout(layout) { bungalowDoorLeaf = try upload(BungalowDoors.mesh()) }
     if layout.footprint.contains(PatilWindow.center) { patilBlind = try upload(PatilWindow.blindMesh) }
     if layout.footprint == RegionalAtlas.bounds { ridgeDraws = try upload(.regionalHorizon()) }
   }
@@ -1074,6 +1092,13 @@ final class QuarterPlayRenderer {
       }
       if CityPlan.bounds.contains(s.scene.controlledPose.position,margin:400) { draw(district, identity, 0) }
       draw(nearbyFurnishings, identity, 0)
+      if KavyaBungalow.isLayout(layout) {
+        for room in BungalowDoors.Room.allCases {
+          let hinge = room.hinge
+          let model = translate([hinge.x, 0, hinge.y]) * rotate(s.bungalowDoors.angle(room), [0,1,0])
+          draw(bungalowDoorLeaf, model, 0)
+        }
+      }
       draw(wardrobeDraws, identity, 0)
       if s.physicsCrateVisible {
         let crateModel = translate(s.physicsCrate.position) * simd_float4x4(s.physicsCrate.orientation)

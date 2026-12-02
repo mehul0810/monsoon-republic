@@ -368,8 +368,9 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     let phone = PhotoCastPreview.enabled && s.phoneIsHeld ? s.phoneReadout : nil
     let fallback = (s.eventTime > 0 ? s.event + "   ·   " : "")
       + (visitingCounter && s.teaFill < 1 ? "Try the copper tea urn, or return to the car" : title)
+    let homeEvent = KavyaBungalow.isLayout(s.layout) && s.eventTime > 0 && !s.event.isEmpty ? s.event : nil
     let text = s.physicsFailure != nil ? "Physics paused · R to restart"
-      : (boarding ?? spoken ?? phone ?? service ?? contextAction ?? fallback)
+      : (boarding ?? spoken ?? phone ?? service ?? homeEvent ?? contextAction ?? fallback)
     if summary.stringValue != text { summary.stringValue = text }
     let landmark =
       s.layout.interiors[QuarterLandmarks.hospital]?.bounds.contains(

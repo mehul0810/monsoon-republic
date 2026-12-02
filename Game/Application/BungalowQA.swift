@@ -6,8 +6,10 @@ import simd
 /// Offscreen same-build inspection views; these do not replace a native playtest.
 enum BungalowQA {
   enum Failure: Error { case gpu, blank }
-  static func run(renderer: QuarterPlayRenderer, export: SmokeFrameExport) throws {
-    let width = 1024, height = 576
+  static func run(renderer: QuarterPlayRenderer, export: SmokeFrameExport,
+                  fullResolution: Bool = false) throws {
+    // Fixed choices bound target, readback, and image encoding allocation.
+    let (width, height) = fullResolution ? (3840, 2160) : (1024, 576)
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm_srgb,
       width:width,height:height,mipmapped:false)
     descriptor.storageMode = .shared
@@ -39,10 +41,14 @@ enum BungalowQA {
         target.getBytes($0.baseAddress!,bytesPerRow:width*4,
           from:MTLRegionMake2D(0,0,width,height),mipmapLevel:0)
       }
-      guard Set(pixels).count > 64 else { throw Failure.blank }
+      var samples = Set<UInt32>()
+      for y in 0..<64 { for x in 0..<64 {
+        samples.insert(pixels[(y * height / 64) * width + x * width / 64])
+      }}
+      guard samples.count > 64 else { throw Failure.blank }
       try export.write(pixels,width:width,height:height,name:name+".png")
     }
     let budget = renderer.regionalBudget
-    print("Bungalow: rendered eleven scripted offscreen views, including rain; regional sectors resident: \(budget.sectors). Interactive visibility remains unverified.")
+    print("Bungalow: rendered eleven scripted offscreen views at \(width)×\(height) on \(renderer.device.name), including rain; regional sectors resident: \(budget.sectors). Interactive visibility remains unverified.")
   }
 }

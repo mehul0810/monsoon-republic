@@ -110,6 +110,10 @@ final class BungalowTests: XCTestCase {
     let atPlanter = walkInto([planterX,-15.5], heading:.pi)
     XCTAssertLessThanOrEqual(atPlanter.y, planter.lower.y - 0.27)
     XCTAssertGreaterThan(atPlanter.y, planter.lower.y - 0.34)
+    let upper = KavyaBungalow.kitchenWallCabinet
+    let atCabinet = walkInto([57,-3.0], heading:.pi/2)
+    XCTAssertLessThanOrEqual(atCabinet.x, upper.lower.x - 0.27)
+    XCTAssertGreaterThan(atCabinet.x, upper.lower.x - 0.34)
     let console = KavyaBungalow.televisionConsole
     let fromSouth = walkInto([47.9,-2.5], heading:.pi)
     XCTAssertLessThanOrEqual(fromSouth.y, console.lower.y - 0.27)

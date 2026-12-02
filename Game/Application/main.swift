@@ -32,11 +32,16 @@ let cameraOccluders = try KavyaBungalow.isLayout(layout) ? .empty : DistrictDeco
 let decoration = try KavyaBungalow.isLayout(layout) ? awning : (isQuarter ? DistrictDecoration.quarterArt() : DistrictDecoration.routeDecoration())
 let appearance = try isQuarter ? QuarterAppearance() : nil
 switch arguments {
-case .bungalowFrames(let path):
+case .bungalowFrames(let path, let fullResolution):
     do {
         guard let appearance else { throw QuarterAppearance.Failure.invalidMaterial }
+        let start = ProcessInfo.processInfo.systemUptime
         let renderer = try QuarterPlayRenderer(layout: layout, art: decoration, appearance: appearance, occluders: cameraOccluders)
-        try BungalowQA.run(renderer:renderer,export:SmokeFrameExport(path:path))
+        let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
+        print(String(format: "Bungalow renderer initialization %.2f ms; masonry maps %d, logical mip bytes %d; device-reported allocation %llu bytes.",
+                     elapsed, renderer.masonryBudget.textures, renderer.masonryBudget.logicalBytes,
+                     renderer.device.currentAllocatedSize))
+        try BungalowQA.run(renderer:renderer,export:SmokeFrameExport(path:path),fullResolution:fullResolution)
     } catch {
         FileHandle.standardError.write(Data("Bungalow capture failed: \(error)\n".utf8))
         exit(1)

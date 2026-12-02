@@ -84,6 +84,7 @@ enum QuarterExpression {
 struct QuarterSession {
   let layout: StreetLayout
   var scene: SceneSnapshot
+  var bungalowDoors = BungalowDoors()
   var physicsCrate = QuarterPhysicsCrate()
   private(set) var physicsWorld: QuarterPhysicsWorld?
   /// Keep the last validated crate visible and solid if the experiment pauses.
@@ -569,7 +570,8 @@ struct QuarterSession {
       !Self.frozenCrateAllowsWalk(from: scene.player.position, to: p, crate: physicsCrate, radius: radius) {
       return false
     }
-    guard (layout.footprint != RegionalAtlas.bounds || RegionalAtlas.passable(p, radius: radius)),
+    guard (!KavyaBungalow.isLayout(layout) || !bungalowDoors.blockers.contains(where: { $0.contains(p, margin: radius) })),
+      (layout.footprint != RegionalAtlas.bounds || RegionalAtlas.passable(p, radius: radius)),
       (layout.footprint != RegionalAtlas.bounds || !KesarOutcrop.blocksWalk(from: scene.player.position, to: p, radius: radius)),
       layout.footprint.contains(p, margin: -radius),
       !layout.pedestrianObstacles.contains(where: { $0.contains(p, margin: radius) }),
@@ -655,6 +657,7 @@ struct QuarterSession {
     eventTime = spoken ? 3.4 : 1.6
   }
   enum Interaction {
+    case bungalowDoor(BungalowDoors.Room, opening: Bool)
     case greet(QuarterAdult)
     case greetRegional(Int)
     case greetHousehold(id: String, name: String)
@@ -664,6 +667,7 @@ struct QuarterSession {
     case unavailable(String)
     var prompt: String? {
       switch self {
+      case .bungalowDoor(let room, let opening): "E · \(opening ? "Open" : "Close") \(room.name) door"
       case .greetRegional(let i): "E · Greet \(RegionalResident.roster[i].name) · \(RegionalResident.roster[i].job)"
       case .patilBlind(let lower): lower ? "E · Lower blind" : "E · Raise blind"
       case .greetHousehold(_, let name): "E · Greet \(name)"
@@ -709,9 +713,12 @@ struct QuarterSession {
   }
 
   var interaction: Interaction {
-    // The focus scene has no vehicle, residents, or usable wardrobe action yet.
-    // Do not offer or execute interactions from the full-world route.
-    guard !KavyaBungalow.isLayout(layout) else { return .unavailable("") }
+    if KavyaBungalow.isLayout(layout) {
+      guard transfer == nil, jumpHeight == 0,
+            let room = bungalowDoors.candidate(player: scene.player.position, facing: yaw)
+      else { return .unavailable("") }
+      return .bungalowDoor(room, opening: bungalowDoors.nextActionOpens(room))
+    }
     guard transfer == nil && jumpHeight == 0 else { return .unavailable("") }
     if !scene.driving, layout.footprint.contains(PatilWindow.center),
        PatilWindow.reachable(from:scene.player.position,facing:Pose(position:.zero,heading:yaw).forward) {
@@ -760,6 +767,8 @@ struct QuarterSession {
   }
   private mutating func interact() {
     switch interaction {
+    case .bungalowDoor(let room, _):
+      bungalowDoors.toggle(room)
     case .patilBlind(let lower):
       blindDown = lower
       message(lower ? "Blind lowered" : "Blind raised")
@@ -894,6 +903,10 @@ struct QuarterSession {
       input = keys
       message("Route restarted")
       return
+    }
+    if KavyaBungalow.isLayout(layout),
+       let blocked = bungalowDoors.advance(dt, player: scene.player.position) {
+      message("\(blocked.name.capitalized) door blocked · Move clear, then press E")
     }
     wardrobeDisplay?.advance(dt, player: scene.player.position, velocity: lastWalkVelocity,
                              facing: facing, chestHeight: 1.38 - 0.295 * crouch - 0.4 * squat + jumpHeight)

@@ -40,7 +40,10 @@ public enum KavyaBungalow {
   }
   public static let kitchenCounter = Bounds([53,-7.65],[58.6,-6.65])
   public static let kitchenIsland = Bounds([54,-4.7],[56,-3.8])
-  public static let furniture = [sofa,coffeeTable,televisionConsole,kitchenCounter,kitchenIsland,bed,wardrobe,toilet,washbasin]
+  /// Wall-mounted cabinets are included in walking/camera collision because
+  /// their lower edge overlaps a standing character's height.
+  public static let kitchenWallCabinet = Bounds([58.32,-5.8],[58.8,-2.2])
+  public static let furniture = [sofa,coffeeTable,televisionConsole,kitchenCounter,kitchenIsland,kitchenWallCabinet,bed,wardrobe,toilet,washbasin]
   // Until a swimming controller is available, the pool edge is solid, so the
   // walking controller cannot pretend the water is a walkable solid surface.
   public static let poolEdge: [Bounds] = [
