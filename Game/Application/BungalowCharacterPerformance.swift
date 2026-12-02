@@ -5,7 +5,7 @@ import simd
 struct BungalowCharacterPerformance {
   enum Clip: String {
     case idle, walk, jog, run, sprint, back, left, right
-    case crouch, squat, jump, pushDoor, pullDoor, reach, washHands
+    case crouch, squat, jump, jumpHigh, stretch, pushDoor, pullDoor, reach, washHands
     case sitSofa, sitSofaRelaxed, sitBed, sleepBed, washDishes, eatFood
     case cookFood, useToilet, shower, swim
   }
@@ -29,6 +29,10 @@ struct BungalowCharacterPerformance {
     let direction = room.swing * (opening ? 1 : -1)
     begin(playerSide * direction > 0 ? .pullDoor : .pushDoor,
           duration: BungalowDoors.duration, door: room)
+  }
+
+  mutating func beginStretch() {
+    begin(.stretch, duration: 2, door: nil, clipDuration: 2)
   }
 
   mutating func beginReach() {
@@ -77,7 +81,7 @@ struct BungalowCharacterPerformance {
 
   mutating func advance(_ dt: Float, velocity: SIMD2<Float>, facing: Float,
                         crouch: Float, squat: Float, jumpPhase: Float,
-                        interrupted: Bool) {
+                        highJump: Bool = false, interrupted: Bool) {
     guard dt.isFinite, dt > 0, dt <= 0.1 else { return }
     if interrupted { cancelAction() }
     if let household {
@@ -93,8 +97,8 @@ struct BungalowCharacterPerformance {
     }
     let next: Clip
     let speed = simd_length(velocity)
-    if jumpPhase > 0 {
-      next = .jump
+    if jumpPhase != 0 {
+      next = highJump ? .jumpHigh : .jump
     } else if squat > 0.05 {
       next = .squat
     } else if crouch > 0.05 {
@@ -114,8 +118,9 @@ struct BungalowCharacterPerformance {
       else { next = .sprint }
     }
     if clip != next { clip = next; time = 0 }
-    if next == .jump {
-      time = min(1, max(0, jumpPhase)) * Self.jumpClipDuration
+    if next == .jump || next == .jumpHigh {
+      let phase = jumpPhase < 0 ? 1 + jumpPhase * 0.18 : min(1, jumpPhase)
+      time = max(0, phase) * Self.jumpClipDuration
     } else {
       let cycleDistance: Float
       let clipDuration: Float

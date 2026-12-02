@@ -4,7 +4,7 @@ import simd
 /// sliding wardrobe panel use local coordinates.
 enum BungalowFitting: CaseIterable {
   case screen, pan, heat, rawEgg, cookedEgg, runner, foldedRunner, wardrobePanel
-  case kitchenWater, basinWater, showerWater, toiletWater
+  case kitchenWater, basinWater, showerWater, toiletWater, reliefWater, garmentPile, restingShoes
   case dishPlate, dishUtensil, heldPlate, sponge, mealPlate, mealSpoon, handSpoon, spatula, handSpatula
 
   func mesh() -> QuarterStreetscape {
@@ -120,6 +120,41 @@ enum BungalowFitting: CaseIterable {
         let offset = V3(Float(column - 2) * 0.028, 0, (Float(row) - 1.5) * 0.043)
         jet(from:[58.45,2.318,4.45]+offset,to:[58.41,0.075,4.45]+offset*2.45,radius:0.0024)
       }}
+    case .garmentPile:
+      // Compact folded fabric, shaded with the selected layer's actual color.
+      kit.bungalowRoundedBox([0,0.027,0],[0.30,0.050,0.22],radius:0.025,
+                             finish:.bungalowFabric,color:[0.9,0.9,0.9])
+      kit.bungalowRoundedBox([0.025,0.055,0.012],[0.22,0.020,0.16],radius:0.012,
+                             finish:.bungalowFabric,color:[0.78,0.78,0.78])
+    case .restingShoes:
+      for x: Float in [-0.058,0.058] {
+        kit.bungalowRoundedBox([x,0.016,0],[0.094,0.032,0.24],radius:0.013,
+                               finish:.bungalowFabric,color:[0.61,0.60,0.54])
+        kit.bungalowRoundedBox([x,0.047,-0.006],[0.088,0.046,0.213],radius:0.021,
+                               finish:.bungalowFabric,color:[0.84,0.83,0.77])
+        kit.bungalowRoundedBox([x,0.076,-0.054],[0.083,0.057,0.103],radius:0.023,
+                               finish:.bungalowFabric,color:[0.79,0.80,0.75])
+        kit.bungalowRoundedBox([x,0.103,-0.061],[0.056,0.008,0.058],radius:0.003,
+                               finish:.bungalowFabric,color:[0.16,0.17,0.16])
+        for z: Float in [-0.008,0.007,0.022] {
+          kit.box([x,0.074,z],[0.051,0.005,0.004],.bungalowFabric,[0.85,0.85,0.81])
+        }
+      }
+    case .reliefWater:
+      // Unit-height ribbon pair. The renderer fits its endpoints to the
+      // current pose and receiving surface. Horizontal travel slows under gravity.
+      for segment in 0..<8 {
+        func center(_ step: Int) -> V3 {
+          let t = Float(step) / 8
+          return [0,1-t*t,0.080*t*(1-t)]
+        }
+        let a = center(segment), b = center(segment+1)
+        let radius = 0.008 - 0.0003*Float(segment)
+        let tint = V3(0.82,0.79,0.55)
+        for edge in [V3(radius,0,0),V3(0,0,radius)] {
+          kit.quad(a-edge,b-edge*0.96,b+edge*0.96,a+edge,.bungalowWater,tint)
+        }
+      }
     case .toiletWater:
       disk([57.18,0.480,6.30],[0.191,0.253],.bungalowWater,[0.54,0.72,0.77])
     }

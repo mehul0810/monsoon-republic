@@ -21,8 +21,14 @@ The HUD shows available keys when Kavya is within reach. **E** starts the primar
 
 Beside the bed, press **E** to sit or **Q** to sleep. Beside the sofa, **E** sits and **Q** takes the relaxed corner seat. At the pool, **E** enters, **WASD** swims, and **E** returns Kavya to the entry side. **E** also finishes other routines.
 
+Use **WASD** to walk, **Option** to run and **Shift** to sprint. **Space** hops and **Shift+Space** makes a higher jump with a knee tuck. Press **J** for a standing stretch. Moving ends the stretch.
 
-The bungalow HUD shows Kavya’s toilet urge. It rises from empty to full over about eight minutes of active play. Press **E** at the bathroom toilet at any urge level. At **80%**, **T** starts emergency relief wherever Kavya can stand away from the toilet. Both routines temporarily lower her worn bottoms and restore them afterward. Emergency relief leaves a wet spot. At **100%**, an accident wets her worn bottoms and the ground. Press **K** near a wet spot to clean it, or open the wardrobe and press **Y** to change into dry clothes.
+The bladder meter rises one percentage point every five seconds while walking or resting, and every second while running or sprinting. Press **E** at the toilet at any urge level. From **20%**, **T** starts relief elsewhere or queues it after leaving the current activity. Above **50%**, a pale yellow stream increases with the starting urge. At **100%**, an accident wets the ground and any worn bottoms. **K** cleans a nearby wet spot and **Y** at the wardrobe changes wet items for dry ones.
+
+Kavya sets aside worn bottoms for a toilet routine and removes her worn layers before turning on the shower. The local character pack supplies the dressing poses and hand tracks. Clothing moves with a damped waist-and-hem model and switches to folded items beside her. The sequence reverses when she dresses again. Hand contact and cloth collision are approximate.
+
+Idris, Elena and Mahesh each walk their own route near the road. Approach a neighbor, face them and press **E** to talk. After three conversations with the same person, **I** invites them into the bungalow. Guests use the front entrance and later resume their walk.
+
 
 | Place | Activities |
 |---|---|

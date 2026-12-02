@@ -36,6 +36,33 @@ final class BungalowHygieneVisualTests: XCTestCase {
     XCTAssertEqual(BungalowHygieneVisuals.puddleHeight(at:[50,-12]),0.09,accuracy:0.0001)
   }
 
+  func testRendererSkipsMissingDressingGroups() throws {
+    try XCTSkipUnless(MTLCreateSystemDefaultDevice() != nil,"Requires Metal")
+    let layout = KavyaBungalow.layout
+    let renderer = try QuarterPlayRenderer(layout:layout,art:DistrictDecoration.roomAwning(),
+                                           appearance:QuarterAppearance(),occluders:.empty)
+    try XCTSkipUnless(renderer.supportsHomeClip("dressAll") && renderer.supportsHomeClip("dressLower"),
+                      "Requires authored dressing clips")
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm_srgb,width:320,height:180,mipmapped:false)
+    descriptor.usage = .renderTarget
+    for (worn, expected): (BungalowAppearance.Layer?,String) in [(nil,"shower"),(.outerTop,"dressAll"),(.outerBottom,"dressLower")] {
+      var session = QuarterSession(layout,phoneAvailable:false,experimentalPhysics:false)
+      for layer in BungalowAppearance.Layer.allCases where layer != worn {
+        session.homeAppearance.perform(.toggle(layer),atWardrobe:true,standing:true)
+      }
+      session.scene.player.position = HomeAction.shower.stance
+      session.performHomeAction(.shower)
+      for _ in 0..<12 { session.advance(StreetSimulation.fixedStep) }
+      let target = try XCTUnwrap(renderer.device.makeTexture(descriptor:descriptor))
+      let command = try XCTUnwrap(renderer.queue.makeCommandBuffer())
+      try renderer.encode(session,into:target,command:command)
+      command.commit()
+      command.waitUntilCompleted()
+      XCTAssertEqual(command.status,.completed)
+      XCTAssertEqual(renderer.sampledHomeClip,expected)
+    }
+  }
+
   func testPuddleRendersAtTheAccidentPosition() throws {
     try XCTSkipUnless(MTLCreateSystemDefaultDevice() != nil,"Requires a Metal GPU")
     let layout = KavyaBungalow.layout

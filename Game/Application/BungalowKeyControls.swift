@@ -10,6 +10,7 @@ struct BungalowKeyControls {
     case wardrobe
     case cleanWetSpot
     case changeWetClothes
+    case inviteNeighbor(Int)
   }
 
   struct Prompt: Equatable {
@@ -24,6 +25,7 @@ struct BungalowKeyControls {
       case BungalowKeyControls.emergencyKey: "T"
       case BungalowKeyControls.cleanupKey: "K"
       case BungalowKeyControls.dryClothesKey: "Y"
+      case BungalowKeyControls.inviteKey: "I"
       default: "G"
       }
     }
@@ -38,6 +40,7 @@ struct BungalowKeyControls {
   static let emergencyKey: UInt16 = 17
   static let cleanupKey: UInt16 = 40
   static let dryClothesKey: UInt16 = 16
+  static let inviteKey: UInt16 = 34
   static let numberKeys: [UInt16] = [18,19,20,21,23]
 
   func prompts(in session: QuarterSession) -> [Prompt] {
@@ -50,7 +53,7 @@ struct BungalowKeyControls {
       return option.id.clip.map { clips.contains($0.rawValue) } ?? true
     }
     if session.activeHomeAction != nil {
-      return available.map { Prompt(key:14,label:$0.title,command:.routine($0.id)) }
+      return available.map { Prompt(key:$0.id == .emergencyRelief ? Self.emergencyKey : 14,label:$0.title,command:.routine($0.id)) }
     }
 
     let emergency = available.first { $0.id == .emergencyRelief }
@@ -63,12 +66,18 @@ struct BungalowKeyControls {
     switch session.interaction {
     case .bungalowDoor(let room, let opening): fixtureLabel = "\(opening ? "Open" : "Close") \(room.name) door"
     case .bungalowFixture(_, let action): fixtureLabel = action
+    case .bungalowNeighbor(_, let name, _): fixtureLabel = "Talk to \(name)"
     default: break
     }
     var prompts: [Prompt] = []
-    if !layers.isEmpty, session.atDressingRail, session.canStyleAtHome {
+    if case .bungalowNeighbor(let index, let name, let canInvite) = session.interaction {
+      prompts.append(Prompt(key:14,label:"Talk to \(name)",command:.fixture))
+      if canInvite { prompts.append(Prompt(key:Self.inviteKey,label:"Invite \(name) inside",command:.inviteNeighbor(index))) }
+      fixtureLabel = nil
+    }
+    if prompts.isEmpty, !layers.isEmpty, session.atDressingRail, session.canStyleAtHome {
       prompts.append(Prompt(key:14,label:"Change clothes",command:.wardrobe))
-    } else if let primary {
+    } else if prompts.isEmpty, let primary {
       prompts.append(Prompt(key:14,label:primary.title,command:.routine(primary.id)))
       let paired: HomeAction? = primary.id == .sitBed ? .sleepBed : primary.id == .sitSofa ? .sitSofaRelaxed : nil
       let secondary = actions.first { $0.id == paired }
@@ -76,13 +85,13 @@ struct BungalowKeyControls {
       if let secondary {
         prompts.append(Prompt(key:12,label:secondary.title,command:.routine(secondary.id)))
       }
-    } else if let alternative = actions.first {
+    } else if prompts.isEmpty, let alternative = actions.first {
       prompts.append(Prompt(key:14,label:alternative.title,command:.routine(alternative.id)))
     }
     if let fixtureLabel {
       prompts.append(Prompt(key:prompts.isEmpty ? 14 : 5,label:fixtureLabel,command:.fixture))
     }
-    if let emergency, !actions.contains(where: { $0.id == .useToilet }) {
+    if let emergency {
       prompts.append(Prompt(key:Self.emergencyKey,label:emergency.title,command:.routine(emergency.id)))
     }
     if session.canCleanNearestPuddle {
@@ -139,7 +148,7 @@ struct BungalowKeyControls {
       }
       return true
     }
-    guard [14,12,5,Self.cleanupKey,Self.dryClothesKey].contains(key) else { return false }
+    guard [14,12,5,Self.cleanupKey,Self.dryClothesKey,Self.inviteKey].contains(key) else { return false }
     guard let prompt = prompts(in:session).first(where: { $0.key == key }) else {
       // Q still turns the camera when there is no alternate action in reach.
       return key != 12
@@ -155,6 +164,8 @@ struct BungalowKeyControls {
       session.cleanNearestPuddle()
     case .changeWetClothes:
       session.refreshWetClothes()
+    case .inviteNeighbor(let index):
+      session.inviteBungalowNeighbor(index)
     case .wardrobe:
       session.input.clear(keepingModifiers:true)
       preview = .wardrobe

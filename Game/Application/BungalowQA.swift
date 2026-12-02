@@ -5,7 +5,7 @@ import simd
 
 /// Offscreen same-build inspection views; these do not replace a native playtest.
 enum BungalowQA {
-  enum Failure: Error { case gpu, blank, fixture(BungalowActivities.Fixture), character(String), hygiene(String) }
+  enum Failure: Error { case gpu, blank(String), fixture(BungalowActivities.Fixture), character(String), hygiene(String) }
   struct FixtureView {
     let fixture: BungalowActivities.Fixture
     let name: String
@@ -58,16 +58,19 @@ enum BungalowQA {
     descriptor.usage = .renderTarget
     guard let target = renderer.device.makeTexture(descriptor:descriptor) else { throw Failure.gpu }
     let shots: [(String,SIMD2<Float>,Float)] = [
-      ("front",[50,-14],.pi), ("living",[46,-4.4],-.pi/2),
-      ("kitchen",[53,-4.4],.pi/2), ("bedroom",[46,3],-.pi/2),
+      ("front",[50,-14],.pi), ("front-street",[50,-14],0), ("road-dusk",[50,-14],0),
+      ("road-rain",[50,-14],0),
+      ("rear-garden",[51,10.2],.pi*0.84), ("front-verge",[57,-14],-0.95), ("living",[46,-4.4],-.pi/2),
+      ("kitchen",[53,-4.4],.pi/2), ("bedroom",[46.43,5.11],-2.19),
       ("wardrobe",[44.5,4.7],0), ("bathroom",[54,3],.pi/2),
       ("backyard",[50,10],.pi/2), ("veranda-rain",[50,-9.1],.pi),
       ("house-rain",[50,-5],.pi),
       ("wardrobe-far",[47.7,2.0],-2.08), ("wardrobe-near",[46.65,4.55],-1.23),
     ]
-    func frame(_ session: QuarterSession, _ name: String, view: QuarterViewpoint? = nil) throws {
+    var renderedFrameCount = 0
+    func frame(_ session: QuarterSession, _ name: String, view: QuarterViewpoint? = nil, applyHomeFace: Bool = true) throws {
       guard let command = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
-      try renderer.encode(session,into:target,command:command,observation:view)
+      try renderer.encode(session,into:target,command:command,observation:view,applyHomeFace:applyHomeFace)
       command.commit()
       command.waitUntilCompleted()
       guard command.status == .completed else { throw Failure.gpu }
@@ -80,18 +83,122 @@ enum BungalowQA {
       for y in 0..<64 { for x in 0..<64 {
         samples.insert(pixels[(y * height / 64) * width + x * width / 64])
       }}
-      guard samples.count > 64 else { throw Failure.blank }
+      guard samples.count > 64 else { throw Failure.blank(name) }
       try export.write(pixels,width:width,height:height,name:name+".png")
+      renderedFrameCount += 1
+      if ["front-turn","road-rain","road-dusk","living","rear-garden"].contains(name),
+         command.gpuEndTime > command.gpuStartTime {
+        print(String(format:"GPU %@: %.2f ms at %d×%d", name,
+                     (command.gpuEndTime-command.gpuStartTime)*1000,width,height))
+      }
     }
+    func hygienePass() throws {
+      let clips = Set(HomeAction.allCases.compactMap { $0.clip?.rawValue }.filter(renderer.supportsHomeClip))
+      let layers = BungalowAppearance.Layer.allCases.filter(renderer.supportsHomeLayer)
+      let expressions = Set(BungalowAppearance.Expression.allCases.filter(renderer.supportsHomeExpression))
+      func controls() -> BungalowKeyControls { BungalowKeyControls(clips:clips,layers:layers,expressions:expressions) }
+      func hygieneStart(_ action: HomeAction, in session: inout QuarterSession) throws {
+        var keys = controls()
+        guard let prompt = keys.prompts(in:session).first(where:{ $0.command == .routine(action) }),
+              keys.press(prompt.key,in:&session), session.activeHomeAction == action
+        else { throw Failure.character(action.rawValue) }
+      }
+
+      func hygieneScene(urge: Float) -> QuarterSession {
+        var scene = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false,
+                                   hygiene:BungalowHygiene(urge:urge))
+        scene.scene.player.position = [50,-6.34]
+        return scene
+      }
+
+      let hygieneView = QuarterViewpoint(eye:[50.66,1.36,-7.68],target:[50,0.60,-6.34])
+      var accident = hygieneScene(urge:0.99999)
+      try frame(accident,"hygiene-before",view:hygieneView)
+      accident.advance(StreetSimulation.fixedStep)
+      guard accident.hygiene.isWornWet(accident.homeAppearance), accident.hygiene.puddles.count == 1,
+            accident.hygiene.puddles.first?.position == accident.scene.player.position else { throw Failure.hygiene("capacity accident") }
+      try frame(accident,"hygiene-accident",view:hygieneView)
+      var hygieneKeys = controls()
+      hygieneKeys.press(BungalowKeyControls.cleanupKey,in:&accident)
+      guard accident.hygiene.puddles.isEmpty, accident.hygiene.isWornWet(accident.homeAppearance)
+      else { throw Failure.hygiene("floor cleanup") }
+      try frame(accident,"hygiene-floor-clean",view:hygieneView)
+
+      if !layers.isEmpty {
+        face(.wardrobe,from:KavyaBungalow.wardrobeApproach,in:&accident)
+        hygieneKeys.press(14,in:&accident)
+        guard hygieneKeys.preview == .wardrobe else { throw Failure.hygiene("change clothes at wardrobe") }
+        hygieneKeys.press(BungalowKeyControls.dryClothesKey,in:&accident)
+        guard !accident.hygiene.isWornWet(accident.homeAppearance) else { throw Failure.hygiene("dry clothes") }
+      }
+
+      if clips.contains("squat") {
+        var emergency = hygieneScene(urge:0.8)
+        try hygieneStart(.emergencyRelief,in:&emergency)
+        for _ in 0..<45 { emergency.advance(StreetSimulation.fixedStep) }
+        guard emergency.hygieneGarmentProgress(.outerBottom) > 0,
+              emergency.hygieneFluidOutput == 0 else { throw Failure.hygiene("outer garment stage") }
+        try frame(emergency,"hygiene-outer-removal",view:hygieneView)
+        for _ in 0..<65 { emergency.advance(StreetSimulation.fixedStep) }
+        guard emergency.hygieneGarmentProgress(.innerBottom) > 0 else { throw Failure.hygiene("inner garment stage") }
+        try frame(emergency,"hygiene-inner-removal",view:hygieneView)
+        for _ in 0..<50 { emergency.advance(StreetSimulation.fixedStep) }
+        guard emergency.hygieneLowerLayersHidden, emergency.hygieneFluidOutput > 0 else { throw Failure.hygiene("relief output") }
+        try frame(emergency,"hygiene-emergency-relief",view:hygieneView)
+        for _ in 0..<270 { emergency.advance(StreetSimulation.fixedStep) }
+        guard !emergency.hygieneLowerLayersHidden, emergency.hygiene.urge < 0.01,
+              emergency.hygiene.puddles.count == 1, !emergency.hygiene.isWornWet(emergency.homeAppearance)
+        else { throw Failure.hygiene("emergency relief finish") }
+        try frame(emergency,"hygiene-relief-complete",view:hygieneView)
+
+      }
+      if clips.contains("shower") {
+        var shower = hygieneScene(urge:0.4)
+        shower.scene.player.position = HomeAction.shower.stance
+        try hygieneStart(.shower,in:&shower)
+        let view = fixtureViews.first(where: {$0.fixture == .shower})!.view
+        for _ in 0..<24 { shower.advance(StreetSimulation.fixedStep) }
+        try frame(shower,"hygiene-shower-removal",view:view)
+        for stage in 2...5 {
+          for _ in 0..<24 { shower.advance(StreetSimulation.fixedStep) }
+          try frame(shower,"hygiene-shower-removal-" + String(stage),view:view)
+        }
+        for _ in 0..<100 { shower.advance(StreetSimulation.fixedStep) }
+        guard shower.bungalowActivities.showerOn else { throw Failure.hygiene("shower starts") }
+        try frame(shower,"hygiene-shower-active",view:view)
+        try frame(shower,"hygiene-shower-pile",view:.init(eye:[56.10,1.80,3.60],target:[57.35,0.35,4.45]))
+        shower.performHomeAction(.exit)
+        for _ in 0..<35 { shower.advance(StreetSimulation.fixedStep) }
+        try frame(shower,"hygiene-shower-restoring",view:view)
+        for _ in 0..<220 { shower.advance(StreetSimulation.fixedStep) }
+        guard shower.activeHomeAction == nil, !shower.bungalowActivities.showerOn else { throw Failure.hygiene("shower exit") }
+
+      }
+    }
+    if ProcessInfo.processInfo.environment["MONSOON_HYGIENE_QA"] == "1" {
+      try hygienePass()
+      return
+    }
+
     for (name, position, yaw) in shots {
       var session = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
       session.scene.player.position = position
       session.scene.player.heading = yaw
       session.yaw = yaw
       session.facing = yaw
+      if name.hasSuffix("-dusk") { session.daylightSeconds = 360 }
       if name.hasSuffix("-rain") { session.weather.advance(50) }
       session.advance(StreetSimulation.fixedStep)
-      try frame(session,name)
+      if name == "rear-garden" {
+        try frame(session,name,view:.init(eye:[48.8,1.62,8.9],target:[57,1.3,18.2]))
+      } else {
+        try frame(session,name)
+      }
+      if name == "front" {
+        session.look(dx:965,dy:0)
+        session.advance(StreetSimulation.fixedStep)
+        try frame(session,"front-turn")
+      }
     }
     var suite = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
     suite.scene.player.position = [48.12, 4.98]
@@ -123,7 +230,7 @@ enum BungalowQA {
       }
       try frame(session,shot.name+"-after",view:shot.view)
     }
-    var performanceFrames = 0
+
     // Verify what the actual draw pass sampled, including the pose after an E
     // action. A pack-free development build continues to exercise the usual views.
     if renderer.sampledHomeClip != nil {
@@ -131,7 +238,7 @@ enum BungalowQA {
                    _ eye: SIMD3<Float>, _ target: SIMD3<Float>) throws {
         try frame(session,label,view:.init(eye:eye,target:target))
         guard renderer.sampledHomeClip == expected else { throw Failure.character(expected) }
-        performanceFrames += 1
+
       }
       var player = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
       player.scene.player.position = [46.73,4.88]
@@ -178,6 +285,42 @@ enum BungalowQA {
       }
       sprint.input.key(13,pressed:false)
 
+      if renderer.supportsHomeClip("jumpHigh") && renderer.supportsHomeClip("stretch") {
+        for high in [false,true] {
+          var jumping = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+          jumping.scene.player.position = [42.7,-15.8]
+          jumping.input.shift = high
+          jumping.input.key(49,pressed:true)
+          jumping.input.key(49,pressed:false)
+          for _ in 0..<(high ? 21 : 18) { jumping.advance(StreetSimulation.fixedStep) }
+          let label = high ? "high" : "hop"
+          let clip = high ? "jumpHigh" : "jump"
+          let p = jumping.scene.player.position
+          let floor = QuarterSession.floor(at:p)
+          try capture(jumping,clip,"kavya-"+label+"-apex",
+                      V3(p.x+3.0,floor+1.45,p.y-0.20),V3(p.x,floor+1.05,p.y))
+          for _ in 0..<90 {
+            if jumping.jumpHeight == 0 { break }
+            jumping.advance(StreetSimulation.fixedStep)
+          }
+          guard jumping.jumpHeight == 0 else { throw Failure.character("landing") }
+          for _ in 0..<3 { jumping.advance(StreetSimulation.fixedStep) }
+          try capture(jumping,clip,"kavya-"+label+"-landing",
+                      V3(p.x+3.0,floor+1.20,p.y-0.20),V3(p.x,floor+0.90,p.y))
+        }
+        var stretch = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+        stretch.scene.player.position = [46.73,4.88]
+        stretch.input.key(38,pressed:true)
+        stretch.input.key(38,pressed:false)
+        for _ in 0..<60 { stretch.advance(StreetSimulation.fixedStep) }
+        let p = stretch.scene.player.position
+        let floor = QuarterSession.floor(at:p)
+        try capture(stretch,"stretch","kavya-stretch",
+                    V3(p.x,floor+1.45,p.y-3.0),V3(p.x,floor+1.12,p.y))
+        for _ in 0..<80 { stretch.advance(StreetSimulation.fixedStep) }
+        guard stretch.homePerformance.clip == .idle else { throw Failure.character("stretch recovery") }
+      }
+
       let sink = BungalowActivities.Fixture.basin
       face(sink,from:[53.65,6.11],in:&player)
       player.advance(StreetSimulation.fixedStep)
@@ -197,7 +340,7 @@ enum BungalowQA {
       for _ in 0..<48 { player.advance(StreetSimulation.fixedStep) }
       try capture(player,"washHands","kavya-wash-late",washEye,washTarget)
     }
-    var appearanceFrames = 0
+
     let clips = Set(HomeAction.allCases.compactMap { $0.clip?.rawValue }.filter(renderer.supportsHomeClip))
     let layers = BungalowAppearance.Layer.allCases.filter(renderer.supportsHomeLayer)
     let expressions = Set(BungalowAppearance.Expression.allCases.filter(renderer.supportsHomeExpression))
@@ -229,17 +372,17 @@ enum BungalowQA {
           preview.press(124,in:&copy)
           let name = copy.homeAppearance.selectedItem(for:layer).id
           try frame(copy,prefix + name,view:view)
-          appearanceFrames += 1
+
         }
       }
       try frame(style,"appearance-worn",view:view)
-      appearanceFrames += 1
+
       for layer in layers {
         var changed = style
         var keys = wardrobe
         try toggle(layer,keys:&keys,player:&changed)
         try frame(changed,"appearance-removed-" + layer.rawValue,view:view)
-        appearanceFrames += 1
+
         try styles(layer,prefix:"appearance-",keys:wardrobe,player:style)
       }
       var inner = style
@@ -248,7 +391,7 @@ enum BungalowQA {
         try toggle(layer,keys:&keys,player:&inner)
       }
       try frame(inner,"appearance-inner-worn",view:view)
-      appearanceFrames += 1
+
       for layer: BungalowAppearance.Layer in [.innerTop,.innerBottom] {
         try styles(layer,prefix:"appearance-inner-",keys:keys,player:inner)
       }
@@ -256,12 +399,12 @@ enum BungalowQA {
         try toggle(layer,keys:&keys,player:&inner)
       }
       try frame(inner,"appearance-layers-removed",view:view)
-      appearanceFrames += 1
+
       for layer: BungalowAppearance.Layer in [.innerTop,.innerBottom,.outerTop,.outerBottom] {
         try toggle(layer,keys:&keys,player:&inner)
       }
       try frame(inner,"appearance-layers-restored",view:view)
-      appearanceFrames += 1
+
     }
     if expressions.contains(where:{ $0 != .neutral }) {
       var player = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
@@ -283,7 +426,7 @@ enum BungalowQA {
         }
         for _ in 0..<frames { changed.advance(StreetSimulation.fixedStep) }
         try frame(changed,"appearance-face-" + expression.rawValue,view:faceView)
-        appearanceFrames += 1
+
       }
     }
     func start(_ action: HomeAction, in session: inout QuarterSession) throws {
@@ -292,7 +435,7 @@ enum BungalowQA {
             keys.press(prompt.key,in:&session), session.activeHomeAction == action
       else { throw Failure.character(action.rawValue) }
     }
-    var activityFrames = 0
+
     for action in HomeAction.allCases {
       guard action != .emergencyRelief, let clip = action.clip, clips.contains(clip.rawValue) else { continue }
       var resident = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
@@ -319,7 +462,16 @@ enum BungalowQA {
       }
       try frame(resident,"routine-" + action.rawValue,view:.init(eye:camera,target:focus))
       guard renderer.sampledHomeClip == clip.rawValue else { throw Failure.character(clip.rawValue) }
-      activityFrames += 1
+
+      if action == .cookFood || action == .washDishes {
+        let faceTarget = V3(point.x,1.55,point.y-0.06) + resident.homePoseOffset
+        let faceView = QuarterViewpoint(eye:faceTarget + [0.08,0.04,-0.65],target:faceTarget)
+        try frame(resident,"routine-face-neutral-" + action.rawValue,view:faceView,applyHomeFace:false)
+        try frame(resident,"routine-face-active-" + action.rawValue,view:faceView)
+        guard renderer.sampledHomeFaceClip == BungalowExpressionOverlay.target(for:action)?.clip
+        else { throw Failure.character("routine face " + action.rawValue) }
+
+      }
       if action == .eatFood {
         // Include the preparation, lift and return from the same bite cycle.
         // The slightly elevated side view keeps both the near hand and lips visible.
@@ -327,60 +479,38 @@ enum BungalowQA {
         for beat in 1...4 {
           for _ in 0..<8 { resident.advance(StreetSimulation.fixedStep) }
           try frame(resident,"routine-eat-bite-" + String(beat),view:mealView)
-          activityFrames += 1
+
         }
         // Capture the middle of the second 1.2-second bite.
         for _ in 0..<36 where resident.homePerformance.time < 1.8 {
           resident.advance(StreetSimulation.fixedStep)
         }
         try frame(resident,"routine-eat-midbite",view:mealView)
-        activityFrames += 1
+
       }
     }
-    var hygieneFrames = 0
-    func hygieneScene(urge: Float) -> QuarterSession {
-      var scene = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false,
-                                 hygiene:BungalowHygiene(urge:urge))
-      scene.scene.player.position = [50,-6.34]
-      return scene
-    }
-
-    let hygieneView = QuarterViewpoint(eye:[50.66,1.36,-7.68],target:[50,0.60,-6.34])
-    var accident = hygieneScene(urge:0.99999)
-    try frame(accident,"hygiene-before",view:hygieneView)
-    accident.advance(StreetSimulation.fixedStep)
-    guard accident.hygiene.isWornWet(accident.homeAppearance), accident.hygiene.puddles.count == 1,
-          accident.hygiene.puddles.first == accident.scene.player.position else { throw Failure.hygiene("capacity accident") }
-    try frame(accident,"hygiene-accident",view:hygieneView)
-    var hygieneKeys = controls()
-    hygieneKeys.press(BungalowKeyControls.cleanupKey,in:&accident)
-    guard accident.hygiene.puddles.isEmpty, accident.hygiene.isWornWet(accident.homeAppearance)
-    else { throw Failure.hygiene("floor cleanup") }
-    try frame(accident,"hygiene-floor-clean",view:hygieneView)
-    hygieneFrames += 3
-
-    if !layers.isEmpty {
-      face(.wardrobe,from:KavyaBungalow.wardrobeApproach,in:&accident)
-      hygieneKeys.press(14,in:&accident)
-      guard hygieneKeys.preview == .wardrobe else { throw Failure.hygiene("change clothes at wardrobe") }
-      hygieneKeys.press(BungalowKeyControls.dryClothesKey,in:&accident)
-      guard !accident.hygiene.isWornWet(accident.homeAppearance) else { throw Failure.hygiene("dry clothes") }
-    }
-
-    if clips.contains("squat") {
-      var emergency = hygieneScene(urge:BungalowHygiene.emergencyThreshold)
-      try start(.emergencyRelief,in:&emergency)
-      for _ in 0..<88 { emergency.advance(StreetSimulation.fixedStep) }
-      guard emergency.hygieneLowerLayersHidden else { throw Failure.hygiene("temporary lower layers") }
-      try frame(emergency,"hygiene-emergency-relief",view:hygieneView)
-      for _ in 0..<160 { emergency.advance(StreetSimulation.fixedStep) }
-      guard !emergency.hygieneLowerLayersHidden, emergency.hygiene.urge < 0.01,
-            emergency.hygiene.puddles.count == 1, !emergency.hygiene.isWornWet(emergency.homeAppearance)
-      else { throw Failure.hygiene("emergency relief finish") }
-      try frame(emergency,"hygiene-relief-complete",view:hygieneView)
-      hygieneFrames += 2
-    }
+    try hygienePass()
+    var neighbor = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+    let npc = neighbor.bungalowNeighbors.people[0]
+    neighbor.scene.player.position = npc.position + [1,0]
+    neighbor.yaw = -.pi/2
+    neighbor.facing = -.pi/2
+    let neighborView = QuarterViewpoint(eye:[npc.position.x+0.70,1.62,npc.position.y],
+                                       target:[npc.position.x,1.58,npc.position.y])
+    try frame(neighbor,"neighbor-neutral",view:neighborView)
+    var crowded = neighbor
+    crowded.scene.player.position = npc.position + [0.5,0]
+    crowded.advance(StreetSimulation.fixedStep)
+    crowded.scene.player.position = neighbor.scene.player.position
+    guard crowded.bungalowNeighbors.people[0].expression == .concerned else { throw Failure.character("neighbor expression") }
+    try frame(crowded,"neighbor-concerned",view:neighborView)
+    neighbor.input.key(14,pressed:true)
+    neighbor.advance(StreetSimulation.fixedStep)
+    neighbor.input.key(14,pressed:false)
+    guard neighbor.bungalowNeighbors.people[0].bond == 1 else { throw Failure.character("neighbor conversation") }
+    for _ in 0..<30 { neighbor.advance(StreetSimulation.fixedStep) }
+    try frame(neighbor,"neighbor-talking",view:neighborView)
     let budget = renderer.regionalBudget
-    print("Bungalow: rendered \(shots.count+4+2*fixtureViews.count+performanceFrames+appearanceFrames+activityFrames+hygieneFrames) scripted offscreen views at \(width)×\(height) on \(renderer.device.name), including fixture actions; regional sectors resident: \(budget.sectors).")
+    print("Bungalow: rendered \(renderedFrameCount) scripted offscreen views at \(width)×\(height) on \(renderer.device.name), including fixture actions; regional sectors resident: \(budget.sectors).")
   }
 }

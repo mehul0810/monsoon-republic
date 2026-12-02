@@ -69,7 +69,7 @@ final class BungalowKeyControlTests: XCTestCase {
                      hygiene:BungalowHygiene(urge:urge))
     }
     var keys = BungalowKeyControls(clips:["useToilet","squat"],layers:BungalowAppearance.Layer.allCases,expressions:[])
-    var below = player(0.799)
+    var below = player(0.199)
     XCTAssertFalse(keys.prompts(in:below).contains { $0.keycap == "T" })
     keys.press(BungalowKeyControls.emergencyKey,in:&below)
     XCTAssertNil(below.activeHomeAction)
@@ -83,7 +83,7 @@ final class BungalowKeyControlTests: XCTestCase {
     XCTAssertTrue(fallback.prompts(in:byToilet).contains { $0.keycap == "E" && $0.command == .routine(.useToilet) })
     keys.press(BungalowKeyControls.emergencyKey,in:&urgent)
     XCTAssertEqual(urgent.activeHomeAction,.emergencyRelief)
-    for _ in 0..<240 { urgent.advance(StreetSimulation.fixedStep) }
+    for _ in 0..<430 { urgent.advance(StreetSimulation.fixedStep) }
     XCTAssertEqual(urgent.hygiene.puddles.count,1)
     XCTAssertFalse(urgent.hygiene.isWornWet(urgent.homeAppearance))
     XCTAssertTrue(keys.prompts(in:urgent).contains { $0.keycap == "K" })

@@ -156,6 +156,7 @@ final class BungalowTests: XCTestCase {
     var session = QuarterSession(layout, phoneAvailable: false, experimentalPhysics: false)
     session.scene.player.position = KavyaBungalow.wardrobeApproach
     let initial = try XCTUnwrap(session.wardrobeDisplay).renderKey
+    let initialSession = session
     var commands: [any MTLCommandBuffer] = []
     func submit() throws {
       let command = try XCTUnwrap(renderer.queue.makeCommandBuffer())
@@ -205,10 +206,23 @@ final class BungalowTests: XCTestCase {
     referenceCommand.commit()
     referenceCommand.waitUntilCompleted()
     XCTAssertEqual(referenceCommand.status, .completed)
+    let restReference = try XCTUnwrap(referenceRenderer.device.makeTexture(descriptor:descriptor))
+    let restReferenceCommand = try XCTUnwrap(referenceRenderer.queue.makeCommandBuffer())
+    try referenceRenderer.encode(initialSession, into:restReference, command:restReferenceCommand)
+    restReferenceCommand.commit()
+    restReferenceCommand.waitUntilCompleted()
+    XCTAssertEqual(restReferenceCommand.status,.completed)
+    func mismatch(_ a: [UInt32], _ b: [UInt32]) -> Int {
+      zip(a,b).reduce(into:0) { count, pair in if pair.0 != pair.1 { count += 1 } }
+    }
     let resting = pixels(targets[0])
-    XCTAssertTrue(resting == pixels(targets[1]), "unchanged frames retain the same output")
+    let unchanged = pixels(targets[1])
+    let independentRest = pixels(restReference)
+    XCTAssertEqual(mismatch(resting,unchanged),0,"unchanged frames retain the same output")
+    XCTAssertEqual(mismatch(resting,independentRest),0,"first queued resting frame matches an independent render")
+    XCTAssertEqual(mismatch(unchanged,independentRest),0,"second queued resting frame matches an independent render")
     XCTAssertTrue(resting != pixels(targets[2]), "simulation must visibly change the fixed view")
-    XCTAssertTrue(resting == pixels(targets[3]), "reset at the same view restores the resting output")
+    XCTAssertEqual(mismatch(resting,pixels(targets[3])),0,"reset at the same view restores the resting output")
     XCTAssertTrue(pixels(targets[2]) == pixels(reference), "queued changed frame matches an independent render")
   }
 

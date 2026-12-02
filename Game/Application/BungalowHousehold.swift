@@ -86,10 +86,11 @@ enum HomeAction: String, CaseIterable {
 
   var transitionDuration: Float {
     switch self {
-    case .sitSofa, .sitBed, .useToilet: 1.4
+    case .sitSofa, .sitBed: 1.4
     case .sitSofaRelaxed, .sleepBed: 2
     case .swim: 1.5
-    case .emergencyRelief: 1
+    case .useToilet, .emergencyRelief: 2.4
+    case .shower: 3.6
     default: 0.65
     }
   }
@@ -137,6 +138,7 @@ struct PoolAccess {
 
 struct HomeRoutine {
   enum Phase { case approach, enter, active, exit }
+  enum Dressing { case lower, upper, all }
   let action: HomeAction
   let stance: SIMD2<Float>
   let poolLanding: SIMD2<Float>
@@ -149,7 +151,22 @@ struct HomeRoutine {
     heading = reliefHeading ?? pool?.heading ?? action.heading
   }
   var phase: Phase = .approach
+  var dressing: Dressing?
+  var transitionDuration: Float {
+    switch action {
+    case .useToilet, .emergencyRelief, .shower:
+      switch dressing {
+      case .lower: 2.4
+      case .upper: 1.4
+      case .all: 3.6
+      case nil: action == .useToilet ? 1.4 : action == .emergencyRelief ? 1.0 : 0.65
+      }
+    default: action.transitionDuration
+    }
+  }
   var elapsed: Float = 0
+  var garmentDrop: SIMD2<Float>?
+  var garmentExitProgress: Float = 0
   var reliefElapsed: Float = 0
   var reliefCompleted = false
   var ownsWater = false

@@ -40,6 +40,15 @@ final class KavyaHomePlayerTests: XCTestCase {
     return bytes
   }
 
+  func testOptionalExpressionsFallBackToAvailableClips() {
+    func choose(_ social: String?, _ manual: String?, _ available: Set<String>) -> String? {
+      QuarterPlayRenderer.availableHomeExpression(social:social,manual:manual) { available.contains($0) }
+    }
+    XCTAssertNil(choose("faceSmile","faceBlink",["idle"]))
+    XCTAssertEqual(choose("faceSmile","faceBlink",["idle","faceBlink"]),"faceBlink")
+    XCTAssertEqual(choose("faceSmile","faceBlink",["idle","faceSmile","faceBlink"]),"faceSmile")
+  }
+
   func testInterpolatesSelectedClipAndClampsOneShot() throws {
     let player = try KavyaHomePlayer(data: pack())
     XCTAssertEqual(player.indices, [0,1,2])
@@ -239,12 +248,12 @@ final class KavyaHomePlayerTests: XCTestCase {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let file = directory.appendingPathComponent("kavya-home.bin")
-    func draw(_ renderer: QuarterPlayRenderer, layout: StreetLayout) throws {
+    func draw(_ renderer: QuarterPlayRenderer, layout: StreetLayout, session: QuarterSession? = nil) throws {
       let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: 64, height: 64, mipmapped: false)
       descriptor.usage = .renderTarget
       let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: descriptor))
       let command = try XCTUnwrap(renderer.queue.makeCommandBuffer())
-      try renderer.encode(QuarterSession(layout, phoneAvailable: false, experimentalPhysics: false), into: target, command: command)
+      try renderer.encode(session ?? QuarterSession(layout, phoneAvailable: false, experimentalPhysics: false), into: target, command: command)
       command.commit()
       command.waitUntilCompleted()
       XCTAssertEqual(command.status, .completed, command.error?.localizedDescription ?? "Metal command incomplete")
@@ -271,6 +280,13 @@ final class KavyaHomePlayerTests: XCTestCase {
     XCTAssertTrue(animated.supportsHomeWardrobe)
     XCTAssertTrue(animated.supportsHomeExpression(.neutral))
     XCTAssertFalse(animated.supportsHomeExpression(.smile))
+    // A valid legacy pack has no face clips. Both social and manually
+    // selected expressions must fall back through the actual draw pass.
+    var reaction = QuarterSession(home,phoneAvailable:false,experimentalPhysics:false)
+    XCTAssertNotNil(reaction.bungalowNeighbors.talk(0,player:reaction.scene.player.position))
+    XCTAssertTrue(reaction.homeAppearance.perform(.expression(.blink),atWardrobe:false,standing:true))
+    try draw(animated,layout:home,session:reaction)
+    XCTAssertEqual(animated.sampledHomeClip,"idle")
     try Data("invalid".utf8).write(to: file)
     XCTAssertThrowsError(try QuarterPlayRenderer(layout: home, art: DistrictDecoration.roomAwning(), appearance: QuarterAppearance(),
                                                  occluders: .empty, homePackDirectory: directory))

@@ -19,7 +19,7 @@ final class PhoneGripRenderingTests: XCTestCase {
       device const uchar *weights [[buffer(4)]],constant PlayerJointUniform &joints [[buffer(5)]],
       device const float4 *greeting [[buffer(6)]],device const float4 *phone [[buffer(7)]],
       device float4 *out [[buffer(8)]],uint i [[thread_position_in_grid]]) {
-      out[i]=float4(placed(i,v,u,poses,fit,weights,joints,greeting,phone,(device const SkeletalInfluence *)weights,fit.joints,poses,poses).world,1.);
+      out[i]=float4(placed(i,v,u,poses,fit,weights,joints,greeting,phone,(device const SkeletalInfluence *)weights,fit.joints,poses,poses,poses,poses,poses).world,1.);
     }
     """
     let library = try device.makeLibrary(source:source+"\n"+probe,options:nil)

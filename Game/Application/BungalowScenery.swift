@@ -50,17 +50,9 @@ extension QuarterStreetscape {
       }
     }
     // Street edge, pavement, front garden, path and the sheltered rear terrace.
-    solid(KavyaBungalow.plot,-0.14,0.025,.painted,[0.29,0.39,0.22])
-    s.box([50,0.037,-20.0],[30,0.025,4],.asphalt,[0.115,0.12,0.12])
-    s.box([50,0.052,-17.75],[30,0.055,0.5],.cement,stone)
-    for x: Float in [39,45,51,57,63] {
-      s.box([x,0.054,-20.1],[2.2,0.01,0.12],.marking,[0.68,0.65,0.48])
-    }
-    // Broad, flush architectural path with narrow expansion joints.
-    s.box([50,0.050,-12.85],[2.2,0.06,9.7],.cement,[0.64,0.63,0.59])
-    for z in stride(from: Float(-17), through: Float(-8.5), by: 0.72) {
-      s.box([50,0.084,z],[2.05,0.008,0.022],.painted,[0.35,0.34,0.30])
-    }
+    solid(KavyaBungalow.plot,-0.14,0.025,.bungalowLawn,[0.91,0.98,0.89])
+    s.bungalowFrontage()
+    s.entryGardenBeds()
     // A level rear terrace meets the house; the pool sits inside its surface.
     s.box([50,0.048,13.2],[21,0.04,10.8],.cement,[0.64,0.63,0.59])
     for x in stride(from: Float(40), through: Float(60), by: 1.0) {
@@ -370,15 +362,6 @@ extension QuarterStreetscape {
     }
     for y: Float in [0.30,0.55] {
       s.box([58.78,y,14.60],[0.055,0.045,0.70],.metal,[0.62,0.65,0.64])
-    }
-    // Render and collide against the same game-owned planter footprints.
-    for planter in KavyaBungalow.planters {
-      let center = (planter.lower + planter.upper) / 2
-      let x = center.x, z = center.y
-      s.box([x,0.13,z],[0.64,0.22,0.64],.cement,[0.44,0.38,0.28])
-      for offset: V3 in [[-0.16,0.44,0],[0.16,0.47,0.07],[0,0.65,-0.08]] {
-        s.box(V3(x,0,z)+offset,[0.38,0.46,0.38],.painted,[0.17,0.29,0.12])
-      }
     }
     return s
   }

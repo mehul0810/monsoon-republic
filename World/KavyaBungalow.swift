@@ -42,6 +42,9 @@ public enum KavyaBungalow {
   public static let verandaColumns: [Bounds] = [44.7,55.3].map { x in
     Bounds([x-0.155,-10.055],[x+0.155,-9.745])
   }
+  public static let approachBeds: [Bounds] = [
+    Bounds([44.55,-13.45],[47.18,-12.43]), Bounds([52.85,-13.20],[55.58,-12.18]),
+  ]
   public static let planters: [Bounds] = [Float(37.5),39,61,62.5].flatMap { x in
     [Float(-14),12,18].map { z in Bounds([x-0.35,z-0.35],[x+0.35,z+0.35]) }
   }
@@ -59,7 +62,7 @@ public enum KavyaBungalow {
   public static let sideGarden = Bounds([35.15,-0.6],[37.5,9.8])
   public static let start = SIMD2<Float>(50,-14)
   public static let wardrobeApproach = SIMD2<Float>(44.5,4.55)
-  public static let layout = StreetLayout(footprint: plot, buildings: [sideGarden] + walls + furniture + verandaColumns + planters + poolEdge,
+  public static let layout = StreetLayout(footprint: plot, buildings: [sideGarden] + walls + furniture + verandaColumns + approachBeds + planters + poolEdge,
     playerStart: start, carStart: [2000,2000], goal: [2000,2000])
 
   public static func isLayout(_ layout: StreetLayout) -> Bool { layout.footprint == plot }

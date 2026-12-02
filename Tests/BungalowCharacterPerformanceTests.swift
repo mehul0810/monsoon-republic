@@ -76,6 +76,67 @@ final class BungalowCharacterPerformanceTests: XCTestCase {
     XCTAssertEqual(session.homePerformance.clip,.walk)
   }
 
+  func testHomeSprintCapAndJumpStylesLandWithinClearance() {
+    var runner = QuarterSession(KavyaBungalow.layout, phoneAvailable: false, experimentalPhysics: false)
+    runner.scene.player.position = [42.7,-15.8]
+    runner.yaw = .pi / 2
+    runner.facing = .pi / 2
+    runner.input.shift = true
+    runner.input.key(13, pressed: true)
+    for _ in 0..<45 { runner.advance(StreetSimulation.fixedStep) }
+    let start = runner.scene.player.position
+    for _ in 0..<30 { runner.advance(StreetSimulation.fixedStep) }
+    XCTAssertEqual(simd_distance(start, runner.scene.player.position), 2.35, accuracy: 0.04)
+    XCTAssertEqual(runner.homePerformance.clip, .sprint)
+
+    func peak(shift: Bool) -> Float {
+      var jumper = QuarterSession(KavyaBungalow.layout, phoneAvailable: false, experimentalPhysics: false)
+      jumper.scene.player.position = [42.7,-15.8]
+      jumper.input.shift = shift
+      jumper.input.key(49, pressed: true)
+      var highest: Float = 0
+      for _ in 0..<120 {
+        jumper.advance(StreetSimulation.fixedStep)
+        highest = max(highest, jumper.jumpHeight)
+      }
+      XCTAssertEqual(jumper.jumpHeight, 0)
+      XCTAssertEqual(jumper.verticalSpeed, 0)
+      return highest
+    }
+    let hop = peak(shift: false)
+    let high = peak(shift: true)
+    XCTAssertGreaterThan(hop, 0.35)
+    XCTAssertGreaterThan(high, hop + 0.10)
+    XCTAssertLessThanOrEqual(high, 0.60)
+  }
+
+  func testStretchAndDistinctHighJumpClipsAreInterruptibleAndRecover() {
+    var session = QuarterSession(KavyaBungalow.layout, phoneAvailable: false, experimentalPhysics: false)
+    session.scene.player.position = [42.7,-15.8]
+    session.input.key(38, pressed: true)
+    session.advance(StreetSimulation.fixedStep)
+    session.input.key(38, pressed: false)
+    XCTAssertEqual(session.homePerformance.clip, .stretch)
+    for _ in 0..<60 { session.advance(StreetSimulation.fixedStep) }
+    XCTAssertEqual(session.homePerformance.clip, .stretch)
+    session.input.key(13, pressed: true)
+    session.advance(StreetSimulation.fixedStep)
+    XCTAssertNotEqual(session.homePerformance.clip, .stretch)
+    session.input.key(13, pressed: false)
+
+    for high in [false, true] {
+      var jumper = QuarterSession(KavyaBungalow.layout, phoneAvailable: false, experimentalPhysics: false)
+      jumper.scene.player.position = [42.7,-15.8]
+      jumper.input.shift = high
+      jumper.input.key(49, pressed: true)
+      for _ in 0..<18 { jumper.advance(StreetSimulation.fixedStep) }
+      XCTAssertEqual(jumper.homePerformance.clip, high ? .jumpHigh : .jump)
+      for _ in 0..<120 { jumper.advance(StreetSimulation.fixedStep) }
+      XCTAssertEqual(jumper.jumpHeight, 0)
+      XCTAssertEqual(jumper.homePerformance.clip, .idle)
+    }
+  }
+
   func testSprintPlaybackUsesAuthoredCycleDistance() {
     var performance = BungalowCharacterPerformance()
     for _ in 0..<10 {

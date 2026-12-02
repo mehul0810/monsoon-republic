@@ -47,6 +47,8 @@ CLIPS = (
     ('crouch', 'Physical | Crouch down and rise', 48, 1.0),
     ('squat', 'Physical | Squat', 40, 1.0),
     ('jump', 'Physical | Jump in place', None, None),
+    ('jumpHigh', 'Physical | Jump in place', None, None),
+    ('stretch', 'Idle | Relaxed breathing', 49, 2.0),
     ('pushDoor', 'Interactions | Push Heavy Door', None, 1.2),
     ('pullDoor', 'Interactions | Pull Door', None, 1.2),
     ('reach', 'Gestures | Reach Forward', None, 1.2),
@@ -64,6 +66,8 @@ CLIPS = (
     ('useToilet', 'Physical | Sit Down', None, 1.4),
     ('shower', 'Hygiene | Remove robe and bathe', 409, 2.0),
     ('swim', 'Locomotion | Walk', None, 1.25),
+    ('dressLower', 'Hygiene | Indian squat toilet and wash hands', 60, 2.4),
+    ('dressAll', 'Hygiene | Indian squat toilet and wash hands', 60, 3.6),
 )
 
 # Cycle travel and planted fraction must match BungalowCharacterPerformance.
@@ -447,6 +451,46 @@ def bake_hem_springs(samples, selections, seconds, loop):
     return max_offset
 
 
+def bake_soft_tissue_lag(samples, weights, seconds, loop):
+    """Bounded inertial lag on the fitted body and corresponding garment regions.
+
+    The same smooth field moves each layer to preserve fit. This approximates
+    secondary motion, not a volumetric tissue or cloth simulation. Endpoints of
+    cyclic clips are blended only when their underlying geometry already closes.
+    """
+    interval = seconds / (len(samples)-1)
+    steps = max(1, math.ceil(interval / 0.01))
+    dt = interval / steps
+    max_offset = 0.0
+    for field in weights:
+        selected = np.flatnonzero(field > 0.02)
+        if not len(selected):
+            continue
+        w = field[selected]
+        targets = np.stack([np.average(p[selected], axis=0, weights=w) for p,_ in samples])
+        state = targets[0].copy()
+        velocity = np.zeros(3, dtype=np.float32)
+        offsets = np.zeros_like(targets)
+        closed = loop and np.max(np.abs(targets[-1]-targets[0])) < 0.003
+        for _ in range(3 if closed else 1):
+            for i in range(1,len(samples)):
+                for substep in range(1,steps+1):
+                    goal = targets[i-1] + (targets[i]-targets[i-1]) * (substep/steps)
+                    velocity += ((goal-state)*180.0 - velocity*24.0)*dt
+                    state += velocity*dt
+                delta = state-targets[i]
+                length = float(np.linalg.norm(delta))
+                if length > 0.003:
+                    delta *= 0.003/length
+                offsets[i] = delta
+            if closed:
+                offsets[0] = offsets[-1]
+        for i,(p,_) in enumerate(samples):
+            p[selected] += w[:,None] * offsets[i]
+        max_offset = max(max_offset, float(np.max(np.linalg.norm(offsets,axis=1))))
+    return max_offset
+
+
 def main():
     if '--' not in sys.argv or len(sys.argv) - sys.argv.index('--') != 2:
         raise ValueError('Pass exactly one output directory after --')
@@ -543,6 +587,17 @@ def main():
     center = np.array([(points[:,0].min()+points[:,0].max())/2,
                        (points[:,1].min()+points[:,1].max())/2, floor], dtype=np.float32)
     initial_hip = np.asarray(rig.pose.bones['hip'].matrix.translation, dtype=np.float32)
+    # Local rest-space weights are shared by body and clothes; smooth falloff
+    # keeps seams coherent and excludes hair, eyes, footwear and jewellery.
+    rest_local = (points-center)[:,[0,2,1]] * np.array([1,1,-1],dtype=np.float32)
+    hip_local = (initial_hip-center)[[0,2,1]] * np.array([1,1,-1],dtype=np.float32)
+    eligible = np.concatenate([np.full(len(o.data.vertices), role in
+        {'body','innerTop','innerBottom','outerTop','outerBottom'}) for o,(_,_,role) in zip(objects,OBJECTS)])
+    soft_weights = []
+    for height, width, vertical in [(hip_local[1]+0.40,0.22,0.15),(hip_local[1]-0.09,0.17,0.13)]:
+        field = np.exp(-0.5*((rest_local[:,0]/width)**2 + ((rest_local[:,1]-height)/vertical)**2))
+        field *= eligible
+        soft_weights.append(field.astype(np.float32))
     hands = {}
     for name in ['hand0.L','hand0.R']:
         group = objects[0].vertex_groups[name].index
@@ -578,6 +633,11 @@ def main():
             file.write(struct.pack('<16sIf',name.encode('ascii'),frames,seconds))
             samples = []
             for frame_index, frame in enumerate(np.linspace(first,last,frames)):
+                progress = frame_index / (frames-1)
+                if name in {'dressLower','dressAll'}:
+                    lower = progress if name == 'dressLower' else max(0.0,(progress-0.4)/0.6)
+                    # Reuse the owner's authored shallow squat and return.
+                    frame = float(np.interp(lower,[0,0.22,0.48,0.65,0.82,1],[1,20,52,100,40,1]))
                 whole = int(math.floor(frame))
                 scene.frame_set(whole,subframe=float(frame-whole))
                 progress = frame_index / (frames-1)
@@ -589,6 +649,51 @@ def main():
                 elif name == 'faceGlance':
                     rig.pose.bones['gaze'].location.x *= 2.0
                     rig.pose.bones['gaze'].location.z *= 1.5
+                if name in {'dressLower','dressAll'}:
+                    top = progress / 0.4 if name == 'dressAll' and progress < 0.4 else None
+                    for suffix,side in [('L',1),('R',-1)]:
+                        hand = rig.pose.bones['hand.ik.'+suffix]
+                        matrix = hand.matrix.copy()
+                        if top is not None:
+                            key = [0,0.20,0.48,0.72,1]
+                            target = Vector((side*float(np.interp(top,key,[0.31,0.19,0.16,0.34,0.31])),
+                                             float(np.interp(top,key,[-0.06,-0.12,-0.14,-0.08,-0.06])),
+                                             float(np.interp(top,key,[1.00,1.02,1.48,1.35,1.00]))))
+                            weight = float(np.interp(top,[0,0.12,0.82,1],[0,1,1,0]))
+                        else:
+                            key = [0,0.20,0.48,0.65,0.82,1]
+                            target = Vector((side*float(np.interp(lower,key,[0.31,0.19,0.17,0.16,0.30,0.31])),
+                                             float(np.interp(lower,key,[-0.06,-0.12,-0.18,-0.23,-0.08,-0.06])),
+                                             float(np.interp(lower,key,[1.00,0.98,0.55,0.22,0.84,1.00]))))
+                            weight = float(np.interp(lower,[0,0.12,0.86,1],[0,1,1,0]))
+                        matrix.translation = matrix.translation.lerp(target,weight)
+                        hand.matrix = matrix
+                        # The authored source has a wider foot stance; blend
+                        # it to idle at either end to avoid a visible pop.
+                        foot = rig.pose.bones['foot.ik.'+suffix]
+                        matrix = foot.matrix.copy()
+                        envelope = float(np.interp(lower,[0,0.15,0.85,1],[0,1,1,0]))
+                        matrix.translation = foot_rest[suffix].lerp(matrix.translation,envelope)
+                        foot.matrix = matrix
+                if name in {'jumpHigh','stretch'}:
+                    # Add a smooth arm reach and, for the high jump, a modest
+                    # knee tuck to the existing authored pose. The controller
+                    # supplies the actual world-space jump height.
+                    envelope = math.sin(math.pi*progress)**2
+                    for suffix,side in [('L',1),('R',-1)]:
+                        hand = rig.pose.bones['hand.ik.'+suffix]
+                        matrix = hand.matrix.copy()
+                        if name == 'stretch':
+                            target = Vector((side*0.24,-0.02,1.85))
+                            matrix.translation = matrix.translation.lerp(target,envelope)
+                        else:
+                            matrix.translation += Vector((side*0.10,0,0.24))*envelope
+                        hand.matrix = matrix
+                        if name == 'jumpHigh':
+                            foot = rig.pose.bones['foot.ik.'+suffix]
+                            matrix = foot.matrix.copy()
+                            matrix.translation += Vector((0,0.05,0.12))*envelope
+                            foot.matrix = matrix
                 if name in {'sitSofa','sitSofaRelaxed','sitBed'}:
                     spread = 1.0 if name == 'sitSofaRelaxed' else min(1.0,max(0.0,(progress-0.30)/0.55))
                     rig.pose.bones['foot.ik.L'].location.x += 0.04*spread
@@ -675,7 +780,7 @@ def main():
                         upper = np.clip((p[:,1]-initial_hip[1]-0.03)/0.48,0,1)
                         p[:,2] -= 0.13*closed*upper
                 p -= center
-                if name == 'jump':
+                if name in {'jump','jumpHigh'}:
                     hip = np.asarray(rig.pose.bones['hip'].matrix.translation,dtype=np.float32)
                     p[:,2] -= max(0.0, float(hip[2]-initial_hip[2]))
                 p = p[:,[0,2,1]] * np.array([1,1,-1],dtype=np.float32)
@@ -700,13 +805,16 @@ def main():
                     print('HAND',name,round(frame_index*seconds/(frames-1),3),positions,flush=True)
                 samples.append((p,n))
             cyclic = name in {'idle','walk','jog','run','sprint','back','left','right','swim','sitSofaRelaxed'}
+            soft_offset = bake_soft_tissue_lag(samples,soft_weights,seconds,cyclic) if name in {
+                'idle','walk','jog','run','sprint','jump','jumpHigh','stretch','reach'
+            } else 0.0
             max_hem = bake_hem_springs(samples,hem_selections,seconds,cyclic)
-            if name in {'eatFood','cookFood','washDishes'}:
+            if name in {'eatFood','cookFood','washDishes','dressLower','dressAll'}:
                 hand_track = {'id':name,'duration':seconds,'left':[],'right':[]}
                 for p,_ in samples:
                     for label,key in [('left','hand0.L'),('right','hand0.R')]:
                         vertices,weights = hands[key]
-                        hand_track[label].append(np.average(p[vertices],axis=0,weights=weights).round(4).tolist())
+                        hand_track[label].append([round(float(v),4) for v in np.average(p[vertices],axis=0,weights=weights)])
                 hand_tracks.append(hand_track)
             for p,n in samples:
                 packed = np.empty((count,6),dtype='<i2')
@@ -716,7 +824,7 @@ def main():
                 packed[:,:3] = mm.astype(np.int16)
                 packed[:,3:] = np.rint(np.clip(n,-1,1)*32767).astype(np.int16)
                 file.write(packed.tobytes())
-            print('CLIP',name,frames,round(seconds,3),'max hem offset mm',round(max_hem*1000,3),flush=True)
+            print('CLIP',name,frames,round(seconds,3),'max hem offset mm',round(max_hem*1000,3),'soft lag mm',round(soft_offset*1000,3),flush=True)
     print('PACK', output, os.path.getsize(output), 'vertices',count,'indices',len(indices),
           'origin',center.tolist(),flush=True)
     with open(output,'rb') as file:

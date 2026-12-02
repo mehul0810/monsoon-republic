@@ -432,7 +432,8 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     let help =
       s.scene.driving
       ? "\(s.scene.speed < -0.03 ? "R · " : "")\(Int((abs(s.scene.speed)*3.6).rounded())) km/h · W accelerate · S brake / reverse · A D steer"
-      : "WASD move · Option run · Shift sprint · C / Ctrl crouch · Z squat · Space jump · V view"
+      : "WASD move · Option run · Shift sprint · C / Ctrl crouch · Z squat · "
+        + (KavyaBungalow.isLayout(s.layout) ? "Space hop · Shift+Space high jump · J stretch" : "Space jump") + " · V view"
         + (PhotoCastPreview.enabled ? " · Hold P phone" : "")
     let visitingCounter =
       !s.scene.driving && objective.stage == .driveToMarker

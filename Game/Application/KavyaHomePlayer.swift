@@ -77,7 +77,12 @@ struct KavyaHomePlayer {
   func staticVertices() -> [QuarterVertex] {
     vertices(clip: "idle", time: 0).enumerated().map { index, vertex in
       let uv = index < skinUVs.count ? skinUVs[index] : SIMD2(vertex.p.x,vertex.p.y)
-      return QuarterVertex(.zero, [0,1,0], uv, [vertex.tint.x,vertex.tint.y,vertex.tint.z])
+      var output = QuarterVertex(.zero, [0,1,0], uv, [vertex.tint.x,vertex.tint.y,vertex.tint.z])
+      // Fade the rest-space head mask into the neck, away from shoulders.
+      let height = min(1,max(0,(vertex.p.y-1.42)/0.08))
+      let lateral = min(1,max(0,(0.19-abs(vertex.p.x))/0.06))
+      output.uv.z = height*lateral
+      return output
     }
   }
 

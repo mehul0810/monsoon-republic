@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct SkeletalInfluence { ushort4 joints; float4 weights; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
@@ -109,12 +109,52 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
                  constant FootFit &fit,device const uchar *legWeights,constant PlayerJointUniform &joints,
                  device const float4 *greeting,device const float4 *phoneSkin,
                  device const SkeletalInfluence *skin,constant float4x4 *palette,
-                 device const PackedPose *homeA,device const PackedPose *homeB) {
+                 device const PackedPose *homeA,device const PackedPose *homeB,
+                 device const PackedPose *faceA,device const PackedPose *faceB,device const PackedPose *faceRest) {
     Vtx a=v[id];float3 p=a.p.xyz,n=a.n.xyz;
     if(u.skeletal.y>0.5) {
         p=mix(float3(homeA[id].pos),float3(homeB[id].pos),u.skeletal.z)*.001;
         float3 normal=mix(float3(homeA[id].norm),float3(homeB[id].norm),u.skeletal.z)/32767.;
         n=dot(normal,normal)>1e-8 ? normalize(normal) : float3(0.,1.,0.);
+        if(u.faceOverlay.x>0. && a.uv.z>0.) {
+            float weight=u.faceOverlay.z*a.uv.z;
+            float3 facePosition=mix(float3(faceA[id].pos),float3(faceB[id].pos),u.faceOverlay.y);
+            float3 faceNormal=mix(float3(faceA[id].norm),float3(faceB[id].norm),u.faceOverlay.y);
+            float3 offset=(facePosition-float3(faceRest[id].pos))*.001;
+            float amount=length(offset);
+            if(amount>.012) offset*=.012/amount;
+            float3 normalOffset=(faceNormal-float3(faceRest[id].norm))/32767.;
+            float normalAmount=length(normalOffset);
+            if(normalAmount>.25) normalOffset*=.25/normalAmount;
+            p+=offset*weight;
+            n=normalize(n+normalOffset*weight);
+        }
+        // Two-mass garment rig: waist and hem lag independently under gravity.
+        // Vertex-height interpolation and compression form folds near the ankles.
+        float4 cloth=u.garmentDynamics;
+        if(cloth.w>0.0 || cloth.x>0.001 || cloth.y>0.001) {
+            float3 original=p;
+            float bottom=cloth.z>0.5 ? 0.92 : 0.48;
+            float top=cloth.z>0.5 ? 1.50 : 1.03;
+            float t=clamp((p.y-bottom)/(top-bottom),0.,1.);
+            float drop=mix(cloth.y,cloth.x,t);
+            float bunch=smoothstep(0.35,0.72,drop)*(1.-t);
+            // Tops lift upward; bottoms slide down toward the ankles.
+            p.y=max(0.06,p.y+(cloth.z>0.5 ? drop : -drop) + bunch*0.035*sin(p.x*55.+p.z*37.));
+            // Guide the final part of the removal toward the nearby garment stack.
+            p.x+=0.40*smoothstep(0.65,1.,cloth.w);
+            // Ease fabric outward while it passes the hips and thighs.
+            float clearance=0.15*sin(clamp(cloth.w,0.,1.)*3.14159265);
+            p.xz*=1.+clearance+bunch*0.08;
+            // During the lift, guide fabric toward the sampled palm midpoint.
+            // The authored pack supplies positions rather than a grip orientation.
+            if(u.garmentGrip.w>0.5) {
+                float3 center=cloth.z>0.5 ? float3(0.,1.25,0.02) : float3(0.,0.88,0.02);
+                float3 held=original+(u.garmentGrip.xyz-center);
+                float influence=smoothstep(0.15,0.65,cloth.w);
+                p=mix(p,held,influence*0.95);
+            }
+        }
     } else if(u.skeletal.x>0.5) {
         SkeletalInfluence influence=skin[id];
         float4x4 matrix=palette[influence.joints.x]*influence.weights.x
@@ -311,6 +351,15 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
                   joints.skullRotation,joints.skullOrigin.xyz,
                   u.skeletal.x>.5 && u.phonePose.x>0. ? 1. : u.motion.w);
     }
+    if(u.interaction.w>1.5 && abs(u.skeletal.w)>.01) {
+        // Localized mouth-corner motion for a neighboring walker. The source
+        // mesh remains unchanged; walking and face cues share the same pose.
+        float2 mouth=float2(a.p.x/.075,(a.p.y-(u.phonePose.z-.075))/.050);
+        float mask=(1.-smoothstep(.55,1.25,length(mouth)))*smoothstep(.015,.055,a.p.z);
+        float corners=smoothstep(.012,.055,abs(a.p.x));
+        p.y+=u.skeletal.w*.035*mask*(corners-.35);
+        p.x*=1.+u.skeletal.w*.055*mask;
+    }
     int finish=int(u.surface.z);
     if(finish==17) {
         float fill=u.interaction.y;
@@ -361,8 +410,9 @@ vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffe
                             device const float4 *phoneSkin [[buffer(7)]],
                             device const SkeletalInfluence *skin [[buffer(8)]],
                             constant float4x4 *palette [[buffer(9)]],
-                            device const PackedPose *homeA [[buffer(10)]],device const PackedPose *homeB [[buffer(11)]]) {
-    return placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette,homeA,homeB);
+                            device const PackedPose *homeA [[buffer(10)]],device const PackedPose *homeB [[buffer(11)]],
+                            device const PackedPose *faceA [[buffer(12)]],device const PackedPose *faceB [[buffer(13)]],device const PackedPose *faceRest [[buffer(14)]]) {
+    return placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette,homeA,homeB,faceA,faceB,faceRest);
 }
 vertex float4 quarterShadow(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
                             constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]],
@@ -372,8 +422,9 @@ vertex float4 quarterShadow(uint id [[vertex_id]],device const Vtx *v [[buffer(0
                             device const float4 *phoneSkin [[buffer(7)]],
                             device const SkeletalInfluence *skin [[buffer(8)]],
                             constant float4x4 *palette [[buffer(9)]],
-                            device const PackedPose *homeA [[buffer(10)]],device const PackedPose *homeB [[buffer(11)]]) {
-    return placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette,homeA,homeB).light;
+                            device const PackedPose *homeA [[buffer(10)]],device const PackedPose *homeB [[buffer(11)]],
+                            device const PackedPose *faceA [[buffer(12)]],device const PackedPose *faceB [[buffer(13)]],device const PackedPose *faceRest [[buffer(14)]]) {
+    return placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette,homeA,homeB,faceA,faceB,faceRest).light;
 }
 vertex float4 quarterContactDepth(uint id [[vertex_id]], device const Vtx *v [[buffer(0)]],
                                   constant Uniforms &u [[buffer(1)]], device const PackedPose *poses [[buffer(2)]],
@@ -383,8 +434,9 @@ vertex float4 quarterContactDepth(uint id [[vertex_id]], device const Vtx *v [[b
                             device const float4 *phoneSkin [[buffer(7)]],
                             device const SkeletalInfluence *skin [[buffer(8)]],
                             constant float4x4 *palette [[buffer(9)]],
-                            device const PackedPose *homeA [[buffer(10)]],device const PackedPose *homeB [[buffer(11)]]) {
-    return placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette,homeA,homeB).position;
+                            device const PackedPose *homeA [[buffer(10)]],device const PackedPose *homeB [[buffer(11)]],
+                            device const PackedPose *faceA [[buffer(12)]],device const PackedPose *faceB [[buffer(13)]],device const PackedPose *faceRest [[buffer(14)]]) {
+    return placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette,homeA,homeB,faceA,faceB,faceRest).position;
 }
 // Static scan geometry shares one vertex/index pair for all placements of each rock.
 vertex VertexOut quarterRockVertex(uint id [[vertex_id]], uint instance [[instance_id]],
@@ -463,10 +515,35 @@ vertex RainVertex quarterRain(uint id [[vertex_id]],uint drop [[instance_id]],
     RainVertex o;o.position=u.vp*float4(p,1);o.alpha=a;return o;
 }
 fragment half4 rainDrop(RainVertex in [[stage_in]]) {return half4(.59,.69,.73,in.alpha);}
-fragment half4 quarterAir(float4 p [[position]],constant Uniforms &u [[buffer(1)]]) {
+fragment half4 quarterAir(float4 p [[position]],constant Uniforms &u [[buffer(1)]],
+                          texture2d<half> horizon [[texture(0)]]) {
     float2 ndc=p.xy/u.phase.zw*2.-1.; ndc.y=-ndc.y;
     float4 far=u.inverseVP*float4(ndc,1,1);
-    return half4(half3(weatherSky(normalize(far.xyz/far.w-u.eye.xyz),u.weather,u.sunlight.w)),1);
+    float3 ray=normalize(far.xyz/far.w-u.eye.xyz);
+    float3 sky=weatherSky(ray,u.weather,u.sunlight.w);
+    if (u.bungalowLighting.x>=0. && ray.y<.49 && ray.y>-.18) {
+        // Project the panorama at the far tree line so it has slight parallax
+        // across the plot and remains aligned in the pool reflection pass.
+        float2 origin=u.eye.xz-float2(50.,0.);
+        float a=dot(ray.xz,ray.xz), b=dot(origin,ray.xz);
+        float t=(-b+sqrt(max(0.,b*b+a*(120.*120.-dot(origin,origin)))))/max(.01,a);
+        float3 hit=u.eye.xyz+t*ray;
+        float longitude=fract(atan2(hit.z,hit.x-50.)/skyTau+.5);
+        float altitude=atan2(hit.y-1.55,120.);
+        float sourceRow=1024.-altitude*(2048./3.14159265)/.70;
+        float row=(sourceRow-624.)/480.;
+        if(row>0.) {
+            float tileIndex=floor(longitude*4.);
+            float2 uv=float2((2.+fract(longitude*4.)*1020.)/1024.,
+                             (tileIndex*256.+8.+clamp(row,0.,1.)*239.+.5)/1024.);
+            constexpr sampler landscape(coord::normalized,address::clamp_to_edge,filter::linear);
+            float4 trees=float4(horizon.sample(landscape,uv,level(0.)));
+            float3 vegetation=trees.rgb*mix(float3(1.07,1.05,.94),float3(.52,.58,.64),u.weather.x);
+            vegetation*=mix(1.,.24,u.sunlight.w);
+            sky=mix(sky,mix(vegetation,sky,.065+.12*u.weather.x),trees.a);
+        }
+    }
+    return half4(half3(sky),1);
 }
 struct RouteFace { float4 extent, pigmentAndBay; };
 float3 streetReflection(float3 world, float3 ray, float roughness, float3 sky,
@@ -881,7 +958,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     }
     bool inBedroom = u.bungalowLighting.x>=0. && i.world.x>=41.19 && i.world.x<=48.71
                   && i.world.z>=.095 && i.world.z<=7.81 && i.world.y<=3.01;
-    if(kind==58 || kind==62) {
+    if(kind==58 || kind==62 || kind==82) {
         float4 leaf=albedo.sample(tile,i.uv);
         if(leaf.a<.43) discard_fragment();
         // Leaf sprays sit outside the bedroom. An overcast sky illuminates
@@ -890,6 +967,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         return half4(half3(quarterAerialPerspective(leaf.rgb*base*exposure,i.world,u)),1.);
     }
     if(kind==28 && distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
+    if(kind==83) base=albedo.sample(tile,i.uv).rgb*base;
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
     float dielectricF0=.04;
     bool skinMaterial=wardrobeSkin(kind,i.uv) || (kind>=70 && kind<=73);
@@ -939,6 +1017,31 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float3 t=normalize(i.color.xyz-n*dot(i.color.xyz,n));
         float3 b=cross(n,t)*i.color.w;
         n=normalize(t*detail.x+b*detail.y+n*detail.z);
+    } else if(kind==80) {
+        constexpr sampler turf(coord::normalized,address::repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
+        float2 uv=i.world.xz/2.51;
+        float4 grass=albedo.sample(turf,uv);
+        float4 relief=castNormal.sample(turf,uv);
+        float variation=noise2(i.world.xz*.27)+.33*noise2(i.world.xz*.68);
+        base*=grass.rgb*(.80+.27*variation)*mix(.83,1.,grass.a);
+        float wet=saturate(u.weather.z);
+        rough=mix(clamp(relief.a,.6,1.),.54,wet);
+        float3 tuft=relief.rgb*2.-1.;
+        n=normalize(n+float3(tuft.x,0.,-tuft.y)*.48);
+        base*=1.-.18*wet;
+    } else if(kind==81) {
+        // Sandblasted limestone has inset, staggered slab joints and a low sheen in rain.
+        float2 coord=i.world.xz;
+        float row=floor(coord.y/.73);
+        float2 tilePos=float2(coord.x/1.09+.5*fmod(row,2.),coord.y/.73);
+        float2 edge=(.5-abs(fract(tilePos)-.5))*float2(1.09,.73);
+        float aa=clamp(length(fwidth(coord))*.45,.001,.035);
+        float joint=1.-smoothstep(.003-aa,.009+aa,min(edge.x,edge.y));
+        float grit=lime.sample(tile,coord*.93).r;
+        float stain=noise2(coord*.82);
+        base*=mix(.90,1.06,hash2(floor(tilePos)))*(.77+.29*grit+.13*stain);
+        base=mix(base,base*.28,joint);
+        rough=mix(.84,.47,u.weather.z);
     } else if(kind==32) {
         regionalRock(base,n,rough,i.world,i.uv,u.weather.z,albedo,terrainNormal);
         exposedBedrock(base,n,rough,geometricNormal,i.world,i.uv.y,u.weather.z,u.bedrock,cliffColor,cliffNormal);
@@ -1272,6 +1375,14 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     }
     float3 amb=mix(float3(.23,.214,.18),float3(.51,.56,.58),n.y*.5+.5);
     amb*=mix(float3(1.),float3(.43,.47,.57),u.sunlight.w);
+    bool homeOutside=u.bungalowLighting.x>=0. &&
+        (abs(i.world.x-50.)>9. || abs(i.world.z)>8. || i.world.y>3.38);
+    if(homeOutside) {
+        // Cool skylight in shade, warmer sun on dry stone and vegetation.
+        float openSky=saturate(n.y*.5+.5);
+        float3 fairFill=mix(float3(.24,.215,.166),float3(.43,.54,.62),openSky);
+        amb=mix(amb,fairFill,(1.-u.weather.x)*(1.-u.sunlight.w)*.82);
+    }
     float teaWeight = teaRoomWeight(i.world,u.teaMinimum,u.teaMaximum);
     if (teaWeight > 0.) {
         float3 lo = u.teaMinimum.xyz, hi = u.teaMaximum.xyz;

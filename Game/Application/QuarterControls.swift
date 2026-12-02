@@ -8,6 +8,7 @@ struct QuarterInput {
   private var held = Set<UInt16>()
   private var suppressed = Set<UInt16>()
   var jump = false
+  var stretch = false
   var interact = false
   var changeView = false
   var reset = false
@@ -24,6 +25,7 @@ struct QuarterInput {
       suppressed.remove(code)
     } else if !repeated, !suppressed.contains(code), held.insert(code).inserted {
       if code == 49 { jump = true }
+      if code == 38 { stretch = true }
       if code == 9 { changeView = true }
       if code == 14 { interact = true }
       if code == 15 { reset = true }
@@ -34,6 +36,7 @@ struct QuarterInput {
   mutating func clear(keepingModifiers: Bool = false) {
     gazeFollowsTravel = false
     jump = false
+    stretch = false
     suppressed.formUnion(held)
     held.removeAll()
     interact = false
@@ -87,20 +90,103 @@ struct QuarterSession {
   let layout: StreetLayout
   var scene: SceneSnapshot
   var bungalowDoors = BungalowDoors()
+  var bungalowNeighbors = BungalowNeighbors()
   private(set) var homePerformance = BungalowCharacterPerformance()
   var homeAppearance = BungalowAppearance()
   private(set) var hygiene: BungalowHygiene
-  var hygieneLowerLayersHidden: Bool {
-    guard let routine = homeRoutine,
-          routine.action == .useToilet || routine.action == .emergencyRelief else { return false }
-    return routine.phase != .approach
+  /// 0 means worn; 1 means temporarily removed. Appearance selections never change.
+  func hygieneGarmentProgress(_ layer: BungalowAppearance.Layer) -> Float {
+    guard let routine = homeRoutine, routine.action == .useToilet || routine.action == .emergencyRelief || routine.action == .shower else { return 0 }
+    let order: [BungalowAppearance.Layer] = routine.action == .shower
+      ? [.outerTop, .innerTop, .outerBottom, .innerBottom, .footwear]
+      : [.outerBottom, .innerBottom]
+    guard let index = order.firstIndex(of: layer) else { return 0 }
+    let worn = order.filter { homeAppearance.isVisible($0) }
+    guard let rank = worn.firstIndex(of: order[index]), !worn.isEmpty else { return 0 }
+    let overall: Float
+    switch routine.phase {
+    case .approach: overall = 0
+    case .enter: overall = min(1, routine.elapsed / routine.transitionDuration)
+    case .active: overall = 1
+    case .exit: overall = routine.garmentExitProgress * max(0, 1 - routine.elapsed / routine.exitDuration)
+    }
+    let time = overall * routine.transitionDuration
+    if routine.action == .shower {
+      let upper: [BungalowAppearance.Layer] = worn.filter { $0 == .outerTop || $0 == .innerTop }
+      let lower: [BungalowAppearance.Layer] = worn.filter { $0 != .outerTop && $0 != .innerTop }
+      let isUpper = layer == .outerTop || layer == .innerTop
+      let group = isUpper ? upper : lower
+      guard let groupRank = group.firstIndex(of:layer) else { return 0 }
+      let start: Float = isUpper ? 0.25 : (routine.dressing == .lower ? 0.5 : 1.44)
+      let duration: Float = isUpper ? 1.15 : (routine.dressing == .lower ? 1.9 : 2.16)
+      let groupProgress = min(1,max(0,(time-start)/duration))
+      return min(1,max(0,groupProgress * Float(group.count) - Float(groupRank)))
+    }
+    let staged = min(1,max(0,(time - 0.5) / 1.9))
+    return min(1, max(0, staged * Float(worn.count) - Float(rank)))
   }
+  var hygieneLowerLayersHidden: Bool {
+    guard let routine = homeRoutine, routine.action == .useToilet || routine.action == .emergencyRelief else { return false }
+    return [BungalowAppearance.Layer.innerBottom, .outerBottom].allSatisfy {
+      !homeAppearance.isVisible($0) || hygieneGarmentProgress($0) >= 1
+    }
+  }
+  struct PlacedGarment {
+    let layer: BungalowAppearance.Layer
+    let position: SIMD2<Float>
+    let progress: Float
+  }
+  var hygienePlacedGarments: [PlacedGarment] {
+    guard let drop = homeRoutine?.garmentDrop else { return [] }
+    let order: [BungalowAppearance.Layer] = [.outerTop,.innerTop,.outerBottom,.innerBottom,.footwear]
+    return order.compactMap { layer in
+      let p = hygieneGarmentProgress(layer)
+      guard homeAppearance.isVisible(layer), p > 0.82 else { return nil }
+      return PlacedGarment(layer:layer,position:drop,progress:min(1,(p-0.82)/0.18))
+    }
+  }
+  /// Clips are optional; the renderer falls back to the existing household pose.
+  var hygieneDressingPlayback: (name: String, time: Float)? {
+    guard let routine = homeRoutine,
+      routine.action == .useToilet || routine.action == .emergencyRelief || routine.action == .shower else { return nil }
+    let clip: String
+    let duration: Float
+    switch routine.dressing {
+    case .lower: (clip,duration) = ("dressLower",2.4)
+    case .upper: (clip,duration) = ("dressAll",1.4)
+    case .all: (clip,duration) = ("dressAll",3.6)
+    case nil: return nil
+    }
+    switch routine.phase {
+    case .enter: return (clip,min(duration, routine.elapsed / routine.transitionDuration * duration))
+    case .exit: return (clip, duration * routine.garmentExitProgress * max(0,1-routine.elapsed / routine.exitDuration))
+    default: return nil
+    }
+  }
+  var hygieneFluidOutput: Float {
+    guard let routine = homeRoutine, (routine.action == .useToilet || routine.action == .emergencyRelief),
+          routine.phase == .active, !routine.reliefCompleted else { return 0 }
+    return BungalowHygiene.output(for: hygiene.urge)
+  }
+  var reliefLandingPosition: SIMD2<Float> {
+    scene.player.position + SIMD2(sin(facing),-cos(facing))*0.14
+  }
+
+  var formingHygienePuddle: BungalowHygiene.Puddle? {
+    guard let routine = homeRoutine, routine.action == .emergencyRelief, hygieneFluidOutput > 0,
+          routine.reliefElapsed > 0 else { return nil }
+    let fraction = min(1,routine.reliefElapsed / BungalowHygiene.reliefSeconds)
+    return .init(position:reliefLandingPosition,volume:fraction * hygieneFluidOutput)
+  }
+
   private struct HomeBasinApproach {
     static let stance = SIMD2<Float>(53.45, 6.66)
     var crossing = false
   }
   private var homeBasinApproach: HomeBasinApproach?
   private var homeRoutine: HomeRoutine?
+  private var pendingEmergencyRelief = false
+  private(set) var hygieneGarmentDynamics = BungalowGarmentDynamics()
   private(set) var homePoseOffset = SIMD3<Float>.zero
   var activeHomeAction: HomeAction? { homeRoutine?.action }
   var homeRoutineIsPerforming: Bool { homeRoutine?.phase == .enter || homeRoutine?.phase == .active }
@@ -185,20 +271,25 @@ struct QuarterSession {
   private static let walkSpeed: Float = 1.58
   private static let runSpeed: Float = 3.35
   private static let sprintSpeed: Float = 5.2
+  private static let homeSprintSpeed: Float = 4.7
   var dev = TeaResident()
   var walkers = PavementWalker.initial
   var jumpHeight: Float = 0
   var verticalSpeed: Float = 0
   private var landingRecovery: Float = 0
   private static let jumpSpeed: Float = 3.75
+  private var activeJumpSpeed: Float = 3.75
+  private var highHomeJump = false
+  // Keep the actor beneath the 2.35 m doorway heads throughout the home.
+  private static let homeJumpClearance: Float = 0.60
   private static let landingDuration: Float = 0.22
   var legPosePhase: Float {
     if jumpHeight > 0 {
-      return min(1, max(0.001, (Self.jumpSpeed - verticalSpeed) / (2 * Self.jumpSpeed)))
+      return min(1, max(0.001, (activeJumpSpeed - verticalSpeed) / (2 * activeJumpSpeed)))
     }
     guard landingRecovery > 0 else { return 0 }
     let progress = 1 - landingRecovery / Self.landingDuration
-    return -min(progress / 0.25, (1 - progress) / 0.75)
+    return -max(0.001, min(progress / 0.25, (1 - progress) / 0.75))
   }
   var squat: Float = 0
   var regionalLife = RegionalLife()
@@ -591,6 +682,9 @@ struct QuarterSession {
   private func clearWalk(_ p: SIMD2<Float>, height: Float, car: Bool = true,
                          clearance: Float = 0) -> Bool {
     let radius: Float = 0.28 + clearance
+    if KavyaBungalow.isLayout(layout), !bungalowNeighbors.people.allSatisfy({ neighbor in
+      simd_distance(p,neighbor.position) >= min(0.65,simd_distance(scene.player.position,neighbor.position))
+    }) { return false }
     if physicsCrateVisible && physicsWorld == nil &&
       !Self.frozenCrateAllowsWalk(from: scene.player.position, to: p, crate: physicsCrate, radius: radius) {
       return false
@@ -687,11 +781,11 @@ struct QuarterSession {
     let position = scene.player.position
     let blockers = layout.pedestrianObstacles + bungalowDoors.blockers
     return hygiene.puddles.indices.filter { index in
-      let target = hygiene.puddles[index]
+      let target = hygiene.puddles[index].position
       let distance = simd_distance(position, target)
       return distance <= 1.3 && (distance < 0.01 || FollowCamera.clearDistance(
         from: position, toward: target, blockers: blockers, padding: 0) >= distance - 0.001)
-    }.min { simd_distance_squared(position, hygiene.puddles[$0]) < simd_distance_squared(position, hygiene.puddles[$1]) }
+    }.min { simd_distance_squared(position, hygiene.puddles[$0].position) < simd_distance_squared(position, hygiene.puddles[$1].position) }
   }
 
   var canCleanNearestPuddle: Bool { nearestReachablePuddle != nil }
@@ -720,7 +814,11 @@ struct QuarterSession {
   var homeActions: [HomeActionOption] {
     guard KavyaBungalow.isLayout(layout) else { return [] }
     if let homeRoutine {
-      return [HomeActionOption(id: .exit, title: homeRoutine.action.exitTitle, enabled: homeRoutine.phase != .exit)]
+      var options = [HomeActionOption(id: .exit, title: homeRoutine.action.exitTitle, enabled: homeRoutine.phase != .exit)]
+      if homeRoutine.action != .emergencyRelief && hygiene.urge >= BungalowHygiene.emergencyThreshold && !pendingEmergencyRelief {
+        options.append(HomeActionOption(id:.emergencyRelief,title:HomeAction.emergencyRelief.title,enabled:true))
+      }
+      return options
     }
     let blockers = layout.pedestrianObstacles + bungalowDoors.blockers
     return HomeAction.allCases.filter { $0 != .exit }.map { action in
@@ -731,8 +829,7 @@ struct QuarterSession {
       let distance = simd_distance(scene.player.position, action.stance)
       let clear: Bool
       if action == .emergencyRelief {
-        clear = allowed && hygiene.urge >= BungalowHygiene.emergencyThreshold
-          && clearWalk(scene.player.position, height: 1.66)
+        clear = hygiene.urge >= BungalowHygiene.emergencyThreshold && !pendingEmergencyRelief
       } else if action == .swim {
         clear = allowed && accessiblePoolAccess(blockers: blockers) != nil
       } else {
@@ -753,6 +850,20 @@ struct QuarterSession {
   }
 
   mutating func performHomeAction(_ action: HomeAction) {
+    if action == .emergencyRelief {
+      guard homeActions.contains(where: { $0.id == action && $0.enabled }) else { return }
+      pendingEmergencyRelief = true
+      // Suppress already-held keys, including sprint, so a request does not
+      // immediately cancel its own approach. A fresh press can still cancel.
+      input.clear(keepingModifiers: true)
+      input.control = false
+      homeBasinApproach = nil
+      if homeRoutine != nil { requestHomeExit() }
+      else { homePerformance.interrupt() }
+      message("Relief queued · preparing")
+      startPendingEmergencyReliefIfReady()
+      return
+    }
     if action == .exit {
       requestHomeExit()
       return
@@ -774,6 +885,24 @@ struct QuarterSession {
                               reliefHeading: action == .emergencyRelief ? facing : nil)
   }
 
+  private mutating func startPendingEmergencyReliefIfReady() {
+    guard pendingEmergencyRelief else { return }
+    if hygiene.urge < BungalowHygiene.emergencyThreshold {
+      pendingEmergencyRelief = false
+      message("Relief no longer needed")
+      return
+    }
+    guard homeRoutine == nil, !scene.driving, transfer == nil,
+          jumpHeight == 0, crouch < 0.05, squat < 0.05, !input.crouch, !input.squat,
+          clearWalk(scene.player.position, height: 1.66) else { return }
+    pendingEmergencyRelief = false
+    input.clear(keepingModifiers:true)
+    lastWalkVelocity = .zero
+    homePerformance.interrupt()
+    homeRoutine = HomeRoutine(action:.emergencyRelief, reliefPosition:scene.player.position, reliefHeading:facing)
+    message("Relief started")
+  }
+
   private mutating func requestHomeExit() {
     guard var routine = homeRoutine, routine.phase != .exit else { return }
     if routine.phase == .approach {
@@ -782,11 +911,21 @@ struct QuarterSession {
       homePoseOffset = .zero
       return
     }
+    if routine.action == .shower && routine.ownsWater && bungalowActivities.showerOn {
+      bungalowActivities.use(.shower)
+      routine.ownsWater = false
+    }
+    if routine.phase == .active, routine.reliefElapsed > 0, !routine.reliefCompleted,
+       routine.action == .emergencyRelief || routine.action == .useToilet {
+      hygiene.completeRelief(at:reliefLandingPosition, toilet:routine.action == .useToilet,
+                             fraction:routine.reliefElapsed / BungalowHygiene.reliefSeconds)
+    }
+    routine.garmentExitProgress = routine.phase == .enter ? min(1, routine.elapsed / routine.transitionDuration) : 1
     routine.swimmingExitReturn = routine.action == .swim && routine.phase == .active
     routine.exitOffset = homePoseOffset
     routine.poolExitStart = scene.player.position
-    routine.exitClipTime = min(homePerformance.time, routine.action.transitionDuration)
-    routine.exitDuration = routine.phase == .enter ? max(0.05, routine.elapsed) : routine.action.transitionDuration
+    routine.exitClipTime = min(homePerformance.time, routine.transitionDuration)
+    routine.exitDuration = routine.phase == .enter ? max(0.05, routine.elapsed) : routine.transitionDuration
     routine.phase = .exit
     routine.elapsed = 0
     homeRoutine = routine
@@ -803,9 +942,11 @@ struct QuarterSession {
       bungalowActivities.use(.cooktop)
     }
     homeRoutine = nil
+    hygieneGarmentDynamics.reset()
     homePoseOffset = .zero
     homePerformance.endHousehold()
     lastWalkVelocity = .zero
+    startPendingEmergencyReliefIfReady()
   }
 
   private func clearPoolStep(_ point: SIMD2<Float>) -> Bool {
@@ -838,12 +979,21 @@ struct QuarterSession {
         routine.elapsed = 0
         facing = routine.heading
         scene.player.heading = facing
+        if routine.action == .useToilet || routine.action == .emergencyRelief || routine.action == .shower {
+          let hasUpper = routine.action == .shower && [BungalowAppearance.Layer.outerTop,.innerTop].contains { homeAppearance.isVisible($0) }
+          let lowerLayers: [BungalowAppearance.Layer] = routine.action == .shower
+            ? [.outerBottom,.innerBottom,.footwear] : [.outerBottom,.innerBottom]
+          let hasLower = lowerLayers.contains { homeAppearance.isVisible($0) }
+          routine.dressing = hasUpper ? (hasLower ? .all : .upper) : (hasLower ? .lower : nil)
+          let right = SIMD2<Float>(-cos(facing), -sin(facing))
+          let forward = SIMD2<Float>(sin(facing), -cos(facing))
+          let origin = scene.player.position
+          routine.garmentDrop = [right,-right,forward,-forward].map { origin + $0 * 0.65 }
+            .first { clearWalk($0,height:1.66) }
+        }
         if let clip = routine.action.clip { homePerformance.beginHousehold(clip) }
         if routine.action == .washDishes && !bungalowActivities.kitchenTapOn {
           bungalowActivities.use(.kitchenTap); routine.ownsWater = true
-        }
-        if routine.action == .shower && !bungalowActivities.showerOn {
-          bungalowActivities.use(.shower); routine.ownsWater = true
         }
         if routine.action == .cookFood && bungalowActivities.cooking == .ready {
           bungalowActivities.use(.cooktop)
@@ -865,22 +1015,23 @@ struct QuarterSession {
       }
     }
     if (routine.action == .useToilet || routine.action == .emergencyRelief),
-       (routine.phase == .enter || routine.phase == .active), !routine.reliefCompleted {
+       routine.phase == .active, !routine.reliefCompleted {
       routine.reliefElapsed += dt
       if routine.reliefElapsed >= BungalowHygiene.reliefSeconds {
-        hygiene.completeRelief(at: scene.player.position, toilet: routine.action == .useToilet)
+        hygiene.completeRelief(at: reliefLandingPosition, toilet: routine.action == .useToilet)
         routine.reliefCompleted = true
+        routine.garmentExitProgress = 1
         routine.phase = .exit
         routine.elapsed = 0
         routine.exitOffset = homePoseOffset
-        routine.exitDuration = routine.action.transitionDuration
-        routine.exitClipTime = min(homePerformance.time, routine.action.transitionDuration)
+        routine.exitDuration = routine.transitionDuration
+        routine.exitClipTime = min(homePerformance.time, routine.transitionDuration)
         message("Finished")
       }
     }
     if routine.phase == .enter {
-      routine.elapsed = min(routine.action.transitionDuration, routine.elapsed + dt)
-      let progress = routine.elapsed / routine.action.transitionDuration
+      routine.elapsed = min(routine.transitionDuration, routine.elapsed + dt)
+      let progress = routine.elapsed / routine.transitionDuration
       if routine.action == .swim {
         let next = routine.stance + (routine.poolLanding - routine.stance) * progress
         guard clearPoolStep(next) else {
@@ -898,7 +1049,12 @@ struct QuarterSession {
       } else {
         homePoseOffset = routine.action.poseOffset * progress
       }
-      if progress >= 1 { routine.phase = .active; routine.elapsed = 0 }
+      if progress >= 1 {
+        routine.phase = .active; routine.elapsed = 0
+        if routine.action == .shower && !bungalowActivities.showerOn {
+          bungalowActivities.use(.shower); routine.ownsWater = true
+        }
+      }
     } else if routine.phase == .active {
       routine.elapsed += dt
       if routine.action == .swim {
@@ -916,14 +1072,14 @@ struct QuarterSession {
       }
       if routine.action == .cookFood && bungalowActivities.cooking == .cooked {
         routine.phase = .exit; routine.elapsed = 0; routine.exitOffset = homePoseOffset
-        routine.exitDuration = routine.action.transitionDuration
-        routine.exitClipTime = min(homePerformance.time, routine.action.transitionDuration)
+        routine.exitDuration = routine.transitionDuration
+        routine.exitClipTime = min(homePerformance.time, routine.transitionDuration)
       }
       if routine.action == .eatFood && routine.elapsed >= 3 {
         bungalowActivities.consumeCookedFood()
         routine.phase = .exit; routine.elapsed = 0; routine.exitOffset = homePoseOffset
-        routine.exitDuration = routine.action.transitionDuration
-        routine.exitClipTime = min(homePerformance.time, routine.action.transitionDuration)
+        routine.exitDuration = routine.transitionDuration
+        routine.exitClipTime = min(homePerformance.time, routine.transitionDuration)
       }
     } else if routine.phase == .exit {
       if routine.action == .swim && routine.swimmingExitReturn {
@@ -961,12 +1117,16 @@ struct QuarterSession {
       homePerformance.sampleHousehold(at: routine.exitClipTime * (1 - routine.elapsed / routine.exitDuration))
     }
     homeRoutine = routine
+    var garmentTargets: [BungalowAppearance.Layer: Float] = [:]
+    for layer in BungalowAppearance.Layer.allCases { garmentTargets[layer] = hygieneGarmentProgress(layer) }
+    hygieneGarmentDynamics.advance(dt, targets: garmentTargets)
     return true
   }
 
   enum Interaction {
     case bungalowDoor(BungalowDoors.Room, opening: Bool)
     case bungalowFixture(BungalowActivities.Fixture, action: String)
+    case bungalowNeighbor(Int, name: String, canInvite: Bool)
     case greet(QuarterAdult)
     case greetRegional(Int)
     case greetHousehold(id: String, name: String)
@@ -978,6 +1138,7 @@ struct QuarterSession {
       switch self {
       case .bungalowDoor(let room, let opening): "E · \(opening ? "Open" : "Close") \(room.name) door"
       case .bungalowFixture(_, let action): "E · \(action)"
+      case .bungalowNeighbor(_, let name, let canInvite): "E · Talk to \(name)" + (canInvite ? " · I invite" : "")
       case .greetRegional(let i): "E · Greet \(RegionalResident.roster[i].name) · \(RegionalResident.roster[i].job)"
       case .patilBlind(let lower): lower ? "E · Lower blind" : "E · Raise blind"
       case .greetHousehold(_, let name): "E · Greet \(name)"
@@ -1027,6 +1188,10 @@ struct QuarterSession {
       guard transfer == nil, jumpHeight == 0, homeBasinApproach == nil, homeRoutine == nil else { return .unavailable("") }
       let player = scene.player.position
       let door = bungalowDoors.candidate(player: player, facing: yaw)
+      let neighbor = bungalowNeighbors.candidate(player:player,yaw:yaw,blockers:layout.pedestrianObstacles + bungalowDoors.blockers)
+      if let neighbor, door.map({ simd_distance_squared(player,bungalowNeighbors.people[neighbor].position) < simd_distance_squared(player,$0.threshold) }) ?? true {
+        return .bungalowNeighbor(neighbor,name:bungalowNeighbors.people[neighbor].name,canInvite:bungalowNeighbors.canInvite(neighbor))
+      }
       if let fixture = BungalowActivities.candidate(player: player, yaw: yaw, doors: bungalowDoors),
          door.map({ simd_distance_squared(player, fixture.point) < simd_distance_squared(player, $0.threshold) }) ?? true {
         guard let action = bungalowActivities.action(for: fixture) else { return .unavailable("") }
@@ -1081,12 +1246,27 @@ struct QuarterSession {
     else { return .unavailable("Approach the driver’s door") }
     return .enter
   }
+  @discardableResult mutating func inviteBungalowNeighbor(_ index: Int) -> Bool {
+    guard case .bungalowNeighbor(let candidate, _, _) = interaction, candidate == index,
+          let line = bungalowNeighbors.invite(index) else { return false }
+    message(line,spoken:true)
+    return true
+  }
+
   private mutating func interact() {
     if homeBasinApproach != nil {
       homeBasinApproach = nil
       return
     }
     switch interaction {
+    case .bungalowNeighbor(let index, _, _):
+      if let line = bungalowNeighbors.talk(index,player:scene.player.position) {
+        let delta = bungalowNeighbors.people[index].position - scene.player.position
+        facing = atan2(delta.x,-delta.y)
+        scene.player.heading = facing
+        message(line,spoken:true)
+      }
+      else { message("Give your neighbor a moment before continuing.") }
     case .bungalowDoor(let room, let opening):
       let delta = room.threshold - scene.player.position
       facing = atan2(delta.x, -delta.y)
@@ -1245,13 +1425,16 @@ struct QuarterSession {
       return
     }
     if KavyaBungalow.isLayout(layout) {
+      startPendingEmergencyReliefIfReady()
       let reliefStarted = homeRoutine.map {
         ($0.action == .useToilet || $0.action == .emergencyRelief)
           && (($0.phase == .enter || $0.phase == .active)
             || ($0.action == .emergencyRelief && $0.phase == .approach)
             || ($0.phase == .exit && $0.reliefCompleted))
       } ?? false
-      if hygiene.advance(dt, reliefStarted: reliefStarted, position: scene.player.position, appearance: homeAppearance) {
+      if hygiene.advance(dt, reliefStarted: reliefStarted, position: scene.player.position, appearance: homeAppearance,
+                         running: (input.shift || input.option) && input.axes != .zero
+                           && simd_length_squared(lastWalkVelocity) > 1.44 && homeRoutine == nil) {
         message(hygiene.isWornWet(homeAppearance) ? "Accident · Clothes and floor are wet" : "Accident · Wet spot on floor")
       }
       bungalowActivities.advance(dt)
@@ -1331,9 +1514,13 @@ struct QuarterSession {
               >= simd_distance(a,b)-0.0001
         }
     }
-    if !KavyaBungalow.isLayout(layout) { advanceNeighbors(dt) }
+    if KavyaBungalow.isLayout(layout) {
+      bungalowNeighbors.advance(dt,player:scene.player.position,blockers:layout.pedestrianObstacles + bungalowDoors.blockers)
+    } else { advanceNeighbors(dt) }
     let jumpPressed = input.jump
+    let stretchPressed = input.stretch
     input.jump = false
+    input.stretch = false
     blindPosition += min(dt*1.55,max(-dt*1.55,(blindDown ? 1 : 0) - blindPosition))
     daylightSeconds = (daylightSeconds + dt).truncatingRemainder(dividingBy: 720)
     weather.advance(dt)
@@ -1386,6 +1573,13 @@ struct QuarterSession {
       || input.squat || jumpPressed || jumpHeight > 0) {
       homeBasinApproach = nil
     }
+    if stretchPressed && KavyaBungalow.isLayout(layout) && !scene.driving
+      && transfer == nil && homeBasinApproach == nil && homeRoutine == nil
+      && jumpHeight == 0 && landingRecovery == 0 && crouch < 0.05 && squat < 0.05
+      && input.axes == .zero && input.turn == 0 && simd_length_squared(lastWalkVelocity) < 0.0025
+      && !input.crouch && !input.squat {
+      homePerformance.beginStretch()
+    }
     advanceGreetingGesture(dt, jumped:jumpPressed)
     advancePhone(dt, jumped:jumpPressed)
     yaw += input.turn * dt * 2
@@ -1399,12 +1593,19 @@ struct QuarterSession {
       && !input.squat
       && !Self.shelf.contains(scene.player.position, margin: 0.28)
     {
-      verticalSpeed = Self.jumpSpeed
+      // Shift + Space makes a higher jump; normal Space is a small hop.
+      highHomeJump = KavyaBungalow.isLayout(layout) && input.shift
+      activeJumpSpeed = KavyaBungalow.isLayout(layout) ? (highHomeJump ? 3.4 : 3.0) : Self.jumpSpeed
+      verticalSpeed = activeJumpSpeed
       landingRecovery = 0
     }
     if jumpHeight > 0 || verticalSpeed > 0 {
       verticalSpeed -= 9.81 * dt
       jumpHeight = max(0, jumpHeight + verticalSpeed * dt)
+      if KavyaBungalow.isLayout(layout) && jumpHeight > Self.homeJumpClearance {
+        jumpHeight = Self.homeJumpClearance
+        verticalSpeed = min(0, verticalSpeed)
+      }
       if jumpHeight == 0 {
         verticalSpeed = 0
         landingRecovery = Self.landingDuration
@@ -1420,7 +1621,7 @@ struct QuarterSession {
     let atHome = KavyaBungalow.isLayout(layout)
     let homeWalkSpeed: Float = atHome ? 1.15 : Self.walkSpeed
     let speed: Float = crouch > 0.05 ? (atHome ? 0.78 : 1.30)
-      : (input.shift ? Self.sprintSpeed : (input.option ? Self.runSpeed : homeWalkSpeed))
+      : (input.shift ? (atHome ? Self.homeSprintSpeed : Self.sprintSpeed) : (input.option ? Self.runSpeed : homeWalkSpeed))
     let forward = Pose(position: .zero, heading: yaw).forward
     let wish = (forward * axes.y + SIMD2(-forward.y, forward.x) * axes.x)
       / max(1, simd_length(axes))
@@ -1540,8 +1741,8 @@ struct QuarterSession {
     }
     if KavyaBungalow.isLayout(layout) {
       homePerformance.advance(dt, velocity: lastWalkVelocity, facing: facing,
-                              crouch: crouch, squat: squat, jumpPhase: max(0, legPosePhase),
-                              interrupted: input.axes != .zero || input.turn != 0 || input.crouch
+                              crouch: crouch, squat: squat, jumpPhase: legPosePhase,
+                              highJump: highHomeJump, interrupted: input.axes != .zero || input.turn != 0 || input.crouch
                                 || input.squat || jumpPressed || jumpHeight > 0)
     }
     // The held handset sits to Kavya's right and below her eyes. Match the

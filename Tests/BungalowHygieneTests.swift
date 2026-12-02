@@ -10,46 +10,63 @@ final class BungalowHygieneTests: XCTestCase {
     for _ in 0..<count { session.advance(StreetSimulation.fixedStep) }
   }
 
-  func testEightMinuteRateAndBoundedPuddles() {
+  func testFillRateAndBoundedPuddles() {
     var state = BungalowHygiene()
     let outfit = BungalowAppearance()
-    for _ in 0..<4790 { XCTAssertFalse(state.advance(0.1,reliefStarted:false,position:[40,10],appearance:outfit)) }
-    XCTAssertEqual(state.urge, 479 / 480, accuracy: 0.001)
+    for _ in 0..<4990 { XCTAssertFalse(state.advance(0.1,reliefStarted:false,position:[40,10],appearance:outfit)) }
+    XCTAssertEqual(state.urge, 499 / 500, accuracy: 0.001)
     var didAccident = false
     for _ in 0..<30 {
       if state.advance(0.1,reliefStarted:false,position:[40,10],appearance:outfit) { didAccident = true; break }
     }
     XCTAssertTrue(didAccident)
     XCTAssertEqual(state.urge,0)
-    XCTAssertEqual(state.puddles,[[40,10]])
+    XCTAssertEqual(state.puddles,[.init(position:[40,10],volume:1)])
     XCTAssertEqual(state.wetItemIDs.count,2)
-    for index in 0..<20 { state.completeRelief(at:[Float(index),0],toilet:false) }
+    for index in 0..<20 {
+      state = BungalowHygiene(urge:0.8, puddles:state.puddles)
+      state.completeRelief(at:[Float(index),0],toilet:false)
+    }
     XCTAssertEqual(state.puddles.count,BungalowHygiene.maximumPuddles)
-    XCTAssertEqual(state.puddles.last,[19,0])
+    XCTAssertEqual(state.puddles.last?.position,[19,0])
+  }
+
+  func testDischargedVolumeScalesTheStainAndInterruptedRelief() throws {
+    var low = BungalowHygiene(urge:0.60)
+    low.completeRelief(at:[43,8],toilet:false)
+    var high = BungalowHygiene(urge:0.90)
+    high.completeRelief(at:[43,8],toilet:false)
+    let small = try XCTUnwrap(low.puddles.first), large = try XCTUnwrap(high.puddles.first)
+    XCTAssertEqual(large.radiusScale / small.radiusScale,2,accuracy:0.001)
+
+    var interrupted = BungalowHygiene(urge:0.90)
+    interrupted.completeRelief(at:[43,8],toilet:false,fraction:0.25)
+    XCTAssertEqual(interrupted.urge,0.675,accuracy:0.0001)
+    XCTAssertEqual(try XCTUnwrap(interrupted.puddles.first).radiusScale,large.radiusScale/2,accuracy:0.001)
   }
 
   func testEmergencyThresholdCompletesAtSamePositionWithoutWettingClothes() {
     let location = SIMD2<Float>(45,-3.5)
     var session = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false,
-                                 hygiene:BungalowHygiene(urge:0.79))
+                                 hygiene:BungalowHygiene(urge:0.19))
     session.scene.player.position = location
     XCTAssertFalse(session.homeActions.contains { $0.id == .emergencyRelief && $0.enabled })
     var ready = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false,
-                               hygiene:BungalowHygiene(urge:0.8))
+                               hygiene:BungalowHygiene(urge:0.2))
     ready.scene.player.position = location
     ready.facing = 0.45
     XCTAssertTrue(ready.homeActions.contains { $0.id == .emergencyRelief && $0.enabled })
     ready.performHomeAction(.emergencyRelief)
-    tick(&ready,60)
+    tick(&ready,150)
     XCTAssertTrue(ready.hygieneLowerLayersHidden)
-    XCTAssertGreaterThanOrEqual(ready.hygiene.urge,0.8)
-    tick(&ready,65)
+    XCTAssertGreaterThanOrEqual(ready.hygiene.urge,0.2)
+    tick(&ready,125)
     XCTAssertEqual(ready.hygiene.urge,0)
-    XCTAssertEqual(ready.hygiene.puddles,[location])
+    XCTAssertTrue(ready.hygiene.puddles.isEmpty)
     XCTAssertTrue(ready.hygiene.wetItemIDs.isEmpty)
     XCTAssertEqual(ready.scene.player.position,location)
     XCTAssertEqual(ready.facing,0.45,accuracy:0.001)
-    tick(&ready,70)
+    tick(&ready,150)
     XCTAssertFalse(ready.hygieneLowerLayersHidden)
     XCTAssertNil(ready.activeHomeAction)
   }
@@ -63,7 +80,7 @@ final class BungalowHygieneTests: XCTestCase {
     XCTAssertEqual(emergency.activeHomeAction,.emergencyRelief)
     XCTAssertTrue(emergency.hygiene.puddles.isEmpty)
     XCTAssertTrue(emergency.hygiene.wetItemIDs.isEmpty)
-    tick(&emergency,125)
+    tick(&emergency,270)
     XCTAssertEqual(emergency.hygiene.urge,0)
     XCTAssertEqual(emergency.hygiene.puddles.count,1)
     XCTAssertTrue(emergency.hygiene.wetItemIDs.isEmpty)
@@ -75,7 +92,7 @@ final class BungalowHygieneTests: XCTestCase {
     walking.performHomeAction(.useToilet)
     XCTAssertEqual(walking.activeHomeAction,.useToilet)
     tick(&walking,1)
-    XCTAssertEqual(walking.hygiene.puddles,[start])
+    XCTAssertEqual(walking.hygiene.puddles.map(\.position),[start])
     XCTAssertEqual(walking.hygiene.wetItemIDs.count,2)
   }
 
@@ -89,15 +106,15 @@ final class BungalowHygieneTests: XCTestCase {
     let inner = session.homeAppearance.selectedItem(for:.innerBottom).id
     let outer = session.homeAppearance.selectedItem(for:.outerBottom).id
     session.performHomeAction(.useToilet)
-    tick(&session,30)
+    tick(&session,150)
     XCTAssertTrue(session.hygieneLowerLayersHidden)
     XCTAssertTrue(session.homeAppearance.isVisible(.innerBottom))
     XCTAssertFalse(session.homeAppearance.isVisible(.outerBottom))
-    tick(&session,95)
+    tick(&session,125)
     XCTAssertEqual(session.hygiene.urge,0)
     XCTAssertTrue(session.hygiene.puddles.isEmpty)
     XCTAssertEqual(session.bungalowActivities.flushSeconds,0)
-    tick(&session,100)
+    tick(&session,150)
     XCTAssertFalse(session.hygieneLowerLayersHidden)
     XCTAssertEqual(session.homeAppearance.selectedItem(for:.innerBottom).id,inner)
     XCTAssertEqual(session.homeAppearance.selectedItem(for:.outerBottom).id,outer)
@@ -111,9 +128,9 @@ final class BungalowHygieneTests: XCTestCase {
     session.scene.player.position = HomeAction.useToilet.stance
     session.performHomeAction(.useToilet)
     tick(&session,35)
-    XCTAssertTrue(session.hygieneLowerLayersHidden)
+    XCTAssertGreaterThan(session.hygieneGarmentProgress(.outerBottom),0)
     session.performHomeAction(.exit)
-    tick(&session,100)
+    tick(&session,150)
     XCTAssertFalse(session.hygieneLowerLayersHidden)
     XCTAssertGreaterThanOrEqual(session.hygiene.urge,0.4)
     XCTAssertTrue(session.hygiene.puddles.isEmpty)
@@ -131,7 +148,7 @@ final class BungalowHygieneTests: XCTestCase {
       if !session.hygiene.puddles.isEmpty { break }
     }
     XCTAssertEqual(session.activeHomeAction,.swim)
-    XCTAssertEqual(session.hygiene.puddles,[atAccident])
+    XCTAssertEqual(session.hygiene.puddles.map(\.position),[atAccident])
     XCTAssertEqual(session.hygiene.wetItemIDs.count,2)
     XCTAssertFalse(session.hygieneLowerLayersHidden)
     XCTAssertEqual(session.homePerformance.clip,.swim)
@@ -168,6 +185,244 @@ final class BungalowHygieneTests: XCTestCase {
       XCTAssertEqual(session.event,wearsBottoms ? "Accident · Clothes and floor are wet" : "Accident · Wet spot on floor")
       XCTAssertEqual(session.hygiene.wetItemIDs.count,wearsBottoms ? 2 : 0)
     }
+  }
+
+
+  func testEmergencyKeyQueuesAirborneAndLowStanceAndInterruptsHeldSprint() {
+    func player() -> QuarterSession {
+      var s = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false,
+                             hygiene:BungalowHygiene(urge:0.4))
+      s.scene.player.position = [45,-3.5]
+      return s
+    }
+    var keys = BungalowKeyControls(clips:[],layers:[],expressions:[])
+    var airborne = player()
+    airborne.input.key(49,pressed:true)
+    tick(&airborne,8)
+    XCTAssertGreaterThan(airborne.jumpHeight,0)
+    XCTAssertTrue(keys.prompts(in:airborne).contains { $0.keycap == "T" })
+    XCTAssertTrue(keys.press(BungalowKeyControls.emergencyKey,in:&airborne))
+    XCTAssertNil(airborne.activeHomeAction)
+    XCTAssertTrue(airborne.event.contains("queued"))
+    tick(&airborne,90)
+    XCTAssertEqual(airborne.activeHomeAction,.emergencyRelief)
+
+    var crouching = player()
+    crouching.input.key(8,pressed:true)
+    tick(&crouching,20)
+    XCTAssertGreaterThan(crouching.crouch,0.5)
+    XCTAssertTrue(keys.press(BungalowKeyControls.emergencyKey,in:&crouching))
+    tick(&crouching,30)
+    XCTAssertEqual(crouching.activeHomeAction,.emergencyRelief)
+
+    var sprinting = player()
+    sprinting.input.shift = true
+    sprinting.input.key(13,pressed:true)
+    tick(&sprinting,40)
+    XCTAssertTrue(keys.press(BungalowKeyControls.emergencyKey,in:&sprinting))
+    tick(&sprinting,40)
+    XCTAssertEqual(sprinting.activeHomeAction,.emergencyRelief)
+    XCTAssertEqual(sprinting.input.axes,.zero)
+  }
+
+  func testEmergencyKeyClosesPreviewAndCancelsSinkApproach() {
+    var keys = BungalowKeyControls(clips:[],layers:[],expressions:[.smile])
+    var preview = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false,
+                                 hygiene:BungalowHygiene(urge:0.4))
+    preview.scene.player.position = [45,-3.5]
+    XCTAssertTrue(keys.press(3,in:&preview))
+    XCTAssertNotNil(keys.preview)
+    XCTAssertTrue(keys.press(BungalowKeyControls.emergencyKey,in:&preview))
+    XCTAssertNil(keys.preview)
+    XCTAssertEqual(preview.activeHomeAction,.emergencyRelief)
+
+    var sink = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false,
+                              hygiene:BungalowHygiene(urge:0.4))
+    BungalowQA.face(.basin,from:[54.60,6.75],in:&sink)
+    sink.input.key(14,pressed:true)
+    tick(&sink,1)
+    sink.input.key(14,pressed:false)
+    XCTAssertTrue(keys.press(BungalowKeyControls.emergencyKey,in:&sink))
+    tick(&sink,20)
+    XCTAssertEqual(sink.activeHomeAction,.emergencyRelief)
+    XCTAssertEqual(sink.bungalowActivities.washSeconds,0)
+  }
+
+  func testEmergencyInterruptsSeatedRoutineAndStartsAfterStanding() {
+    var session = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false,
+                                 hygiene:BungalowHygiene(urge:0.4))
+    session.scene.player.position = HomeAction.sitSofa.stance
+    session.performHomeAction(.sitSofa)
+    tick(&session,100)
+    XCTAssertEqual(session.activeHomeAction,.sitSofa)
+    var keys = BungalowKeyControls(clips:["sitSofa","squat"],layers:[],expressions:[])
+    XCTAssertTrue(keys.prompts(in:session).contains { $0.keycap == "T" })
+    keys.press(BungalowKeyControls.emergencyKey,in:&session)
+    tick(&session,100)
+    XCTAssertEqual(session.activeHomeAction,.emergencyRelief)
+  }
+
+  func testEmergencyLeavesPoolBeforeStartingRelief() {
+    var session = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false,
+                                 hygiene:BungalowHygiene(urge:0.4))
+    session.scene.player.position = HomeAction.swim.stance
+    session.performHomeAction(.swim)
+    tick(&session,100)
+    XCTAssertEqual(session.activeHomeAction,.swim)
+    var keys = BungalowKeyControls(clips:["swim","squat"],layers:[],expressions:[])
+    XCTAssertTrue(keys.prompts(in:session).contains { $0.keycap == "T" })
+    keys.press(BungalowKeyControls.emergencyKey,in:&session)
+    keys.press(BungalowKeyControls.emergencyKey,repeated:true,in:&session)
+    tick(&session,120)
+    XCTAssertEqual(session.activeHomeAction,.emergencyRelief)
+    XCTAssertFalse(HomeRoutine.poolBounds.contains(session.scene.player.position))
+    XCTAssertEqual(session.hygiene.puddles.count,0)
+  }
+
+  func testRemovedWornLayersStayAtReachableGroundPositionAndRestoreOnCancel() {
+    var session = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false,
+                                 hygiene:BungalowHygiene(urge:0.8))
+    session.scene.player.position = [45,-3.5]
+    session.homeAppearance.perform(.toggle(.innerBottom),atWardrobe:true,standing:true)
+    let original = session.homeAppearance.selectedItem(for:.outerBottom).id
+    session.performHomeAction(.emergencyRelief)
+    tick(&session,150)
+    let placed = session.hygienePlacedGarments
+    XCTAssertEqual(placed.map(\.layer),[.outerBottom])
+    if let drop = placed.first?.position {
+      XCTAssertFalse(session.layout.pedestrianObstacles.contains { $0.contains(drop,margin:0.1) })
+      XCTAssertGreaterThan(simd_distance(drop,session.scene.player.position),0.5)
+    }
+    session.performHomeAction(.exit)
+    tick(&session,150)
+    XCTAssertNil(session.activeHomeAction)
+    XCTAssertTrue(session.hygienePlacedGarments.isEmpty)
+    XCTAssertEqual(session.homeAppearance.selectedItem(for:.outerBottom).id,original)
+    XCTAssertTrue(session.homeAppearance.isVisible(.outerBottom))
+    XCTAssertFalse(session.homeAppearance.isVisible(.innerBottom))
+  }
+
+  func testShowerStagesRemovedLayersOnNearbyFloor() {
+    var session = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+    session.scene.player.position = HomeAction.shower.stance
+    session.performHomeAction(.shower)
+    tick(&session,230)
+    XCTAssertEqual(session.hygienePlacedGarments.count, BungalowAppearance.Layer.allCases.count)
+  }
+
+  func testGarmentRigGravityAndFloorAreBoundedAndRestore() {
+    var rig = BungalowGarmentDynamics()
+    for _ in 0..<300 { rig.advance(1/60,targets:[.outerBottom:1]) }
+    let removed = rig.sample(.outerBottom)
+    XCTAssertGreaterThan(removed.waist,0.65)
+    XCTAssertGreaterThan(removed.hem,0.65)
+    XCTAssertLessThanOrEqual(removed.hem,0.72)
+    for _ in 0..<300 { rig.advance(1/60,targets:[:]) }
+    XCTAssertLessThan(rig.sample(.outerBottom).hem,0.001)
+    XCTAssertEqual(rig.sample(.innerTop).hem,0)
+  }
+
+  func testRunningRateAndOutputBoundaries() {
+    let outfit = BungalowAppearance()
+    var walk = BungalowHygiene(), run = BungalowHygiene()
+    for _ in 0..<50 {
+      _ = walk.advance(0.1,reliefStarted:false,position:[45,0],appearance:outfit)
+      _ = run.advance(0.1,reliefStarted:false,position:[45,0],appearance:outfit,running:true)
+    }
+    XCTAssertEqual(walk.urge,0.01,accuracy:0.00001)
+    XCTAssertEqual(run.urge,0.05,accuracy:0.00001)
+    XCTAssertEqual(BungalowHygiene.output(for:0.5),0)
+    XCTAssertEqual(BungalowHygiene.output(for:0.75),0.5,accuracy:0.00001)
+    XCTAssertEqual(BungalowHygiene.output(for:1),1)
+  }
+
+
+  func testRunModifierNeedsActualMovementToAccelerateUrge() {
+    func player() -> QuarterSession {
+      var session = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+      session.scene.player.position = [50,-12]
+      session.yaw = 0
+      session.input.option = true
+      return session
+    }
+    var standing = player()
+    tick(&standing,60)
+    var running = player()
+    running.input.key(13,pressed:true)
+    tick(&running,60)
+    XCTAssertGreaterThan(simd_distance(running.scene.player.position,[50,-12]),0.5)
+    XCTAssertEqual(standing.hygiene.urge,0.002,accuracy:0.0001)
+    XCTAssertGreaterThan(running.hygiene.urge,0.006)
+  }
+
+  func testUndressedHygieneUsesPostureWithoutDressingClip() {
+    for action: HomeAction in [.emergencyRelief,.useToilet,.shower] {
+      var session = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false,
+                                   hygiene:BungalowHygiene(urge:0.8))
+      for layer in BungalowAppearance.Layer.allCases {
+        session.homeAppearance.perform(.toggle(layer),atWardrobe:true,standing:true)
+      }
+      session.scene.player.position = action == .emergencyRelief ? [45,-3.5] : action.stance
+      session.performHomeAction(action)
+      tick(&session,12)
+      XCTAssertEqual(session.activeHomeAction,action)
+      XCTAssertNil(session.hygieneDressingPlayback)
+      XCTAssertEqual(session.homePerformance.clip,action.clip)
+      XCTAssertTrue(session.hygienePlacedGarments.isEmpty)
+      tick(&session,100)
+      if action == .shower {
+        XCTAssertTrue(session.bungalowActivities.showerOn)
+        session.performHomeAction(.exit)
+      }
+      tick(&session,180)
+      XCTAssertNil(session.activeHomeAction)
+      XCTAssertNil(session.hygieneDressingPlayback)
+      XCTAssertTrue(BungalowAppearance.Layer.allCases.allSatisfy { !session.homeAppearance.isVisible($0) })
+      if action != .shower { XCTAssertLessThan(session.hygiene.urge,0.01) }
+      else { XCTAssertFalse(session.bungalowActivities.showerOn) }
+    }
+  }
+
+  func testShowerOnlyPlaysWornGarmentGroupAndReversesOnCancel() throws {
+    for (worn, expectedClip, limit): (BungalowAppearance.Layer,String,Float) in [(.outerTop,"dressAll",1.4),(.outerBottom,"dressLower",2.4)] {
+      var session = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+      for layer in BungalowAppearance.Layer.allCases where layer != worn {
+        session.homeAppearance.perform(.toggle(layer),atWardrobe:true,standing:true)
+      }
+      let selected = session.homeAppearance.selectedItem(for:worn).id
+      session.scene.player.position = HomeAction.shower.stance
+      session.performHomeAction(.shower)
+      tick(&session,35)
+      let entry = try XCTUnwrap(session.hygieneDressingPlayback)
+      XCTAssertEqual(entry.name,expectedClip)
+      XCTAssertLessThan(entry.time,limit)
+      session.performHomeAction(.exit)
+      tick(&session,10)
+      let returning = try XCTUnwrap(session.hygieneDressingPlayback)
+      XCTAssertEqual(returning.name,expectedClip)
+      XCTAssertLessThan(returning.time,entry.time)
+      tick(&session,180)
+      XCTAssertNil(session.activeHomeAction)
+      XCTAssertTrue(session.homeAppearance.isVisible(worn))
+      XCTAssertEqual(session.homeAppearance.selectedItem(for:worn).id,selected)
+      XCTAssertTrue(BungalowAppearance.Layer.allCases.filter { $0 != worn }.allSatisfy { !session.homeAppearance.isVisible($0) })
+    }
+  }
+
+  func testShowerStagesVisibleWornLayersAndCancellationRestoresSelections() {
+    var session = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+    session.scene.player.position = HomeAction.shower.stance
+    let before = BungalowAppearance.Layer.allCases.map { session.homeAppearance.selectedItem(for:$0).id }
+    session.performHomeAction(.shower)
+    tick(&session,20)
+    XCTAssertGreaterThan(session.hygieneGarmentProgress(.outerTop),0)
+    XCTAssertEqual(session.hygieneGarmentProgress(.innerBottom),0)
+    XCTAssertFalse(session.bungalowActivities.showerOn)
+    session.performHomeAction(.exit)
+    tick(&session,150)
+    XCTAssertNil(session.activeHomeAction)
+    XCTAssertEqual(BungalowAppearance.Layer.allCases.map { session.homeAppearance.selectedItem(for:$0).id },before)
+    for layer in BungalowAppearance.Layer.allCases { XCTAssertEqual(session.hygieneGarmentProgress(layer),0) }
   }
 
   func testWorldOutsideBungalowDoesNotAdvanceHygiene() throws {
