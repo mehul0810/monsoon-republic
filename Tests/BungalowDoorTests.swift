@@ -36,6 +36,42 @@ final class BungalowDoorTests: XCTestCase {
     }
   }
 
+  func testBedroomHasPrivateRouteToEnSuiteAndBathroomDoorBlocksIt() {
+    let bedroom = SIMD2<Float>(47.7, 6.35)
+    let bathroom = SIMD2<Float>(52.4, 6.35)
+    let distance = simd_distance(bedroom, bathroom)
+    let open = KavyaBungalow.walls + BungalowDoors().blockers
+    XCTAssertEqual(FollowCamera.clearDistance(from: bedroom, toward: bathroom,
+      blockers: open, padding: 0.13), distance, accuracy: 0.01)
+
+    let closed = KavyaBungalow.walls + BungalowDoors.Room.allCases.flatMap { room in
+      BungalowDoors.bounds(room, progress: room == .bathroom ? 0 : 1)
+    }
+    XCTAssertLessThan(FollowCamera.clearDistance(from: bedroom, toward: bathroom,
+      blockers: closed, padding: 0.13), distance)
+    // The public can reach the garden around the west side without crossing
+    // the bedroom or the suite, even when its privacy door is closed.
+    let yardStart = SIMD2<Float>(42.9, -2)
+    let sidePath = SIMD2<Float>(40, -2)
+    XCTAssertEqual(FollowCamera.clearDistance(from: yardStart, toward: sidePath,
+      blockers: closed + KavyaBungalow.furniture, padding: 0.13),
+      simd_distance(yardStart, sidePath), accuracy: 0.01)
+    XCTAssertEqual(FollowCamera.clearDistance(from: sidePath, toward: [40, 9],
+      blockers: closed + KavyaBungalow.furniture, padding: 0.13), 11, accuracy: 0.01)
+    // A partition prevents a shortcut into the vestibule from the public hall.
+    XCTAssertLessThan(FollowCamera.clearDistance(from: [50, 3.8], toward: [50, 5.0],
+      blockers: KavyaBungalow.walls, padding: 0.13), 1.2)
+
+    var session = QuarterSession(KavyaBungalow.layout, phoneAvailable: false, experimentalPhysics: false)
+    session.scene.player.position = bedroom
+    session.yaw = .pi / 2
+    session.input.key(13, pressed: true)
+    tick(&session, 180)
+    session.input.key(13, pressed: false)
+    XCTAssertGreaterThan(session.scene.player.position.x, 51.6)
+    XCTAssertLessThan(abs(session.scene.player.position.y - bedroom.y), 0.2)
+  }
+
   func testClosedLeafBlocksWalkingAndOpeningRestoresPassage() {
     let room = BungalowDoors.Room.living
     var s = QuarterSession(KavyaBungalow.layout, phoneAvailable: false, experimentalPhysics: false)

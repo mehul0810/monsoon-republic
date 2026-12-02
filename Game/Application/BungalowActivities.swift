@@ -14,8 +14,8 @@ struct BungalowActivities {
       case .television: [47.9, -0.803]
       case .kitchenTap: [53.7, -6.64]
       case .cooktop: [54.70, -4.25]
-      case .bed: [44.05, 4.65]
-      case .wardrobe: [46.3, 7.00]
+      case .bed: [44.30, 5.75]
+      case .wardrobe: [44.5, 3.80]
       case .basin: [53.65, 7.00]
       case .toilet: [57.18, 5.80]
       case .shower: [58.44, 4.45]
@@ -34,10 +34,10 @@ struct BungalowActivities {
             (target.y < 0 ? player.y < -0.1 : player.y > 0.1)
       else { return false }
       switch self {
-      case .kitchenTap: guard player.y > target.y else { return false }
-      case .television, .wardrobe, .basin, .toilet: guard player.y < target.y else { return false }
+      case .kitchenTap, .wardrobe: guard player.y > target.y else { return false }
+      case .television, .basin, .toilet: guard player.y < target.y else { return false }
       case .shower: guard player.x < target.x else { return false }
-      case .bed: guard player.x > target.x else { return false }
+      case .bed: guard player.y < target.y else { return false }
       default: break
       }
       let direction = target - player
@@ -76,7 +76,7 @@ struct BungalowActivities {
   private(set) var televisionOn = false
   private(set) var kitchenTapOn = false
   private(set) var showerOn = false
-  private(set) var bedMade = false
+  private(set) var bedMade = true
   private(set) var wardrobePanelShifted = false
   private(set) var wardrobeSlide: Float = 0
   private(set) var cooking: Cooking = .ready
@@ -106,7 +106,7 @@ struct BungalowActivities {
     case .kitchenTap: kitchenTapOn ? "Turn off kitchen tap" : "Run kitchen tap"
     case .cooktop: cooking == .heating ? "Turn off cooktop" : cooking == .cooked ? "Clear pan" : "Fry an egg"
     case .bed: bedMade ? "Fold back the bed runner" : "Lay out the bed runner"
-    case .wardrobe: wardrobePanelShifted ? "Slide wardrobe panel left" : "Slide wardrobe panel right"
+    case .wardrobe: wardrobePanelShifted ? "Slide wardrobe panel right" : "Slide wardrobe panel left"
     case .basin: washSeconds == 0 ? "Run bathroom tap" : nil
     case .toilet: flushSeconds == 0 ? "Flush toilet" : nil
     case .shower: showerOn ? "Turn off shower" : "Run shower"

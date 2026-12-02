@@ -250,6 +250,7 @@ final class QuarterPlayRenderer {
   private let outfitLegWeights: any MTLBuffer
   private let skinDetail: (any MTLTexture)?
   private let white: any MTLTexture
+  private let bedroomDetail: any MTLTexture
   private let cityMaterials: [QuarterStreetscape.Finish: MTLTexture]
   private let plaster: any MTLTexture
   private let roughness: any MTLTexture
@@ -410,12 +411,18 @@ final class QuarterPlayRenderer {
     masonryBudget = (masonryMaps.count, logicalBytes)
     materials[.asphalt] = try texture(1024, 1024, DistrictDecoration.quarterRaster("asphalt-color-roughness", size: 1024), true)
     if KavyaBungalow.isLayout(layout) {
+      bedroomDetail = try texture(512,512,DistrictDecoration.quarterRaster("bedroom-material-detail", size:512), false)
+      materials[.gardenUnderstory] = try texture(256,256,DistrictDecoration.quarterRaster("bedroom-understory", size:256), true)
+      materials[.bedroomPrint] = try texture(128,128,DistrictDecoration.quarterRaster("bedroom-landscape-print", size:128), true)
+      materials[.bedroomThrow] = try texture(256,256,DistrictDecoration.quarterRaster("bedroom-olive-weave", size:256), true)
+      materials[.gardenSpray] = try texture(256,256,DistrictDecoration.quarterRaster("bedroom-garden-spray", size:256), true)
       // These regional surfaces are not present in the bungalow mesh.
       materials[.regionalGround] = white
       terrainNormal = white
       materials[.sangamTerrazzo] = white
       sangamTerrazzoNormal = white
     } else {
+      bedroomDetail = white
       materials[.regionalGround] = try texture(1024, 1024, DistrictDecoration.quarterRaster("terrain-rock-color-roughness", size: 1024), true)
       terrainNormal = try texture(1024, 1024, DistrictDecoration.quarterRaster("terrain-rock-normal", size: 1024), false)
       materials[.sangamTerrazzo] = try texture(512, 512,
@@ -723,7 +730,7 @@ final class QuarterPlayRenderer {
           vertices: vb, count: verts.count, color: [1, 1, 1],
           surface: [
             rough, metal, Float(finish.rawValue),
-            finish == .cupGlass ? 0.27 : finish == .displayGlass ? 0.13 : finish == .bungalowWater ? 0.62 : 1,
+            finish == .bedroomCurtain ? 0.88 : finish == .cupGlass ? 0.27 : finish == .displayGlass ? 0.13 : finish == .bungalowWater ? 0.62 : 1,
           ],
           texture: finish == .plaster ? plaster : cityMaterials[finish],
           detailNormal: finish == .sangamTerrazzo ? sangamTerrazzoNormal : nil,
@@ -858,14 +865,14 @@ final class QuarterPlayRenderer {
     if let wardrobe = s.wardrobeDisplay {
       if cachedWardrobeKey != wardrobe.renderKey {
         let vertices = wardrobe.vertices()
-        guard !vertices.isEmpty, vertices.count <= 5 * 960,
+        guard !vertices.isEmpty, vertices.count <= wardrobe.maximumVertexCount,
               let buffer = device.makeBuffer(bytes: vertices,
                     length: vertices.count * MemoryLayout<QuarterVertex>.stride) else {
           throw QuarterDrawError.allocation
         }
         // Never rewrite the old buffer: previous commands may still retain it.
         cachedWardrobeDraws = [PlayDraw(vertices: buffer, count: vertices.count, color: [1,1,1],
-                                       surface: [0.9,0,Float(QuarterStreetscape.Finish.painted.rawValue),1])]
+                                       surface: [0.9,0,Float(QuarterStreetscape.Finish.bungalowFabric.rawValue),1])]
         cachedWardrobeKey = wardrobe.renderKey
         wardrobeUploadCount += 1
       }
@@ -1062,6 +1069,10 @@ final class QuarterPlayRenderer {
         material.phase.z = Float(animatedCount)
         material.phase.w = Float(reflectedFacades.count)
         for item in items where (item.surface.w < 1) == transparent {
+          // Sprays use a cutout texture in the color pass. The opaque tree
+          // branches and understory still contribute depth and cast shadows.
+          if depthOnly, item.surface.z == Float(QuarterStreetscape.Finish.gardenSpray.rawValue)
+             || item.surface.z == Float(QuarterStreetscape.Finish.gardenUnderstory.rawValue) { continue }
           let energized =
             (item.surface.z == 14 && s.brakeLights) || (item.surface.z == 15 && s.scene.speed < -0.03)
           material.color = V4(item.color * tint, energized ? 1 : 0)
@@ -1112,7 +1123,7 @@ final class QuarterPlayRenderer {
         if home.cooking == .cooked { fitting(.cookedEgg) }
         fitting(home.bedMade ? .runner : .foldedRunner)
         let slide = home.wardrobeSlide
-        fitting(.wardrobePanel, translate([47.04 - 1.47 * slide * slide * (3 - 2 * slide),0,0]))
+        fitting(.wardrobePanel, translate([45.24 - 1.47 * slide * slide * (3 - 2 * slide),0,0]))
         if home.televisionOn && !depthOnly { fitting(.screen) }
       }
       draw(wardrobeDraws, identity, 0)
@@ -1334,6 +1345,7 @@ final class QuarterPlayRenderer {
       enc.setFragmentTexture(white,index:16)
       enc.setFragmentTexture(white,index:17)
       enc.setFragmentTexture(skinDetail ?? white,index:18)
+      enc.setFragmentTexture(bedroomDetail,index:19)
       reflectedFacades.withUnsafeBytes { data in
         enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
       }

@@ -834,6 +834,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                              texture2d<float> castNormal [[texture(16)]],
                              texture2d<float> castRoughness [[texture(17)]],
                              texture2d<float> skinDetail [[texture(18)]],
+                             texture2d<float> bedroomDetail [[texture(19)]],
                              constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
@@ -857,6 +858,16 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float glint=.5+.5*sin(phase);
         float density=(!bowl && i.world.x>58.) ? .12+.75*glint*glint : .38+.62*glint;
         return half4(half3(base*(.72+.28*glint)),half(u.surface.w*density));
+    }
+    bool inBedroom = u.bungalowLighting.x>=0. && i.world.x>=41.19 && i.world.x<=48.71
+                  && i.world.z>=.095 && i.world.z<=7.81 && i.world.y<=3.01;
+    if(kind==58 || kind==62) {
+        float4 leaf=albedo.sample(tile,i.uv);
+        if(leaf.a<.43) discard_fragment();
+        // Leaf sprays sit outside the bedroom. An overcast sky illuminates
+        // both sides of a thin leaf while the underside stays slightly cooler.
+        float exposure=mix(1.,.36,u.sunlight.w)*mix(1.,.80,u.weather.x);
+        return half4(half3(quarterAerialPerspective(leaf.rgb*base*exposure,i.world,u)),1.);
     }
     if(kind==28 && distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
@@ -905,6 +916,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             // and the roller grain falls away before it can alias.
             float grainScale=1.-smoothstep(.20,.75,length(fwidth(i.uv*153.)));
             base*=.975+.025*noise2(i.uv*6.)+.026*(noise2(i.uv*153.)-.5)*grainScale;
+            if(inBedroom) base*=.85+.30*bedroomDetail.sample(tile,i.uv*1.72).a;
             rough=.81;
         } else {
             float3 grain=albedo.sample(tile,i.uv).rgb;
@@ -962,6 +974,11 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float fade=1.-smoothstep(.004,.025,max(footprint.x,footprint.y));
         base*=boardTone*variation*(1.+(grain-.5)*.34*fade)*(1.-.30*seam);
         rough=mix(.82,.94,seam);
+    } else if(kind==7 && inBedroom) {
+        float2 grainUV = i.uv*float2(3.2,1.55);
+        float fibers=bedroomDetail.sample(tile,grainUV).r;
+        base*=.65+.70*fibers;
+        rough=.42+.24*fibers;
     } else if(kind==3 || kind==7 || kind==8) {
         float fleck=noise2(i.uv*(kind==7?float2(4,42):float2(94)));
         float patch=cloud(i.uv*.65);
@@ -977,7 +994,17 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float detail=1.-smoothstep(.25,1.,length(fwidth(i.uv*170.)));
         base*=.96+.08*cloud(p)-.115*vein+.032*(noise2(i.uv*170.)-.5)*detail;
         rough=.44+.15*cloud(p*.55);
-    } else if(kind==51) {
+    } else if(kind==61) {
+        base=albedo.sample(tile,i.uv).rgb;
+        rough=.87;
+    } else if((kind>=55 && kind<=56) || kind==59 || kind==60 || kind==51) {
+        if(inBedroom) {
+            float2 textileUV=kind==55 ? i.world.xz*2.7 : i.uv*4.1;
+            float4 weaveMap=bedroomDetail.sample(tile,textileUV);
+            float relief=kind==55 ? weaveMap.b : weaveMap.g;
+            if(kind==60) base=albedo.sample(tile,textileUV*1.16).rgb*1.28;
+            base*=1.+(relief-.5)*(kind==55 ? 1.25 : .46);
+        }
         // Thread-scale variation, gradually removed as the weave becomes subpixel.
         float2 weave=i.uv*540.;
         float visibility=1.-smoothstep(.20,.65,max(fwidth(weave.x),fwidth(weave.y)));
@@ -999,6 +1026,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float grain=noise2(float2(p.x*42.,p.y*2.4)+float2(row*3.,0.));
         float detail=1.-smoothstep(.03,.25,max(fwidth(p.x*42.),fwidth(p.y*2.4)));
         base*=tone*(1.+(grain-.5)*.22*detail)*(1.-.23*seam);
+        if(inBedroom) base*=.66+.68*bedroomDetail.sample(tile,
+              float2(p.x*1.4+tone,p.y*.76)).r;
         rough=mix(.65,.82,seam);
     } else if(kind==11) {
         // Square oxide-cement tiles, narrow flush joints and restrained mottling at walking scale.
@@ -1288,6 +1317,26 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float local=enabled*(.08+.98*towardLamp/(1.+.57*d2));
         float window=front ? exp2(-.36*max(0.,i.world.z+7.8))*(1.-.69*u.sunlight.w) : 0.;
         amb=.66*amb+local*float3(1.,.83,.65)+window*float3(.105,.139,.172);
+        if(inBedroom) {
+            // Diffuse aperture light reaches the floor, bed, clothes and
+            // people from the same west window. The warm sconces stay local.
+            float3 aperture=float3(41.13,clamp(i.world.y,1.04,2.45),clamp(i.world.z,4.06,7.03));
+            float3 delta=aperture-i.world;
+            float d=max(.05,length(delta));
+            float facing=saturate(dot(n,delta/d));
+            float power=mix(1.,.14,u.sunlight.w)*mix(1.,.77,u.weather.x);
+            float sky=power*(.17+(.16+.83*facing)/(1.+.095*d*d));
+            amb=float3(.104,.087,.062)+sky*float3(.98,1.,.92)+enabled*float3(.11,.081,.05);
+            for(int side=0;side<2;++side) {
+                float3 toLamp=float3(side==0 ? 42.915 : 45.675,1.21,7.53)-i.world;
+                float dist2=max(.015,dot(toLamp,toLamp));
+                float3 l=toLamp*rsqrt(dist2);
+                float cone=.18+.82*smoothstep(-.12,.88,l.y);
+                amb+=enabled*float3(1.,.65,.32)*cone*(.17+.83*saturate(dot(l,n)))/(.54+3.*dist2);
+            }
+            if(kind==56) amb+=power*float3(.40,.36,.26);
+            env=amb;
+        }
         if(kind==53) return half4(half3(base*(.27+1.39*enabled)),1.);
     }
     if (u.ambientContact.x > 0.0 && alpha >= 1.0) {
@@ -1372,12 +1421,12 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float coat=.042+.958*pow(1.-ndv,5.);
         rgb=rgb*(1.-coat)+env*coat;
     }
-    if(alpha<.9) {
+    if(alpha<.9 && kind!=56) {
         float grazing=pow(1.-ndv,4.);
         rgb=mix(base*.14,env,.18+.73*grazing);
         alpha=mix(alpha,.87,grazing);
     }
-    if(u.roomBounds.x < u.roomBounds.z && all(i.world.xz >= u.roomBounds.xy) &&
+    if(!inBedroom && u.roomBounds.x < u.roomBounds.z && all(i.world.xz >= u.roomBounds.xy) &&
        all(i.world.xz <= u.roomBounds.zw) && i.world.y >= u.roomLight.w-.03 && i.world.y <= u.roomLight.y+.18) {
         float3 offset = u.roomLight.xyz-i.world;
         float d2 = max(.003,dot(offset,offset));

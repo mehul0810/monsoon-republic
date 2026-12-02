@@ -1,17 +1,18 @@
 import AegisCore
 import simd
 
-/// Four local interior door leaves. One geometric definition drives drawing,
+/// Local interior and garden door leaves. One geometric definition drives drawing,
 /// player collision, camera collision, and the bounded door sweep.
 struct BungalowDoors {
   enum Room: Int, CaseIterable {
-    case living, kitchen, bedroom, bathroom
+    case living, kitchen, bedroom, bathroom, garden
     var name: String {
       switch self {
       case .living: "living room"
       case .kitchen: "kitchen"
       case .bedroom: "bedroom"
       case .bathroom: "bathroom"
+      case .garden: "garden"
       }
     }
     var hinge: SIMD2<Float> {
@@ -19,10 +20,11 @@ struct BungalowDoors {
       case .living: [48.8, -5.35]
       case .kitchen: [51.2, -5.35]
       case .bedroom: [48.8, 2.05]
-      case .bathroom: [51.2, 2.05]
+      case .bathroom: [51.2, 5.4]
+      case .garden: [41.1, -2.95]
       }
     }
-    var swing: Float { self == .living || self == .bedroom ? -1 : 1 }
+    var swing: Float { self == .kitchen ? 1 : -1 }
     var threshold: SIMD2<Float> { hinge + [0, BungalowDoors.length / 2] }
   }
   static let length: Float = 1.90

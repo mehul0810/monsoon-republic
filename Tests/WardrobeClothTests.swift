@@ -45,18 +45,18 @@ final class WardrobeClothTests: XCTestCase {
     for _ in 0..<120 { display.advance(1 / 60, player: [0, 0], velocity: [5, 0]) }
     XCTAssertEqual(original, display.vertices().map(\.p))
     XCTAssertFalse(WardrobeDisplay.isActive(at: [0, 0]))
-    XCTAssertTrue(WardrobeDisplay.isActive(at: [46.3, 6.25]))
-    for _ in 0..<120 { display.advance(1 / 60, player: [46.3, 6.25], velocity: [2, 0]) }
+    XCTAssertTrue(WardrobeDisplay.isActive(at: KavyaBungalow.wardrobeApproach))
+    for _ in 0..<120 { display.advance(1 / 60, player: KavyaBungalow.wardrobeApproach, velocity: [2, 0]) }
     XCTAssertNotEqual(original, display.vertices().map(\.p))
   }
 
   func testWardrobeProxyCanReachGarmentsFromAValidPlayerPosition() {
-    let validApproach = SIMD2<Float>(46.3, 6.70)
+    let validApproach = SIMD2<Float>(44.5, 4.10)
     XCTAssertFalse(KavyaBungalow.wardrobe.contains(validApproach, margin: 0.28))
     var contact = WardrobeDisplay(), control = WardrobeDisplay()
     for _ in 0..<120 {
-      contact.advance(1 / 120, player: validApproach, velocity: .zero)
-      control.advance(1 / 120, player: [46.3, 5.7], velocity: .zero)
+      contact.advance(1 / 120, player: validApproach, velocity: .zero, facing: 0)
+      control.advance(1 / 120, player: [44.5, 5.1], velocity: .zero, facing: 0)
     }
     let a = contact.vertices().map(\.p), b = control.vertices().map(\.p)
     XCTAssertEqual(a.count, b.count)
@@ -67,9 +67,9 @@ final class WardrobeClothTests: XCTestCase {
   func testContactFollowsPlayerFacingAndPosture() {
     var toward = WardrobeDisplay(), away = WardrobeDisplay(), jumped = WardrobeDisplay()
     for _ in 0..<120 {
-      toward.advance(1 / 120, player: [46.3, 6.70], velocity: .zero, facing: .pi)
-      away.advance(1 / 120, player: [46.3, 6.70], velocity: .zero, facing: 0)
-      jumped.advance(1 / 120, player: [46.3, 6.70], velocity: .zero, facing: .pi, chestHeight: 2.6)
+      toward.advance(1 / 120, player: [44.5, 4.10], velocity: .zero, facing: 0)
+      away.advance(1 / 120, player: [44.5, 4.10], velocity: .zero, facing: .pi)
+      jumped.advance(1 / 120, player: [44.5, 4.10], velocity: .zero, facing: 0, chestHeight: 2.6)
     }
     let a = toward.vertices().map(\.p)
     XCTAssertNotEqual(a, away.vertices().map(\.p))
@@ -79,8 +79,8 @@ final class WardrobeClothTests: XCTestCase {
   func testVelocityReversalReversesTheAirflowResponse() {
     var left = WardrobeDisplay(), right = WardrobeDisplay()
     for _ in 0..<120 {
-      left.advance(1 / 120, player: [46.3, 5.7], velocity: [0, -2])
-      right.advance(1 / 120, player: [46.3, 5.7], velocity: [0, 2])
+      left.advance(1 / 120, player: [44.5, 5.1], velocity: [0, -2])
+      right.advance(1 / 120, player: [44.5, 5.1], velocity: [0, 2])
     }
     let a = left.vertices().map(\.p), b = right.vertices().map(\.p)
     XCTAssertEqual(a.count, b.count)
@@ -104,8 +104,8 @@ final class WardrobeClothTests: XCTestCase {
     display.advance(1 / 60, player: [0,0], velocity: .zero)
     XCTAssertEqual(display.renderKey, initial)
     var fork = display
-    display.advance(1 / 60, player: [46.3,6.25], velocity: [1,0])
-    fork.advance(1 / 60, player: [46.3,6.25], velocity: [-1,0])
+    display.advance(1 / 60, player: KavyaBungalow.wardrobeApproach, velocity: [1,0])
+    fork.advance(1 / 60, player: KavyaBungalow.wardrobeApproach, velocity: [-1,0])
     XCTAssertNotEqual(display.renderKey, initial)
     XCTAssertNotEqual(display.renderKey, fork.renderKey)
   }

@@ -19,10 +19,10 @@ enum BungalowQA {
           view:.init(eye:[53.27,1.56,-5.73],target:[53.70,1.05,-7.23])),
     .init(fixture:.cooktop,name:"cooktop",approach:[54.70,-3.32],
           view:.init(eye:[53.95,1.59,-3.50],target:[54.76,1.01,-4.25])),
-    .init(fixture:.bed,name:"bed",approach:[45.0,4.65],
-          view:.init(eye:[45.25,1.76,5.27],target:[43.05,0.66,4.28])),
-    .init(fixture:.wardrobe,name:"wardrobe-panel",approach:[46.3,6.25],
-          view:.init(eye:[46.30,1.65,4.42],target:[46.30,1.21,7.20])),
+    .init(fixture:.bed,name:"bed",approach:[44.30,4.90],
+          view:.init(eye:[46.50,1.76,4.25],target:[44.30,0.66,6.70])),
+    .init(fixture:.wardrobe,name:"wardrobe-panel",approach:[44.5,4.55],
+          view:.init(eye:[44.50,1.65,5.38],target:[44.50,1.21,3.60])),
     .init(fixture:.basin,name:"washbasin",approach:[53.65,6.11],
           view:.init(eye:[52.85,1.66,5.65],target:[53.66,0.98,7.31])),
     .init(fixture:.toilet,name:"toilet",approach:[57.18,5.03],
@@ -60,10 +60,10 @@ enum BungalowQA {
     let shots: [(String,SIMD2<Float>,Float)] = [
       ("front",[50,-14],.pi), ("living",[46,-4.4],-.pi/2),
       ("kitchen",[53,-4.4],.pi/2), ("bedroom",[46,3],-.pi/2),
-      ("wardrobe",[46.3,6.1],.pi), ("bathroom",[54,3],.pi/2),
+      ("wardrobe",[44.5,4.7],0), ("bathroom",[54,3],.pi/2),
       ("backyard",[50,10],.pi/2), ("veranda-rain",[50,-9.1],.pi),
       ("house-rain",[50,-5],.pi),
-      ("wardrobe-far",[50,0],-2.664), ("wardrobe-near",[49.9,0.2],-2.656),
+      ("wardrobe-far",[47.7,2.0],-2.08), ("wardrobe-near",[46.65,4.55],-1.23),
     ]
     func frame(_ session: QuarterSession, _ name: String, view: QuarterViewpoint? = nil) throws {
       guard let command = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
@@ -93,6 +93,15 @@ enum BungalowQA {
       session.advance(StreetSimulation.fixedStep)
       try frame(session,name)
     }
+    var suite = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+    suite.scene.player.position = [48.12, 4.98]
+    try frame(suite,"suite-entry",view:.init(eye:[46.80,1.41,5.13],target:[41.18,1.31,5.56]))
+    suite.scene.player.position = [46.84, 4.12]
+    try frame(suite,"suite-bedside",view:.init(eye:[46.71,1.47,4.31],target:[43.66,1.14,6.81]))
+    suite.scene.player.position = [48.24, 6.31]
+    try frame(suite,"suite-ensuite",view:.init(eye:[47.42,1.58,6.27],target:[51.95,1.24,6.32]))
+    suite.scene.player.position = [55.9,1.0]
+    try frame(suite,"suite-bathroom",view:.init(eye:[55.64,1.57,3.10],target:[55.59,1.07,7.26]))
     for shot in fixtureViews {
       var session = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
       face(shot.fixture,from:shot.approach,in:&session)
@@ -108,6 +117,6 @@ enum BungalowQA {
       try frame(session,shot.name+"-after",view:shot.view)
     }
     let budget = renderer.regionalBudget
-    print("Bungalow: rendered \(shots.count+2*fixtureViews.count) scripted offscreen views at \(width)×\(height) on \(renderer.device.name), including fixture actions; regional sectors resident: \(budget.sectors).")
+    print("Bungalow: rendered \(shots.count+4+2*fixtureViews.count) scripted offscreen views at \(width)×\(height) on \(renderer.device.name), including fixture actions; regional sectors resident: \(budget.sectors).")
   }
 }

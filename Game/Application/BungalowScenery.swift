@@ -72,6 +72,10 @@ extension QuarterStreetscape {
     let windowHalf: Float = 2.31
     let sill: Float = 0.71, head: Float = 2.65
     for (index, b) in KavyaBungalow.walls.enumerated() {
+      if b.lower.x == 41 && b.upper.x == 41.2 && b.lower.y < 1.45 && b.upper.y > 6.55 {
+        s.bedroomWindow(in: b)
+        continue
+      }
       guard index < windowCenters.count else {
         solid(b,0.04,3.0,.plaster,plaster)
         continue
@@ -88,13 +92,26 @@ extension QuarterStreetscape {
       s.quad([left,sill,-7.9],[right,sill,-7.9],[right,head,-7.9],
              [left,head,-7.9],.displayGlass,[0.78,0.85,0.84])
     }
+    // Living-room side exit keeps the backyard reachable around the house
+    // while the rear suite vestibule remains private. Its hinged leaf uses
+    // the same interaction and collision system as the room doors.
+    solid(Bounds([41,-3],[41.2,-1]),2.35,3.0,.plaster,plaster)
+    s.box([41.1,2.39,-2],[0.26,0.10,2.0],.wood,trim)
+    for z: Float in [-3,-1] { s.box([41.1,1.22,z],[0.26,2.36,0.08],.wood,trim) }
     for opening in [KavyaBungalow.frontDoor,KavyaBungalow.backDoor] {
       solid(opening,2.35,3.0,.plaster,plaster)
     }
-    for x: Float in [48.8,51.2] { for z: Float in [-4.4,3.0] {
-      s.box([x,2.68,z],[0.20,0.64,2.0],.plaster,plaster)
-      for edge: Float in [-1,1] { s.box([x,1.22,z+edge*0.98],[0.26,2.36,0.08],.wood,trim) }
-    }}
+    // Bedroom and bathroom share a private vestibule beyond the hall wall.
+    // The bedroom opening is an arch, and the bathroom has a hinged door.
+    for opening: (Float, Float, Float) in [(48.8,-4.4,2.0),(51.2,-4.4,2.0),
+                                           (48.8,3.0,2.0),(48.8,6.35,1.9),
+                                           (51.2,6.35,1.9)] {
+      let (x,z,width) = opening
+      s.box([x,2.68,z],[0.20,0.64,width],.plaster,plaster)
+      for edge: Float in [-1,1] {
+        s.box([x,1.22,z+edge*(width/2-0.02)],[0.26,2.36,0.08],.wood,trim)
+      }
+    }
     s.box([50,0.04,0],[18,0.04,16],.shopFloor,[0.71,0.70,0.66])
     // A distinct timber finish softens the living and sleeping rooms. The
     // flush overlays do not alter the walkable floor or any door collider.
@@ -153,6 +170,12 @@ extension QuarterStreetscape {
     }
     // Ceiling lights and framed pieces are above the walkable path.
     for x: Float in [44.7,50,55.3] { for z: Float in [-4,4] {
+      if x == 44.7 && z == 4 {
+        for px: Float in [42.30,46.54] {
+          s.box([px,2.984,5.20],[0.10,0.018,0.10],.bungalowLamp,[0.98,0.80,0.59])
+        }
+        continue
+      }
       s.box([x,2.97,z],[0.55,0.06,0.30],x == 50 ? .lampDiffuser : .bungalowLamp,[0.96,0.88,0.72])
     }}
     for fixture in BungalowActivities.Fixture.allCases where fixture.lightIndex != nil {
@@ -181,17 +204,39 @@ extension QuarterStreetscape {
     }
     s.bungalowKitchenFurniture()
     s.bungalowBed()
-    s.box([43,1.75,0.13],[1.7,0.95,0.04],.wood,trim)
-    s.box([43,1.75,0.16],[1.56,0.81,0.04],.painted,[0.38,0.47,0.40])
-    // Wardrobe remains a physical cabinet; its open front and rails provide a
-    // narrow integration point for clothing assets owned by the wardrobe system.
-    let w = KavyaBungalow.wardrobe
-    furnish(w,0.04,0.12,.wood,wood)
-    s.box([46.3,2.35,7.35],[3.0,0.10,0.70],.wood,wood)
-    for x: Float in [44.84,47.76] { s.box([x,1.25,7.35],[0.10,2.40,0.70],.wood,wood) }
-    s.box([46.3,1.25,7.66],[3.0,2.40,0.08],.wood,[0.26,0.16,0.10])
-    s.box([46.3,1.92,7.25],[2.8,0.04,0.04],.metal,[0.57,0.56,0.51])
-    s.box([46.3,0.48,7.35],[2.8,0.06,0.64],.wood,wood)
+    s.quad([41.2,2.998,0.1],[48.7,2.998,0.1],[48.7,2.998,7.8],[41.2,2.998,7.8],
+           .plaster,[0.79,0.75,0.66])
+    s.bedroomGarden()
+    s.bungalowWardrobe()
+    // Warm stone tile and fine recessed-looking joints bring the en-suite
+    // palette together. The shower tray stays above the surrounding floor.
+    let limestone: V3 = [0.69,0.63,0.53]
+    let grout: V3 = [0.48,0.44,0.38]
+    let brass: V3 = [0.65,0.50,0.29]
+    s.quad([51.32,0.061,0.11],[51.32,0.061,7.79],
+           [58.79,0.061,7.79],[58.79,0.061,0.11],.bungalowStone,limestone)
+    for x in stride(from: Float(51.9), through: Float(58.5), by: 0.6) {
+      let sections: [(Float, Float)] = x > 57.5 ? [(0.11,3.60),(5.39,7.79)] : [(0.11,7.79)]
+      for (start,end) in sections {
+        s.box([x,0.063,(start+end)/2],[0.009,0.002,end-start],.painted,grout)
+      }
+    }
+    for z in stride(from: Float(0.7), through: Float(7.7), by: 0.6) {
+      let end: Float = (3.60...5.39).contains(z) ? 57.5 : 58.79
+      s.box([(51.32+end)/2,0.063,z],[end-51.32,0.002,0.009],.painted,grout)
+    }
+    s.box([55.05,1.40,7.786],[7.48,2.72,0.018],.bungalowStone,limestone)
+    s.box([58.786,1.40,3.95],[0.018,2.72,7.68],.bungalowStone,limestone)
+    for y: Float in [0.66,1.31,1.96,2.61] {
+      s.box([55.05,y,7.775],[7.48,0.008,0.004],.painted,grout)
+      s.box([58.775,y,3.95],[0.004,0.008,7.68],.painted,grout)
+    }
+    for x in stride(from: Float(51.9), through: Float(58.5), by: 0.6) {
+      s.box([x,1.40,7.775],[0.008,2.72,0.004],.painted,grout)
+    }
+    for z in stride(from: Float(0.7), through: Float(7.7), by: 0.6) {
+      s.box([58.775,1.40,z],[0.004,2.72,0.008],.painted,grout)
+    }
     // Bathroom: distinct toilet, seat, cistern, basin and wall-mounted taps.
     s.bungalowRoundedBox([57.18,0.17,6.52],[0.41,0.26,0.43],radius:0.09,finish:.bungalowCeramic,color:pale)
     s.bungalowRoundedBox([57.18,0.33,6.72],[0.39,0.24,0.44],radius:0.108,finish:.bungalowCeramic,color:pale)
@@ -225,23 +270,51 @@ extension QuarterStreetscape {
       s.quad(d,d - [0,0.13,0],b - [0,0.13,0],b,.bungalowCeramic,rimColor)
     }
     s.bungalowRoundedBox([53.65,1.01,7.59],[0.065,0.28,0.065],radius:0.022,
-                         finish:.metal,color:[0.61,0.62,0.61])
+                         finish:.metal,color:brass)
     s.bungalowRoundedBox([53.65,1.13,7.455],[0.055,0.055,0.294],radius:0.022,
-                         finish:.metal,color:[0.61,0.62,0.61])
+                         finish:.metal,color:brass)
     ceramicBowl(sinkCenter,[0.45,0.23],[0.33,0.16],0.76,rimColor)
     s.box([53.65,0.789,7.30],[0.33,0.014,0.15],.bungalowCeramic,rimColor)
     s.box([53.65,0.798,7.30],[0.044,0.004,0.044],.metal,[0.25,0.27,0.27])
-    s.bungalowRoundedBox([53.65,1.66,7.756],[0.88,1.15,0.056],radius:0.026,finish:.metal,color:[0.34,0.28,0.21])
-    s.bungalowRoundedBox([53.65,1.66,7.726],[0.84,1.11,0.018],radius:0.008,finish:.window,color:[0.29,0.34,0.34])
+    // Oval glass and concentric rings remain in front of the tile surface.
+    // The softly lit outer ring is separate from the brushed brass trim.
+    for segment in 0..<48 {
+      let a = Float(segment+1) * 2 * .pi / 48
+      let b = Float(segment) * 2 * .pi / 48
+      func mirrorPoint(_ angle: Float, _ rx: Float, _ ry: Float, _ z: Float) -> V3 {
+        [53.65 + cos(angle)*rx, 1.70 + sin(angle)*ry, z]
+      }
+      s.quad(mirrorPoint(a,0.53,0.65,7.760),mirrorPoint(b,0.53,0.65,7.760),
+             mirrorPoint(b,0.50,0.62,7.760),mirrorPoint(a,0.50,0.62,7.760),
+             .bungalowLamp,[0.91,0.78,0.57])
+      s.quad(mirrorPoint(a,0.50,0.62,7.752),mirrorPoint(b,0.50,0.62,7.752),
+             mirrorPoint(b,0.48,0.60,7.752),mirrorPoint(a,0.48,0.60,7.752),.metal,brass)
+      s.quad([53.65,1.70,7.749],mirrorPoint(a,0.48,0.60,7.749),
+             mirrorPoint(b,0.48,0.60,7.749),[53.65,1.70,7.749],.window,[0.36,0.40,0.39])
+    }
+    // A wall rail and two hanging towels stay within the wall clearance.
+    s.box([55.45,1.90,7.68],[0.90,0.035,0.035],.metal,brass)
+    for x: Float in [55.02,55.88] {
+      s.box([x,1.90,7.73],[0.035,0.055,0.13],.metal,brass)
+    }
+    for centerX: Float in [55.22,55.65] {
+      for strip in 0..<10 {
+        func towelPoint(_ i: Int, _ y: Float) -> V3 {
+          let x = centerX - 0.19 + Float(i) * 0.038
+          return [x,y,7.655 + 0.009*sin(Float(i)*1.25)]
+        }
+        s.quad(towelPoint(strip,1.88),towelPoint(strip+1,1.88),
+               towelPoint(strip+1,1.19),towelPoint(strip,1.19),.bungalowFabric,[0.82,0.79,0.72])
+      }
+    }
     s.bungalowRoundedBox([54.09,0.965,7.41],[0.091,0.15,0.079],radius:0.018,
                          finish:.bungalowCeramic,color:[0.41,0.47,0.42])
     s.box([54.09,1.05,7.385],[0.055,0.012,0.076],.metal,trim)
     // Wall-mounted shower fittings remain outside the circulation path.
-    s.box([58.70,1.78,4.45],[0.04,1.30,0.04],.metal,[0.60,0.61,0.58])
-    s.box([58.58,2.39,4.45],[0.26,0.05,0.05],.metal,[0.60,0.61,0.58])
-    s.box([58.47,2.35,4.45],[0.22,0.06,0.30],.metal,[0.60,0.61,0.58])
-    s.box([58.70,1.18,4.45],[0.06,0.12,0.12],.metal,[0.60,0.61,0.58])
-    s.box([58.786,1.13,4.49],[0.022,2.14,1.77],.bungalowStone,[0.69,0.72,0.70])
+    s.box([58.70,1.78,4.45],[0.04,1.30,0.04],.metal,brass)
+    s.box([58.58,2.39,4.45],[0.26,0.05,0.05],.metal,brass)
+    s.box([58.47,2.35,4.45],[0.22,0.06,0.30],.metal,brass)
+    s.box([58.70,1.18,4.45],[0.06,0.12,0.12],.metal,brass)
     s.box([58.16,0.059,4.49],[1.25,0.006,1.76],.bungalowStone,[0.47,0.54,0.53])
     let screen = KavyaBungalow.showerScreen
     let screenZ = (screen.lower.y + screen.upper.y)*0.5

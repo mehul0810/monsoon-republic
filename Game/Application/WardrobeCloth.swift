@@ -207,7 +207,7 @@ struct WardrobeCloth {
   }
 }
 
-/// Five small hanging garment studies. Work and render data are bounded and
+/// Hanging garment studies. Work and render data are bounded and
 /// active only around the wardrobe; this does not provide wearable garments.
 struct WardrobeDisplay {
   private struct Item {
@@ -218,14 +218,15 @@ struct WardrobeDisplay {
   // Copies may fork into different simulations. A fresh token on each active
   // update keeps the renderer cache correct across resets and copied sessions.
   private(set) var renderKey = UUID()
-  private static let center = SIMD2<Float>(46.3, 7.15)
+  private static let center = SIMD2<Float>(44.5, 3.65)
   static let activeRadius: Float = 8
   private var items: [Item] = [
-    Item(origin: [45.16, 1.91, 7.14], color: [0.39, 0.54, 0.52], cloth: WardrobeCloth(kind: .shirt)),
-    Item(origin: [45.73, 1.91, 7.14], color: [0.25, 0.29, 0.34], cloth: WardrobeCloth(kind: .trousers)),
-    Item(origin: [46.30, 1.91, 7.14], color: [0.52, 0.35, 0.24], cloth: WardrobeCloth(kind: .jacket)),
-    Item(origin: [46.86, 1.91, 7.14], color: [0.76, 0.65, 0.59], cloth: WardrobeCloth(kind: .bra)),
-    Item(origin: [47.38, 1.91, 7.14], color: [0.60, 0.62, 0.67], cloth: WardrobeCloth(kind: .briefs)),
+    Item(origin: [43.36, 1.91, 3.66], color: [0.56, 0.58, 0.46], cloth: WardrobeCloth(kind: .shirt)),
+    Item(origin: [43.63, 1.91, 3.52], color: [0.78, 0.75, 0.68], cloth: WardrobeCloth(kind: .shirt)),
+    Item(origin: [43.93, 1.91, 3.66], color: [0.31, 0.32, 0.29], cloth: WardrobeCloth(kind: .trousers)),
+    Item(origin: [44.50, 1.91, 3.66], color: [0.58, 0.56, 0.48], cloth: WardrobeCloth(kind: .jacket)),
+    Item(origin: [45.06, 1.91, 3.66], color: [0.76, 0.65, 0.59], cloth: WardrobeCloth(kind: .bra)),
+    Item(origin: [45.58, 1.91, 3.66], color: [0.60, 0.62, 0.57], cloth: WardrobeCloth(kind: .briefs)),
   ]
 
   static func isActive(at player: SIMD2<Float>) -> Bool {
@@ -249,6 +250,11 @@ struct WardrobeDisplay {
       items[i].cloth.advance(dt, wind: [airflow.x, 0, airflow.y], collider: body)
     }
     renderKey = UUID()
+  }
+
+  var maximumVertexCount: Int {
+    // Two triangles on both faces of every cloth cell.
+    items.count * (WardrobeCloth.columns - 1) * (WardrobeCloth.rows - 1) * 12
   }
 
   func vertices() -> [QuarterVertex] {

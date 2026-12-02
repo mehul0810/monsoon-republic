@@ -35,6 +35,7 @@ struct QuarterStreetscape {
     case phoneScreen = 43
     case bungalowOak = 48
     case bungalowScreen = 49, bungalowWater, bungalowFabric, bungalowCeramic, bungalowLamp, bungalowStone
+    case bedroomRug = 55, bedroomCurtain, gardenLeaf, gardenSpray, bedroomDuvet, bedroomThrow, bedroomPrint, gardenUnderstory
     case wovenBamboo = 35
     case sangamTerrazzo = 41
   }

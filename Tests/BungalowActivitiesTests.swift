@@ -73,7 +73,7 @@ final class BungalowActivitiesTests: XCTestCase {
     let mainHall: SIMD2<Float> = [49.20,-0.44]
     let delta = BungalowActivities.Fixture.television.point - mainHall
     XCTAssertNil(BungalowActivities.candidate(player: mainHall, yaw: atan2(delta.x,-delta.y), doors: BungalowDoors()))
-    // Less than a metre from the wardrobe from outside, with an intervening wall.
-    XCTAssertNil(BungalowActivities.candidate(player:[46.3,8.25],yaw:0,doors:BungalowDoors()))
+    // The rear of the wardrobe cannot be used through its cabinet.
+    XCTAssertNil(BungalowActivities.candidate(player:[44.5,2.4],yaw:.pi,doors:BungalowDoors()))
   }
 }

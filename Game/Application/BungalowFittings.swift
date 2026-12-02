@@ -53,17 +53,17 @@ enum BungalowFitting: CaseIterable {
       disk([54.70,1.020,-4.25],[0.105,0.085],.painted,white)
       disk([54.69,1.029,-4.25],[0.043,0.041],.painted,[0.95,0.51,0.10])
     case .runner:
-      BungalowBedding.cloth(into:&kit,x:42.035...44.015,z:4.62...5.12,lift:0.011,runner:true)
+      BungalowBedding.cloth(into:&kit,x:41.98...44.07,z:4.62...5.12,lift:0.011,runner:true)
     case .foldedRunner:
       kit.bungalowRoundedBox([43.55,0.677,4.82],[0.59,0.072,0.35],radius:0.026,
-                            finish:.bungalowFabric,color:[0.29,0.23,0.16])
+                            finish:.bedroomThrow,color:[0.28,0.30,0.20])
       kit.bungalowRoundedBox([43.55,0.658,4.998],[0.54,0.012,0.016],radius:0.005,
-                            finish:.bungalowFabric,color:[0.58,0.52,0.41])
+                            finish:.bedroomThrow,color:[0.23,0.25,0.16])
     case .wardrobePanel:
-      kit.box([0,1.22,7.028],[1.36,2.16,0.043],.wood,[0.42,0.31,0.23])
-      kit.box([0,2.286,7.006],[1.36,0.027,0.018],.metal,[0.19,0.19,0.17])
-      kit.box([0,0.153,7.006],[1.36,0.027,0.018],.metal,[0.19,0.19,0.17])
-      kit.box([0.52,1.14,7.007],[0.044,0.28,0.012],.metal,[0.18,0.19,0.18])
+      kit.box([0,1.49,3.772],[1.36,2.64,0.043],.wood,[0.37,0.22,0.11])
+      kit.box([0,2.79,3.794],[1.36,0.027,0.018],.metal,[0.19,0.19,0.17])
+      kit.box([0,0.19,3.794],[1.36,0.027,0.018],.metal,[0.19,0.19,0.17])
+      kit.box([-0.52,1.17,3.795],[0.025,0.34,0.012],.metal,[0.18,0.19,0.18])
     case .kitchenWater:
       jet(from:[53.70,1.31,-7.26],to:[53.70,0.898,-7.26],radius:0.012)
     case .basinWater:
@@ -75,6 +75,9 @@ enum BungalowFitting: CaseIterable {
       }}
     case .toiletWater:
       disk([57.18,0.480,6.30],[0.191,0.253],.bungalowWater,[0.54,0.72,0.77])
+    }
+    if self == .runner || self == .foldedRunner {
+      kit.placeBedroomBed()
     }
     return kit
   }
