@@ -86,6 +86,8 @@ struct QuarterSession {
   var scene: SceneSnapshot
   var physicsCrate = QuarterPhysicsCrate()
   private(set) var physicsWorld: QuarterPhysicsWorld?
+  /// Keep the last validated crate visible and solid if the experiment pauses.
+  private(set) var physicsCrateVisible = false
   private(set) var physicsFailure: String?
   private let experimentalPhysics: Bool
   var input = QuarterInput()
@@ -448,6 +450,7 @@ struct QuarterSession {
     if experimentalPhysics {
       do {
         physicsWorld = try QuarterPhysicsWorld(layout: layout, player: scene.player.position)
+        physicsCrateVisible = true
       } catch {
         physicsFailure = "Experimental physics could not start: \(error)"
         event = physicsFailure!
@@ -455,6 +458,61 @@ struct QuarterSession {
       }
     }
   }
+  /// Render-only frames must not retain a full, independently cloned physics world.
+  /// They are immutable playback snapshots and must not be advanced as simulations.
+  func presentationSnapshot() -> QuarterSession {
+    var snapshot = self
+    snapshot.physicsWorld = nil
+    return snapshot
+  }
+
+  static func frozenCrateAllowsWalk(from start: SIMD2<Float>, to next: SIMD2<Float>,
+                                    crate: QuarterPhysicsCrate, radius: Float) -> Bool {
+    let rotation = simd_float3x3(crate.orientation)
+    let extent = QuarterPhysicsCrate.halfExtent
+    let half = SIMD2(
+      abs(rotation.columns.0.x) * extent.x + abs(rotation.columns.1.x) * extent.y + abs(rotation.columns.2.x) * extent.z,
+      abs(rotation.columns.0.z) * extent.x + abs(rotation.columns.1.z) * extent.y + abs(rotation.columns.2.z) * extent.z)
+      + SIMD2(repeating: radius)
+    let center = SIMD2(crate.position.x, crate.position.z)
+    func penetration(_ p: SIMD2<Float>) -> Float {
+      let remaining = half - abs(p - center)
+      return min(remaining.x, remaining.y)
+    }
+    let before = penetration(start), after = penetration(next)
+    if after < 0 { return true }
+    // If the solver stopped with an overlap, permit only stationary movement or
+    // movement that reduces penetration. This avoids trapping a player inside.
+    return before >= 0 && (next == start || after < before - 0.000001)
+  }
+
+  /// Sweep a conservative crate footprint against the game's oriented car box.
+  /// Jolt's local test world does not yet contain a moving vehicle body.
+  static func crateSweepTouchesCar(from old: QuarterPhysicsCrate, to next: QuarterPhysicsCrate,
+                                   car: Pose) -> Bool {
+    // A sphere around the entire box contains every possible orientation,
+    // including any rotation between the two reported physics transforms.
+    let radius = simd_length(QuarterPhysicsCrate.halfExtent)
+    let forward = car.forward, side = SIMD2(-forward.y, forward.x)
+    let start = SIMD2(old.position.x, old.position.z) - car.position
+    let end = SIMD2(next.position.x, next.position.z) - car.position
+    let origin = SIMD2(simd_dot(start, forward), simd_dot(start, side))
+    let direction = SIMD2(simd_dot(end - start, forward), simd_dot(end - start, side))
+    let limits = SIMD2(2.18 + radius, 0.90 + radius)
+    var lo: Float = 0, hi: Float = 1
+    for axis in 0..<2 {
+      if abs(direction[axis]) < 0.000001 {
+        if abs(origin[axis]) > limits[axis] { return false }
+      } else {
+        let a = (-limits[axis] - origin[axis]) / direction[axis]
+        let b = (limits[axis] - origin[axis]) / direction[axis]
+        lo = max(lo, min(a, b)); hi = min(hi, max(a, b))
+        if lo > hi { return false }
+      }
+    }
+    return true
+  }
+
   mutating func look(dx: Float, dy: Float) {
     guard dx.isFinite, dy.isFinite else { return }
     if dx != 0 { input.gazeFollowsTravel = false }
@@ -500,6 +558,10 @@ struct QuarterSession {
   private func clearWalk(_ p: SIMD2<Float>, height: Float, car: Bool = true,
                          clearance: Float = 0) -> Bool {
     let radius: Float = 0.28 + clearance
+    if physicsCrateVisible && physicsWorld == nil &&
+      !Self.frozenCrateAllowsWalk(from: scene.player.position, to: p, crate: physicsCrate, radius: radius) {
+      return false
+    }
     guard (layout.footprint != RegionalAtlas.bounds || RegionalAtlas.passable(p, radius: radius)),
       (layout.footprint != RegionalAtlas.bounds || !KesarOutcrop.blocksWalk(from: scene.player.position, to: p, radius: radius)),
       layout.footprint.contains(p, margin: -radius),
@@ -555,7 +617,7 @@ struct QuarterSession {
         return false
       }
     }
-    if physicsWorld != nil {
+    if physicsCrateVisible {
       // Conservative stationary collision until a rotating vehicle controller
       // can return physically resolved contacts.
       let rotation = simd_float3x3(physicsCrate.orientation)
@@ -772,8 +834,11 @@ struct QuarterSession {
       let transform = try physicsWorld.step(player: scene.player.position,
                                              driving: scene.driving || transfer != nil,
                                              jumpHeight: jumpHeight, seconds: dt)
-      physicsCrate.position = transform.position
-      physicsCrate.orientation = simd_quatf(vector: transform.rotation)
+      var candidateCrate = physicsCrate
+      candidateCrate.position = transform.position
+      candidateCrate.orientation = simd_quatf(vector: transform.rotation)
+      guard !Self.crateSweepTouchesCar(from: physicsCrate, to: candidateCrate, car: scene.car)
+      else { throw QuarterPhysicsWorld.Failure.carContact }
       if !scene.driving && transfer == nil {
         // A crate may move into the walker after its input cast. Resolve any
         // contact at the new transform without crossing static game blockers.
@@ -796,6 +861,8 @@ struct QuarterSession {
         }
         guard try physicsWorld.overlap() == nil else { throw PhysicsError.simulationFailed }
       }
+      // Publish only after the complete update and contact checks succeed.
+      physicsCrate = candidateCrate
     } catch {
       physicsFailure = "Experimental physics update failed: \(error)"
       event = physicsFailure!

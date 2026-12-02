@@ -1012,7 +1012,7 @@ final class QuarterPlayRenderer {
       }
       if CityPlan.bounds.contains(s.scene.controlledPose.position,margin:400) { draw(district, identity, 0) }
       draw(nearbyFurnishings, identity, 0)
-      if s.physicsWorld != nil {
+      if s.physicsCrateVisible {
         let crateModel = translate(s.physicsCrate.position) * simd_float4x4(s.physicsCrate.orientation)
         draw(physicsCrate, crateModel, 0)
       }

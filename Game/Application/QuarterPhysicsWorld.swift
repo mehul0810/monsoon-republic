@@ -8,6 +8,7 @@ final class QuarterPhysicsWorld {
     case unsupportedVerticalContact
     case correctionBlocked
     case fixtureBoundary
+    case carContact
   }
 
   static func correctionIsClear(from start: SIMD2<Float>, to end: SIMD2<Float>,
