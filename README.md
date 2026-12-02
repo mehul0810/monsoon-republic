@@ -29,7 +29,17 @@ Kavya lowers her worn bottom layers to knee height to use the toilet or crouch f
 
 Idris, Elena and Mahesh each walk their own route near the road. Approach a neighbor, face them and press **E** to talk. After three conversations with the same person, **I** invites them into the bungalow. Visitors use the front entrance, find a seat on the living room sofa when the path is clear, and stand to greet Kavya over tea. Outdoors they adjust their rain layer and pick up their pace as the rain intensifies.
 
-Face the book from the east side of the living room coffee table and press **N** to pick it up. Return to the same spot and press **N** to put it down.
+Face the book from the east side of the living room coffee table and press **M** to pick it up. Return to the same spot and press **M** to put it down.
+
+When a neighbor is in focus, the HUD shows their name and relationship with Kavya. Press **N** to choose a line or select **Write your own…**. The offline text input understands short compliments such as “I like your outfit.” The recipient can bring up that outfit on a later visit. Use the named choices for friendship, dating, and relationship decisions. Neighbors can ask to drop by and wait for you to accept with **I**.
+
+Bungalow activities, relationships, and outfit memories save locally in `~/Library/Application Support/Monsoon Republic/bungalow-relationships.json`. **R** restarts the scene while preserving them. If a save cannot be read or written, the HUD reports it and the current session keeps its changes in memory.
+
+Press **O** to see activities where Kavya is standing. The veranda, garden pots, living-room table, bedroom and hall each have their own choices. Taking a garden photo or an agreed portrait places it in the living-room frame. The record and fictional cricket radio are generated locally. Turn the radio off or change its volume in the same menu.
+
+Face Elena and press **N**, then choose **Write your own…** and enter *I like that green dress on you.* The dress has its own memory, and Elena can bring it up on a later visit. A comment about a photo asks for clarification.
+
+During a close moment, **Esc** pulls back in the story. **Space** skips the presentation of an agreed story scene. **O** shows choices when someone is waiting for an answer. Close moments are narrated on screen. The bundled NPC models use idle and walking animations.
 
 To host a guest, face them inside and press **B** to offer tea. The same key picks optional mint from the front planter, fills the kettle at the kitchen tap, and starts it at the hob. When the tea is ready, collect it and bring the tray back to your guest. Their reply depends on who is visiting and what you brewed. **Space** or **Esc** skips the welcome or handoff scene. To make a cup for yourself, start at the sink. Press **U** when “Put tea away” appears to cancel preparation, or clean up at the sink after drinking to start again.
 

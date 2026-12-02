@@ -39,12 +39,16 @@ final class BungalowPickupTests: XCTestCase {
     var keys = BungalowKeyControls(clips:["bookReach"], layers:[], expressions:[])
     session.scene.player.position = BungalowPickup.stance
     session.yaw = -.pi/2
-    XCTAssertTrue(keys.prompts(in:session).contains { $0.key == BungalowKeyControls.bookKey && $0.label == "Pick up book" })
+    XCTAssertNotEqual(BungalowKeyControls.bookKey,BungalowKeyControls.conversationKey)
+    XCTAssertTrue(keys.prompts(in:session).contains {
+      $0.key == BungalowKeyControls.bookKey && $0.keycap == "M" && $0.label == "Pick up book"
+    })
     XCTAssertTrue(keys.press(BungalowKeyControls.bookKey,in:&session))
     for _ in 0..<120 { session.advance(StreetSimulation.fixedStep) }
     XCTAssertTrue(session.bungalowPickup.held)
     XCTAssertFalse(session.bungalowPickup.changing)
     XCTAssertNil(session.visitTeaCommand)
+    XCTAssertTrue(session.bungalowEveningChoices().isEmpty)
     XCTAssertFalse(session.homeActions.contains { $0.id == .sitSofa && $0.enabled })
     session.input.key(13,pressed:true)
     for _ in 0..<20 { session.advance(StreetSimulation.fixedStep) }

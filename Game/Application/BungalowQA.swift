@@ -738,6 +738,49 @@ enum BungalowQA {
     guard neighbor.bungalowNeighbors.people[0].bond == 1 else { throw Failure.character("neighbor conversation") }
     for _ in 0..<30 { neighbor.advance(StreetSimulation.fixedStep) }
     try frame(neighbor,"neighbor-talking",view:neighborView)
+    var evening = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+    let elena = evening.bungalowNeighbors.people[1]
+    evening.scene.player.position = elena.position + [0,-1]
+    evening.yaw = .pi
+    guard evening.bungalowConversation(with: 1, typed:"I like that green dress on you."),
+          evening.bungalowNeighbors.history[.elena].dressMemory?.outfit == .elenaGreenDress else {
+      throw Failure.character("green dress compliment")
+    }
+    try frame(evening,"elena-green-dress",
+      view:.init(eye:[elena.position.x-2.0,1.24,elena.position.y+0.30],
+                 target:[elena.position.x,0.90,elena.position.y]))
+    evening.scene.player.position = [45.8,-9.3]
+    evening.yaw = .pi
+    guard evening.performBungalowEvening("solo.lamp"), evening.performBungalowEvening("solo.photo") else {
+      throw Failure.visit("veranda activities")
+    }
+    try frame(evening,"veranda-repaired-lamp",view:.init(eye:[46.6,1.29,-11.2],target:[45,0.45,-9.55]))
+    guard let request = evening.bungalowPhotoRequest else { throw Failure.visit("photo request") }
+    try renderer.displayBungalowPhoto(renderer.takeBungalowPhoto(evening,subject:request))
+    try frame(evening,"framed-garden-photo",view:.init(eye:[45.25,1.25,-3.5],target:BungalowPhotography.frameCentre))
+    let idris = evening.bungalowNeighbors.people[0]
+    evening.scene.player.position = idris.position + [0,-0.9]
+    evening.yaw = .pi
+    _ = evening.bungalowNeighbors.history.respond(to:.beFriends,from:.idris,visiting:true)
+    guard evening.inviteBungalowNeighbor(0) else { throw Failure.visit("activity guest invitation") }
+    evening.scene.player.position = [38,-12]
+    for _ in 0..<5_000 where evening.bungalowNeighbors.people[0].visit != .visiting {
+      evening.advance(StreetSimulation.fixedStep)
+    }
+    evening.scene.player.position = evening.bungalowNeighbors.people[0].position + [0,0.9]
+    evening.yaw = 0
+    guard evening.performBungalowEvening("couple.photo"),
+          evening.bungalowPortraitTimer > 0, let portrait = evening.bungalowPhotoRequest else {
+      throw Failure.visit("portrait agreement")
+    }
+    for _ in 0..<160 { evening.advance(StreetSimulation.fixedStep) }
+    guard evening.bungalowPortraitTimer == 0 else { throw Failure.visit("portrait timer") }
+    try renderer.displayBungalowPhoto(renderer.takeBungalowPhoto(evening,subject:portrait))
+    try frame(evening,"framed-visit-portrait",view:.init(eye:[45.25,1.25,-3.5],target:BungalowPhotography.frameCentre))
+    guard evening.performBungalowEvening("couple.carrom.plan"),
+          evening.performBungalowEvening("couple.carrom.rule.standard"),
+          evening.performBungalowEvening("couple.carrom.shot.1") else { throw Failure.visit("carrom turn") }
+    try frame(evening,"carrom-board",view:.init(eye:[50.4,1.45,-3.7],target:[49.5,0.20,-5.25]))
     let budget = renderer.regionalBudget
     print("Bungalow: rendered \(renderedFrameCount) scripted offscreen views at \(width)×\(height) on \(renderer.device.name), including fixture actions; regional sectors resident: \(budget.sectors).")
   }

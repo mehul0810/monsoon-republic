@@ -96,12 +96,17 @@ struct QuarterSession {
   var bungalowDoors = BungalowDoors()
   var bungalowNeighbors = BungalowNeighbors()
   var stationaryPose = BungalowStationaryPose()
+  var bungalowSolo = BungalowSoloEvening()
+  var bungalowCouple = BungalowCoupleEvening()
+  var bungalowIntimate = BungalowIntimateEvening()
+  var bungalowPhotoRequest: BungalowPhotography.Subject?
+  var bungalowPortraitTimer: Float = 0
   var visitShot: BungalowVisitShot?
   private(set) var visitTea = BungalowVisitTea()
   private(set) var bungalowPickup = BungalowPickup()
   var canHandleBook: Bool {
-    KavyaBungalow.isLayout(layout) && !bungalowPickup.changing && visitTea.stage == .idle &&
-      stationaryPose.isNeutral && homeRoutine == nil && homeBasinApproach == nil && visitShot == nil && wardrobeDressing == nil &&
+    KavyaBungalow.isLayout(layout) && !bungalowPickup.changing && !bungalowPickup.approaching && visitTea.stage == .idle &&
+      bungalowIntimate.scene == nil && bungalowCouple.game == nil && stationaryPose.isNeutral && homeRoutine == nil && homeBasinApproach == nil && visitShot == nil && wardrobeDressing == nil &&
       !scene.driving && transfer == nil && jumpHeight == 0 && crouch < 0.05 && squat < 0.05 &&
       !input.crouch && !input.squat && input.axes == .zero && input.turn == 0 &&
       simd_length_squared(lastWalkVelocity) < 0.0025 &&
@@ -816,6 +821,13 @@ struct QuarterSession {
     }
     return true
   }
+  mutating func reportBungalowEvening(_ text: String) {
+    message(text, spoken: true)
+    eventTime = 10
+  }
+
+  mutating func useBungalowHarvestedMint() { visitTea.collectMint() }
+
   private mutating func message(_ text: String, spoken: Bool = false) {
     event = text
     spokenLine = spoken
@@ -849,7 +861,8 @@ struct QuarterSession {
     let blockers = layout.pedestrianObstacles + bungalowDoors.blockers
     let guest = bungalowNeighbors.candidate(player:player,yaw:yaw,blockers:blockers)
     let fixture = BungalowActivities.candidate(player:player,yaw:yaw,doors:bungalowDoors)
-    if visitTea.stage == .idle, let guest, bungalowNeighbors.people[guest].visit == .visiting { return .offer(guest) }
+    if visitTea.stage == .idle, bungalowNeighbors.kitchenRoute == nil, bungalowNeighbors.groupHostID == nil,
+       bungalowCouple.game == nil, let guest, bungalowNeighbors.people[guest].visit == .visiting { return .offer(guest) }
     if (visitTea.stage == .idle || visitTea.stage == .offered) && !visitTea.mintCollected {
       let delta = BungalowVisitTea.mintPosition-player
       let distance = simd_length(delta)
@@ -1532,10 +1545,65 @@ struct QuarterSession {
     else { return .unavailable("Approach the driver’s door") }
     return .enter
   }
+  var focusedBungalowNeighbor: Int? {
+    guard physicsFailure == nil, visitShot == nil, case .bungalowNeighbor(let index, _, _) = interaction else { return nil }
+    return index
+  }
+
+  var bungalowRelationshipLabel: String? {
+    guard let index = focusedBungalowNeighbor else { return nil }
+    let person = bungalowNeighbors.people[index]
+    let record = bungalowNeighbors.history[person.id]
+    return person.name + " · " + record.relationship.rawValue + (record.takingSpace ? " · Taking space" : "")
+  }
+
+  func bungalowConversationChoices(for index: Int) -> [BungalowSocialHistory.Choice] {
+    guard focusedBungalowNeighbor == index else { return [] }
+    let person = bungalowNeighbors.people[index]
+    return bungalowNeighbors.history.choices(for: person.id, visiting: person.visit == .visiting)
+  }
+
+  @discardableResult mutating func bungalowConversation(with index: Int,
+      choice: BungalowSocialHistory.Choice) -> Bool {
+    guard bungalowConversationChoices(for: index).contains(choice) else { return false }
+    return replyToBungalowConversation(with: index, choice: choice)
+  }
+
+  @discardableResult mutating func bungalowConversation(with index: Int, typed line: String) -> Bool {
+    guard line.utf8.prefix(513).count <= 512, line.count <= 180,
+          line.rangeOfCharacter(from: .controlCharacters) == nil,
+          !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+    guard focusedBungalowNeighbor == index else { return false }
+    let choice = BungalowSocialHistory.typedChoice(for: line, outfit: bungalowNeighbors.people[index].outfit)
+      .flatMap { bungalowConversationChoices(for: index).contains($0) ? $0 : nil }
+    return replyToBungalowConversation(with: index, choice: choice, typed: line)
+  }
+
+  private mutating func replyToBungalowConversation(with index: Int,
+      choice: BungalowSocialHistory.Choice?, typed: String? = nil) -> Bool {
+    guard focusedBungalowNeighbor == index else { return false }
+    let id = bungalowNeighbors.people[index].id
+    if let choice, let conflict = bungalowNeighbors.history.agreementConflict(for: choice, with: id) {
+      message(conflict)
+      eventTime = 6
+      return true
+    }
+    let reply = bungalowNeighbors.respond(choice, to: index, player: scene.player.position, typed: typed)
+    if choice == .takeSpace || choice == .breakUp, visitTea.guestID == index {
+      bungalowNeighbors.releaseTeaGuest(index)
+      if visitTea.stage != .served { visitTea.reset() }
+    }
+    message(typed.map { "Kavya: \($0)\n" + reply } ?? reply, spoken: true)
+    eventTime = typed == nil ? 6 : 9
+    return true
+  }
+
   @discardableResult mutating func inviteBungalowNeighbor(_ index: Int) -> Bool {
     guard case .bungalowNeighbor(let candidate, _, _) = interaction, candidate == index,
           let line = bungalowNeighbors.invite(index) else { return false }
-    message(line,spoken:true)
+    let id = bungalowNeighbors.people[index].id
+    let extra = bungalowCouple.invitationLine(for: id)
+    message(extra.map { id.rawValue + ": " + $0 } ?? line, spoken: true)
     return true
   }
 
@@ -1712,9 +1780,13 @@ struct QuarterSession {
       var keys = input
       keys.clear()
       let view = shoulderView
+      let relationships = bungalowNeighbors.history
+      let evening = bungalowEveningProgress
       let next = restartCount + 1
       self = QuarterSession(layout, phoneAvailable: phoneAvailable, experimentalPhysics: experimentalPhysics)
       shoulderView = view
+      bungalowNeighbors.history = relationships
+      bungalowEveningProgress = evening
       restartCount = next
       input = keys
       message("Route restarted")
@@ -1817,9 +1889,24 @@ struct QuarterSession {
       case .releaseGuest(let index): bungalowNeighbors.releaseTeaGuest(index)
       case .expired(let index): bungalowNeighbors.releaseTeaGuest(index); message("Tea visit ended · guest left")
       }
+      bungalowPortraitTimer = max(0, bungalowPortraitTimer - dt)
+      advanceBungalowSolo(dt)
+      advanceBungalowCouple(dt)
+      advanceBungalowIntimate(dt)
       bungalowNeighbors.advance(dt,player:scene.player.position,blockers:layout.pedestrianObstacles + bungalowDoors.blockers,rain:weather.rain)
       if bungalowNeighbors.needsLivingDoorOpen && bungalowDoors.nextActionOpens(.living) {
         bungalowDoors.toggle(.living)
+      }
+      if bungalowIntimate.scene == nil, eventTime <= 0, bungalowNeighbors.hasConversationToStart,
+         let index = focusedBungalowNeighbor {
+        let person = bungalowNeighbors.people[index]
+        var candidate = bungalowCouple
+        let extra = person.visit == .visiting && person.openingPending ? candidate.visitCallback(for: person.id) : nil
+        if let line = bungalowNeighbors.initiateConversation(index, player: scene.player.position, extra: extra) {
+          if let extra, line == person.name + ": " + extra { bungalowCouple = candidate }
+          message(line, spoken: true)
+          eventTime = 7
+        }
       }
     } else { advanceNeighbors(dt) }
     let jumpPressed = input.jump

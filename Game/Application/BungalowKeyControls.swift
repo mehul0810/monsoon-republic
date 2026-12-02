@@ -15,6 +15,10 @@ struct BungalowKeyControls {
     case cleanWetSpot
     case changeWetClothes
     case inviteNeighbor(Int)
+    case conversation(Int)
+    case evening
+    case pullBack
+    case skipIntimate
   }
 
   struct Prompt: Equatable {
@@ -27,13 +31,16 @@ struct BungalowKeyControls {
       case 14: "E"
       case 12: "Q"
       case BungalowKeyControls.teaKey: "B"
-      case BungalowKeyControls.bookKey: "N"
+      case BungalowKeyControls.bookKey: "M"
       case BungalowKeyControls.putAwayKey: "U"
       case 49: "Space"
+      case 53: "Esc"
       case BungalowKeyControls.emergencyKey: "T"
       case BungalowKeyControls.cleanupKey: "K"
       case BungalowKeyControls.dryClothesKey: "Y"
       case BungalowKeyControls.inviteKey: "I"
+      case BungalowKeyControls.conversationKey: "N"
+      case BungalowKeyControls.eveningKey: "O"
       default: "G"
       }
     }
@@ -42,7 +49,7 @@ struct BungalowKeyControls {
   let clips: Set<String>
   let layers: [BungalowAppearance.Layer]
   let expressions: Set<BungalowAppearance.Expression>
-  var variants: Set<String> = []
+  let variants: Set<String>
   private(set) var preview: BungalowPreview?
   private(set) var layerIndex = 0
   private(set) var showsHelp = false
@@ -52,9 +59,21 @@ struct BungalowKeyControls {
   private(set) var skippedWith: UInt16? = nil
   static let putAwayKey: UInt16 = 32
   static let teaKey: UInt16 = 11
-  static let bookKey: UInt16 = 45
+  static let bookKey: UInt16 = 46
   static let inviteKey: UInt16 = 34
+  static let conversationKey: UInt16 = 45
+  static let eveningKey: UInt16 = 31
+  private(set) var wantsEvening = false
+  private var conversationTarget: Int? = nil
   static let numberKeys: [UInt16] = [18,19,20,21,23]
+
+  init(clips: Set<String>, layers: [BungalowAppearance.Layer],
+       expressions: Set<BungalowAppearance.Expression>, variants: Set<String> = []) {
+    self.clips = clips
+    self.layers = layers
+    self.expressions = expressions
+    self.variants = variants
+  }
 
   func prompts(in session: QuarterSession) -> [Prompt] {
     guard KavyaBungalow.isLayout(session.layout), session.physicsFailure == nil else { return [] }
@@ -69,6 +88,14 @@ struct BungalowKeyControls {
       var choices = [Prompt(key:49,label:"Skip scene",command:.skipVisit)]
       if let relief = available.first(where: { $0.id == .emergencyRelief }) {
         choices.append(Prompt(key:Self.emergencyKey,label:relief.title,command:.routine(relief.id)))
+      }
+      return choices
+    }
+    let evening = Prompt(key:Self.eveningKey,label:"Activities here",command:.evening)
+    if let scene = session.bungalowIntimate.scene {
+      var choices: [Prompt] = [Prompt(key:53,label:"Pull back",command:.pullBack), evening]
+      if scene.phase == .story {
+        choices.append(Prompt(key:49,label:"Skip story scene",command:.skipIntimate))
       }
       return choices
     }
@@ -92,6 +119,7 @@ struct BungalowKeyControls {
     var prompts: [Prompt] = []
     if case .bungalowNeighbor(let index, let name, let canInvite) = session.interaction {
       prompts.append(Prompt(key:14,label:"Talk to \(name)",command:.fixture))
+      prompts.append(Prompt(key:Self.conversationKey,label:"Say something to \(name)",command:.conversation(index)))
       if canInvite { prompts.append(Prompt(key:Self.inviteKey,label:"Invite \(name) inside",command:.inviteNeighbor(index))) }
       fixtureLabel = nil
     }
@@ -130,7 +158,18 @@ struct BungalowKeyControls {
     if layers.isEmpty, session.canRefreshWetClothes {
       prompts.append(Prompt(key:Self.dryClothesKey,label:"Change into dry clothes",command:.changeWetClothes))
     }
+    if !session.bungalowEveningChoices().isEmpty { prompts.append(evening) }
     return prompts
+  }
+
+  mutating func takeConversationTarget() -> Int? {
+    defer { conversationTarget = nil }
+    return conversationTarget
+  }
+
+  mutating func takeEveningRequest() -> Bool {
+    defer { wantsEvening = false }
+    return wantsEvening
   }
 
   mutating func release(_ key: UInt16) {
@@ -173,6 +212,16 @@ struct BungalowKeyControls {
       default: return true
       }
     }
+    if session.bungalowIntimate.scene != nil {
+      if !repeated, key == 53 { session.pullBackBungalowIntimate() }
+      if !repeated, key == 49 { session.skipBungalowIntimate() }
+      if key == 53 || key == 49 { skippedWith = key; return true }
+      if [0,1,2,13,123,124,125,126].contains(key) {
+        if !repeated { session.pullBackBungalowIntimate() }
+        return false
+      }
+      if key != Self.eveningKey && key != 15 { return true }
+    }
     if preview == nil, let pose = BungalowStationaryPose.Kind.allCases.first(where:{ $0.key == key }),
        !clips.contains(pose.rawValue) { return true }
     if key == 4 {
@@ -205,7 +254,8 @@ struct BungalowKeyControls {
       }
       return true
     }
-    guard [14,12,5,Self.cleanupKey,Self.dryClothesKey,Self.inviteKey,Self.teaKey,Self.putAwayKey,Self.bookKey].contains(key) else { return false }
+    guard [14,12,5,Self.cleanupKey,Self.dryClothesKey,Self.inviteKey,Self.conversationKey,
+           Self.eveningKey,Self.teaKey,Self.putAwayKey,Self.bookKey].contains(key) else { return false }
     guard let prompt = prompts(in:session).first(where: { $0.key == key }) else {
       // Q still turns the camera when there is no alternate action in reach.
       return key != 12
@@ -231,6 +281,14 @@ struct BungalowKeyControls {
       session.refreshWetClothes()
     case .inviteNeighbor(let index):
       session.inviteBungalowNeighbor(index)
+    case .conversation(let index):
+      conversationTarget = index
+    case .evening:
+      wantsEvening = true
+    case .pullBack:
+      session.pullBackBungalowIntimate()
+    case .skipIntimate:
+      session.skipBungalowIntimate()
     case .wardrobe:
       session.input.clear(keepingModifiers:true)
       preview = .wardrobe

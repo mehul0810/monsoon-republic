@@ -28,6 +28,8 @@ final class QuarterPlayView: MTKView {
   var replaysRoute = false
   var homeKeys: BungalowKeyControls?
   var openMap: (() -> Void)?
+  var openConversation: ((Int) -> Void)?
+  var openEvening: (() -> Void)?
   init(device: any MTLDevice, layout: StreetLayout) {
     session = QuarterSession(layout)
     super.init(frame: .zero, device: device)
@@ -66,7 +68,11 @@ final class QuarterPlayView: MTKView {
   override func mouseDragged(with event: NSEvent) { mouseMoved(with: event) }
   override func keyDown(with event: NSEvent) {
     if !event.modifierFlags.contains(.command),
-       homeKeys?.press(event.keyCode,repeated:event.isARepeat,in:&session) == true { return }
+       homeKeys?.press(event.keyCode,repeated:event.isARepeat,in:&session) == true {
+      if let index = homeKeys?.takeConversationTarget() { openConversation?(index) }
+      if homeKeys?.takeEveningRequest() == true { openEvening?() }
+      return
+    }
     if event.keyCode == 46, !KavyaBungalow.isLayout(session.layout), !replaysRoute, !event.isARepeat, event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
       openMap?()
       return
@@ -106,6 +112,29 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   private let appearanceBackdrop = BungalowKeyBackdrop()
   private var nextContextRefresh = 0.0
   private var map: TravelMapPanel?
+  private var showingConversation = false
+  private var socialSave: BungalowSocialSave?
+  private var savedProfile = BungalowSocialSave.Profile()
+  private var attemptedProfile: BungalowSocialSave.Profile?
+  private var currentBungalowProfile: BungalowSocialSave.Profile {
+    .init(history: view.session.bungalowNeighbors.history, evening: view.session.bungalowEveningProgress)
+  }
+  private let relationship = NSTextField(labelWithString: "")
+  private let socialSaveStatus = NSTextField(labelWithString: "")
+  private let bungalowAudio = BungalowSoloAudio()
+  private var failedTrack: BungalowSoloEvening.Audio?
+
+  private func refreshBungalowAudio(paused: Bool) {
+    guard view.homeKeys != nil, replay == nil else { return }
+    let state = view.session.bungalowSolo.progress
+    if paused || failedTrack != state.audio {
+      failedTrack = nil
+      if !bungalowAudio.update(state.audio, volume: state.volume, ball: state.cricketBall, paused: paused) {
+        failedTrack = state.audio
+        view.session.reportBungalowEvening("Audio is unavailable. The radio score is still shown on screen.")
+      }
+    }
+  }
   private let idrisStart: Bool
   private var guidance: TravelGuidance?
   var objective: StreetRouteObjective
@@ -191,7 +220,13 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     urgeReadout.font = .monospacedDigitSystemFont(ofSize:12,weight:.medium)
     urgeReadout.textColor = .white
     urgeReadout.isHidden = true
-    let stack = NSStackView(views: [summary, urgeReadout, contextKeys, directions, hint])
+    relationship.font = .systemFont(ofSize: 13, weight: .semibold)
+    relationship.textColor = .white
+    relationship.isHidden = true
+    socialSaveStatus.font = .systemFont(ofSize: 12)
+    socialSaveStatus.textColor = .white
+    socialSaveStatus.isHidden = true
+    let stack = NSStackView(views: [summary, relationship, socialSaveStatus, urgeReadout, contextKeys, directions, hint])
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 4
@@ -208,6 +243,22 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     ])
     view.openMap = { [weak self] in self?.showTravelMap() }
     if replay == nil, KavyaBungalow.isLayout(view.session.layout) {
+      if recordURL == nil, let url = BungalowSocialSave.playerFile {
+        let store = BungalowSocialSave(url: url)
+        do {
+          savedProfile = try store.loadProfile()
+          view.session.bungalowNeighbors.history = savedProfile.history
+          view.session.bungalowEveningProgress = savedProfile.evening
+          socialSave = store
+          if let photo = try? BungalowPhotography.load(from: url.deletingLastPathComponent().appendingPathComponent("bungalow-photo.bgra")) {
+            try? renderer.displayBungalowPhoto(photo)
+          }
+        } catch {
+          showSocialSaveError("The bungalow save could not be read. This session’s changes stay in memory.")
+        }
+      }
+      view.openConversation = { [weak self] index in self?.showConversation(with: index) }
+      view.openEvening = { [weak self] in self?.showEvening() }
       view.homeKeys = BungalowKeyControls(
         clips:Set(HomeAction.allCases.compactMap { $0.clip?.rawValue }.filter(renderer.supportsHomeClip))
           .union(BungalowWardrobeDressing.clipIDs.filter(renderer.supportsHomeClip))
@@ -258,12 +309,15 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   }
   private func refreshHomeKeys(_ session: QuarterSession, controls: BungalowKeyControls) {
     let prompts = controls.prompts(in:session).filter { controls.preview == nil || $0.key == BungalowKeyControls.emergencyKey }
+    let label = controls.preview == nil && session.bungalowIntimate.scene == nil ? session.bungalowRelationshipLabel : nil
+    if relationship.stringValue != (label ?? "") { relationship.stringValue = label ?? "" }
+    relationship.isHidden = label == nil
     let urgePercent = Int(session.hygiene.urge * 100)
     let readout = "Toilet urge \(urgePercent)%"
     if urgeReadout.stringValue != readout { urgeReadout.stringValue = readout }
     urgeReadout.isHidden = false
     urgeReadout.textColor = urgePercent >= 80 ? NSColor(calibratedRed:1,green:0.81,blue:0.55,alpha:1) : .white
-    contextKeys.show(prompts.map { .init(key:$0.keycap,text:$0.label,active:$0.key == 14 || $0.command == .skipVisit) })
+    contextKeys.show(prompts.map { .init(key:$0.keycap,text:$0.label,active:$0.key == 14 || $0.command == .skipVisit || $0.command == .pullBack) })
     let rows: [BungalowKeyHUD.Row]
     switch controls.preview {
     case .wardrobe:
@@ -285,6 +339,9 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         .init(key:"G",text:"Door or fixture"),
         .init(key:"F",text:"Facial expressions"),
         .init(key:"I",text:"Invite a familiar neighbor"),
+        .init(key:"N",text:"Choose a line or write your own"),
+        .init(key:"M",text:"Pick up or return the living room notebook"),
+        .init(key:"O",text:"Activities at this spot"),
         .init(key:"B",text:"Gather mint, make or share tea"),
         .init(key:"T",text:"Relieve bladder from 20%"),
         .init(key:"K",text:"Clean nearby wet spot"),
@@ -293,6 +350,163 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     }
     appearanceBackdrop.isHidden = rows.isEmpty
     appearanceKeys.show(rows)
+  }
+
+  private func showConversation(with index: Int) {
+    guard !showingConversation, view.session.focusedBungalowNeighbor == index else { return }
+    let choices = view.session.bungalowConversationChoices(for: index)
+    guard !choices.isEmpty else { return }
+    pauseForBungalowSheet()
+
+    let alert = NSAlert()
+    alert.messageText = "Speak to " + view.session.bungalowNeighbors.people[index].name
+    alert.informativeText = view.session.bungalowNeighbors.people[index].outfit == .elenaGreenDress
+      ? "Choose a line or write something like “I like that green dress on you.”"
+      : "Choose a line or type a short compliment about the outfit they’re wearing."
+    alert.addButton(withTitle: "Send")
+    alert.addButton(withTitle: "Cancel")
+    let picker = NSPopUpButton()
+    picker.addItems(withTitles: choices.map(\.rawValue) + ["Write your own…"])
+    picker.setAccessibilityLabel("Conversation choice")
+    let text = NSTextField()
+    text.placeholderString = "I like your outfit."
+    text.setAccessibilityLabel("Write your own line")
+    // A typed line takes priority only when the player selected Write your own.
+    let accessory = NSStackView(views: [picker, text])
+    accessory.orientation = .vertical
+    accessory.alignment = .leading
+    accessory.spacing = 8
+    accessory.frame = NSRect(x: 0, y: 0, width: 360, height: 58)
+    picker.widthAnchor.constraint(equalToConstant: 360).isActive = true
+    text.widthAnchor.constraint(equalToConstant: 360).isActive = true
+    text.isEnabled = false
+    let selection = BungalowConversationSelection(text: text, customIndex: choices.count)
+    picker.target = selection
+    picker.action = #selector(BungalowConversationSelection.changed(_:))
+    alert.accessoryView = accessory
+    alert.beginSheetModal(for: window) { [weak self] result in
+      withExtendedLifetime(selection) {
+        guard let self else { return }
+        if result == .alertFirstButtonReturn {
+          let selected = picker.indexOfSelectedItem
+          if choices.indices.contains(selected) {
+            self.view.session.bungalowConversation(with: index, choice: choices[selected])
+          } else if !self.view.session.bungalowConversation(with: index, typed: text.stringValue) {
+            self.view.session.event = "Enter a short line of up to 180 characters."
+            self.view.session.eventTime = 5
+          }
+          self.saveRelationships()
+        }
+        self.resumeAfterBungalowSheet()
+      }
+    }
+  }
+
+  private func showEvening() {
+    guard !showingConversation else { return }
+    let choices = view.session.bungalowEveningChoices()
+    guard !choices.isEmpty else { return }
+    pauseForBungalowSheet()
+
+    let alert = NSAlert()
+    alert.messageText = view.session.bungalowIntimate.scene == nil ? "Activities here" : "Close moment"
+    alert.addButton(withTitle: "Choose")
+    alert.addButton(withTitle: "Cancel")
+
+    let picker = NSPopUpButton()
+    for (index, choice) in choices.enumerated() {
+      if index == 0 || choices[index - 1].group != choice.group {
+        let heading = NSMenuItem(title: choice.group, action: nil, keyEquivalent: "")
+        heading.isEnabled = false
+        picker.menu?.addItem(heading)
+      }
+      picker.addItem(withTitle: choice.title)
+      picker.lastItem?.representedObject = index
+    }
+    picker.select(picker.itemArray.first(where: { $0.representedObject != nil }))
+    picker.setAccessibilityLabel("Available activities")
+    let text = NSTextField()
+    text.setAccessibilityLabel("Activity text")
+    let stack = NSStackView(views: [picker, text])
+    stack.orientation = .vertical
+    stack.alignment = .leading
+    stack.spacing = 8
+    stack.frame = NSRect(x: 0, y: 0, width: 425, height: 58)
+    picker.widthAnchor.constraint(equalToConstant: 425).isActive = true
+    text.widthAnchor.constraint(equalToConstant: 425).isActive = true
+
+    let selection = BungalowEveningSelection(choices: choices, text: text)
+    picker.target = selection
+    picker.action = #selector(BungalowEveningSelection.changed(_:))
+    selection.update(picker)
+    alert.accessoryView = stack
+    alert.beginSheetModal(for: window) { [weak self] result in
+      withExtendedLifetime(selection) {
+        guard let self else { return }
+        if result == .alertFirstButtonReturn, let index = picker.selectedItem?.representedObject as? Int,
+           choices.indices.contains(index) {
+          if !self.view.session.performBungalowEvening(choices[index].id, text: text.isEnabled ? text.stringValue : nil) {
+            self.view.session.reportBungalowEvening("That activity is unavailable here, or the entry was empty or too long.")
+          }
+          self.takePendingBungalowPhoto()
+          self.saveRelationships()
+        }
+        self.resumeAfterBungalowSheet()
+      }
+    }
+  }
+
+  private func takePendingBungalowPhoto() {
+    guard view.session.bungalowPortraitTimer == 0, let request = view.session.bungalowPhotoRequest else { return }
+    view.session.bungalowPhotoRequest = nil
+    do {
+      let photo = try renderer.takeBungalowPhoto(view.session, subject: request)
+      try renderer.displayBungalowPhoto(photo)
+      if let store = socialSave {
+        try BungalowPhotography.save(photo, to: store.url.deletingLastPathComponent().appendingPathComponent("bungalow-photo.bgra"))
+      }
+      let line: String
+      if case .portrait(let index) = request {
+        line = view.session.bungalowNeighbors.people[index].name + ": That one can go in the living room."
+      } else { line = "You put the garden photo in the living-room frame." }
+      view.session.reportBungalowEvening(line)
+    } catch {
+      view.session.reportBungalowEvening("The photo couldn’t be captured or saved from here.")
+    }
+  }
+
+  private func pauseForBungalowSheet() {
+    refreshBungalowAudio(paused: true)
+    view.releaseLook()
+    showingConversation = true
+    previous = nil
+    setRenderingPaused(true)
+  }
+
+  private func resumeAfterBungalowSheet() {
+    showingConversation = false
+    previous = nil
+    window.makeFirstResponder(view)
+    if window.isKeyWindow && NSApp.isActive { setRenderingPaused(false) }
+  }
+
+  private func showSocialSaveError(_ message: String) {
+    socialSaveStatus.stringValue = message
+    socialSaveStatus.isHidden = false
+  }
+
+  private func saveRelationships(retry: Bool = false) {
+    let current = currentBungalowProfile
+    guard let store = socialSave, current != savedProfile, retry || current != attemptedProfile else { return }
+    attemptedProfile = current
+    do {
+      try store.writeProfile(current, replacing: savedProfile)
+      savedProfile = current
+      attemptedProfile = nil
+      socialSaveStatus.isHidden = true
+    } catch {
+      showSocialSaveError("Bungalow changes couldn’t be saved. They stay in this session.")
+    }
   }
 
   private func showTravelMap() {
@@ -351,6 +565,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     if window.isKeyWindow { setRenderingPaused(false) }
   }
   private func pauseForFocusLoss() {
+    refreshBungalowAudio(paused: true)
     if capture != nil { startsPresentationSegment = true }
     view.releaseLook()
     previous = nil
@@ -367,12 +582,14 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     return .terminateNow
   }
   func windowWillClose(_ note: Notification) {
+    saveRelationships(retry: true)
     if replay != nil, !replayFinished { failReplay("window closed early") }
     view.releaseLook()
     save()
     NSApp.terminate(nil)
   }
   func applicationWillTerminate(_ note: Notification) {
+    refreshBungalowAudio(paused: true)
     if replay != nil, !replayFinished { failReplay("app quit early") }
     view.releaseLook()
     save()
@@ -403,7 +620,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     renderFrame(timedByDisplayLink: true) { update.drawable }
   }
   private func renderFrame(timedByDisplayLink: Bool, _ nextDrawable: () -> (any CAMetalDrawable)?) {
-    guard map == nil, window.isKeyWindow, replay.map({ replaySubmitted < $0.totalSubmissions }) ?? true else { return }
+    guard map == nil, !showingConversation, window.isKeyWindow, replay.map({ replaySubmitted < $0.totalSubmissions }) ?? true else { return }
     if let replay {
       guard NSApp.isActive, window.occlusionState.contains(.visible), window.screen != nil else {
         return
@@ -422,12 +639,15 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         guidance = nil
       }
       objective.advance(view.session.scene)
+      takePendingBungalowPhoto()
     }
     let s = view.session
     let previousPreview = view.homeKeys?.preview
     view.homeKeys?.refresh(s)
     if let controls = view.homeKeys,
        previousPreview != controls.preview || CACurrentMediaTime() >= nextContextRefresh {
+      saveRelationships()
+      refreshBungalowAudio(paused: false)
       refreshHomeKeys(s,controls:controls)
       nextContextRefresh = CACurrentMediaTime() + 0.08
     }
@@ -468,7 +688,9 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     let homeEvent = KavyaBungalow.isLayout(s.layout) && s.eventTime > 0 && !s.event.isEmpty ? s.event : nil
     let routineStatus = s.activeHomeAction.map { $0.activityStatus + ($0 == .swim ? " · WASD swim" : "") }
     let text = s.physicsFailure != nil ? "Physics paused · R to restart"
-      : (s.visitShot?.caption ?? homeEvent ?? routineStatus ?? boarding ?? spoken ?? phone ?? service ?? contextAction ?? fallback)
+      : (s.visitShot?.caption ?? s.bungalowIntimate.scene?.caption
+         ?? (s.bungalowPortraitTimer > 0 ? "Portrait in \(Int(ceil(s.bungalowPortraitTimer)))…" : nil) ?? homeEvent ?? routineStatus ?? boarding ?? spoken ?? phone ?? service ?? contextAction ?? fallback)
+    summary.maximumNumberOfLines = s.bungalowIntimate.scene != nil || s.spokenLine ? 7 : 2
     if summary.stringValue != text { summary.stringValue = text }
     let landmark =
       s.layout.interiors[QuarterLandmarks.hospital]?.bounds.contains(
@@ -597,6 +819,47 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     } catch {
       FileHandle.standardError.write(Data("Presentation capture failed: \(error)\n".utf8))
     }
+  }
+}
+
+@MainActor
+private final class BungalowEveningSelection: NSObject {
+  let choices: [BungalowEveningChoice]
+  let text: NSTextField
+
+  init(choices: [BungalowEveningChoice], text: NSTextField) {
+    self.choices = choices
+    self.text = text
+  }
+
+  func update(_ sender: NSPopUpButton) {
+    guard let index = sender.selectedItem?.representedObject as? Int,
+          choices.indices.contains(index) else { text.isEnabled = false; return }
+    let choice = choices[index]
+    text.stringValue = choice.initialText
+    text.placeholderString = choice.textPrompt
+    text.isEnabled = choice.textPrompt != nil
+  }
+
+  @objc func changed(_ sender: NSPopUpButton) {
+    update(sender)
+    if text.isEnabled { text.window?.makeFirstResponder(text) }
+  }
+}
+
+@MainActor
+private final class BungalowConversationSelection: NSObject {
+  let text: NSTextField
+  let customIndex: Int
+
+  init(text: NSTextField, customIndex: Int) {
+    self.text = text
+    self.customIndex = customIndex
+  }
+
+  @objc func changed(_ sender: NSPopUpButton) {
+    text.isEnabled = sender.indexOfSelectedItem == customIndex
+    if text.isEnabled { text.window?.makeFirstResponder(text) }
   }
 }
 
