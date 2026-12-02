@@ -168,6 +168,36 @@ final class KavyaHomePlayerTests: XCTestCase {
     XCTAssertTrue(shoesPlayer.parts.contains { $0.layer == .footwear })
   }
 
+  func testOptionalWardrobeVariantsAreBoundedAndDisjoint() throws {
+    let binary = pack(indexCount:21)
+    let digest = SHA256.hash(data:binary).map { String(format:"%02x",$0) }.joined()
+    let layers: [[String:Any]] = BungalowAppearance.Layer.allCases.filter { $0 != .footwear }.enumerated().map {
+      ["id":$0.element.rawValue,"firstIndex":3+$0.offset*3,"indexCount":3]
+    }
+    let variants: [[String:Any]] = [
+      ["id":"waistcoat","layer":"outerTop","firstIndex":15,"indexCount":3],
+      ["id":"denimShorts","layer":"outerBottom","firstIndex":18,"indexCount":3],
+    ]
+    func manifest(_ variants:[[String:Any]]) throws -> Data {
+      try JSONSerialization.data(withJSONObject:["version":1,"vertexCount":3,"indexCount":21,
+        "packSHA256":digest,"layers":layers,"variants":variants])
+    }
+    var player=try KavyaHomePlayer(data:binary)
+    try player.applyLayers(manifest(variants),pack:binary)
+    XCTAssertEqual(Set(player.parts.compactMap(\.variant)),Set(["waistcoat","denimShorts"]))
+    var overlap=variants
+    overlap[1]["firstIndex"] = 15
+    XCTAssertThrowsError(try player.applyLayers(manifest(overlap),pack:binary))
+    var unknown=variants
+    unknown[0]["id"] = "unknown"
+    XCTAssertThrowsError(try player.applyLayers(manifest(unknown),pack:binary))
+    var mismatch=variants
+    mismatch[0]["layer"] = "innerTop"
+    XCTAssertThrowsError(try player.applyLayers(manifest(mismatch),pack:binary))
+    XCTAssertFalse(BungalowAppearance.availableItems(for:.outerTop,variants:[]).contains { $0.variant == "waistcoat" })
+    XCTAssertTrue(BungalowAppearance.availableItems(for:.outerTop,variants:["waistcoat"]).contains { $0.variant == "waistcoat" })
+  }
+
   func testWardrobeActionsAreBoundedToStandingAndProximity() {
     var appearance = BungalowAppearance()
     XCTAssertTrue(appearance.perform(.toggle(.outerTop), atWardrobe: false, standing: true))

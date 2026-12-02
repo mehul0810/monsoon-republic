@@ -1,3 +1,4 @@
+import Foundation
 import AegisCore
 import Metal
 import MonsoonAssets
@@ -6,16 +7,31 @@ import XCTest
 @testable import MonsoonApplication
 
 final class BungalowHygieneVisualTests: XCTestCase {
-  func testToiletVisibilityDoesNotChangeWardrobeSelection() {
-    var appearance = BungalowAppearance()
-    XCTAssertTrue(appearance.perform(.toggle(.innerBottom),atWardrobe:true,standing:true))
-    let selected = appearance.selectedItem(for:.outerBottom).id
-    XCTAssertFalse(BungalowHygieneVisuals.shows(.innerBottom,selectedVisible:appearance.isVisible(.innerBottom),lowerLayersHidden:true))
-    XCTAssertFalse(BungalowHygieneVisuals.shows(.outerBottom,selectedVisible:appearance.isVisible(.outerBottom),lowerLayersHidden:true))
-    XCTAssertTrue(BungalowHygieneVisuals.shows(.outerTop,selectedVisible:appearance.isVisible(.outerTop),lowerLayersHidden:true))
-    XCTAssertFalse(BungalowHygieneVisuals.shows(.innerBottom,selectedVisible:appearance.isVisible(.innerBottom),lowerLayersHidden:false))
-    XCTAssertTrue(BungalowHygieneVisuals.shows(.outerBottom,selectedVisible:appearance.isVisible(.outerBottom),lowerLayersHidden:false))
-    XCTAssertEqual(appearance.selectedItem(for:.outerBottom).id,selected)
+  func testAuthoredBladderPosesRetainLowerGarmentsAroundTheKnees() throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["MONSOON_KAVYA_HOME"] != nil,
+                      "Requires the local authored character pack")
+    let player = try XCTUnwrap(KavyaHomePlayer.loadIfAvailable())
+    try XCTSkipUnless(player.clipNames.contains("reliefSquat") && player.clipNames.contains("reliefSeat"),
+                      "Requires the knee-height relief clips")
+    let idle = player.vertices(clip:"idle",time:0)
+    for clip in ["reliefSquat","reliefSeat"] {
+      let lowered = player.vertices(clip:clip,time:2.4)
+      let bottoms: Set<BungalowAppearance.Layer> = [.outerBottom,.innerBottom]
+      let parts = player.parts.filter { part in part.layer.map(bottoms.contains) ?? false }
+      XCTAssertGreaterThanOrEqual(parts.count,2)
+      for part in parts {
+        let vertices = Set(player.indices[part.range].map(Int.init))
+        let heights = vertices.map { lowered[$0].p.y }
+        let low = try XCTUnwrap(heights.min()), high = try XCTUnwrap(heights.max())
+        XCTAssertGreaterThan(low,0.19,clip)
+        XCTAssertLessThan(high,0.55,clip)
+        XCTAssertLessThan(high-low,0.18,clip)
+        XCTAssertGreaterThan(try XCTUnwrap(vertices.map { idle[$0].p.y }.max())-high,0.28,clip)
+      }
+      let peakIdle = try XCTUnwrap(idle.map { $0.p.y }.max())
+      let peakPose = try XCTUnwrap(lowered.map { $0.p.y }.max())
+      XCTAssertGreaterThan(peakIdle-peakPose,clip == "reliefSquat" ? 0.37 : 0.22)
+    }
   }
 
   func testWetnessFollowsTheSpecificLowerGarment() {

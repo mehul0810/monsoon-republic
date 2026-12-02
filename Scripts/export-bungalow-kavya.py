@@ -13,6 +13,7 @@ import hashlib
 import json
 import math
 import os
+import runpy
 import struct
 import sys
 import tempfile
@@ -23,7 +24,9 @@ import numpy as np
 from mathutils.bvhtree import BVHTree
 from mathutils import Vector
 
-MAX_VERTICES = 12_000
+RELIEF = runpy.run_path(os.path.join(os.path.dirname(__file__), 'bake-kavya-relief.py'))
+
+MAX_VERTICES = 16_000
 MAX_INDICES = 150_000
 FPS = 10
 OBJECTS = (
@@ -33,6 +36,8 @@ OBJECTS = (
     ('Bra', 700, 'innerTop'), ('Panties', 650, 'innerBottom'),
     ('Kavya Outfit - Top', 800, 'outerTop'), ('Kavya Outfit - Top hem', 150, 'outerTop'),
     ('Kavya Outfit - Shorts', 1_150, 'outerBottom'),
+    ('Tailored • ivory waistcoat', 1_000, 'variantWaistcoat'),
+    ('Denim shorts · rigged authoring source', 1_100, 'variantDenim'),
 )
 # ID, source action, last source frame (None = action end), playback seconds.
 CLIPS = (
@@ -64,6 +69,8 @@ CLIPS = (
     ('eatFood', 'Gestures | Reach Forward', None, 1.2),
     ('cookFood', 'Interactions | Place Object on Counter', None, 2.0),
     ('useToilet', 'Physical | Sit Down', None, 1.4),
+    ('reliefSeat', 'Physical | Sit Down', 65, 2.4),
+    ('reliefSquat', 'Physical | Squat', 40, 2.4),
     ('shower', 'Hygiene | Remove robe and bathe', 409, 2.0),
     ('swim', 'Locomotion | Walk', None, 1.25),
     ('dressLower', 'Hygiene | Indian squat toilet and wash hands', 60, 2.4),
@@ -79,6 +86,10 @@ CLIPS = (
     ('takeOuterBottom', 'Dressing | Remove Outer Bottom', None, 3.5),
     ('giveCup', 'Gestures | Reach Forward', None, 1.6),
     ('gripCup', 'Idle | Relaxed breathing', 25, 1.0),
+    ('bendForward', 'Idle | Relaxed breathing', 25, 1.5),
+    ('bendBackward', 'Idle | Relaxed breathing', 25, 1.5),
+    ('handsKnees', 'Physical | Squat', 40, 1.5),
+    ('bookReach', 'Physical | Squat', 40, 1.8),
 )
 
 # Cycle travel and planted fraction must match BungalowCharacterPerformance.
@@ -214,7 +225,15 @@ def build_lod(source, budget, role, graph, scene):
     if not armature:
         raise ValueError('Missing armature on ' + source.name)
     modifier = obj.modifiers.new('Authored deformation', 'ARMATURE')
-    modifier.object = armature
+    if role == 'variantDenim':
+        # The owner's authoring duplicate uses an equivalent Lucia rig. Bake
+        # its original shape with the active main-character animation rig.
+        world = obj.matrix_world.copy()
+        obj.parent = bpy.data.objects['Lucia']
+        obj.matrix_world = world
+        modifier.object = bpy.data.objects['Lucia']
+    else:
+        modifier.object = armature
     graph.update()
     return obj
 
@@ -550,6 +569,7 @@ def main():
         raise ValueError('vertex budget exceeded: ' + str(count))
     colors, indices = [], []
     layer_ranges = {}
+    variant_ranges = []
     skin_ranges = []
     offset = 0
     for obj, (_, _, role) in zip(objects,OBJECTS):
@@ -573,6 +593,11 @@ def main():
         else:
             for triangle in mesh.loop_triangles:
                 indices.extend(offset + vi for vi in triangle.vertices)
+        if role in {'variantWaistcoat','variantDenim'}:
+            variant_id, variant_layer = (('waistcoat','outerTop') if role == 'variantWaistcoat'
+                                          else ('denimShorts','outerBottom'))
+            variant_ranges.append({'id':variant_id,'layer':variant_layer,'firstIndex':first_index,
+                                   'indexCount':len(indices)-first_index})
         if role in {'innerTop','innerBottom','outerTop','outerBottom','footwear'}:
             if role not in layer_ranges:
                 layer_ranges[role] = {'id':role,'firstIndex':first_index,'indexCount':0}
@@ -582,10 +607,25 @@ def main():
         raise ValueError('index budget exceeded or invalid')
     graph.update()
     initial = [vertex_arrays(o, graph)[0] for o in objects]
+    body_relief_faces = [tuple(triangle.vertices) for triangle in objects[0].data.loop_triangles]
+    lower_relief_faces = {
+        index: np.asarray([triangle.vertices[:] for triangle in obj.data.loop_triangles], dtype=np.int32)
+        for index, (obj, (_, _, role)) in enumerate(zip(objects, OBJECTS))
+        if role in {'outerBottom', 'innerBottom', 'variantDenim'}
+    }
     clearances = {6:(0.004,0.008), 7:(0.004,0.008),
                   8:(0.018,0.030), 9:(0.018,0.030), 10:(0.026,0.045)}
     bindings = {index:fitted_top_binding(objects[0],initial[0],initial[index],*clearance)
                 for index,clearance in clearances.items()}
+    # Keep the authored denim silhouette and seams, while fitting the small
+    # central fly region clear of the body and underlying briefs. Fade the
+    # correction at its boundary so it does not make a hard crease.
+    denim_index = next(i for i, (_, _, role) in enumerate(OBJECTS) if role == 'variantDenim')
+    denim_rest = initial[denim_index]
+    denim_fly_weight = (np.clip((0.10-np.abs(denim_rest[:,0]))/0.035,0,1)
+                        * np.clip((1.07-denim_rest[:,2])/0.07,0,1)
+                        * np.clip((-denim_rest[:,1]-0.025)/0.04,0,1))
+    denim_fly_binding = fitted_top_binding(objects[0],initial[0],denim_rest,0.025,0.045)
     hem_selections = []
     for index in (8,9,10):
         height = initial[index][:,2]
@@ -594,16 +634,19 @@ def main():
         start = sum(len(obj.data.vertices) for obj in objects[:index])
         hem_selections.append((local+start,weight[local]))
     points = np.concatenate(initial)
-    floor = float(np.min(points[:,2]))
-    center = np.array([(points[:,0].min()+points[:,0].max())/2,
-                       (points[:,1].min()+points[:,1].max())/2, floor], dtype=np.float32)
+    # Alternate clothing must not change the character's base origin.
+    body_points = np.concatenate([positions for positions,(_,_,role) in zip(initial,OBJECTS)
+                                  if not role.startswith('variant')])
+    floor = float(np.min(body_points[:,2]))
+    center = np.array([(body_points[:,0].min()+body_points[:,0].max())/2,
+                       (body_points[:,1].min()+body_points[:,1].max())/2, floor], dtype=np.float32)
     initial_hip = np.asarray(rig.pose.bones['hip'].matrix.translation, dtype=np.float32)
     # Local rest-space weights are shared by body and clothes; smooth falloff
     # keeps seams coherent and excludes hair, eyes, footwear and jewellery.
     rest_local = (points-center)[:,[0,2,1]] * np.array([1,1,-1],dtype=np.float32)
     hip_local = (initial_hip-center)[[0,2,1]] * np.array([1,1,-1],dtype=np.float32)
     eligible = np.concatenate([np.full(len(o.data.vertices), role in
-        {'body','innerTop','innerBottom','outerTop','outerBottom'}) for o,(_,_,role) in zip(objects,OBJECTS)])
+        {'body','innerTop','innerBottom','outerTop','outerBottom','variantWaistcoat','variantDenim'}) for o,(_,_,role) in zip(objects,OBJECTS)])
     soft_weights = []
     for height, width, vertical in [(hip_local[1]+0.40,0.22,0.15),(hip_local[1]-0.09,0.17,0.13)]:
         field = np.exp(-0.5*((rest_local[:,0]/width)**2 + ((rest_local[:,1]-height)/vertical)**2))
@@ -651,6 +694,14 @@ def main():
                     lower = progress if name == 'dressLower' else max(0.0,(progress-0.4)/0.6)
                     # Reuse the owner's authored shallow squat and return.
                     frame = float(np.interp(lower,[0,0.22,0.48,0.65,0.82,1],[1,20,52,100,40,1]))
+                if name in {'reliefSeat','reliefSquat'}:
+                    frame = RELIEF['source_frame'](name, progress)
+                if name == 'handsKnees':
+                    eased = progress*progress*(3-2*progress)
+                    frame = 1 + 39*eased
+                if name == 'bookReach':
+                    envelope = math.sin(math.pi*progress)**2
+                    frame = 1 + 34*envelope
                 if name == 'giveCup':
                     # Ease forward, hold for a visible exchange at 0.7–1.0 s,
                     # then return to the original reach action's end pose.
@@ -658,6 +709,8 @@ def main():
                 whole = int(math.floor(frame))
                 scene.frame_set(whole,subframe=float(frame-whole))
                 progress = frame_index / (frames-1)
+                if name in {'reliefSeat','reliefSquat'}:
+                    RELIEF['pose_relief'](name, progress, rig, graph)
                 if name == 'faceSmile':
                     smile = math.sin(math.pi*progress)**2
                     for suffix in ('L','R'):
@@ -755,6 +808,46 @@ def main():
                         attention = min(1.0,progress*5) * (1.0 if name == 'gripCup' else min(1.0,(1-progress)*5))
                         rig.pose.bones['gaze'].location.x -= 0.015*attention
                         rig.pose.bones['gaze'].location.z -= 0.012*attention
+                if name in {'bendForward','bendBackward','handsKnees','bookReach'}:
+                    eased = progress*progress*(3-2*progress)
+                    if name == 'bookReach': eased = math.sin(math.pi*progress)**2
+                    angle = {'bendForward':math.pi/2, 'bendBackward':-math.pi/6,
+                             'handsKnees':1.35, 'bookReach':1.20}[name]
+                    if name == 'handsKnees':
+                        hip = rig.pose.bones['hip']
+                        matrix = hip.matrix.copy()
+                        matrix.translation.z -= 0.29*eased
+                        hip.matrix = matrix
+                        for side,sign in [('L',1),('R',-1)]:
+                            foot = rig.pose.bones['foot.ik.'+side]
+                            matrix = foot.matrix.copy()
+                            matrix.translation = matrix.translation.lerp(Vector((sign*0.14,0.34,0.04)),eased)
+                            foot.matrix = matrix
+                            pole = rig.pose.bones['knee.pt.ik.'+side]
+                            matrix = pole.matrix.copy()
+                            matrix.translation = matrix.translation.lerp(Vector((-sign*0.22,-0.48,0.08)),eased)
+                            pole.matrix = matrix
+                    rig.pose.bones['spine'].rotation_euler.x += angle*eased
+                    graph.update()
+                    for side,sign in [('L',1),('R',-1)]:
+                        if name == 'bookReach' and side == 'L': continue
+                        hand = rig.pose.bones['hand.ik.'+side]
+                        matrix = hand.matrix.copy()
+                        if name == 'bendForward': target = Vector((sign*0.24,-0.48,0.70))
+                        elif name == 'bendBackward': target = Vector((sign*0.29,0.07,0.99))
+                        elif name == 'handsKnees': target = Vector((sign*0.23,-0.48,0.05))
+                        else: target = Vector((-0.03,-0.55,0.45))
+                        matrix.translation = matrix.translation.lerp(target,eased)
+                        hand.matrix = matrix
+                        if name == 'bookReach':
+                            # Open while approaching, close around the book at
+                            # contact, then keep the grasp as the arm returns.
+                            # Reverse playback releases at the tabletop.
+                            grip = float(np.interp(progress,[0,0.28,0.45,0.53,1],[0,0,0.48,0.60,0.60]))
+                            hand.rotation_euler.x += 0.22*eased
+                            hand.rotation_euler.z -= 0.14*eased
+                            rig.pose.bones['fingers.R'].rotation_euler.x += grip
+                            rig.pose.bones['thumb.R'].rotation_euler.x += 0.35*grip
                 if name in {'jumpHigh','stretch'}:
                     # Add a smooth arm reach and, for the high jump, a modest
                     # knee tuck to the existing authored pose. The controller
@@ -852,6 +945,18 @@ def main():
                 data = [vertex_arrays(o, graph) for o in objects]
                 for garment_index,binding in bindings.items():
                     data[garment_index] = fit_top(data[0][0],data[0][1],binding)
+                denim_positions, denim_normals = data[denim_index]
+                fitted_positions, _ = fit_top(data[0][0],data[0][1],denim_fly_binding)
+                blend = denim_fly_weight[:,None]
+                data[denim_index] = (denim_positions*(1-blend) + fitted_positions*blend,
+                                     denim_normals)
+                if name in {'reliefSeat','reliefSquat'}:
+                    surface = RELIEF['knee_surface'](data[0][0], body_relief_faces) if progress > 0.58 else None
+                    for index, faces in lower_relief_faces.items():
+                        original, normal = data[index]
+                        data[index] = RELIEF['gather_at_knees'](
+                            progress, rig, initial[index], original, normal, faces, surface,
+                            inner=OBJECTS[index][2] == 'innerBottom')
                 if any(len(p) != len(o.data.vertices) for o,(p,n) in zip(objects,data)):
                     raise ValueError('Topology changed during ' + name)
                 p = np.concatenate([d[0] for d in data])
@@ -899,7 +1004,7 @@ def main():
                 'idle','walk','jog','run','sprint','jump','jumpHigh','stretch','reach'
             } else 0.0
             max_hem = bake_hem_springs(samples,hem_selections,seconds,cyclic)
-            if name in {'idle','walk','reach','pushDoor','pullDoor','giveCup','gripCup',
+            if name in {'idle','walk','jog','run','sprint','back','left','right','crouch','squat','jump','jumpHigh','bookReach','reach','pushDoor','pullDoor','giveCup','gripCup',
                         'eatFood','cookFood','washDishes','dressLower','dressAll',
                         'putInnerTop','takeInnerTop','putOuterTop','takeOuterTop',
                         'putInnerBottom','takeInnerBottom','putOuterBottom','takeOuterBottom'}:
@@ -926,7 +1031,7 @@ def main():
     sidecar = {'version':1,'vertexCount':count,'indexCount':len(indices),
                'packSHA256':digest,'layers':[layer_ranges[key] for key in
                                               ('innerTop','innerBottom','outerTop','outerBottom','footwear')],
-               'handTracks':hand_tracks,
+               'variants':variant_ranges,'handTracks':hand_tracks,
                'skin':{'sha256':skin_digest,'vertexCount':len(objects[0].data.vertices),
                        'size':1024,'ranges':skin_ranges}}
     # Keep the hash-bound sidecar within the same limit enforced by the

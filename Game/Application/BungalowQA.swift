@@ -222,19 +222,32 @@ enum BungalowQA {
         for _ in 0..<45 { emergency.advance(StreetSimulation.fixedStep) }
         guard emergency.hygieneGarmentProgress(.outerBottom) > 0,
               emergency.hygieneFluidOutput == 0 else { throw Failure.hygiene("outer garment stage") }
-        try frame(emergency,"hygiene-outer-removal",view:hygieneView)
+        try frame(emergency,"hygiene-outer-lowering",view:hygieneView)
         for _ in 0..<65 { emergency.advance(StreetSimulation.fixedStep) }
         guard emergency.hygieneGarmentProgress(.innerBottom) > 0 else { throw Failure.hygiene("inner garment stage") }
-        try frame(emergency,"hygiene-inner-removal",view:hygieneView)
+        try frame(emergency,"hygiene-inner-lowering",view:hygieneView)
         for _ in 0..<50 { emergency.advance(StreetSimulation.fixedStep) }
-        guard emergency.hygieneLowerLayersHidden, emergency.hygieneFluidOutput > 0 else { throw Failure.hygiene("relief output") }
+        guard emergency.reliefLayersAtKnees, emergency.hygienePlacedGarments.isEmpty,
+              emergency.hygieneFluidOutput > 0 else { throw Failure.hygiene("relief output") }
         try frame(emergency,"hygiene-emergency-relief",view:hygieneView)
         for _ in 0..<270 { emergency.advance(StreetSimulation.fixedStep) }
-        guard !emergency.hygieneLowerLayersHidden, emergency.hygiene.urge < 0.01,
+        guard !emergency.reliefLayersAtKnees, emergency.hygiene.urge < 0.01,
               emergency.hygiene.puddles.count == 1, !emergency.hygiene.isWornWet(emergency.homeAppearance)
         else { throw Failure.hygiene("emergency relief finish") }
         try frame(emergency,"hygiene-relief-complete",view:hygieneView)
-
+      }
+      if clips.contains("useToilet") {
+        var toilet = hygieneScene(urge:0.8)
+        face(.toilet,from:HomeAction.useToilet.stance,in:&toilet)
+        try hygieneStart(.useToilet,in:&toilet)
+        for _ in 0..<150 { toilet.advance(StreetSimulation.fixedStep) }
+        guard toilet.reliefLayersAtKnees, toilet.hygienePlacedGarments.isEmpty,
+              toilet.hygieneFluidOutput > 0 else { throw Failure.hygiene("toilet knee-height clothing") }
+        let view = fixtureViews.first(where: { $0.fixture == .toilet })!.view
+        try frame(toilet,"hygiene-toilet-knee-height",view:view)
+        for _ in 0..<270 { toilet.advance(StreetSimulation.fixedStep) }
+        guard toilet.activeHomeAction == nil, toilet.hygiene.puddles.isEmpty
+        else { throw Failure.hygiene("toilet routine restoration") }
       }
       if clips.contains("shower") {
         var shower = hygieneScene(urge:0.4)
@@ -457,6 +470,40 @@ enum BungalowQA {
         guard stretch.homePerformance.clip == .idle else { throw Failure.character("stretch recovery") }
       }
 
+      let poseClips = BungalowStationaryPose.clipIDs.filter(renderer.supportsHomeClip)
+      if poseClips.count == BungalowStationaryPose.Kind.allCases.count {
+        for kind in BungalowStationaryPose.Kind.allCases {
+          var posing = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+          posing.scene.player.position = [38,-20]
+          posing.facing = .pi / 2; posing.yaw = .pi / 2
+          var controls = BungalowKeyControls(clips:Set(poseClips),layers:[],expressions:[])
+          guard !controls.press(kind.key,in:&posing) else { throw Failure.character("pose key") }
+          posing.input.key(kind.key,pressed:true)
+          posing.advance(StreetSimulation.fixedStep)
+          posing.input.key(kind.key,pressed:false)
+          let p = posing.scene.player.position
+          let eye = V3(p.x+0.25,1.12,p.y+2.5)
+          let target = V3(p.x,kind == .handsKnees ? 0.48 : 0.83,p.y)
+          for _ in 0..<44 { posing.advance(StreetSimulation.fixedStep) }
+          try capture(posing,kind.rawValue,"pose-"+kind.rawValue+"-enter",eye,target)
+          for _ in 0..<60 { posing.advance(StreetSimulation.fixedStep) }
+          try capture(posing,kind.rawValue,"pose-"+kind.rawValue+"-held",eye,target)
+          if kind == .handsKnees {
+            try capture(posing,kind.rawValue,"pose-handsKnees-front",V3(p.x+2.0,0.95,p.y+0.35),
+                        V3(p.x+0.25,0.42,p.y))
+          }
+          guard posing.stationaryPose.progress == 1 else { throw Failure.character("pose hold") }
+          guard !controls.press(kind.key,in:&posing) else { throw Failure.character("pose reversal key") }
+          posing.input.key(kind.key,pressed:true)
+          posing.advance(StreetSimulation.fixedStep)
+          posing.input.key(kind.key,pressed:false)
+          for _ in 0..<44 { posing.advance(StreetSimulation.fixedStep) }
+          try capture(posing,kind.rawValue,"pose-"+kind.rawValue+"-return",eye,target)
+          for _ in 0..<60 { posing.advance(StreetSimulation.fixedStep) }
+          guard posing.stationaryPose.isNeutral else { throw Failure.character("pose standing") }
+        }
+      }
+
       let sink = BungalowActivities.Fixture.basin
       face(sink,from:[53.65,6.11],in:&player)
       player.advance(StreetSimulation.fixedStep)
@@ -479,10 +526,11 @@ enum BungalowQA {
 
     let clips = Set(HomeAction.allCases.compactMap { $0.clip?.rawValue }.filter(renderer.supportsHomeClip))
       .union(BungalowWardrobeDressing.clipIDs.filter(renderer.supportsHomeClip))
+      .union(renderer.supportsHomeBookPickup ? ["bookReach"] : [])
     let layers = BungalowAppearance.Layer.allCases.filter(renderer.supportsHomeLayer)
     let expressions = Set(BungalowAppearance.Expression.allCases.filter(renderer.supportsHomeExpression))
     func controls() -> BungalowKeyControls {
-      BungalowKeyControls(clips:clips,layers:layers,expressions:expressions)
+      BungalowKeyControls(clips:clips,layers:layers,expressions:expressions,variants:renderer.supportedHomeVariants)
     }
     if !layers.isEmpty {
       var style = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
@@ -500,7 +548,7 @@ enum BungalowQA {
       }
       func styles(_ layer: BungalowAppearance.Layer, prefix: String,
                   keys: BungalowKeyControls, player: QuarterSession) throws {
-        let items = BungalowAppearance.items(for:layer)
+        let items = BungalowAppearance.availableItems(for:layer,variants:keys.variants)
         guard items.count > 1 else { return }
         var copy = player
         var preview = keys
@@ -614,7 +662,9 @@ enum BungalowQA {
       case .exit,.emergencyRelief: continue
       }
       try frame(resident,"routine-" + action.rawValue,view:.init(eye:camera,target:focus))
-      guard renderer.sampledHomeClip == clip.rawValue else { throw Failure.character(clip.rawValue) }
+      let expectedClip = resident.hygieneReliefPlayback.flatMap { renderer.supportsHomeClip($0.name) ? $0.name : nil }
+        ?? clip.rawValue
+      guard renderer.sampledHomeClip == expectedClip else { throw Failure.character(expectedClip) }
 
       if action == .cookFood || action == .washDishes {
         let faceTarget = V3(point.x,1.55,point.y-0.06) + resident.homePoseOffset
@@ -644,6 +694,30 @@ enum BungalowQA {
     }
     try hygienePass()
     try teaVisit { resident, name, camera in try frame(resident,name,view:camera) }
+    if renderer.supportsHomeBookPickup {
+      var reader = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+      reader.scene.player.position = BungalowPickup.stance
+      reader.yaw = -.pi/2
+      reader.facing = reader.yaw
+      reader.scene.player.heading = reader.yaw
+      var keys = controls()
+      let view = QuarterViewpoint(eye:[46.48,1.49,-3.82],target:[45.23,0.79,-5.02])
+      try frame(reader,"book-on-table",view:view)
+      guard keys.prompts(in:reader).contains(where: { $0.key == BungalowKeyControls.bookKey && $0.label == "Pick up book" }),
+            keys.press(BungalowKeyControls.bookKey,in:&reader) else { throw Failure.character("book pickup") }
+      for _ in 0..<53 { reader.advance(StreetSimulation.fixedStep) }
+      try frame(reader,"book-pickup-before-contact",view:view)
+      for _ in 0..<3 { reader.advance(StreetSimulation.fixedStep) }
+      guard reader.bungalowPickup.held else { throw Failure.character("book contact") }
+      try frame(reader,"book-pickup-contact",view:view)
+      for _ in 0..<65 { reader.advance(StreetSimulation.fixedStep) }
+      try frame(reader,"book-held",view:view)
+      guard keys.prompts(in:reader).contains(where: { $0.label == "Put book down" }),
+            keys.press(BungalowKeyControls.bookKey,in:&reader) else { throw Failure.character("book placement") }
+      for _ in 0..<56 { reader.advance(StreetSimulation.fixedStep) }
+      guard !reader.bungalowPickup.held else { throw Failure.character("book placement contact") }
+      try frame(reader,"book-putdown-contact",view:view)
+    }
     var neighbor = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
     let npc = neighbor.bungalowNeighbors.people[0]
     neighbor.scene.player.position = npc.position + [1,0]

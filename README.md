@@ -21,13 +21,15 @@ The HUD shows available keys when Kavya is within reach. **E** starts the primar
 
 Beside the bed, press **E** to sit or **Q** to sleep. Beside the sofa, **E** sits and **Q** takes the relaxed corner seat. At the pool, **E** enters, **WASD** swims, and **E** returns Kavya to the entry side. **E** also finishes other routines.
 
-Use **WASD** to walk. While moving, hold **L** to jog, **Option** to run or **Shift** to sprint. **Space** hops and **Shift+Space** makes a higher jump with a knee tuck. Press **J** for a standing stretch. Moving ends the stretch.
+Use **WASD** to walk. While moving, hold **L** to jog, **Option** to run or **Shift** to sprint. **Space** hops and **Shift+Space** makes a higher jump with a knee tuck. Press **J** for a standing stretch. With the authored character pack, **6** bends forward, **7** bends backward, and **8** lowers Kavya onto her hands and knees. Press the same key again or move to return to standing.
 
 The bladder meter rises one percentage point every five seconds while walking or resting, and every second while running or sprinting. Press **E** at the toilet at any urge level. From **20%**, **T** starts relief elsewhere or queues it after leaving the current activity. Above **50%**, a pale yellow stream increases with the starting urge. At **100%**, an accident wets the ground and any worn bottoms. **K** cleans a nearby wet spot and **Y** at the wardrobe changes wet items for dry ones.
 
-Kavya sets aside worn bottoms for a toilet routine and removes her worn layers before turning on the shower. The local character pack supplies the dressing poses and hand tracks. Clothing moves with a damped waist-and-hem model and switches to folded items beside her. The sequence reverses when she dresses again. Hand contact and cloth collision are approximate.
+Kavya lowers her worn bottom layers to knee height to use the toilet or crouch for bladder relief. Both layers come back up as she stands. During a shower she sets worn layers aside and restores them afterward. The local character pack supplies the poses, fabric motion and tracked hand positions.
 
 Idris, Elena and Mahesh each walk their own route near the road. Approach a neighbor, face them and press **E** to talk. After three conversations with the same person, **I** invites them into the bungalow. Visitors use the front entrance, find a seat on the living room sofa when the path is clear, and stand to greet Kavya over tea. Outdoors they adjust their rain layer and pick up their pace as the rain intensifies.
+
+Face the book from the east side of the living room coffee table and press **N** to pick it up. Return to the same spot and press **N** to put it down.
 
 To host a guest, face them inside and press **B** to offer tea. The same key picks optional mint from the front planter, fills the kettle at the kitchen tap, and starts it at the hob. When the tea is ready, collect it and bring the tray back to your guest. Their reply depends on who is visiting and what you brewed. **Space** or **Esc** skips the welcome or handoff scene. To make a cup for yourself, start at the sink. Press **U** when “Put tea away” appears to cancel preparation, or clean up at the sink after drinking to start again.
 
@@ -40,7 +42,7 @@ To host a guest, face them inside and press **B** to offer tea. The same key pic
 | En-suite | Use or flush the toilet, wash hands at the basin, and take a shower |
 | Backyard | Enter the pool, swim, and climb out |
 
-Face the bedroom wardrobe and press **E** to change clothes. Keys **1–5** remove or put back individual layers. **↑/↓** select a layer and **←/→** cycle through its available styles. **Esc** returns to play. Kavya sets aside her shoes when sleeping, showering or swimming. The original collection includes three fabric and colour combinations per clothing cut. [Hunkemöller cotton camisole](https://www.hunkemoller.co.uk/cotton-cami-green-205136.html) · [Hunkemöller loungewear](https://www.hunkemoller.co.uk/loungewear/lounge-pants)
+Face the bedroom wardrobe and press **E** to change clothes. Keys **1–5** remove or put back individual layers. **↑/↓** select a layer and **←/→** cycle through its available styles. **Esc** returns to play. Kavya sets aside her shoes when sleeping, showering or swimming. The wardrobe includes distinct knit and woven finishes. The authored character pack adds a tailored waistcoat and denim shorts with their own meshes. [Hunkemöller cotton camisole](https://www.hunkemoller.co.uk/cotton-cami-green-205136.html) · [Hunkemöller loungewear](https://www.hunkemoller.co.uk/loungewear/lounge-pants)
 
 Press **F** while standing to preview Kavya’s neutral expression, smile, blink and glance using **1–4**. The local Blender pack supplies her eyes, animated body, fitted garments, and the original face and body colour and bump maps. Baked damped springs add up to 8 mm of secondary motion at the outer hems. Hanging garments use a separate cloth simulation. The regional route is available with `--full-world`.
 

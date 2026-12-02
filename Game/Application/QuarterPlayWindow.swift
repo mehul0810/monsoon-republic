@@ -210,9 +210,12 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     if replay == nil, KavyaBungalow.isLayout(view.session.layout) {
       view.homeKeys = BungalowKeyControls(
         clips:Set(HomeAction.allCases.compactMap { $0.clip?.rawValue }.filter(renderer.supportsHomeClip))
-          .union(BungalowWardrobeDressing.clipIDs.filter(renderer.supportsHomeClip)),
+          .union(BungalowWardrobeDressing.clipIDs.filter(renderer.supportsHomeClip))
+          .union(BungalowStationaryPose.clipIDs.filter(renderer.supportsHomeClip))
+          .union(renderer.supportsHomeBookPickup ? ["bookReach"] : []),
         layers:BungalowAppearance.Layer.allCases.filter(renderer.supportsHomeLayer),
-        expressions:Set(BungalowAppearance.Expression.allCases.filter(renderer.supportsHomeExpression)))
+        expressions:Set(BungalowAppearance.Expression.allCases.filter(renderer.supportsHomeExpression)),
+        variants:renderer.supportedHomeVariants)
       appearanceBackdrop.material = .hudWindow
       appearanceBackdrop.blendingMode = .withinWindow
       appearanceBackdrop.state = .active
@@ -441,7 +444,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       s.scene.driving
       ? "\(s.scene.speed < -0.03 ? "R · " : "")\(Int((abs(s.scene.speed)*3.6).rounded())) km/h · W accelerate · S brake / reverse · A D steer"
       : "WASD move · " + (KavyaBungalow.isLayout(s.layout) ? "Hold L to jog · " : "") + "Option run · Shift sprint · C / Ctrl crouch · Z squat · "
-        + (KavyaBungalow.isLayout(s.layout) ? "Space hop · Shift+Space high jump · J stretch" : "Space jump") + " · V view"
+        + (KavyaBungalow.isLayout(s.layout) ? "Space hop · Shift+Space high jump · J stretch · 6 bend · 7 backbend · 8 hands/knees" : "Space jump") + " · V view"
         + (PhotoCastPreview.enabled ? " · Hold P phone" : "")
     let visitingCounter =
       !s.scene.driving && objective.stage == .driveToMarker

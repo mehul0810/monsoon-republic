@@ -5,7 +5,7 @@ import simd
 struct BungalowCharacterPerformance {
   enum Clip: String {
     case idle, walk, jog, run, sprint, back, left, right
-    case crouch, squat, jump, jumpHigh, stretch, pushDoor, pullDoor, reach, washHands
+    case crouch, squat, jump, jumpHigh, stretch, bendForward, bendBackward, handsKnees, bookReach, pushDoor, pullDoor, reach, washHands
     case sitSofa, sitSofaRelaxed, sitBed, sleepBed, washDishes, eatFood
     case cookFood, useToilet, shower, swim, giveCup
   }
@@ -52,6 +52,15 @@ struct BungalowCharacterPerformance {
     let direction = room.swing * (opening ? 1 : -1)
     begin(playerSide * direction > 0 ? .pullDoor : .pushDoor,
           duration: BungalowDoors.duration, door: room)
+  }
+
+  mutating func sampleStationary(_ pose: BungalowStationaryPose) {
+    guard let active = pose.active else { return }
+    cancelAction()
+    household = nil
+    gaitSource = nil
+    clip = active.clip
+    time = pose.progress * BungalowStationaryPose.duration
   }
 
   mutating func beginStretch() {

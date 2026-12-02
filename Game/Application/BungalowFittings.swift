@@ -3,6 +3,7 @@ import simd
 /// Small immutable meshes for interactive objects. Held props and the
 /// sliding wardrobe panel use local coordinates.
 enum BungalowFitting: CaseIterable {
+  case book
   case screen, pan, heat, rawEgg, cookedEgg, runner, foldedRunner, wardrobePanel
   case kitchenWater, basinWater, showerWater, toiletWater, reliefWater, garmentPile, restingShoes
   case dishPlate, dishUtensil, heldPlate, sponge, mealPlate, mealSpoon, handSpoon, spatula, handSpatula
@@ -33,6 +34,10 @@ enum BungalowFitting: CaseIterable {
     }
 
     switch self {
+    case .book:
+      kit.bungalowRoundedBox([0,0,0], [0.32,0.025,0.22], radius:0.008,
+                             finish:.painted, color:[0.20,0.26,0.25])
+      kit.box([0,0.016,0], [0.29,0.006,0.19], .painted, [0.84,0.81,0.72])
     case .screen:
       kit.quad([48.82,0.83,-0.803],[46.98,0.83,-0.803],
                [46.98,1.83,-0.803],[48.82,1.83,-0.803],.bungalowScreen,[1,1,1])

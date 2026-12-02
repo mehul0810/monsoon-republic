@@ -10,6 +10,7 @@ struct BungalowKeyControls {
     case tea
     case putAwayTea
     case skipVisit
+    case book
     case wardrobe
     case cleanWetSpot
     case changeWetClothes
@@ -26,6 +27,7 @@ struct BungalowKeyControls {
       case 14: "E"
       case 12: "Q"
       case BungalowKeyControls.teaKey: "B"
+      case BungalowKeyControls.bookKey: "N"
       case BungalowKeyControls.putAwayKey: "U"
       case 49: "Space"
       case BungalowKeyControls.emergencyKey: "T"
@@ -40,6 +42,7 @@ struct BungalowKeyControls {
   let clips: Set<String>
   let layers: [BungalowAppearance.Layer]
   let expressions: Set<BungalowAppearance.Expression>
+  var variants: Set<String> = []
   private(set) var preview: BungalowPreview?
   private(set) var layerIndex = 0
   private(set) var showsHelp = false
@@ -49,6 +52,7 @@ struct BungalowKeyControls {
   private(set) var skippedWith: UInt16? = nil
   static let putAwayKey: UInt16 = 32
   static let teaKey: UInt16 = 11
+  static let bookKey: UInt16 = 45
   static let inviteKey: UInt16 = 34
   static let numberKeys: [UInt16] = [18,19,20,21,23]
 
@@ -114,6 +118,9 @@ struct BungalowKeyControls {
         prompts.append(Prompt(key:Self.teaKey,label:action.label,command:.tea))
       }
     }
+    if clips.contains("bookReach"), session.canHandleBook {
+      prompts.append(Prompt(key:Self.bookKey,label:session.bungalowPickup.held ? "Put book down" : "Pick up book",command:.book))
+    }
     if let emergency {
       prompts.append(Prompt(key:Self.emergencyKey,label:emergency.title,command:.routine(emergency.id)))
     }
@@ -166,6 +173,8 @@ struct BungalowKeyControls {
       default: return true
       }
     }
+    if preview == nil, let pose = BungalowStationaryPose.Kind.allCases.first(where:{ $0.key == key }),
+       !clips.contains(pose.rawValue) { return true }
     if key == 4 {
       if !repeated { showsHelp.toggle() }
       return true
@@ -196,7 +205,7 @@ struct BungalowKeyControls {
       }
       return true
     }
-    guard [14,12,5,Self.cleanupKey,Self.dryClothesKey,Self.inviteKey,Self.teaKey,Self.putAwayKey].contains(key) else { return false }
+    guard [14,12,5,Self.cleanupKey,Self.dryClothesKey,Self.inviteKey,Self.teaKey,Self.putAwayKey,Self.bookKey].contains(key) else { return false }
     guard let prompt = prompts(in:session).first(where: { $0.key == key }) else {
       // Q still turns the camera when there is no alternate action in reach.
       return key != 12
@@ -214,6 +223,8 @@ struct BungalowKeyControls {
       session.putTeaAway()
     case .skipVisit:
       session.skipVisitShot()
+    case .book:
+      session.handleBook()
     case .cleanWetSpot:
       session.cleanNearestPuddle()
     case .changeWetClothes:
@@ -241,7 +252,7 @@ struct BungalowKeyControls {
         layerIndex = (layerIndex + layers.count + (key == 125 ? 1 : -1)) % layers.count
       } else if key == 123 || key == 124 {
         let layer = layers[layerIndex]
-        let items = BungalowAppearance.items(for:layer)
+        let items = BungalowAppearance.availableItems(for:layer,variants:variants)
         let worn = session.homeAppearance.selectedItem(for:layer)
         if let index = items.firstIndex(where: { $0.id == worn.id }) {
           let next = (index + items.count + (key == 124 ? 1 : -1)) % items.count
@@ -259,6 +270,7 @@ struct BungalowKeyControls {
 
 extension QuarterSession {
   var teaObjective: String? {
+    if bungalowPickup.held { return "Return the book to the coffee table to free your hands" }
     switch visitTea.stage {
     case .idle:
       if visitTea.mintCollected { return "Garden mint picked · Fill the kettle at the kitchen sink" }
@@ -281,7 +293,7 @@ extension QuarterSession {
   }
 
   var canStyleAtHome: Bool {
-    KavyaBungalow.isLayout(layout) && activeHomeAction == nil && homePerformance.clip == .idle &&
+    KavyaBungalow.isLayout(layout) && !bungalowPickup.held && !bungalowPickup.changing && activeHomeAction == nil && homePerformance.clip == .idle &&
       !scene.driving && jumpHeight == 0 && crouch < 0.05 && squat < 0.05 && !input.crouch && !input.squat
   }
 

@@ -77,7 +77,7 @@ if [[ -n "$home_pack" ]]; then
             echo "The Kavya skin textures need their matching manifest and payload." >&2; exit 2;
         }
         skin_vertices=$(plutil -extract skin.vertexCount raw -o - "$home_layers")
-        [[ "$skin_vertices" =~ ^[1-9][0-9]{0,4}$ && "$skin_vertices" -le 12000 &&
+        [[ "$skin_vertices" =~ ^[1-9][0-9]{0,4}$ && "$skin_vertices" -le 16000 &&
            "$(plutil -extract skin.size raw -o - "$home_layers")" == 1024 &&
            "$(stat -f %z "$home_skin")" -eq $((20 + 8 * skin_vertices + 4 * 1024 * 1024 * 4)) &&
            "$(head -c 8 "$home_skin")" == KAVSKN01 ]] || {

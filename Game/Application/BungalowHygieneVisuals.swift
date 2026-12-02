@@ -2,10 +2,6 @@ import MonsoonWorld
 import simd
 
 enum BungalowHygieneVisuals {
-  static func shows(_ layer: BungalowAppearance.Layer, selectedVisible: Bool, lowerLayersHidden: Bool) -> Bool {
-    selectedVisible && !(lowerLayersHidden && (layer == .innerBottom || layer == .outerBottom))
-  }
-
   static func isWet(_ layer: BungalowAppearance.Layer, itemID: String, wetItemIDs: Set<String>) -> Bool {
     (layer == .innerBottom || layer == .outerBottom) && wetItemIDs.contains(itemID)
   }

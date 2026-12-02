@@ -180,7 +180,9 @@ struct QuarterViewpoint {
       let progress = length > 0 ? min(1, simd_length(s.homePoseOffset) / length) : 0
       switch routine {
       case .sleepBed: lookTarget.y -= 0.34 * progress
-      case .sitBed, .sitSofa, .sitSofaRelaxed, .useToilet: lookTarget.y -= 0.20 * progress
+      case .sitBed, .sitSofa, .sitSofaRelaxed: lookTarget.y -= 0.20 * progress
+      case .useToilet: lookTarget.y -= 0.20 * (s.hygieneReliefPlayback?.time ?? 0) / 2.4
+      case .emergencyRelief: lookTarget.y -= 0.38 * (s.hygieneReliefPlayback?.time ?? 0) / 2.4
       default: break
       }
     }
@@ -274,7 +276,18 @@ final class QuarterPlayRenderer {
   private(set) var sampledHomeFaceClip: String?
   private(set) var sampledHomeGaitClip: String?
   func supportsHomeClip(_ name: String) -> Bool { homeClips[name] != nil }
+  var supportsHomeBookPickup: Bool {
+    guard let player = homePlayer else { return false }
+    let required = ["bookReach","gripCup","idle","walk","jog","run","sprint","back","left","right","crouch","squat","jump","jumpHigh"]
+    return required.allSatisfy { name in
+      guard homeClips[name] != nil, let sample = player.sample(clip:name,time:0), sample.clip == name else { return false }
+      return player.handPosition(for:sample,right:true) != nil
+    }
+  }
   var supportsHomeWardrobe: Bool { homePlayer?.parts.contains(where: { $0.layer != nil }) ?? false }
+  var supportedHomeVariants: Set<String> {
+    Set(homePlayer?.parts.compactMap(\.variant) ?? [])
+  }
   func supportsHomeLayer(_ layer: BungalowAppearance.Layer) -> Bool {
     homePlayer?.parts.contains(where: { $0.layer == layer }) ?? false
   }
@@ -1004,11 +1017,13 @@ final class QuarterPlayRenderer {
     sampledHomeFaceClip = nil
     sampledHomeGaitClip = nil
     if let homePlayer, let homeIndices, let homeVertices {
-      let dressing = s.hygieneDressingPlayback ?? s.wardrobeDressing?.playback
+      let relief = s.hygieneReliefPlayback.flatMap { homeClips[$0.name] == nil ? nil : $0 }
+      let dressing = relief ?? s.hygieneDressingPlayback ?? s.wardrobeDressing?.playback
       let holdingCup = s.activeHomeAction == nil && s.homePerformance.clip == .idle &&
-        (s.visitTea.stage == .carrying || (s.visitTea.stage == .served && s.visitTea.servedSeconds < BungalowVisitTea.servedPause))
+        (s.bungalowPickup.held || s.visitTea.stage == .carrying || (s.visitTea.stage == .served && s.visitTea.servedSeconds < BungalowVisitTea.servedPause))
       let bodyClip = holdingCup && homeClips["gripCup"] != nil ? "gripCup" : s.homePerformance.clip.rawValue
-      let requestedClip = dressing.flatMap { homeClips[$0.name] == nil ? nil : $0.name } ?? bodyClip
+      let requestedClip = s.bungalowPickup.changing && !s.bungalowPickup.approaching && homeClips["bookReach"] != nil ? "bookReach" :
+        (dressing.flatMap { homeClips[$0.name] == nil ? nil : $0.name } ?? bodyClip)
       let performanceClip = homeClips[requestedClip] == nil
         ? (requestedClip == "jumpHigh" ? "jump" : requestedClip == "giveCup" ? "reach" : "idle") : requestedClip
       let socialExpression = KavyaBungalow.isLayout(layout) ? s.bungalowNeighbors.playerExpression : nil
@@ -1018,7 +1033,7 @@ final class QuarterPlayRenderer {
       }
       let clip = performanceClip == "idle" ? (selectedExpression ?? performanceClip) : performanceClip
       let playbackTime = clip == performanceClip
-        ? (dressing?.name == clip ? dressing!.time : s.homePerformance.time)
+        ? (clip == "bookReach" ? s.bungalowPickup.clipTime : dressing?.name == clip ? dressing!.time : s.homePerformance.time)
         : clip == socialClip ? s.bungalowNeighbors.expressionAge : max(0, s.time - s.homeAppearance.expressionStartedAt)
       guard let sample = homePlayer.sample(clip: clip, time: playbackTime),
             let buffer = homeClips[sample.clip] else { throw QuarterDrawError.invalidPose }
@@ -1047,8 +1062,8 @@ final class QuarterPlayRenderer {
         if let layer = part.layer {
           let wardrobeProgress = s.wardrobeGarmentProgress(layer)
           let isTransitioning = s.wardrobeDressing?.layer == layer
-          if (!s.homeAppearance.isVisible(layer) && !isTransitioning) ||
-             max(s.hygieneGarmentProgress(layer),wardrobeProgress) >= 1 { continue }
+          if (!s.homeAppearance.isVisible(layer) && !isTransitioning) || wardrobeProgress >= 1 ||
+             (!s.usesKneeHeightClothing && s.hygieneGarmentProgress(layer) >= 1) { continue }
           if layer == .footwear && s.homeRoutineIsPerforming &&
              (s.activeHomeAction == .swim || s.activeHomeAction == .sleepBed) { continue }
         }
@@ -1058,6 +1073,14 @@ final class QuarterPlayRenderer {
              change.replacing && change.elapsed < change.duration { return change.previousItem }
           return s.homeAppearance.selectedItem(for:layer)
         }
+        if let layer = part.layer {
+          if let variant = part.variant {
+            if item?.variant != variant { continue }
+          } else if let selected = item?.variant,
+                    homePlayer.parts.contains(where: { $0.layer == layer && $0.variant == selected }) {
+            continue
+          }
+        }
         let wet = part.layer.flatMap { layer in item.map { BungalowHygieneVisuals.isWet(layer,itemID:$0.id,wetItemIDs:s.hygiene.wetItemIDs) } } ?? false
         let tint = item?.color ?? V3(repeating: 1)
         let finish = part.skin?.finish ?? Float(item?.textile.rawValue ?? 0)
@@ -1065,6 +1088,11 @@ final class QuarterPlayRenderer {
         let draw = PlayDraw(vertices: homeVertices, indices: homeIndices, offset: part.range.lowerBound * 2,
                             count: part.range.count, color: [1,1,1], surface: [0.82,0,finish,1],texture:skinTexture)
         let garment: V4 = part.layer.map { layer in
+          if s.usesKneeHeightClothing {
+            if relief != nil { return .zero }
+            // Legacy private packs apply a modest knee-height gather in the shader.
+            return [0,0,4,s.hygieneGarmentProgress(layer)]
+          }
           let strand = s.hygieneGarmentDynamics.sample(layer)
           let upper: Float = (layer == .outerTop || layer == .innerTop) ? 1 : 0
           let kind = upper + (s.wardrobeDressing?.layer == layer ? 2 : 0)
@@ -1400,6 +1428,13 @@ final class QuarterPlayRenderer {
         let home = s.bungalowActivities
         func fitting(_ piece: BungalowFitting, _ model: simd_float4x4 = identity) {
           if let items = bungalowFittings[piece] { draw(items, model, 0) }
+        }
+        if s.bungalowPickup.held {
+          let hand = homeSample.flatMap { homePlayer?.handPosition(for:$0.sample,right:true) } ?? V3(-0.25,0.93,0.10)
+          // Contact offset matches the authored tabletop bookReach grip.
+          fitting(.book, modelPlayer * translate(hand + [0.0451,-0.0077,-0.0026]))
+        } else {
+          fitting(.book, translate([BungalowPickup.book.x,0.50,BungalowPickup.book.y]))
         }
         fitting(.pan)
         if home.cooking == .heating { fitting(.heat); fitting(.rawEgg) }

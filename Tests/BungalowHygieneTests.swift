@@ -58,7 +58,7 @@ final class BungalowHygieneTests: XCTestCase {
     XCTAssertTrue(ready.homeActions.contains { $0.id == .emergencyRelief && $0.enabled })
     ready.performHomeAction(.emergencyRelief)
     tick(&ready,150)
-    XCTAssertTrue(ready.hygieneLowerLayersHidden)
+    XCTAssertTrue(ready.reliefLayersAtKnees)
     XCTAssertGreaterThanOrEqual(ready.hygiene.urge,0.2)
     tick(&ready,125)
     XCTAssertEqual(ready.hygiene.urge,0)
@@ -67,7 +67,7 @@ final class BungalowHygieneTests: XCTestCase {
     XCTAssertEqual(ready.scene.player.position,location)
     XCTAssertEqual(ready.facing,0.45,accuracy:0.001)
     tick(&ready,150)
-    XCTAssertFalse(ready.hygieneLowerLayersHidden)
+    XCTAssertFalse(ready.reliefLayersAtKnees)
     XCTAssertNil(ready.activeHomeAction)
   }
 
@@ -107,7 +107,10 @@ final class BungalowHygieneTests: XCTestCase {
     let outer = session.homeAppearance.selectedItem(for:.outerBottom).id
     session.performHomeAction(.useToilet)
     tick(&session,150)
-    XCTAssertTrue(session.hygieneLowerLayersHidden)
+    XCTAssertTrue(session.reliefLayersAtKnees)
+    XCTAssertEqual(session.hygieneReliefPlayback?.name,"reliefSeat")
+    XCTAssertEqual(session.hygieneReliefPlayback?.time,2.4)
+    XCTAssertTrue(session.hygienePlacedGarments.isEmpty)
     XCTAssertTrue(session.homeAppearance.isVisible(.innerBottom))
     XCTAssertFalse(session.homeAppearance.isVisible(.outerBottom))
     tick(&session,125)
@@ -115,7 +118,7 @@ final class BungalowHygieneTests: XCTestCase {
     XCTAssertTrue(session.hygiene.puddles.isEmpty)
     XCTAssertEqual(session.bungalowActivities.flushSeconds,0)
     tick(&session,150)
-    XCTAssertFalse(session.hygieneLowerLayersHidden)
+    XCTAssertFalse(session.reliefLayersAtKnees)
     XCTAssertEqual(session.homeAppearance.selectedItem(for:.innerBottom).id,inner)
     XCTAssertEqual(session.homeAppearance.selectedItem(for:.outerBottom).id,outer)
     XCTAssertTrue(session.homeAppearance.isVisible(.innerBottom))
@@ -131,7 +134,7 @@ final class BungalowHygieneTests: XCTestCase {
     XCTAssertGreaterThan(session.hygieneGarmentProgress(.outerBottom),0)
     session.performHomeAction(.exit)
     tick(&session,150)
-    XCTAssertFalse(session.hygieneLowerLayersHidden)
+    XCTAssertFalse(session.reliefLayersAtKnees)
     XCTAssertGreaterThanOrEqual(session.hygiene.urge,0.4)
     XCTAssertTrue(session.hygiene.puddles.isEmpty)
   }
@@ -150,7 +153,7 @@ final class BungalowHygieneTests: XCTestCase {
     XCTAssertEqual(session.activeHomeAction,.swim)
     XCTAssertEqual(session.hygiene.puddles.map(\.position),[atAccident])
     XCTAssertEqual(session.hygiene.wetItemIDs.count,2)
-    XCTAssertFalse(session.hygieneLowerLayersHidden)
+    XCTAssertFalse(session.reliefLayersAtKnees)
     XCTAssertEqual(session.homePerformance.clip,.swim)
   }
 
@@ -279,7 +282,7 @@ final class BungalowHygieneTests: XCTestCase {
     XCTAssertEqual(session.hygiene.puddles.count,0)
   }
 
-  func testRemovedWornLayersStayAtReachableGroundPositionAndRestoreOnCancel() {
+  func testBladderRoutineLowersOnlyWornBottomsAndRestoresThemOnCancel() {
     var session = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false,
                                  hygiene:BungalowHygiene(urge:0.8))
     session.scene.player.position = [45,-3.5]
@@ -287,15 +290,19 @@ final class BungalowHygieneTests: XCTestCase {
     let original = session.homeAppearance.selectedItem(for:.outerBottom).id
     session.performHomeAction(.emergencyRelief)
     tick(&session,150)
-    let placed = session.hygienePlacedGarments
-    XCTAssertEqual(placed.map(\.layer),[.outerBottom])
-    if let drop = placed.first?.position {
-      XCTAssertFalse(session.layout.pedestrianObstacles.contains { $0.contains(drop,margin:0.1) })
-      XCTAssertGreaterThan(simd_distance(drop,session.scene.player.position),0.5)
-    }
+    XCTAssertTrue(session.hygienePlacedGarments.isEmpty)
+    XCTAssertEqual(session.hygieneGarmentProgress(.outerBottom),1)
+    XCTAssertEqual(session.hygieneGarmentProgress(.innerBottom),0)
+    XCTAssertEqual(session.hygieneGarmentProgress(.outerTop),0)
+    XCTAssertEqual(session.hygieneReliefPlayback?.name,"reliefSquat")
+    XCTAssertEqual(session.hygieneReliefPlayback?.time,2.4)
     session.performHomeAction(.exit)
-    tick(&session,150)
+    tick(&session,60)
+    XCTAssertGreaterThan(session.hygieneGarmentProgress(.outerBottom),0)
+    XCTAssertLessThan(session.hygieneReliefPlayback?.time ?? 2.4,2.4)
+    tick(&session,90)
     XCTAssertNil(session.activeHomeAction)
+    XCTAssertNil(session.hygieneReliefPlayback)
     XCTAssertTrue(session.hygienePlacedGarments.isEmpty)
     XCTAssertEqual(session.homeAppearance.selectedItem(for:.outerBottom).id,original)
     XCTAssertTrue(session.homeAppearance.isVisible(.outerBottom))

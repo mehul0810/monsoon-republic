@@ -23,6 +23,7 @@ struct KavyaHomePlayer {
     let layer: BungalowAppearance.Layer?
     let range: Range<Int>
     var skin: SkinMaterial? = nil
+    var variant: String? = nil
   }
   enum SkinMaterial: String, CaseIterable {
     case face, torso, arms, legs, lips
@@ -35,6 +36,7 @@ struct KavyaHomePlayer {
   }
   private struct LayerManifest: Decodable {
     struct Entry: Decodable { let id: String; let firstIndex: Int; let indexCount: Int }
+    struct Variant: Decodable { let id: String; let layer: String; let firstIndex: Int; let indexCount: Int }
     struct HandTrack: Decodable { let id: String; let duration: Float; let left: [[Float]]; let right: [[Float]] }
     struct Skin: Decodable {
       struct Range: Decodable { let material: String; let firstIndex: Int; let indexCount: Int }
@@ -48,12 +50,13 @@ struct KavyaHomePlayer {
     let indexCount: Int
     let packSHA256: String
     let layers: [Entry]
+    let variants: [Variant]?
     let handTracks: [HandTrack]?
     let skin: Skin?
   }
   private struct HandTrack { let left: [SIMD3<Float>]; let right: [SIMD3<Float>] }
   static let maximumBytes = 256 * 1024 * 1024
-  static let maximumVertices = 12_000
+  static let maximumVertices = 16_000
   static let maximumIndices = 150_000
   static let requiredClips: Set<String> = [
     "idle", "walk", "jog", "run", "sprint", "back", "left", "right",
@@ -210,23 +213,34 @@ struct KavyaHomePlayer {
           manifest.packSHA256 == SHA256.hash(data: pack).map({ String(format: "%02x", $0) }).joined(),
           (4...5).contains(manifest.layers.count) else { throw Failure.invalidPack }
     var seen = Set<BungalowAppearance.Layer>()
-    var entries = [(BungalowAppearance.Layer, Range<Int>)]()
+    var entries = [(BungalowAppearance.Layer, Range<Int>, String?)]()
     for item in manifest.layers {
       guard let layer = BungalowAppearance.Layer(rawValue: item.id), seen.insert(layer).inserted,
             item.firstIndex >= 0, item.firstIndex.isMultiple(of: 3), item.indexCount > 0,
             item.indexCount.isMultiple(of: 3), item.firstIndex <= indexCount,
             item.indexCount <= indexCount - item.firstIndex else { throw Failure.invalidPack }
-      entries.append((layer, item.firstIndex..<(item.firstIndex + item.indexCount)))
+      entries.append((layer, item.firstIndex..<(item.firstIndex + item.indexCount), nil))
     }
     guard Set([BungalowAppearance.Layer.innerTop, .innerBottom, .outerTop, .outerBottom]).isSubset(of: seen)
     else { throw Failure.invalidPack }
+    let variants = manifest.variants ?? []
+    guard variants.count <= 4 else { throw Failure.invalidPack }
+    let allowed: [String:BungalowAppearance.Layer] = ["waistcoat":.outerTop,"denimShorts":.outerBottom]
+    var seenVariants = Set<String>()
+    for item in variants {
+      guard let layer = BungalowAppearance.Layer(rawValue:item.layer), allowed[item.id] == layer,
+            seenVariants.insert(item.id).inserted, item.firstIndex >= 0, item.firstIndex.isMultiple(of:3),
+            item.indexCount > 0, item.indexCount.isMultiple(of:3), item.firstIndex <= indexCount,
+            item.indexCount <= indexCount-item.firstIndex else { throw Failure.invalidPack }
+      entries.append((layer,item.firstIndex..<(item.firstIndex+item.indexCount),item.id))
+    }
     entries.sort { $0.1.lowerBound < $1.1.lowerBound }
     var cursor = 0
     var parts = [Part]()
-    for (layer, range) in entries {
+    for (layer, range, variant) in entries {
       guard range.lowerBound >= cursor else { throw Failure.invalidPack }
       if cursor < range.lowerBound { parts.append(Part(layer: nil, range: cursor..<range.lowerBound)) }
-      parts.append(Part(layer: layer, range: range))
+      parts.append(Part(layer: layer, range: range, variant: variant))
       cursor = range.upperBound
     }
     if cursor < indexCount { parts.append(Part(layer: nil, range: cursor..<indexCount)) }

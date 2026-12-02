@@ -72,10 +72,7 @@ extension QuarterStreetscape {
       s.bungalowRoundedBox([x,0.245,z], [0.065,0.40,0.065],
                            radius:0.020, finish:.metal, color:darkMetal)
     }
-    // A book and a small handmade ceramic vessel supply human scale.
-    s.bungalowRoundedBox([44.56,0.500,-4.93], [0.32,0.025,0.22],
-                         radius:0.008, finish:.painted, color:[0.20,0.26,0.25])
-    s.box([44.56,0.516,-4.93], [0.29,0.006,0.19], .painted, [0.84,0.81,0.72])
+    // The coffee-table book is drawn separately so it can be picked up.
     s.bungalowRoundedBox([45.02,0.555,-4.83], [0.13,0.15,0.13],
                          radius:0.045, finish:.bungalowCeramic, color:[0.75,0.70,0.61])
     s.bungalowRoundedBox([45.02,0.637,-4.83], [0.085,0.025,0.085],

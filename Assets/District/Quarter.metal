@@ -140,7 +140,13 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         // Two-mass garment rig: waist and hem lag independently under gravity.
         // Vertex-height interpolation and compression form folds near the ankles.
         float4 cloth=u.garmentDynamics;
-        if(cloth.w>0.0 || cloth.x>0.001 || cloth.y>0.001) {
+        if(cloth.z>=4. && cloth.w>0.) {
+            // Older packs use their existing lowered body pose. Preserve
+            // both leg openings and keep the cloth visible above the shins.
+            float gather=smoothstep(0.,1.,cloth.w);
+            float3 kneeBand=float3(p.x*1.10,.38+(p.y-.76)*.32,p.z*.62+.12);
+            p=mix(p,kneeBand,gather);
+        } else if(cloth.w>0.0 || cloth.x>0.001 || cloth.y>0.001) {
             float3 original=p;
             bool wardrobe=cloth.z>=2.;
             bool upper=fmod(cloth.z,2.)>0.5;
@@ -1071,7 +1077,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float lengthSlope=length(slope);
             if(lengthSlope>1.e-6) n=normalize(n-min(.10,lengthSlope*.0012)*slope/lengthSlope);
         }
-    } else if(kind>=64 && kind<=68) {
+    } else if((kind>=64 && kind<=68) || (kind>=84 && kind<=86)) {
         // Garment colorways share the authored cut and vary in surface response.
         float lightness=dot(i.color.xyz,float3(.2126,.7152,.0722));
         base=u.color.rgb*(.58+.42*lightness);
@@ -1084,6 +1090,14 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         if(kind==66) { rough=.83; base*=1.+.08*rib*twill*fade; }
         if(kind==67) { rough=.28; base*=1.+.05*twill*fade; }
         if(kind==68) { rough=.87; base*=1.+.10*twill*fade; }
+        if(kind==84) { rough=.91; base*=.96+.07*noise2(uv*90.)+.035*rib*fade; }
+        if(kind==85) { rough=.74; base*=.99+.025*sin(uv.y*300.)*fade; }
+        if(kind==86) {
+            float2 check=smoothstep(float2(.38),float2(.62),fract(uv*18.));
+            float pattern=(check.x+check.y)*.5;
+            base*=mix(.72,1.10,pattern);
+            rough=.88;
+        }
         float damp=saturate(u.castClimate.z);
         base*=mix(1.,.60,damp);
         rough=mix(rough,.36,damp);
