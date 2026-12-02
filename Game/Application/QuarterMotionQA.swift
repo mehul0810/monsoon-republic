@@ -918,6 +918,7 @@ enum QuarterMotionQA {
       for vehicle: ParkedVehicle in [.ambulance, .freight] {
         try RegionalSurvey.serviceBay(layout, vehicle: vehicle) { try render($0, $1, recordTiming: false) }
       }
+      try RegionalSurvey.parcelPickup(layout) { try render($0, $1, recordTiming: false) }
       try RegionalSurvey.stationBus(layout) { try render($0, $1, recordTiming: false) }
       try RegionalSurvey.meetResidents(layout) { try render($0,$1) }
       if let stats=FrameStatistics(milliseconds:timings,budget:1000/60) {

@@ -1,0 +1,59 @@
+{
+  "id": "parcel-exchange-utility-pickup",
+  "role": "parked light commercial pickup",
+  "facing": "east",
+  "noseAxis": "-Z",
+  "parkedXZ": [
+    -160,
+    17.5
+  ],
+  "wheelRadius": 0.369,
+  "wheels": [
+    [
+      -0.806,
+      0.369,
+      -1.54
+    ],
+    [
+      0.806,
+      0.369,
+      -1.54
+    ],
+    [
+      -0.806,
+      0.369,
+      1.57
+    ],
+    [
+      0.806,
+      0.369,
+      1.57
+    ]
+  ],
+  "body": "body.mesh.json",
+  "wheel": "wheel.mesh.json",
+  "contactBox": {
+    "min": [
+      -0.978,
+      0,
+      -2.666
+    ],
+    "max": [
+      0.978,
+      1.955,
+      2.6905
+    ]
+  },
+  "clearanceBox": {
+    "min": [
+      -1.1085,
+      0,
+      -2.666
+    ],
+    "max": [
+      1.1085,
+      1.955,
+      2.6905
+    ]
+  }
+}
