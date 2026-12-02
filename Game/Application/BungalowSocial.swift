@@ -54,7 +54,11 @@ struct BungalowSocialHistory: Codable, Equatable {
   }
 
   enum Outfit: String, Codable {
-    case idrisWalkingClothes, elenaWalkingClothes, maheshWalkingClothes
+    case idrisWalkingClothes, elenaWalkingClothes, maheshWalkingClothes, elenaGreenDress
+
+    func belongs(to person: BungalowNeighborID) -> Bool {
+      self == person.outfit || (self == .elenaGreenDress && person == .elena)
+    }
   }
 
   enum Occasion: String, Codable { case outside, atHome }
@@ -71,6 +75,7 @@ struct BungalowSocialHistory: Codable, Equatable {
     var takingSpace = false
     var exclusive = false
     var outfitMemory: OutfitMemory?
+    var dressMemory: OutfitMemory?
   }
 
   private var records: [BungalowNeighborID: Record] = [:]
@@ -80,6 +85,7 @@ struct BungalowSocialHistory: Codable, Equatable {
   var isValid: Bool {
     for (id, record) in records {
       if let memory = record.outfitMemory, memory.outfit != id.outfit { return false }
+      if let memory = record.dressMemory, id != .elena || memory.outfit != .elenaGreenDress { return false }
       if let former = record.formerRelationship, !former.romantic { return false }
       if record.exclusive && record.relationship != .partner { return false }
       if record.takingSpace && !record.relationship.romantic { return false }
@@ -130,7 +136,7 @@ struct BungalowSocialHistory: Codable, Equatable {
     }
   }
 
-  mutating func respond(to choice: Choice, from id: BungalowNeighborID, visiting: Bool) -> String {
+  mutating func respond(to choice: Choice, from id: BungalowNeighborID, visiting: Bool, wearing outfit: Outfit? = nil) -> String {
     guard choices(for: id, visiting: visiting).contains(choice),
           agreementConflict(for: choice, with: id) == nil else {
       return "We can talk about that another time."
@@ -139,10 +145,16 @@ struct BungalowSocialHistory: Codable, Equatable {
     let reply: String
     switch choice {
     case .compliment:
-      if record.outfitMemory?.outfit != id.outfit {
-        record.outfitMemory = OutfitMemory(outfit: id.outfit, occasion: visiting ? .atHome : .outside)
+      let selected = outfit ?? id.outfit
+      guard selected.belongs(to: id) else { return "Which outfit did you mean?" }
+      let memory = OutfitMemory(outfit: selected, occasion: visiting ? .atHome : .outside)
+      if selected == .elenaGreenDress {
+        if record.dressMemory == nil { record.dressMemory = memory }
+        reply = "Thanks. I picked this green dress because it reminded me of the garden after rain."
+      } else {
+        if record.outfitMemory == nil { record.outfitMemory = memory }
+        reply = id.outfitReply
       }
-      reply = id.outfitReply
     case .beFriends:
       record.relationship = .friend
       reply = record.formerRelationship == nil
@@ -178,18 +190,21 @@ struct BungalowSocialHistory: Codable, Equatable {
     return reply
   }
 
-  mutating func recallOutfit(for id: BungalowNeighborID) -> Occasion? {
+  mutating func recallOutfit(for id: BungalowNeighborID, wearing outfit: Outfit? = nil) -> Occasion? {
+    let selected = outfit ?? id.outfit
     var record = self[id]
-    guard var memory = record.outfitMemory, memory.outfit == id.outfit, !memory.recalled else { return nil }
+    let dress = selected == .elenaGreenDress
+    guard var memory = dress ? record.dressMemory : record.outfitMemory,
+          memory.outfit == selected, !memory.recalled else { return nil }
     memory.recalled = true
-    record.outfitMemory = memory
+    if dress { record.dressMemory = memory } else { record.outfitMemory = memory }
     records[id] = record
     return memory.occasion
   }
 
   /// Offline free text supports a small set of outfit compliments. Relationship
   /// changes always go through the explicitly selected conversation choice.
-  static func typedChoice(for text: String) -> Choice? {
+  static func typedChoice(for text: String, outfit: Outfit? = nil) -> Choice? {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     let words = trimmed.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".!"))
       .split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -197,6 +212,9 @@ struct BungalowSocialHistory: Codable, Equatable {
     case "i like your outfit", "i love your outfit", "i like this outfit", "i like that outfit on you",
       "that outfit looks nice on you", "i like what you're wearing", "i like what you’re wearing":
       return .compliment
+    case "i like that green dress on you", "i like your green dress", "i like this green dress",
+         "i like this dress", "i like that dress on you", "that green dress looks lovely on you":
+      return outfit == .elenaGreenDress ? .compliment : nil
     default: return nil
     }
   }

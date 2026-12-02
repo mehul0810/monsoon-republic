@@ -15,6 +15,9 @@ struct BungalowKeyControls {
     case changeWetClothes
     case inviteNeighbor(Int)
     case conversation(Int)
+    case evening
+    case pullBack
+    case skipIntimate
   }
 
   struct Prompt: Equatable {
@@ -29,11 +32,13 @@ struct BungalowKeyControls {
       case BungalowKeyControls.teaKey: "B"
       case BungalowKeyControls.putAwayKey: "U"
       case 49: "Space"
+      case 53: "Esc"
       case BungalowKeyControls.emergencyKey: "T"
       case BungalowKeyControls.cleanupKey: "K"
       case BungalowKeyControls.dryClothesKey: "Y"
       case BungalowKeyControls.inviteKey: "I"
       case BungalowKeyControls.conversationKey: "N"
+      case BungalowKeyControls.eveningKey: "O"
       default: "G"
       }
     }
@@ -53,6 +58,8 @@ struct BungalowKeyControls {
   static let teaKey: UInt16 = 11
   static let inviteKey: UInt16 = 34
   static let conversationKey: UInt16 = 45
+  static let eveningKey: UInt16 = 31
+  private(set) var wantsEvening = false
   private var conversationTarget: Int? = nil
   static let numberKeys: [UInt16] = [18,19,20,21,23]
 
@@ -76,6 +83,14 @@ struct BungalowKeyControls {
       var choices = [Prompt(key:49,label:"Skip scene",command:.skipVisit)]
       if let relief = available.first(where: { $0.id == .emergencyRelief }) {
         choices.append(Prompt(key:Self.emergencyKey,label:relief.title,command:.routine(relief.id)))
+      }
+      return choices
+    }
+    let evening = Prompt(key:Self.eveningKey,label:"Activities here",command:.evening)
+    if let scene = session.bungalowIntimate.scene {
+      var choices: [Prompt] = [Prompt(key:53,label:"Pull back",command:.pullBack), evening]
+      if scene.phase == .story {
+        choices.append(Prompt(key:49,label:"Skip story scene",command:.skipIntimate))
       }
       return choices
     }
@@ -135,12 +150,18 @@ struct BungalowKeyControls {
     if layers.isEmpty, session.canRefreshWetClothes {
       prompts.append(Prompt(key:Self.dryClothesKey,label:"Change into dry clothes",command:.changeWetClothes))
     }
+    if !session.bungalowEveningChoices().isEmpty { prompts.append(evening) }
     return prompts
   }
 
   mutating func takeConversationTarget() -> Int? {
     defer { conversationTarget = nil }
     return conversationTarget
+  }
+
+  mutating func takeEveningRequest() -> Bool {
+    defer { wantsEvening = false }
+    return wantsEvening
   }
 
   mutating func release(_ key: UInt16) {
@@ -183,6 +204,16 @@ struct BungalowKeyControls {
       default: return true
       }
     }
+    if session.bungalowIntimate.scene != nil {
+      if !repeated, key == 53 { session.pullBackBungalowIntimate() }
+      if !repeated, key == 49 { session.skipBungalowIntimate() }
+      if key == 53 || key == 49 { skippedWith = key; return true }
+      if [0,1,2,13,123,124,125,126].contains(key) {
+        if !repeated { session.pullBackBungalowIntimate() }
+        return false
+      }
+      if key != Self.eveningKey && key != 15 { return true }
+    }
     if key == 4 {
       if !repeated { showsHelp.toggle() }
       return true
@@ -213,7 +244,7 @@ struct BungalowKeyControls {
       }
       return true
     }
-    guard [14,12,5,Self.cleanupKey,Self.dryClothesKey,Self.inviteKey,Self.conversationKey,Self.teaKey,Self.putAwayKey].contains(key) else { return false }
+    guard [14,12,5,Self.cleanupKey,Self.dryClothesKey,Self.inviteKey,Self.conversationKey,Self.eveningKey,Self.teaKey,Self.putAwayKey].contains(key) else { return false }
     guard let prompt = prompts(in:session).first(where: { $0.key == key }) else {
       // Q still turns the camera when there is no alternate action in reach.
       return key != 12
@@ -239,6 +270,12 @@ struct BungalowKeyControls {
       session.inviteBungalowNeighbor(index)
     case .conversation(let index):
       conversationTarget = index
+    case .evening:
+      wantsEvening = true
+    case .pullBack:
+      session.pullBackBungalowIntimate()
+    case .skipIntimate:
+      session.skipBungalowIntimate()
     case .wardrobe:
       session.input.clear(keepingModifiers:true)
       preview = .wardrobe

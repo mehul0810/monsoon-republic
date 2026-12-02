@@ -93,3 +93,10 @@ weights, steering clip and shoe contacts remain as authored in V14.
 Kavya’s existing groom undercoat and raised locks retain their geometry.
 Their highlights follow the U and V directions of their respective hair
 textures.
+
+
+The bungalow uses a green-dress variant of the original bundled Elena model. The
+dress geometry and material are generated from a game-authored garment profile.
+It reuses the base mesh’s idle and walk poses with torso-driven cloth motion.
+Generate it with `python3 Scripts/build-elena-green-dress.py` and verify it with
+the same command plus `--check`.

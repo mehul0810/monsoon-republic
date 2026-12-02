@@ -231,6 +231,11 @@ final class QuarterPlayRenderer {
   private var bungalowDoorLeaf: [PlayDraw] = []
   private var bungalowFittings: [BungalowFitting: [PlayDraw]] = [:]
   private var hygienePuddle: [PlayDraw] = []
+  private var bungalowSoloProps: [BungalowSoloProp: [PlayDraw]] = [:]
+  private var bungalowCoupleProps: [BungalowCoupleVisual: [PlayDraw]] = [:]
+  private var bungalowPhotoBacking: [PlayDraw] = []
+  private var bungalowPhotoPlane: (any MTLBuffer)?
+  private var bungalowPhotoTexture: (any MTLTexture)?
   private(set) var wardrobeUploadCount = 0
   private var cachedWardrobeKey: UUID?
   private var cachedWardrobeDraws: [PlayDraw] = []
@@ -243,6 +248,7 @@ final class QuarterPlayRenderer {
     let count: Int
   }
   private let regionalPeople: [WalkingMesh]
+  private let elenaGreenDress: WalkingMesh?
   private let photoIdris: WalkingMesh?
   private let photoKavyaGreeting: (any MTLBuffer)?
   private let photoIdrisGreeting: (any MTLBuffer)?
@@ -646,6 +652,12 @@ final class QuarterPlayRenderer {
       let name=person.name.lowercased(), mesh=try DistrictDecoration.authoredMesh(name)
       return WalkingMesh(parts:try draws(mesh),poses:try readPoses(name,count:mesh.vertices.count,clips:2),count:mesh.vertices.count)
     }
+    if KavyaBungalow.isLayout(layout) {
+      let name = "elena-green-dress"
+      let mesh = try DistrictDecoration.authoredMesh(name)
+      elenaGreenDress = try WalkingMesh(parts: draws(mesh),
+        poses: readPoses(name, count: mesh.vertices.count, clips: 2), count: mesh.vertices.count)
+    } else { elenaGreenDress = nil }
     if preview && layout.footprint == RegionalAtlas.bounds {
       let name = "idris-photo"
       let mesh = try DistrictDecoration.authoredMesh(name)
@@ -803,9 +815,62 @@ final class QuarterPlayRenderer {
       for prop in BungalowTeaVisual.allCases { bungalowTeaProps[prop] = try upload(prop.mesh()) }
       for fitting in BungalowFitting.allCases { bungalowFittings[fitting] = try upload(fitting.mesh()) }
       hygienePuddle = try upload(BungalowHygieneVisuals.puddleMesh())
+      for prop in BungalowSoloProp.allCases { bungalowSoloProps[prop] = try upload(prop.mesh()) }
+      for prop in BungalowCoupleVisual.allCases { bungalowCoupleProps[prop] = try upload(prop.mesh()) }
+      let centre = BungalowPhotography.frameCentre
+      var frame = QuarterStreetscape()
+      frame.box(centre, [0.46, 0.276, 0.035], .wood, [0.25, 0.12, 0.058])
+      bungalowPhotoBacking = try upload(frame)
+      let xy: [(Float, Float, Float, Float)] = [
+        (-0.206,-0.116,0,1),(0.206,-0.116,1,1),(0.206,0.116,1,0),
+        (-0.206,-0.116,0,1),(0.206,0.116,1,0),(-0.206,0.116,0,0)]
+      let panel = xy.map { x, y, u, v in QuarterVertex(centre + [x,y,0.021],[0,0,1],[u,v],[1,1,1]) }
+      bungalowPhotoPlane = dev.makeBuffer(bytes: panel, length: panel.count * MemoryLayout<QuarterVertex>.stride)
+      guard bungalowPhotoPlane != nil else { throw QuarterDrawError.allocation }
     }
     if layout.footprint.contains(PatilWindow.center) { patilBlind = try upload(PatilWindow.blindMesh) }
     if layout.footprint == RegionalAtlas.bounds { ridgeDraws = try upload(.regionalHorizon()) }
+  }
+
+  /// Capture the game render with no desktop content or HUD included.
+  func takeBungalowPhoto(_ session: QuarterSession, subject: BungalowPhotography.Subject) throws -> Data {
+    guard let point = BungalowPhotography.view(for: subject, in: session) else { throw QuarterDrawError.resource }
+    let width = BungalowPhotography.width, height = BungalowPhotography.height
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb,
+      width: width, height: height, mipmapped: false)
+    descriptor.storageMode = .shared
+    descriptor.usage = .renderTarget
+    guard let target = device.makeTexture(descriptor: descriptor), let command = queue.makeCommandBuffer()
+    else { throw QuarterDrawError.allocation }
+    var posed = session
+    if case .portrait(let guest) = subject {
+      posed.bungalowNeighbors.facePortraitCamera(guest, at: [point.eye.x, point.eye.z])
+    }
+    try encode(posed, into: target, command: command, observation: point, hidePlayer: subject == .garden)
+    command.commit()
+    command.waitUntilCompleted()
+    guard command.status == .completed else { throw QuarterDrawError.command }
+    var data = Data(count: BungalowPhotography.bytes)
+    data.withUnsafeMutableBytes {
+      target.getBytes($0.baseAddress!, bytesPerRow: width * 4,
+        from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+    }
+    return data
+  }
+
+  func displayBungalowPhoto(_ data: Data) throws {
+    guard data.count == BungalowPhotography.bytes else { throw QuarterDrawError.resource }
+    let width = BungalowPhotography.width, height = BungalowPhotography.height
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb,
+      width: width, height: height, mipmapped: false)
+    descriptor.storageMode = .shared
+    descriptor.usage = .shaderRead
+    guard let texture = device.makeTexture(descriptor: descriptor) else { throw QuarterDrawError.allocation }
+    data.withUnsafeBytes {
+      texture.replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0,
+                      withBytes: $0.baseAddress!, bytesPerRow: width * 4)
+    }
+    bungalowPhotoTexture = texture
   }
 
   private func upload(_ kit: QuarterStreetscape) throws -> [PlayDraw] {
@@ -937,7 +1002,8 @@ final class QuarterPlayRenderer {
     _ s: QuarterSession, into output: any MTLTexture, command: any MTLCommandBuffer,
     profiler: SerialRenderPassProfiler? = nil, upscale: HDRSpatialUpscalePass? = nil,
     roadReflectionMode: RoadReflectionMode = .bounded, contactEnabled: Bool = true,
-    fitTerrainFeet: Bool = true, observation: QuarterViewpoint? = nil, applyHomeFace: Bool = true
+    fitTerrainFeet: Bool = true, observation: QuarterViewpoint? = nil, applyHomeFace: Bool = true,
+    hidePlayer: Bool = false
   ) throws -> Bool {
     let w = upscale?.inputWidth ?? output.width
     let h = upscale?.inputHeight ?? output.height
@@ -1297,6 +1363,44 @@ final class QuarterPlayRenderer {
           let model = translate([hinge.x, 0, hinge.y]) * rotate(s.bungalowDoors.angle(room), [0,1,0])
           draw(bungalowDoorLeaf, model, 0)
         }
+        for prop in BungalowCoupleVisual.allCases where prop.isVisible(in: s.bungalowCouple) {
+          if let parts = bungalowCoupleProps[prop] { draw(parts, identity, 0) }
+        }
+        if let surface = bungalowPhotoPlane, let photo = bungalowPhotoTexture {
+          draw(bungalowPhotoBacking, identity, 0)
+          draw([PlayDraw(vertices: surface, count: 6, color: [1,1,1], surface: [0.65,0,0,1],
+                         texture: photo)], identity, 0)
+        }
+        let solo = s.bungalowSolo.progress
+        func soloProp(_ prop: BungalowSoloProp, at point: SIMD3<Float>) {
+          if let parts = bungalowSoloProps[prop] { draw(parts, translate(point), 0) }
+        }
+        soloProp(.turntable, at: BungalowSoloProp.turntablePosition)
+        soloProp(.radio, at: s.bungalowSolo.radioPosition(player: s.scene.player.position, facing: s.facing))
+        soloProp(.belongingsBox, at: BungalowSoloProp.keepsakeBoxPosition)
+        if let keepsake = solo.displayKeepsake {
+          let prop: BungalowSoloProp = switch keepsake {
+          case .ticket: .ticket
+          case .letter: .letter
+          case .key: .key
+          }
+          soloProp(prop, at: BungalowSoloProp.keepsakeDisplayPosition)
+        }
+        soloProp(solo.lampRepaired ? .lampLit : .lampBroken, at: BungalowSoloProp.lampPosition)
+        if solo.sketchSteps > 0 {
+          soloProp(solo.sketchSteps == 3 ? .sketchFinished : .sketch, at: BungalowSoloProp.tablePosition)
+        }
+        if !solo.journal.isEmpty { soloProp(.journal, at: BungalowSoloProp.journalPosition) }
+        if solo.displayJasmine { soloProp(.jasmine, at: BungalowSoloProp.jasminePosition) }
+        if solo.plant != nil {
+          soloProp(.plantPot, at: BungalowSoloProp.potPosition)
+          if solo.plantCare > 0 {
+            soloProp(solo.plantCare == 3 ? .plantMature : .plantSprout, at: BungalowSoloProp.potPosition)
+          }
+        }
+        if s.bungalowSolo.boatSeconds > 0 {
+          soloProp(.boat, at: BungalowSoloProp.boatPosition(seconds: s.bungalowSolo.boatSeconds))
+        }
         let tea = s.visitTea
         func teaProp(_ piece: BungalowTeaVisual, _ model: simd_float4x4) {
           if let items = bungalowTeaProps[piece] { draw(items,model,0) }
@@ -1408,7 +1512,7 @@ final class QuarterPlayRenderer {
       if activeFit.enabled.x > 0 {
         enc.setVertexBytes(&activeFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
       }
-      if let homeSample {
+      if !hidePlayer, let homeSample {
         enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
         enc.setVertexBuffer(homeSample.buffer, offset: homeSample.sample.firstOffset, index: 10)
         enc.setVertexBuffer(homeSample.buffer, offset: homeSample.sample.secondOffset, index: 11)
@@ -1422,7 +1526,7 @@ final class QuarterPlayRenderer {
                homeBlend: homeSample.sample.blend, garmentDynamics:part.garment, garmentGrip:part.grip,
                face:part.faceEligible ? homeFace.map { ($0.sample.blend,$0.strength) } : nil)
         }
-      } else {
+      } else if !hidePlayer {
         var playerClimate = s.kavyaClimate.uniforms
         if let greeting = photoKavyaGreeting {
           enc.setVertexBuffer(greeting,offset:0,index:6)
@@ -1502,7 +1606,8 @@ final class QuarterPlayRenderer {
       }
       if KavyaBungalow.isLayout(layout) {
         for neighbor in s.bungalowNeighbors.people where regionalPeople.indices.contains(neighbor.appearance) {
-          let mesh = regionalPeople[neighbor.appearance]
+          let mesh = (neighbor.outfit == .elenaGreenDress ? elenaGreenDress : nil)
+            ?? regionalPeople[neighbor.appearance]
           let p = neighbor.position
           let model = translate([p.x,QuarterSession.floor(at:p),p.y]) * rotate(.pi-neighbor.heading,[0,1,0])
           enc.setVertexBuffer(mesh.poses,offset:0,index:2)

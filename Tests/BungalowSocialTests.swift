@@ -80,11 +80,11 @@ final class BungalowSocialTests: XCTestCase {
     var first = newSession()
     becomeFamiliar(with: 1, in: &first)
     visit(1, in: &first)
-    let text = "  I like your outfit!  "
+    let text = "  I like that green dress on you!  "
     XCTAssertTrue(first.bungalowConversation(with: 1, typed: text))
     XCTAssertTrue(first.event.hasPrefix("Kavya: " + text + "\nElena:"))
-    XCTAssertEqual(first.bungalowNeighbors.history[.elena].outfitMemory?.outfit, .elenaWalkingClothes)
-    XCTAssertEqual(first.bungalowNeighbors.history[.elena].outfitMemory?.occasion, .atHome)
+    XCTAssertEqual(first.bungalowNeighbors.history[.elena].dressMemory?.outfit, .elenaGreenDress)
+    XCTAssertEqual(first.bungalowNeighbors.history[.elena].dressMemory?.occasion, .atHome)
     XCTAssertNil(first.bungalowNeighbors.history[.idris].outfitMemory)
     XCTAssertTrue(first.bungalowConversation(with: 1, choice: .beFriends))
     let saved = first.bungalowNeighbors.history
@@ -94,13 +94,13 @@ final class BungalowSocialTests: XCTestCase {
     next.bungalowNeighbors.history = try store.load()
     visit(1, in: &next)
     for _ in 0..<300 { next.advance(StreetSimulation.fixedStep) }
-    XCTAssertTrue(next.event.contains("during my last visit"), next.event)
+    XCTAssertTrue(next.event.contains("green dress on my last visit"), next.event)
     XCTAssertEqual(next.bungalowRelationshipLabel, "Elena · Friend")
-    XCTAssertEqual(next.bungalowNeighbors.history[.elena].outfitMemory?.recalled, true)
+    XCTAssertEqual(next.bungalowNeighbors.history[.elena].dressMemory?.recalled, true)
     XCTAssertNil(next.bungalowNeighbors.history[.idris].outfitMemory)
     try store.write(next.bungalowNeighbors.history, replacing: saved)
     var restored = try store.load()
-    XCTAssertNil(restored.recallOutfit(for: .elena))
+    XCTAssertNil(restored.recallOutfit(for: .elena, wearing: .elenaGreenDress))
     XCTAssertNil(restored.recallOutfit(for: .mahesh))
   }
 
@@ -111,7 +111,7 @@ final class BungalowSocialTests: XCTestCase {
     XCTAssertTrue(session.event.contains("Which dress?"))
     XCTAssertTrue(session.bungalowConversation(with: 1, typed: "I don't like your outfit."))
     XCTAssertFalse(session.bungalowConversation(with: 1, typed: String(repeating: "A", count: 181)))
-    XCTAssertNil(session.bungalowNeighbors.history[.elena].outfitMemory)
+    XCTAssertNil(session.bungalowNeighbors.history[.elena].dressMemory)
     XCTAssertEqual(session.bungalowRelationshipLabel, "Elena · Neighbor")
   }
 
