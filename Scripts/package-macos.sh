@@ -73,6 +73,10 @@ metadata=$(LC_ALL=C awk '
 ' "$versions")
 read -r version build <<< "$metadata"
 preview=false
+experimental_physics=false
+if [[ "${MONSOON_PACKAGE_EXPERIMENTAL_PHYSICS:-0}" == 1 ]]; then
+    experimental_physics=true
+fi
 bundle_identifier=com.monsoonrepublic.varsha.arrival
 display_name="Monsoon Republic"
 if [[ "${MONSOON_PACKAGE_PHOTO_PREVIEW:-0}" == 1 ]]; then
@@ -124,6 +128,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleVersion</key><string>$build</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>MonsoonExperimentalPhysics</key><$experimental_physics/>
 <key>MonsoonPhotoCast</key><$preview/>
 <key>MonsoonLocalKavya</key><$local_kavya/>
 <key>MonsoonLocalKavyaSkeleton</key><$skeletal/>

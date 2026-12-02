@@ -438,7 +438,8 @@ struct QuarterSession {
   static let axle: Float = 2.52
   static let tire: Float = 0.318
   init(_ layout: StreetLayout, phoneAvailable: Bool = PhotoCastPreview.enabled,
-       experimentalPhysics: Bool = ProcessInfo.processInfo.environment["MONSOON_EXPERIMENTAL_PHYSICS"] == "1") {
+       experimentalPhysics: Bool = ProcessInfo.processInfo.environment["MONSOON_EXPERIMENTAL_PHYSICS"].map { $0 == "1" }
+         ?? (Bundle.main.object(forInfoDictionaryKey: "MonsoonExperimentalPhysics") as? Bool == true)) {
     self.layout = layout
     self.phoneAvailable = phoneAvailable
     self.experimentalPhysics = experimentalPhysics
