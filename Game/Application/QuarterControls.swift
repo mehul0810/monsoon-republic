@@ -902,11 +902,11 @@ struct QuarterSession {
       let pushOffScale = pushingOff && alignment < 0 ? max(0.15, 1 + alignment) : 1
       let target = requested * pushOffScale
       let change = target - lastWalkVelocity
-      let distance = simd_length(change)
-      // Apply braking to the whole velocity vector so a new direction cannot
-      // instantly redirect a moving body. Acceleration remains responsive.
+      // Braking limits how quickly a moving body can reverse direction.
       let rate: Float = simd_dot(change, lastWalkVelocity) < 0 ? 32 : 15
-      motion = distance > 0 ? lastWalkVelocity + change * min(1, rate * dt / distance) : target
+      motion = PlanarVelocity.advance(
+        current: lastWalkVelocity, target: target, acceleration: rate, duration: dt
+      ) ?? lastWalkVelocity
     }
     let start = scene.player.position
     var p = start
@@ -969,24 +969,24 @@ struct QuarterSession {
       rightPlant = nil
     }
   }
+  private static let vehicleDynamics = PlanarVehicleMotion.Configuration(
+    forwardSpeedLimit: 17, reverseSpeedLimit: 4.2,
+    forwardAcceleration: 4.8, reverseAcceleration: 3.1,
+    brakingAcceleration: 9, rollingResistance: 1.6,
+    linearDrag: 0.24, quadraticDrag: 0.009, directionChangeDelay: 0.22, poweredTaper: 0.54
+  )!
+
   private mutating func drive(_ dt: Float) {
     let axes = input.axes
     let current = scene.speed
     let brake = current * axes.y < 0
     brakeLights = brake || (axes.y < 0 && current == 0 && directionDelay > 0)
-    var speed = current
-    if brake || axes.y == 0 {
-      let loss: Float = brake ? 9.0 : 1.6 + 0.24 * abs(speed) + 0.009 * speed * speed
-      speed = copysign(max(0, abs(speed) - loss * dt), speed)
-      if brake && speed == 0 { directionDelay = 0.22 }
-      if axes.y == 0 { directionDelay = 0 }
-    } else if directionDelay > 0 {
-      directionDelay = max(0, directionDelay - dt)
-    } else {
-      let cap: Float = axes.y > 0 ? 17 : 4.2
-      let thrust: Float = axes.y > 0 ? 4.8 : 3.1
-      speed = axes.y * min(cap, abs(speed) + dt * thrust * (1 - 0.54 * abs(speed) / cap))
-    }
+    let vehicleState = PlanarVehicleMotion.State(speed: current, directionDelay: directionDelay)!
+    let motion = PlanarVehicleMotion.advance(
+      vehicleState, throttle: axes.y, seconds: dt, configuration: Self.vehicleDynamics
+    ) ?? vehicleState
+    var speed = motion.speed
+    directionDelay = motion.directionDelay
     // A rear-axle bicycle model makes the nose describe a wider arc in either direction.
     // At road speed the steering lock tapers to bound lateral acceleration.
     let lock: Float = min(Self.lowSpeedSteeringLock, atan(6.8 * Self.axle / max(1, speed * speed)))
