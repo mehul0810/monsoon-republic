@@ -3,7 +3,7 @@ import simd
 
 enum HomeAction: String, CaseIterable {
   case sitSofa, sitSofaRelaxed, sitBed, sleepBed, washDishes, eatFood
-  case cookFood, useToilet, shower, swim, exit
+  case cookFood, useToilet, emergencyRelief, shower, swim, exit
 
   var title: String {
     switch self {
@@ -15,6 +15,7 @@ enum HomeAction: String, CaseIterable {
     case .eatFood: "Eat prepared food"
     case .cookFood: "Cook food"
     case .useToilet: "Use toilet"
+    case .emergencyRelief: "Relieve bladder"
     case .shower: "Take shower"
     case .swim: "Enter pool"
     case .exit: "Finish and stand up"
@@ -31,6 +32,7 @@ enum HomeAction: String, CaseIterable {
     case .eatFood: "Eating"
     case .cookFood: "Cooking"
     case .useToilet: "Using the toilet"
+    case .emergencyRelief: "Relieving bladder"
     case .shower: "Showering"
     case .swim: "Swimming"
     case .exit: "Finishing activity"
@@ -41,7 +43,7 @@ enum HomeAction: String, CaseIterable {
     switch self {
     case .swim: "Leave the pool"
     case .sleepBed: "Get out of bed"
-    case .sitSofa, .sitSofaRelaxed, .sitBed, .useToilet: "Stand up"
+    case .sitSofa, .sitSofaRelaxed, .sitBed, .useToilet, .emergencyRelief: "Stand up"
     default: "Finish activity"
     }
   }
@@ -57,7 +59,7 @@ enum HomeAction: String, CaseIterable {
     case .useToilet: [57.18,5.45]
     case .shower: [57.2,4.45]
     case .swim: [51.58,14.0]
-    case .exit: .zero
+    case .emergencyRelief, .exit: .zero
     }
   }
 
@@ -78,7 +80,7 @@ enum HomeAction: String, CaseIterable {
     case .sitSofa, .sitSofaRelaxed, .shower: .pi / 2
     case .sitBed, .sleepBed, .washDishes, .eatFood, .cookFood, .useToilet: 0
     case .swim: .pi / 2
-    case .exit: 0
+    case .emergencyRelief, .exit: 0
     }
   }
 
@@ -87,6 +89,7 @@ enum HomeAction: String, CaseIterable {
     case .sitSofa, .sitBed, .useToilet: 1.4
     case .sitSofaRelaxed, .sleepBed: 2
     case .swim: 1.5
+    case .emergencyRelief: 1
     default: 0.65
     }
   }
@@ -101,6 +104,7 @@ enum HomeAction: String, CaseIterable {
     case .eatFood: .eatFood
     case .cookFood: .cookFood
     case .useToilet: .useToilet
+    case .emergencyRelief: .squat
     case .shower: .shower
     case .swim: .swim
     case .exit: nil
@@ -137,14 +141,17 @@ struct HomeRoutine {
   let stance: SIMD2<Float>
   let poolLanding: SIMD2<Float>
   let heading: Float
-  init(action: HomeAction, pool: PoolAccess? = nil) {
+  init(action: HomeAction, pool: PoolAccess? = nil, reliefPosition: SIMD2<Float>? = nil,
+       reliefHeading: Float? = nil) {
     self.action = action
-    stance = pool?.entry ?? action.stance
+    stance = reliefPosition ?? pool?.entry ?? action.stance
     poolLanding = pool?.landing ?? Self.poolInside
-    heading = pool?.heading ?? action.heading
+    heading = reliefHeading ?? pool?.heading ?? action.heading
   }
   var phase: Phase = .approach
   var elapsed: Float = 0
+  var reliefElapsed: Float = 0
+  var reliefCompleted = false
   var ownsWater = false
   var swimmingExitReturn = false
   var exitOffset = SIMD3<Float>.zero

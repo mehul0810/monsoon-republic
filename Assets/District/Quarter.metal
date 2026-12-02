@@ -851,6 +851,16 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float3 geometricNormal=n;
     float3 sun=u.sunlight.xyz, h=normalize(sun+v);
     float3 base=i.color.xyz;int kind=int(u.surface.z);
+    if(kind==75) {
+        // A thin, irregular damp patch darkens the floor and catches a soft
+        // grazing reflection. The shape is fixed in the patch's local UVs.
+        float2 p=i.uv;
+        float edge=length(p)+.075*(noise2(p*5.+4.)-.5)+.035*sin(p.x*12.+p.y*7.);
+        float coverage=1.-smoothstep(.70,1.0,edge);
+        float grazing=pow(1.-saturate(dot(n,v)),3.);
+        float3 reflection=mix(base,float3(.48,.49,.46),.32*grazing);
+        return half4(half3(reflection),half(u.surface.w*coverage));
+    }
     if(kind==43) return half4(half3(phoneDisplay(i.uv,u.phonePose.z,u.phonePose.w)),1.);
     if(kind==49) {
         // Quiet, original landscape program on the living-room display.
@@ -917,6 +927,9 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         if(kind==66) { rough=.83; base*=1.+.08*rib*twill*fade; }
         if(kind==67) { rough=.28; base*=1.+.05*twill*fade; }
         if(kind==68) { rough=.87; base*=1.+.10*twill*fade; }
+        float damp=saturate(u.castClimate.z);
+        base*=mix(1.,.60,damp);
+        rough=mix(rough,.36,damp);
     } else if(kind==33) {
         constexpr sampler rock(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(4));
         float4 scan=albedo.sample(rock,i.uv);

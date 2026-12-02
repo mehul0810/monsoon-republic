@@ -5,7 +5,7 @@ import simd
 
 /// Offscreen same-build inspection views; these do not replace a native playtest.
 enum BungalowQA {
-  enum Failure: Error { case gpu, blank, fixture(BungalowActivities.Fixture), character(String) }
+  enum Failure: Error { case gpu, blank, fixture(BungalowActivities.Fixture), character(String), hygiene(String) }
   struct FixtureView {
     let fixture: BungalowActivities.Fixture
     let name: String
@@ -160,6 +160,24 @@ enum BungalowQA {
       let pace = simd_distance(steadyStart,gait.scene.player.position) / Float(64 * StreetSimulation.fixedStep)
       print(String(format:"Bungalow steady walk: %.3f m/s over 64 fixed simulation ticks.",pace))
 
+      var sprint = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+      sprint.scene.player.position = [42.7,-15.8]
+      sprint.facing = .pi / 2
+      sprint.yaw = .pi / 2
+      sprint.input.shift = true
+      sprint.input.key(13,pressed:true)
+      for _ in 0..<32 { sprint.advance(StreetSimulation.fixedStep) }
+      for beat in 1...12 {
+        for _ in 0..<3 { sprint.advance(StreetSimulation.fixedStep) }
+        let p = sprint.scene.player.position
+        let focus = V3(p.x,0.80,p.y)
+        try capture(sprint,"sprint","kavya-sprint-side-" + String(beat),V3(p.x+0.32,1.03,p.y+3.05),focus)
+        if beat.isMultiple(of:3) {
+          try capture(sprint,"sprint","kavya-sprint-rear-" + String(beat),V3(p.x-2.18,1.13,p.y-2.2),focus)
+        }
+      }
+      sprint.input.key(13,pressed:false)
+
       let sink = BungalowActivities.Fixture.basin
       face(sink,from:[53.65,6.11],in:&player)
       player.advance(StreetSimulation.fixedStep)
@@ -276,7 +294,7 @@ enum BungalowQA {
     }
     var activityFrames = 0
     for action in HomeAction.allCases {
-      guard let clip = action.clip, clips.contains(clip.rawValue) else { continue }
+      guard action != .emergencyRelief, let clip = action.clip, clips.contains(clip.rawValue) else { continue }
       var resident = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
       resident.scene.player.position = action.stance
       if action == .eatFood {
@@ -297,7 +315,7 @@ enum BungalowQA {
       case .washDishes: camera = [55.34,1.64,-5.49]
       case .useToilet,.shower: camera = [55.5,1.59,4.99]
       case .swim: camera = [50.5,1.35,12.0]
-      case .exit: continue
+      case .exit,.emergencyRelief: continue
       }
       try frame(resident,"routine-" + action.rawValue,view:.init(eye:camera,target:focus))
       guard renderer.sampledHomeClip == clip.rawValue else { throw Failure.character(clip.rawValue) }
@@ -319,7 +337,50 @@ enum BungalowQA {
         activityFrames += 1
       }
     }
+    var hygieneFrames = 0
+    func hygieneScene(urge: Float) -> QuarterSession {
+      var scene = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false,
+                                 hygiene:BungalowHygiene(urge:urge))
+      scene.scene.player.position = [50,-6.34]
+      return scene
+    }
+
+    let hygieneView = QuarterViewpoint(eye:[50.66,1.36,-7.68],target:[50,0.60,-6.34])
+    var accident = hygieneScene(urge:0.99999)
+    try frame(accident,"hygiene-before",view:hygieneView)
+    accident.advance(StreetSimulation.fixedStep)
+    guard accident.hygiene.isWornWet(accident.homeAppearance), accident.hygiene.puddles.count == 1,
+          accident.hygiene.puddles.first == accident.scene.player.position else { throw Failure.hygiene("capacity accident") }
+    try frame(accident,"hygiene-accident",view:hygieneView)
+    var hygieneKeys = controls()
+    hygieneKeys.press(BungalowKeyControls.cleanupKey,in:&accident)
+    guard accident.hygiene.puddles.isEmpty, accident.hygiene.isWornWet(accident.homeAppearance)
+    else { throw Failure.hygiene("floor cleanup") }
+    try frame(accident,"hygiene-floor-clean",view:hygieneView)
+    hygieneFrames += 3
+
+    if !layers.isEmpty {
+      face(.wardrobe,from:KavyaBungalow.wardrobeApproach,in:&accident)
+      hygieneKeys.press(14,in:&accident)
+      guard hygieneKeys.preview == .wardrobe else { throw Failure.hygiene("change clothes at wardrobe") }
+      hygieneKeys.press(BungalowKeyControls.dryClothesKey,in:&accident)
+      guard !accident.hygiene.isWornWet(accident.homeAppearance) else { throw Failure.hygiene("dry clothes") }
+    }
+
+    if clips.contains("squat") {
+      var emergency = hygieneScene(urge:BungalowHygiene.emergencyThreshold)
+      try start(.emergencyRelief,in:&emergency)
+      for _ in 0..<88 { emergency.advance(StreetSimulation.fixedStep) }
+      guard emergency.hygieneLowerLayersHidden else { throw Failure.hygiene("temporary lower layers") }
+      try frame(emergency,"hygiene-emergency-relief",view:hygieneView)
+      for _ in 0..<160 { emergency.advance(StreetSimulation.fixedStep) }
+      guard !emergency.hygieneLowerLayersHidden, emergency.hygiene.urge < 0.01,
+            emergency.hygiene.puddles.count == 1, !emergency.hygiene.isWornWet(emergency.homeAppearance)
+      else { throw Failure.hygiene("emergency relief finish") }
+      try frame(emergency,"hygiene-relief-complete",view:hygieneView)
+      hygieneFrames += 2
+    }
     let budget = renderer.regionalBudget
-    print("Bungalow: rendered \(shots.count+4+2*fixtureViews.count+performanceFrames+appearanceFrames+activityFrames) scripted offscreen views at \(width)×\(height) on \(renderer.device.name), including fixture actions; regional sectors resident: \(budget.sectors).")
+    print("Bungalow: rendered \(shots.count+4+2*fixtureViews.count+performanceFrames+appearanceFrames+activityFrames+hygieneFrames) scripted offscreen views at \(width)×\(height) on \(renderer.device.name), including fixture actions; regional sectors resident: \(budget.sectors).")
   }
 }

@@ -108,6 +108,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   var objective: StreetRouteObjective
   let summary = NSTextField(labelWithString: "")
   let hint = NSTextField(labelWithString: "")
+  let urgeReadout = NSTextField(labelWithString:"")
   let directions = NSTextField(labelWithString: "")
   let recordURL: URL?
   let replay: QuarterPresentationReplay?
@@ -182,7 +183,10 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     directions.font = .systemFont(ofSize: 13, weight: .medium)
     directions.textColor = .white
     directions.isHidden = true
-    let stack = NSStackView(views: [summary, contextKeys, directions, hint])
+    urgeReadout.font = .monospacedDigitSystemFont(ofSize:12,weight:.medium)
+    urgeReadout.textColor = .white
+    urgeReadout.isHidden = true
+    let stack = NSStackView(views: [summary, urgeReadout, contextKeys, directions, hint])
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 4
@@ -244,7 +248,12 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     NSApp.activate()
   }
   private func refreshHomeKeys(_ session: QuarterSession, controls: BungalowKeyControls) {
-    let prompts = controls.preview == nil ? controls.prompts(in:session) : []
+    let prompts = controls.prompts(in:session).filter { controls.preview == nil || $0.key == BungalowKeyControls.emergencyKey }
+    let urgePercent = Int(session.hygiene.urge * 100)
+    let readout = "Toilet urge \(urgePercent)%"
+    if urgeReadout.stringValue != readout { urgeReadout.stringValue = readout }
+    urgeReadout.isHidden = false
+    urgeReadout.textColor = urgePercent >= 80 ? NSColor(calibratedRed:1,green:0.81,blue:0.55,alpha:1) : .white
     contextKeys.show(prompts.map { .init(key:$0.keycap,text:$0.label,active:$0.key == 14) })
     let rows: [BungalowKeyHUD.Row]
     switch controls.preview {
@@ -253,7 +262,8 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         let current = session.homeAppearance.selectedItem(for:layer).name
         let action = session.homeAppearance.isVisible(layer) ? "Remove" : "Wear"
         return .init(key:String(index + 1),text:action + " " + current.lowercased(),active:index == controls.layerIndex)
-      } + [.init(key:"↑ ↓",text:"Select layer"),.init(key:"← →",text:"Change style"),.init(key:"Esc",text:"Return to game")]
+      } + (session.canRefreshWetClothes ? [.init(key:"Y",text:"Change into dry clothes",active:true)] : [])
+        + [.init(key:"↑ ↓",text:"Select layer"),.init(key:"← →",text:"Change style"),.init(key:"Esc",text:"Return to game")]
     case .face:
       rows = BungalowAppearance.Expression.allCases.enumerated().compactMap { index,expression in
         guard controls.expressions.contains(expression) else { return nil }
@@ -265,6 +275,8 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         .init(key:"Q",text:"Alternate action"),
         .init(key:"G",text:"Door or fixture"),
         .init(key:"F",text:"Facial expressions"),
+        .init(key:"T",text:"Emergency relief at 80%"),
+        .init(key:"K",text:"Clean nearby wet spot"),
         .init(key:"H",text:"Hide controls")
       ] : []
     }
@@ -444,7 +456,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     let homeEvent = KavyaBungalow.isLayout(s.layout) && s.eventTime > 0 && !s.event.isEmpty ? s.event : nil
     let routineStatus = s.activeHomeAction.map { $0.activityStatus + ($0 == .swim ? " · WASD swim" : "") }
     let text = s.physicsFailure != nil ? "Physics paused · R to restart"
-      : (routineStatus ?? boarding ?? spoken ?? phone ?? service ?? homeEvent ?? contextAction ?? fallback)
+      : (homeEvent ?? routineStatus ?? boarding ?? spoken ?? phone ?? service ?? contextAction ?? fallback)
     if summary.stringValue != text { summary.stringValue = text }
     let landmark =
       s.layout.interiors[QuarterLandmarks.hospital]?.bounds.contains(

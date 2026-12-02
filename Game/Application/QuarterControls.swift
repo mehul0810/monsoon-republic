@@ -89,6 +89,12 @@ struct QuarterSession {
   var bungalowDoors = BungalowDoors()
   private(set) var homePerformance = BungalowCharacterPerformance()
   var homeAppearance = BungalowAppearance()
+  private(set) var hygiene: BungalowHygiene
+  var hygieneLowerLayersHidden: Bool {
+    guard let routine = homeRoutine,
+          routine.action == .useToilet || routine.action == .emergencyRelief else { return false }
+    return routine.phase != .approach
+  }
   private struct HomeBasinApproach {
     static let stance = SIMD2<Float>(53.45, 6.66)
     var crossing = false
@@ -457,8 +463,10 @@ struct QuarterSession {
   static let tire: Float = 0.318
   init(_ layout: StreetLayout, phoneAvailable: Bool = PhotoCastPreview.enabled,
        experimentalPhysics: Bool = ProcessInfo.processInfo.environment["MONSOON_EXPERIMENTAL_PHYSICS"].map { $0 == "1" }
-         ?? (Bundle.main.object(forInfoDictionaryKey: "MonsoonExperimentalPhysics") as? Bool == true)) {
+         ?? (Bundle.main.object(forInfoDictionaryKey: "MonsoonExperimentalPhysics") as? Bool == true),
+       hygiene: BungalowHygiene = BungalowHygiene()) {
     self.layout = layout
+    self.hygiene = hygiene
     self.phoneAvailable = phoneAvailable
     self.experimentalPhysics = experimentalPhysics && !KavyaBungalow.isLayout(layout)
     scene = StreetSimulation(layout: layout).snapshot
@@ -673,6 +681,42 @@ struct QuarterSession {
     spokenLine = spoken
     eventTime = spoken ? 3.4 : 1.6
   }
+  private var nearestReachablePuddle: Int? {
+    guard KavyaBungalow.isLayout(layout), homeRoutine == nil, homeBasinApproach == nil,
+          jumpHeight == 0, crouch < 0.05, squat < 0.05, !input.crouch, !input.squat else { return nil }
+    let position = scene.player.position
+    let blockers = layout.pedestrianObstacles + bungalowDoors.blockers
+    return hygiene.puddles.indices.filter { index in
+      let target = hygiene.puddles[index]
+      let distance = simd_distance(position, target)
+      return distance <= 1.3 && (distance < 0.01 || FollowCamera.clearDistance(
+        from: position, toward: target, blockers: blockers, padding: 0) >= distance - 0.001)
+    }.min { simd_distance_squared(position, hygiene.puddles[$0]) < simd_distance_squared(position, hygiene.puddles[$1]) }
+  }
+
+  var canCleanNearestPuddle: Bool { nearestReachablePuddle != nil }
+
+  @discardableResult mutating func cleanNearestPuddle() -> Bool {
+    guard let index = nearestReachablePuddle else { return false }
+    hygiene.removePuddle(at: index)
+    message("Wet spot cleaned")
+    return true
+  }
+
+  var canRefreshWetClothes: Bool {
+    guard KavyaBungalow.isLayout(layout), homeRoutine == nil, homeBasinApproach == nil,
+          jumpHeight == 0, crouch < 0.05, squat < 0.05, !input.crouch, !input.squat,
+          hygiene.isWornWet(homeAppearance) else { return false }
+    return BungalowActivities.candidate(player: scene.player.position, yaw: yaw, doors: bungalowDoors) == .wardrobe
+  }
+
+  @discardableResult mutating func refreshWetClothes() -> Bool {
+    guard canRefreshWetClothes else { return false }
+    hygiene.refreshWornClothes(homeAppearance)
+    message("Changed into dry clothes")
+    return true
+  }
+
   var homeActions: [HomeActionOption] {
     guard KavyaBungalow.isLayout(layout) else { return [] }
     if let homeRoutine {
@@ -686,7 +730,10 @@ struct QuarterSession {
         && (action != .cookFood || bungalowActivities.cooking == .ready)
       let distance = simd_distance(scene.player.position, action.stance)
       let clear: Bool
-      if action == .swim {
+      if action == .emergencyRelief {
+        clear = allowed && hygiene.urge >= BungalowHygiene.emergencyThreshold
+          && clearWalk(scene.player.position, height: 1.66)
+      } else if action == .swim {
         clear = allowed && accessiblePoolAccess(blockers: blockers) != nil
       } else {
         clear = allowed && distance <= 1.8 && FollowCamera.clearDistance(
@@ -722,7 +769,9 @@ struct QuarterSession {
     // approach. Releasing and pressing it again remains an explicit cancel.
     input.clear(keepingModifiers: true)
     homePerformance.interrupt()
-    homeRoutine = HomeRoutine(action: action, pool: pool)
+    homeRoutine = HomeRoutine(action: action, pool: pool,
+                              reliefPosition: action == .emergencyRelief ? scene.player.position : nil,
+                              reliefHeading: action == .emergencyRelief ? facing : nil)
   }
 
   private mutating func requestHomeExit() {
@@ -813,6 +862,20 @@ struct QuarterSession {
                                 crouch: 0, squat: 0, jumpPhase: 0, interrupted: false)
         homeRoutine = routine
         return true
+      }
+    }
+    if (routine.action == .useToilet || routine.action == .emergencyRelief),
+       (routine.phase == .enter || routine.phase == .active), !routine.reliefCompleted {
+      routine.reliefElapsed += dt
+      if routine.reliefElapsed >= BungalowHygiene.reliefSeconds {
+        hygiene.completeRelief(at: scene.player.position, toilet: routine.action == .useToilet)
+        routine.reliefCompleted = true
+        routine.phase = .exit
+        routine.elapsed = 0
+        routine.exitOffset = homePoseOffset
+        routine.exitDuration = routine.action.transitionDuration
+        routine.exitClipTime = min(homePerformance.time, routine.action.transitionDuration)
+        message("Finished")
       }
     }
     if routine.phase == .enter {
@@ -1182,6 +1245,15 @@ struct QuarterSession {
       return
     }
     if KavyaBungalow.isLayout(layout) {
+      let reliefStarted = homeRoutine.map {
+        ($0.action == .useToilet || $0.action == .emergencyRelief)
+          && (($0.phase == .enter || $0.phase == .active)
+            || ($0.action == .emergencyRelief && $0.phase == .approach)
+            || ($0.phase == .exit && $0.reliefCompleted))
+      } ?? false
+      if hygiene.advance(dt, reliefStarted: reliefStarted, position: scene.player.position, appearance: homeAppearance) {
+        message(hygiene.isWornWet(homeAppearance) ? "Accident · Clothes and floor are wet" : "Accident · Wet spot on floor")
+      }
       bungalowActivities.advance(dt)
       if let blocked = bungalowDoors.advance(dt, player: scene.player.position) {
         homePerformance.doorBlocked(blocked)

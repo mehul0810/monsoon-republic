@@ -1,3 +1,4 @@
+import AegisCore
 import AppKit
 import MetalKit
 import MonsoonWorld
@@ -60,6 +61,48 @@ final class BungalowKeyControlTests: XCTestCase {
     XCTAssertNil(player.session.activeHomeAction)
     try key(14,"e")
     XCTAssertEqual(player.session.activeHomeAction,.sitBed)
+  }
+
+  func testToiletThresholdAndCleanupUseGameKeys() {
+    func player(_ urge: Float) -> QuarterSession {
+      QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false,
+                     hygiene:BungalowHygiene(urge:urge))
+    }
+    var keys = BungalowKeyControls(clips:["useToilet","squat"],layers:BungalowAppearance.Layer.allCases,expressions:[])
+    var below = player(0.799)
+    XCTAssertFalse(keys.prompts(in:below).contains { $0.keycap == "T" })
+    keys.press(BungalowKeyControls.emergencyKey,in:&below)
+    XCTAssertNil(below.activeHomeAction)
+
+    var urgent = player(0.8)
+    XCTAssertTrue(keys.prompts(in:urgent).contains { $0.keycap == "T" && $0.command == .routine(.emergencyRelief) })
+    var fallback = BungalowKeyControls(clips:[],layers:[],expressions:[])
+    XCTAssertTrue(fallback.prompts(in:urgent).contains { $0.command == .routine(.emergencyRelief) })
+    var byToilet = player(0.4)
+    byToilet.scene.player.position = HomeAction.useToilet.stance
+    XCTAssertTrue(fallback.prompts(in:byToilet).contains { $0.keycap == "E" && $0.command == .routine(.useToilet) })
+    keys.press(BungalowKeyControls.emergencyKey,in:&urgent)
+    XCTAssertEqual(urgent.activeHomeAction,.emergencyRelief)
+    for _ in 0..<240 { urgent.advance(StreetSimulation.fixedStep) }
+    XCTAssertEqual(urgent.hygiene.puddles.count,1)
+    XCTAssertFalse(urgent.hygiene.isWornWet(urgent.homeAppearance))
+    XCTAssertTrue(keys.prompts(in:urgent).contains { $0.keycap == "K" })
+    keys.press(BungalowKeyControls.cleanupKey,in:&urgent)
+    XCTAssertTrue(urgent.hygiene.puddles.isEmpty)
+
+    var wet = player(0.99999)
+    wet.advance(StreetSimulation.fixedStep)
+    XCTAssertTrue(wet.hygiene.isWornWet(wet.homeAppearance))
+    BungalowQA.face(.wardrobe,from:KavyaBungalow.wardrobeApproach,in:&wet)
+    var bundledAvatar = wet
+    XCTAssertTrue(fallback.prompts(in:bundledAvatar).contains { $0.keycap == "Y" })
+    fallback.press(BungalowKeyControls.dryClothesKey,in:&bundledAvatar)
+    XCTAssertFalse(bundledAvatar.hygiene.isWornWet(bundledAvatar.homeAppearance))
+    keys.press(14,in:&wet)
+    XCTAssertEqual(keys.preview,.wardrobe)
+    keys.press(BungalowKeyControls.dryClothesKey,in:&wet)
+    XCTAssertFalse(wet.hygiene.isWornWet(wet.homeAppearance))
+    XCTAssertEqual(wet.hygiene.puddles.count,1)
   }
 
   func testGameHUDAdvertisesOnlyPlayableControls() {

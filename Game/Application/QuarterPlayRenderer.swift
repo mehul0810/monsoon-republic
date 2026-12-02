@@ -230,6 +230,7 @@ final class QuarterPlayRenderer {
   private var physicsCrate: [PlayDraw] = []
   private var bungalowDoorLeaf: [PlayDraw] = []
   private var bungalowFittings: [BungalowFitting: [PlayDraw]] = [:]
+  private var hygienePuddle: [PlayDraw] = []
   private(set) var wardrobeUploadCount = 0
   private var cachedWardrobeKey: UUID?
   private var cachedWardrobeDraws: [PlayDraw] = []
@@ -764,6 +765,7 @@ final class QuarterPlayRenderer {
     if KavyaBungalow.isLayout(layout) {
       bungalowDoorLeaf = try upload(BungalowDoors.mesh())
       for fitting in BungalowFitting.allCases { bungalowFittings[fitting] = try upload(fitting.mesh()) }
+      hygienePuddle = try upload(BungalowHygieneVisuals.puddleMesh())
     }
     if layout.footprint.contains(PatilWindow.center) { patilBlind = try upload(PatilWindow.blindMesh) }
     if layout.footprint == RegionalAtlas.bounds { ridgeDraws = try upload(.regionalHorizon()) }
@@ -784,7 +786,7 @@ final class QuarterPlayRenderer {
           vertices: vb, count: verts.count, color: [1, 1, 1],
           surface: [
             rough, metal, Float(finish.rawValue),
-            finish == .bedroomCurtain ? 0.88 : finish == .cupGlass ? 0.27 : finish == .displayGlass ? 0.13 : finish == .bungalowWater ? 0.62 : 1,
+            finish == .bedroomCurtain ? 0.88 : finish == .cupGlass ? 0.27 : finish == .displayGlass ? 0.13 : finish == .bungalowWater ? 0.62 : finish == .bungalowDamp ? 0.48 : 1,
           ],
           texture: finish == .plaster ? plaster : cityMaterials[finish],
           detailNormal: finish == .sangamTerrazzo ? sangamTerrazzoNormal : nil,
@@ -932,7 +934,7 @@ final class QuarterPlayRenderer {
       }
       wardrobeDraws = cachedWardrobeDraws
     }
-    var homeDraw: [(item: PlayDraw, tint: V3)] = []
+    var homeDraw: [(item: PlayDraw, tint: V3, wet: Bool)] = []
     var homeSample: (buffer: any MTLBuffer, sample: KavyaHomePlayer.Sample)?
     sampledHomeClip = nil
     if let homePlayer, let homeIndices, let homeVertices {
@@ -943,17 +945,19 @@ final class QuarterPlayRenderer {
             let buffer = homeClips[sample.clip] else { throw QuarterDrawError.invalidPose }
       for part in homePlayer.parts {
         if let layer = part.layer {
-          if !s.homeAppearance.isVisible(layer) { continue }
+          if !BungalowHygieneVisuals.shows(layer,selectedVisible:s.homeAppearance.isVisible(layer),
+                                           lowerLayersHidden:s.hygieneLowerLayersHidden) { continue }
           if layer == .footwear && s.homeRoutineIsPerforming &&
              (s.activeHomeAction == .swim || s.activeHomeAction == .shower || s.activeHomeAction == .sleepBed) { continue }
         }
         let item = part.layer.flatMap { $0 == .footwear ? nil : s.homeAppearance.selectedItem(for: $0) }
+        let wet = part.layer.flatMap { layer in item.map { BungalowHygieneVisuals.isWet(layer,itemID:$0.id,wetItemIDs:s.hygiene.wetItemIDs) } } ?? false
         let tint = item?.color ?? V3(repeating: 1)
         let finish = part.skin?.finish ?? Float(item?.textile.rawValue ?? 0)
         let skinTexture = part.skin.map { homeSkinTextures[$0.textureIndex] }
         let draw = PlayDraw(vertices: homeVertices, indices: homeIndices, offset: part.range.lowerBound * 2,
                             count: part.range.count, color: [1,1,1], surface: [0.82,0,finish,1],texture:skinTexture)
-        homeDraw.append((draw, tint))
+        homeDraw.append((draw, tint, wet))
       }
       homeSample = (buffer, sample)
       sampledHomeClip = sample.clip
@@ -1255,7 +1259,10 @@ final class QuarterPlayRenderer {
         enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
         enc.setVertexBuffer(homeSample.buffer, offset: homeSample.sample.firstOffset, index: 10)
         enc.setVertexBuffer(homeSample.buffer, offset: homeSample.sample.secondOffset, index: 11)
-        for part in homeDraw { draw([part.item], modelPlayer, 0, tint: part.tint, homeBlend: homeSample.sample.blend) }
+        for part in homeDraw {
+          draw([part.item], modelPlayer, 0, tint: part.tint, climate:[0,0,part.wet ? 1 : 0,0],
+               homeBlend: homeSample.sample.blend)
+        }
       } else {
         var playerClimate = s.kavyaClimate.uniforms
         if let greeting = photoKavyaGreeting {
@@ -1377,6 +1384,10 @@ final class QuarterPlayRenderer {
           if home.washSeconds > 0 { water(.basinWater) }
           if home.showerOn { water(.showerWater) }
           if home.flushSeconds > 0 { water(.toiletWater) }
+          for position in s.hygiene.puddles {
+            let height = BungalowHygieneVisuals.puddleHeight(at:position)
+            draw(hygienePuddle,translate([position.x,height,position.y]),0,transparent:true)
+          }
         }
         if !KavyaBungalow.isLayout(layout) {
           draw(body, modelCar, 0, transparent: true)

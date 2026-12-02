@@ -21,6 +21,9 @@ The HUD shows available keys when Kavya is within reach. **E** starts the primar
 
 Beside the bed, press **E** to sit or **Q** to sleep. Beside the sofa, **E** sits and **Q** takes the relaxed corner seat. At the pool, **E** enters, **WASD** swims, and **E** returns Kavya to the entry side. **E** also finishes other routines.
 
+
+The bungalow HUD shows Kavya’s toilet urge. It rises from empty to full over about eight minutes of active play. Press **E** at the bathroom toilet at any urge level. At **80%**, **T** starts emergency relief wherever Kavya can stand away from the toilet. Both routines temporarily lower her worn bottoms and restore them afterward. Emergency relief leaves a wet spot. At **100%**, an accident wets her worn bottoms and the ground. Press **K** near a wet spot to clean it, or open the wardrobe and press **Y** to change into dry clothes.
+
 | Place | Activities |
 |---|---|
 | Living room | Sit on the sofa, relax in its corner, or switch the TV on or off |

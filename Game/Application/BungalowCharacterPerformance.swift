@@ -123,7 +123,9 @@ struct BungalowCharacterPerformance {
       case .walk: (cycleDistance, clipDuration) = (1.22, 1.25)
       case .jog: (cycleDistance, clipDuration) = (1.65, 22.0 / 24)
       case .run: (cycleDistance, clipDuration) = (2.06, 0.75)
-      case .sprint: (cycleDistance, clipDuration) = (2.60, 14.0 / 24)
+      // The authored sprint's planted-foot travel is shorter than the
+      // procedural run; use its measured cycle distance for playback.
+      case .sprint: (cycleDistance, clipDuration) = (1.80, 14.0 / 24)
       case .back: (cycleDistance, clipDuration) = (1.10, 1.50)
       case .left, .right: (cycleDistance, clipDuration) = (1.00, 40.0 / 24)
       default: (cycleDistance, clipDuration) = (0, 0)

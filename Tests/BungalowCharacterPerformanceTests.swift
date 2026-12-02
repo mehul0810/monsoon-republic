@@ -76,6 +76,17 @@ final class BungalowCharacterPerformanceTests: XCTestCase {
     XCTAssertEqual(session.homePerformance.clip,.walk)
   }
 
+  func testSprintPlaybackUsesAuthoredCycleDistance() {
+    var performance = BungalowCharacterPerformance()
+    for _ in 0..<10 {
+      performance.advance(0.1, velocity: [0,-5.2], facing: 0, crouch: 0,
+                          squat: 0, jumpPhase: 0, interrupted: false)
+    }
+    XCTAssertEqual(performance.clip, .sprint)
+    let phase: Float = (5.2 / 1.8).truncatingRemainder(dividingBy: 1)
+    XCTAssertEqual(performance.time, phase * (14.0 / 24), accuracy: 0.0001)
+  }
+
   func testAcceptedFixtureStartsReachFacesTargetAndMovementInterrupts() {
     for fixture: BungalowActivities.Fixture in [.bed, .wardrobe, .basin, .toilet] {
       let shot = BungalowQA.fixtureViews.first { $0.fixture == fixture }!

@@ -69,7 +69,7 @@ CLIPS = (
 # Cycle travel and planted fraction must match BungalowCharacterPerformance.
 GAITS = {
     'walk': (1.22,0.62,0.32,0.10), 'jog': (1.65,0.54,0.38,0.15),
-    'run': (2.06,0.45,0.41,0.20), 'sprint': (2.60,0.37,0.46,0.24),
+    'run': (2.06,0.45,0.41,0.20),
     'back': (1.10,0.62,0.29,0.08), 'left': (1.00,0.62,0.26,0.07),
     'right': (1.00,0.62,0.26,0.07),
 }

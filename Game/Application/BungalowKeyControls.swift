@@ -8,6 +8,8 @@ struct BungalowKeyControls {
     case routine(HomeAction)
     case fixture
     case wardrobe
+    case cleanWetSpot
+    case changeWetClothes
   }
 
   struct Prompt: Equatable {
@@ -15,7 +17,16 @@ struct BungalowKeyControls {
     let label: String
     let command: Command
 
-    var keycap: String { key == 14 ? "E" : key == 12 ? "Q" : "G" }
+    var keycap: String {
+      switch key {
+      case 14: "E"
+      case 12: "Q"
+      case BungalowKeyControls.emergencyKey: "T"
+      case BungalowKeyControls.cleanupKey: "K"
+      case BungalowKeyControls.dryClothesKey: "Y"
+      default: "G"
+      }
+    }
   }
 
   let clips: Set<String>
@@ -24,18 +35,26 @@ struct BungalowKeyControls {
   private(set) var preview: BungalowPreview?
   private(set) var layerIndex = 0
   private(set) var showsHelp = false
+  static let emergencyKey: UInt16 = 17
+  static let cleanupKey: UInt16 = 40
+  static let dryClothesKey: UInt16 = 16
   static let numberKeys: [UInt16] = [18,19,20,21,23]
 
   func prompts(in session: QuarterSession) -> [Prompt] {
     guard KavyaBungalow.isLayout(session.layout), session.physicsFailure == nil else { return [] }
 
-    let actions = session.homeActions.filter { option in
-      option.enabled && (option.id.clip.map { clips.contains($0.rawValue) } ?? true)
+    let available = session.homeActions.filter { option in
+      guard option.enabled else { return false }
+      // Hygiene still needs a way to resolve urgency with the bundled avatar.
+      if option.id == .useToilet || option.id == .emergencyRelief { return true }
+      return option.id.clip.map { clips.contains($0.rawValue) } ?? true
     }
     if session.activeHomeAction != nil {
-      return actions.map { Prompt(key:14,label:$0.title,command:.routine($0.id)) }
+      return available.map { Prompt(key:14,label:$0.title,command:.routine($0.id)) }
     }
 
+    let emergency = available.first { $0.id == .emergencyRelief }
+    let actions = available.filter { $0.id != .emergencyRelief }
     let primary = actions.filter { $0.id != .sitSofaRelaxed && $0.id != .sleepBed }.min {
       simd_distance_squared($0.id.stance,session.scene.player.position)
         < simd_distance_squared($1.id.stance,session.scene.player.position)
@@ -63,6 +82,15 @@ struct BungalowKeyControls {
     if let fixtureLabel {
       prompts.append(Prompt(key:prompts.isEmpty ? 14 : 5,label:fixtureLabel,command:.fixture))
     }
+    if let emergency, !actions.contains(where: { $0.id == .useToilet }) {
+      prompts.append(Prompt(key:Self.emergencyKey,label:emergency.title,command:.routine(emergency.id)))
+    }
+    if session.canCleanNearestPuddle {
+      prompts.append(Prompt(key:Self.cleanupKey,label:"Clean wet spot",command:.cleanWetSpot))
+    }
+    if layers.isEmpty, session.canRefreshWetClothes {
+      prompts.append(Prompt(key:Self.dryClothesKey,label:"Change into dry clothes",command:.changeWetClothes))
+    }
     return prompts
   }
 
@@ -85,6 +113,13 @@ struct BungalowKeyControls {
       if !repeated { showsHelp.toggle() }
       return true
     }
+    if key == Self.emergencyKey {
+      if !repeated, prompts(in:session).contains(where:{ $0.key == key }) {
+        closePreview()
+        session.performHomeAction(.emergencyRelief)
+      }
+      return true
+    }
     if let preview {
       if key == 53 || (preview == .wardrobe && key == 14) || (preview == .face && key == 3) {
         if !repeated { closePreview() }
@@ -104,7 +139,7 @@ struct BungalowKeyControls {
       }
       return true
     }
-    guard [14,12,5].contains(key) else { return false }
+    guard [14,12,5,Self.cleanupKey,Self.dryClothesKey].contains(key) else { return false }
     guard let prompt = prompts(in:session).first(where: { $0.key == key }) else {
       // Q still turns the camera when there is no alternate action in reach.
       return key != 12
@@ -116,6 +151,10 @@ struct BungalowKeyControls {
       session.input.key(14,pressed:false)
     case .routine(let action):
       session.performHomeAction(action)
+    case .cleanWetSpot:
+      session.cleanNearestPuddle()
+    case .changeWetClothes:
+      session.refreshWetClothes()
     case .wardrobe:
       session.input.clear(keepingModifiers:true)
       preview = .wardrobe
@@ -128,7 +167,9 @@ struct BungalowKeyControls {
     let number = Self.numberKeys.firstIndex(of:key)
     switch preview {
     case .wardrobe:
-      if let number, layers.indices.contains(number) {
+      if key == Self.dryClothesKey {
+        session.refreshWetClothes()
+      } else if let number, layers.indices.contains(number) {
         layerIndex = number
         session.homeAppearance.perform(.toggle(layers[number]),atWardrobe:true,standing:true)
       } else if key == 125 || key == 126 {
