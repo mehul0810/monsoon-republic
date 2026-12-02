@@ -15,6 +15,11 @@ final class QuarterPhysicsCrateTests: XCTestCase {
                    QuarterSession.floor(at: point), accuracy: 0.0001)
     let vertices = try XCTUnwrap(QuarterPhysicsCrate.mesh().batches[.wood])
     XCTAssertEqual(vertices.count, 36)
+    XCTAssertTrue(vertices.allSatisfy { $0.tint.w == 0 })
+    var ordinaryWood = QuarterStreetscape()
+    ordinaryWood.box(.zero, [1, 1, 1], .wood, [0.3, 0.2, 0.1])
+    let ordinaryVertices = try XCTUnwrap(ordinaryWood.batches[.wood])
+    XCTAssertTrue(ordinaryVertices.allSatisfy { $0.tint.w == 1 })
     for axis in 0..<3 {
       XCTAssertEqual(vertices.map { $0.p[axis] }.min()!, -QuarterPhysicsCrate.halfExtent[axis], accuracy: 0.0001)
       XCTAssertEqual(vertices.map { $0.p[axis] }.max()!, QuarterPhysicsCrate.halfExtent[axis], accuracy: 0.0001)

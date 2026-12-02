@@ -20,6 +20,14 @@ struct QuarterPhysicsCrate {
   static func mesh() -> QuarterStreetscape {
     var kit = QuarterStreetscape()
     kit.box(.zero, halfExtent * 2, .wood, [0.32, 0.19, 0.085])
+    // The vertex alpha marks the crate's wooden boards for its local finish.
+    // It does not control opacity, which comes from the material uniform.
+    if var vertices = kit.batches[.wood] {
+      for index in vertices.indices {
+        vertices[index].tint.w = 0
+      }
+      kit.batches[.wood] = vertices
+    }
     return kit
   }
 }
