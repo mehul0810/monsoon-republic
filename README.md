@@ -116,3 +116,18 @@ At the **Patil home in North terraces**, look at the green-framed window
 from inside and press **E** when the blind prompt appears. Watch the room’s
 daylight change. The blind stays in position when you go outside and return
 during the same session.
+
+## Experimental crate physics
+
+For local development, set `MONSOON_EXPERIMENTAL_PHYSICS=1` before launching the
+executable to enable one movable crate near the Varsha Tea route. Package builds
+may opt in with `MONSOON_PACKAGE_EXPERIMENTAL_PHYSICS=1` when running the packaging
+script. The setting adds an experimental local rigid-body world, not general
+clothing or character physics.
+
+The prototype does not support standing or landing on the crate, or physically
+pushing it against the car. If an unsupported contact or physics error occurs,
+the crate remains visible as a frozen obstacle and the game displays “Physics
+paused · R to restart”. Move away if there is room, or use R to reset the route
+and retry. The contact check near the car is conservative, so it can pause before the meshes
+touch. This mode is an experiment; it has not established production stability.

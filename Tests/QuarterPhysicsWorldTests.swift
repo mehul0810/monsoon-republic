@@ -11,6 +11,66 @@ final class QuarterPhysicsWorldTests: XCTestCase {
                  playerStart: [2.5, 10], carStart: [-4, 0], goal: [-5, -5])
   }
 
+  func testPresentationSnapshotsDoNotRetainPhysicsWorlds() throws {
+    var session = QuarterSession(layout(), phoneAvailable: false, experimentalPhysics: true)
+    let original = ObjectIdentifier(try XCTUnwrap(session.physicsWorld))
+    var frames: [QuarterSession] = []
+    for _ in 0..<120 {
+      session.advance(StreetSimulation.fixedStep)
+      frames.append(session.presentationSnapshot())
+      XCTAssertEqual(ObjectIdentifier(try XCTUnwrap(session.physicsWorld)), original,
+                     "A retained render frame must not trigger a physics clone")
+    }
+    XCTAssertEqual(frames.count, 120)
+    XCTAssertTrue(frames.allSatisfy { $0.physicsWorld == nil && $0.physicsCrateVisible })
+    XCTAssertEqual(frames.last?.physicsCrate.position, session.physicsCrate.position)
+  }
+
+  func testFrozenCrateBlocksEntryAndPermitsOverlapEscape() {
+    let crate = QuarterPhysicsCrate()
+    XCTAssertFalse(QuarterSession.frozenCrateAllowsWalk(from: [3.3, 10], to: [3.5, 10], crate: crate, radius: 0.28))
+    XCTAssertTrue(QuarterSession.frozenCrateAllowsWalk(from: [4, 10], to: [4.1, 10], crate: crate, radius: 0.28))
+    XCTAssertFalse(QuarterSession.frozenCrateAllowsWalk(from: [4.1, 10], to: [4, 10], crate: crate, radius: 0.28))
+    XCTAssertTrue(QuarterSession.frozenCrateAllowsWalk(from: [4.6, 10], to: [4.8, 10], crate: crate, radius: 0.28))
+  }
+
+  func testCrateSweepDetectsCarAcrossLargeStepAndAllowsClearPath() {
+    var old = QuarterPhysicsCrate(), next = old
+    old.position = [0, 0.3, 0]
+    next.position = [10, 0.3, 0]
+    let car = Pose(position: [5, 0], heading: 0)
+    XCTAssertTrue(QuarterSession.crateSweepTouchesCar(from: old, to: next, car: car))
+    next.position.z = 6
+    old.position.z = 6
+    XCTAssertFalse(QuarterSession.crateSweepTouchesCar(from: old, to: next, car: car))
+  }
+
+  func testCrateSweepBoundsIntermediateRotation() {
+    var old = QuarterPhysicsCrate(), next = old
+    old.position = [0, 0.3, 0]
+    next.position = old.position
+    next.orientation = simd_quatf(angle: .pi / 2, axis: [0, 1, 0])
+    let car = Pose(position: [1.3, 0], heading: 0)
+    // At 0° and 90° the projected half-width is 0.3 m, leaving a 0.1 m gap.
+    // Halfway through the rotation it is sqrt(2) * 0.3 m, intersecting the car.
+    XCTAssertGreaterThan(1.3, 0.90 + QuarterPhysicsCrate.halfExtent.x)
+    XCTAssertLessThan(1.3, 0.90 + sqrt(2) * QuarterPhysicsCrate.halfExtent.x)
+    XCTAssertTrue(QuarterSession.crateSweepTouchesCar(from: old, to: next, car: car))
+  }
+
+  func testCrateCannotPassThroughStationaryCar() throws {
+    let area = StreetLayout(footprint: Bounds([-30, -30], [30, 30]), buildings: [],
+                            playerStart: [2.5, 10], carStart: [7, 10], goal: [-5, -5])
+    var session = QuarterSession(area, phoneAvailable: false, experimentalPhysics: true)
+    let physics = try XCTUnwrap(session.physicsWorld)
+    try physics.world.applyImpulse([80, 0, 0], to: physics.crate)
+    for _ in 0..<180 where session.physicsFailure == nil { session.advance(StreetSimulation.fixedStep) }
+    XCTAssertTrue(session.physicsFailure?.contains("carContact") == true)
+    XCTAssertTrue(session.physicsCrateVisible)
+    XCTAssertNil(session.physicsWorld)
+    XCTAssertLessThan(session.physicsCrate.position.x, 5.8)
+  }
+
   func testPhysicsCopiesCanAdvanceIndependently() throws {
     let layout = layout()
     let original = try QuarterPhysicsWorld(layout: layout, player: layout.playerStart)
@@ -71,6 +131,7 @@ final class QuarterPhysicsWorldTests: XCTestCase {
     XCTAssertTrue(session.physicsFailure?.contains("correctionBlocked") == true)
     XCTAssertGreaterThan(session.eventTime, 0)
     XCTAssertNil(session.physicsWorld)
+    XCTAssertTrue(session.physicsCrateVisible)
     XCTAssertEqual(session.scene.player.position.x, 3.77, accuracy: 0.0001)
     XCTAssertEqual(session.scene.player.position.y, 10, accuracy: 0.0001)
   }
@@ -181,6 +242,21 @@ final class QuarterPhysicsWorldTests: XCTestCase {
     XCTAssertTrue(session.physicsFailure?.contains("unsupportedVerticalContact") == true)
     XCTAssertGreaterThan(session.eventTime, 0)
     XCTAssertNil(session.physicsWorld)
+    XCTAssertTrue(session.physicsCrateVisible)
+    // The frozen crate stays solid, but the player may escape an overlap.
+    session.input.key(13, pressed: true)
+    for _ in 0..<120 { session.advance(StreetSimulation.fixedStep) }
+    XCTAssertGreaterThan(session.scene.player.position.x, 4.6)
+    session.input.key(13, pressed: false)
+    session.input.key(1, pressed: true)
+    for _ in 0..<180 { session.advance(StreetSimulation.fixedStep) }
+    XCTAssertGreaterThanOrEqual(session.scene.player.position.x, 4.57)
+    session.input.key(1, pressed: false)
+    session.input.key(15, pressed: true)
+    session.advance(StreetSimulation.fixedStep)
+    XCTAssertNil(session.physicsFailure)
+    XCTAssertNotNil(session.physicsWorld)
+    XCTAssertTrue(session.physicsCrateVisible)
   }
 
   func testAirborneWalkerProxyClearsGroundedCrate() throws {
