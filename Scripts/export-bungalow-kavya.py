@@ -19,6 +19,7 @@ import bpy
 import bmesh
 import numpy as np
 from mathutils.bvhtree import BVHTree
+from mathutils import Vector
 
 MAX_VERTICES = 12_000
 MAX_INDICES = 150_000
@@ -97,7 +98,7 @@ def source_base_mesh(obj, graph):
     return mesh
 
 
-def build_lod(source, budget, graph, scene, top_surface):
+def build_lod(source, budget, graph, scene):
     obj = source.copy()
     obj.data = source_base_mesh(source, graph)
     obj.name = 'Export LOD · ' + source.name
@@ -108,31 +109,12 @@ def build_lod(source, budget, graph, scene, top_surface):
         # Transparent eye shells become opaque in the simple vertex-color pass.
         # Non-visible anatomical materials are excluded from the clothed model.
         omitted = {'EyeMoisture-4', 'Cornea-3', 'Genitalia-1', 'Anus-2'}
-        support = bpy.data.materials.new('Export · top-colored underlayer')
-        support.diffuse_color = (0.018,0.022,0.020,1.0)
-        support.use_nodes = True
-        shader = next(node for node in support.node_tree.nodes if node.type == 'BSDF_PRINCIPLED')
-        shader.inputs['Base Color'].default_value = support.diffuse_color
-        obj.data.materials.append(support)
-        support_index = len(obj.data.materials)-1
         bm = bmesh.new()
         bm.from_mesh(obj.data)
-        faces = []
-        covered = 0
-        for face in bm.faces:
-            material = (obj.data.materials[face.material_index]
-                        if face.material_index < len(obj.data.materials) else None)
-            if not material:
-                continue
-            center = face.calc_center_median()
-            near = top_surface.find_nearest(center) if material.name == 'Torso-3' and 1.12 < center.z < 1.50 else None
-            under_top = near is not None and near[3] < 0.045
-            if material.name in omitted:
-                faces.append(face)
-            elif under_top:
-                face.material_index = support_index
-                covered += 1
-        print('TOP SUPPORT', covered, 'body faces', flush=True)
+        faces = [face for face in bm.faces
+                 if face.material_index < len(obj.data.materials)
+                 and obj.data.materials[face.material_index]
+                 and obj.data.materials[face.material_index].name in omitted]
         bmesh.ops.delete(bm, geom=faces, context='FACES')
         bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
         bm.to_mesh(obj.data)
@@ -227,6 +209,45 @@ def vertex_arrays(obj, graph):
         evaluated.to_mesh_clear()
 
 
+def fitted_top_binding(body, rest_body, rest_top):
+    """Bind the top's vertices to nearby triangles of the complete body LOD."""
+    body.data.calc_loop_triangles()
+    triangles = np.asarray([tuple(t.vertices) for t in body.data.loop_triangles],dtype=np.int32)
+    surface = BVHTree.FromPolygons([Vector(row) for row in rest_body],triangles.tolist(),all_triangles=True)
+    bindings = np.empty((len(rest_top),3),dtype=np.int32)
+    weights = np.empty((len(rest_top),3),dtype=np.float32)
+    distances = np.empty(len(rest_top),dtype=np.float32)
+    farthest = 0.0
+    for index, point in enumerate(rest_top):
+        nearest, _, triangle_index, distance = surface.find_nearest(Vector(point))
+        if nearest is None or distance > 0.15:
+            raise ValueError('Top vertex is too far from the body: ' + str(index))
+        farthest = max(farthest, distance)
+        tri = triangles[triangle_index]
+        a,b,c = rest_body[tri]
+        v0,v1,v2 = b-a,c-a,np.asarray(nearest,dtype=np.float32)-a
+        d00,d01,d11 = np.dot(v0,v0),np.dot(v0,v1),np.dot(v1,v1)
+        d20,d21 = np.dot(v2,v0),np.dot(v2,v1)
+        denom = d00*d11-d01*d01
+        if abs(denom) < 1e-12:
+            raise ValueError('Degenerate body triangle in top binding')
+        v = (d11*d20-d01*d21)/denom
+        w = (d00*d21-d01*d20)/denom
+        bindings[index] = tri
+        weights[index] = (1-v-w,v,w)
+        distances[index] = min(0.022,max(0.012,distance))
+    print('TOP BINDING',len(bindings),'max original distance',farthest,flush=True)
+    return bindings,weights,distances
+
+
+def fit_top(body_positions, body_normals, binding):
+    triangles,weights,distances = binding
+    positions = np.einsum('ij,ijk->ik',weights,body_positions[triangles])
+    normals = np.einsum('ij,ijk->ik',weights,body_normals[triangles])
+    normals /= np.maximum(np.linalg.norm(normals,axis=1,keepdims=True),1e-8)
+    return positions + normals*distances[:,None],normals
+
+
 def main():
     if '--' not in sys.argv or len(sys.argv) - sys.argv.index('--') != 2:
         raise ValueError('Pass exactly one output directory after --')
@@ -246,11 +267,7 @@ def main():
     rig.animation_data.action = bpy.data.actions['Idle | Relaxed breathing']
     scene.frame_set(1)
     graph = bpy.context.evaluated_depsgraph_get()
-    top_mesh = source_base_mesh(bpy.data.objects['Kavya Outfit - Top'], graph)
-    top_surface = BVHTree.FromPolygons([v.co.copy() for v in top_mesh.vertices],
-                                       [tuple(p.vertices) for p in top_mesh.polygons])
-    bpy.data.meshes.remove(top_mesh)
-    objects = [build_lod(bpy.data.objects[name], budget, graph, scene, top_surface) for name,budget in OBJECTS]
+    objects = [build_lod(bpy.data.objects[name], budget, graph, scene) for name,budget in OBJECTS]
     print('LOD', [(o.name, len(o.data.vertices), len(o.data.polygons)) for o in objects], flush=True)
     count = sum(len(o.data.vertices) for o in objects)
     if not 0 < count <= MAX_VERTICES:
@@ -268,6 +285,7 @@ def main():
         raise ValueError('index budget exceeded or invalid')
     graph.update()
     initial = [vertex_arrays(o, graph)[0] for o in objects]
+    top_binding = fitted_top_binding(objects[0],initial[0],initial[3])
     points = np.concatenate(initial)
     floor = float(np.min(points[:,2]))
     center = np.array([(points[:,0].min()+points[:,0].max())/2,
@@ -303,6 +321,7 @@ def main():
                 scene.frame_set(whole,subframe=float(frame-whole))
                 graph.update()
                 data = [vertex_arrays(o, graph) for o in objects]
+                data[3] = fit_top(data[0][0],data[0][1],top_binding)
                 if any(len(p) != len(o.data.vertices) for o,(p,n) in zip(objects,data)):
                     raise ValueError('Topology changed during ' + name)
                 p = np.concatenate([d[0] for d in data])
