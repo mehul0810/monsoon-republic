@@ -791,6 +791,12 @@ enum QuarterMotionQA {
       report("Turn GPU", turnGPUTimes)
       return
     }
+    if regionalSurvey && environment["MONSOON_PHYSICS_QA"] == "1", export != nil {
+      try QuarterPhysicsSurvey.run(layout) { state, name, viewpoint in
+        try render(state, name, observation: viewpoint)
+      }
+      return
+    }
     let phoneSurvey = environment["MONSOON_PHONE_QA"] == "1"
     if regionalSurvey && (phoneSurvey || environment["MONSOON_PHOTO_CAST_QA"] == "1"), export != nil {
       let full = MTLTextureDescriptor.texture2DDescriptor(

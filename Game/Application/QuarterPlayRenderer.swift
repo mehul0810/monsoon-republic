@@ -209,6 +209,7 @@ final class QuarterPlayRenderer {
   private let devPoses: any MTLBuffer
   private let devCount: Int
   private let roofCell: [PlayDraw]
+  private var physicsCrate: [PlayDraw] = []
   private let resident: [PlayDraw]
   private let apron: WalkingMesh
   private let complexion: any MTLTexture
@@ -642,6 +643,7 @@ final class QuarterPlayRenderer {
       phonePropSkin = prop
       phoneProp = try upload(kit)
     }
+    physicsCrate = try upload(QuarterPhysicsCrate.mesh())
     if layout.footprint.contains(PatilWindow.center) { patilBlind = try upload(PatilWindow.blindMesh) }
     if layout.footprint == RegionalAtlas.bounds { ridgeDraws = try upload(.regionalHorizon()) }
   }
@@ -1010,6 +1012,10 @@ final class QuarterPlayRenderer {
       }
       if CityPlan.bounds.contains(s.scene.controlledPose.position,margin:400) { draw(district, identity, 0) }
       draw(nearbyFurnishings, identity, 0)
+      if s.physicsCrateVisible {
+        let crateModel = translate(s.physicsCrate.position) * simd_float4x4(s.physicsCrate.orientation)
+        draw(physicsCrate, crateModel, 0)
+      }
       if windowNearby { draw(patilBlind,blindModel,0) }
       draw(roofCell, translate([16.6, 7.12, -17]), 0)
       draw(roofCell, translate([-16, 3.62, -14]), 0)
