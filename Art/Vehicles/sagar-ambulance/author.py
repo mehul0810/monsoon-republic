@@ -229,9 +229,9 @@ def write(out):
     body().save(out/'body.mesh.json'); wheel().save(out/'wheel.mesh.json')
     # Contact box includes tyres, bumpers, rear step and roof fittings. Use the
     # all-parts clearance envelope when reserving a parking bay or passing width.
-    catalog=dict(id='sagar-harbour-medical-04',role='parked ambulance study',noseAxis='-Z',
+    catalog=dict(id='sagar-harbour-medical-04',role='parked service ambulance',noseAxis='-Z',
                  body='body.mesh.json',wheel='wheel.mesh.json',wheelRadius=TYRE,
-                 proposedParkXZ=[2165,416],
+                 parkedXZ=[2165,416],
                  wheels=[[s*AXLE_X,TYRE,z] for z in (FRONT,REAR) for s in (-1,1)],
                  contactBox=dict(min=[-1.033,0,-2.778],max=[1.033,2.66,2.7865]),
                  clearanceBox=dict(min=[-1.22,0,-2.779],max=[1.22,2.66,2.787]))

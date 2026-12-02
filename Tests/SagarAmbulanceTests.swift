@@ -11,26 +11,14 @@ import simd
 
 final class SagarAmbulanceTests: XCTestCase {
   typealias V = SIMD3<Float>
-  struct Bounds: Decodable {
-    let min, max: V
-    func contains(_ p: V) -> Bool {
-      (0..<3).allSatisfy { p[$0] >= min[$0] - 0.0001 && p[$0] <= max[$0] + 0.0001 }
-    }
+  func load() throws -> (SagarAmbulance, SceneMesh, SceneMesh) {
+    let catalog = try SagarAmbulance.load()
+    let meshes = try catalog.meshes()
+    return (catalog, meshes.body, meshes.wheel)
   }
-  struct Catalog: Decodable {
-    let body, wheel: String
-    let wheels: [V]
-    let proposedParkXZ: SIMD2<Float>
-    let wheelRadius: Float
-    let contactBox, clearanceBox: Bounds
-  }
-  let model = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-    .appendingPathComponent("Art/Vehicles/sagar-ambulance/Model")
 
-  func load() throws -> (Catalog, SceneMesh, SceneMesh) {
-    let catalog = try JSONDecoder().decode(Catalog.self, from: Data(contentsOf: model.appendingPathComponent("catalog.json")))
-    return (catalog, try StaticMeshPack.read(from: model.appendingPathComponent(catalog.body)),
-            try StaticMeshPack.read(from: model.appendingPathComponent(catalog.wheel)))
+  func contains(_ box: SagarAmbulance.Envelope, _ point: V) -> Bool {
+    (0..<3).allSatisfy { point[$0] >= box.min[$0] - 0.0001 && point[$0] <= box.max[$0] + 0.0001 }
   }
 
   func testWheelGroundContactArchClearanceAndOverallEnvelope() throws {
@@ -38,11 +26,11 @@ final class SagarAmbulanceTests: XCTestCase {
     XCTAssertEqual(catalog.wheels.count, 4)
     XCTAssertEqual(Set(catalog.wheels.map(\.z)), [-1.57, 1.68])
     XCTAssertEqual(Set(catalog.wheels.map(\.x)), [-0.90, 0.90])
-    XCTAssertTrue(body.vertices.allSatisfy { catalog.clearanceBox.contains($0.position) })
+    XCTAssertTrue(body.vertices.allSatisfy { contains(catalog.clearanceBox, $0.position) })
     for center in catalog.wheels {
       let side: Float = center.x < 0 ? -1 : 1
       let points = wheel.vertices.map { $0.position * V(side,1,side) + center }
-      XCTAssertTrue(points.allSatisfy(catalog.contactBox.contains))
+      XCTAssertTrue(points.allSatisfy { contains(catalog.contactBox, $0) })
       XCTAssertEqual(try XCTUnwrap(points.map(\.y).min()), 0, accuracy: 0.0001)
       XCTAssertEqual(try XCTUnwrap(points.map(\.y).max()), 2 * catalog.wheelRadius, accuracy: 0.0001)
       let arch = body.vertices.map(\.position).filter {
@@ -59,13 +47,14 @@ final class SagarAmbulanceTests: XCTestCase {
     }
   }
 
-  func testProposedQuayBayFitsTheExistingDeckAndLeavesTheApproachFree() throws {
+  func testParkedQuayBayFitsTheExistingDeckAndLeavesTheApproachFree() throws {
     let (catalog, _, _) = try load()
-    let bay = catalog.proposedParkXZ, box = catalog.clearanceBox
+    let bay = catalog.parkedXZ, box = catalog.clearanceBox
     let low = bay + SIMD2(box.min.x,box.min.z), high = bay + SIMD2(box.max.x,box.max.z)
     let layout = try DistrictLayout.loadRegion()
     // Test the whole parking envelope against registered obstacles, including the quay lip.
-    for obstacle in layout.buildings + [RegionalAtlas.berthLip] {
+    XCTAssertEqual(layout.buildings.filter { $0 == catalog.footprint }.count, 1)
+    for obstacle in layout.buildings where obstacle != catalog.footprint {
       XCTAssertTrue(high.x < obstacle.lower.x || low.x > obstacle.upper.x ||
                     high.y < obstacle.lower.y || low.y > obstacle.upper.y)
     }
@@ -77,6 +66,17 @@ final class SagarAmbulanceTests: XCTestCase {
         XCTAssertEqual(RegionalAtlas.surface(p),RegionalAtlas.berthDeck,accuracy:0.002)
       }
     }
+  }
+
+  func testPlayableWalkAndDriveContactAndRecovery() throws {
+    var phases = Set<String>()
+    try RegionalSurvey.serviceBay(DistrictLayout.loadRegion()) { state, label in
+      XCTAssertEqual(state.scene.driving, label.hasPrefix("ambulance-drive-"))
+      phases.insert(label)
+    }
+    XCTAssertEqual(phases, Set(["drive","walk"].flatMap { mode in
+      ["day","wet-dusk","contact"].map { "ambulance-\(mode)-\($0)" }
+    }))
   }
 
   /// Optional private contact sheet. The normal suite still validates both production mesh packs.

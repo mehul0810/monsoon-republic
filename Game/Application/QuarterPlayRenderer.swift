@@ -265,6 +265,13 @@ final class QuarterPlayRenderer {
   private var spatialContactTargets: ContactTargets?
   private var district: [PlayDraw] = [], avatar: [PlayDraw] = [], body: [PlayDraw] = [], steeringWheel: [PlayDraw] = [],
     door: [PlayDraw] = [], wheels: [PlayDraw] = []
+  private struct ParkedAmbulance {
+    let body, wheel: [PlayDraw]
+    let transform: simd_float4x4
+    let wheelTransforms: [simd_float4x4]
+    let sector: RegionalAtlas.Sector
+  }
+  private var parkedAmbulance: ParkedAmbulance?
   private var furnishedRooms: [String: [PlayDraw]] = [:]
   private var patilBlind: [PlayDraw] = []
   private var nearbyFurnishings: [PlayDraw] = []
@@ -594,6 +601,19 @@ final class QuarterPlayRenderer {
     steeringWheel = try draws(DistrictDecoration.authoredMesh("quarter-steering"), car: true)
     door = try draws(DistrictDecoration.authoredMesh("quarter-door"), car: true)
     wheels = try draws(DistrictDecoration.authoredMesh("quarter-wheel"))
+    if layout.footprint == RegionalAtlas.bounds {
+      let ambulance = try SagarAmbulance.load()
+      let meshes = try ambulance.meshes()
+      let point = ambulance.parkedXZ
+      let model = translate([point.x, RegionalAtlas.surface(point), point.y])
+      let cell = (point - RegionalAtlas.bounds.lower) / RegionalAtlas.sectorSize
+      parkedAmbulance = try ParkedAmbulance(
+        body: draws(meshes.body), wheel: draws(meshes.wheel), transform: model,
+        wheelTransforms: ambulance.wheels.map { center in
+          model * translate(center) * rotate(center.x < 0 ? .pi : 0, [0, 1, 0])
+        },
+        sector: RegionalAtlas.Sector(Int(floor(cell.x)), Int(floor(cell.y))))
+    }
     district = try draws(art)
     district += try draws(DistrictDecoration.authoredMesh("tea-counter"))
     district += try draws(DistrictDecoration.authoredMesh("tea-urn"))
@@ -982,6 +1002,10 @@ final class QuarterPlayRenderer {
       enc.setDepthStencilState(depthState)
       if !depthOnly { draw(ridgeDraws, identity, 0) }
       draw(regionalDraws, identity, 0)
+      if let ambulance = parkedAmbulance, activeSectors[ambulance.sector] != nil {
+        draw(ambulance.body, ambulance.transform, 0)
+        for transform in ambulance.wheelTransforms { draw(ambulance.wheel, transform, 0) }
+      }
       if CityPlan.bounds.contains(s.scene.controlledPose.position,margin:400) { draw(district, identity, 0) }
       draw(nearbyFurnishings, identity, 0)
       if windowNearby { draw(patilBlind,blindModel,0) }

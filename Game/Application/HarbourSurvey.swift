@@ -1,4 +1,5 @@
 import AegisCore
+import MonsoonWorld
 import simd
 
 extension RegionalSurvey {
@@ -74,5 +75,45 @@ extension RegionalSurvey {
     for _ in 0..<45 { state.advance(StreetSimulation.fixedStep) }
     state.look(dx:0,dy:(0.28-state.pitch)/0.0025)
     try capture("quay-low",state)
+  }
+
+  /// Two short approaches from the open loading lane, using the normal follow cameras.
+  static func serviceBay(_ layout: StreetLayout,
+    sample: (QuarterSession, String) throws -> Void) throws {
+    let ambulance = try SagarAmbulance.load()
+    for driving in [false, true] {
+      var state = QuarterSession(layout)
+      let bay = ambulance.parkedXZ
+      let heading = -Float.pi / 2
+      state.scene.car = Pose(position: bay + [13, 0], heading: heading)
+      state.scene.player = Pose(position: bay + [8, 0], heading: heading)
+      state.scene.driving = driving
+      state.yaw = heading
+      let mode = driving ? "drive" : "walk"
+      let edge = ambulance.footprint.upper.x
+      let extent: Float = driving ? 2.18 : 0.28
+      func gap() -> Float { state.scene.controlledPose.position.x - extent - edge }
+      state.input.key(13, pressed: true)
+      var sawApproach = false
+      for _ in 0..<540 {
+        state.advance(StreetSimulation.fixedStep)
+        if !sawApproach && gap() < (driving ? 5 : 4) {
+          try sample(state, "ambulance-" + mode + "-day")
+          var wet = state
+          wet.daylightSeconds = 360
+          wet.weather.advance(62)
+          try sample(wet, "ambulance-" + mode + "-wet-dusk")
+          sawApproach = true
+        }
+      }
+      guard sawApproach, (-0.002...0.12).contains(gap()) else {
+        throw Interrupted(description: "Ambulance " + mode + " clearance: " + String(gap()) + " m")
+      }
+      state.input.key(13, pressed: false)
+      try sample(state, "ambulance-" + mode + "-contact")
+      state.input.key(1, pressed: true)
+      for _ in 0..<240 { state.advance(StreetSimulation.fixedStep) }
+      guard gap() > 1 else { throw Interrupted(description: "Could not back away from the ambulance") }
+    }
   }
 }

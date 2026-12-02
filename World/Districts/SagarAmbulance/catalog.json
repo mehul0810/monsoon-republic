@@ -1,11 +1,11 @@
 {
   "id": "sagar-harbour-medical-04",
-  "role": "parked ambulance study",
+  "role": "parked service ambulance",
   "noseAxis": "-Z",
   "body": "body.mesh.json",
   "wheel": "wheel.mesh.json",
   "wheelRadius": 0.375,
-  "proposedParkXZ": [
+  "parkedXZ": [
     2165,
     416
   ],

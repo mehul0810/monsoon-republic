@@ -914,6 +914,7 @@ enum QuarterMotionQA {
         print(String(format:"%@ · 24 warm GPU commands · p50 %.3f, p95 %.3f, max %.3f ms · %d sector geometry bytes",
                      name,stats.medianMilliseconds,stats.p95Milliseconds,stats.maxMilliseconds,renderer.regionalBudget.bytes))
       }
+      try RegionalSurvey.serviceBay(layout) { try render($0, $1, recordTiming: false) }
       try RegionalSurvey.meetResidents(layout) { try render($0,$1) }
       if let stats=FrameStatistics(milliseconds:timings,budget:1000/60) {
         print(String(format:"Regional captures · %d×%d · %d completed GPU samples · p50 %.3f, p95 %.3f, max %.3f ms · Metal allocated %.1f MiB",
