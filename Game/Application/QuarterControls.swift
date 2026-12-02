@@ -1,3 +1,4 @@
+import AegisPhysics
 import AegisCore
 import MonsoonWorld
 import Foundation
@@ -83,6 +84,10 @@ enum QuarterExpression {
 struct QuarterSession {
   let layout: StreetLayout
   var scene: SceneSnapshot
+  var physicsCrate = QuarterPhysicsCrate()
+  private(set) var physicsWorld: QuarterPhysicsWorld?
+  private(set) var physicsFailure: String?
+  private let experimentalPhysics: Bool
   var input = QuarterInput()
   var yaw: Float = .pi / 2
   var shoulderView = true
@@ -432,11 +437,22 @@ struct QuarterSession {
   static let lowSpeedSteeringLock: Float = 0.57
   static let axle: Float = 2.52
   static let tire: Float = 0.318
-  init(_ layout: StreetLayout, phoneAvailable: Bool = PhotoCastPreview.enabled) {
+  init(_ layout: StreetLayout, phoneAvailable: Bool = PhotoCastPreview.enabled,
+       experimentalPhysics: Bool = ProcessInfo.processInfo.environment["MONSOON_EXPERIMENTAL_PHYSICS"] == "1") {
     self.layout = layout
     self.phoneAvailable = phoneAvailable
+    self.experimentalPhysics = experimentalPhysics
     scene = StreetSimulation(layout: layout).snapshot
     scene.player.heading = facing
+    if experimentalPhysics {
+      do {
+        physicsWorld = try QuarterPhysicsWorld(layout: layout, player: scene.player.position)
+      } catch {
+        physicsFailure = "Experimental physics could not start: \(error)"
+        event = physicsFailure!
+        eventTime = 1.6
+      }
+    }
   }
   mutating func look(dx: Float, dy: Float) {
     guard dx.isFinite, dy.isFinite else { return }
@@ -480,25 +496,27 @@ struct QuarterSession {
     let ramp = min(1, max(0, (crossDistance - 3.2) / 0.8))
     return 0.038 + 0.307 * min(1, max(0, (0.96 - distance) / 0.22)) * ramp
   }
-  private func clearWalk(_ p: SIMD2<Float>, height: Float, car: Bool = true) -> Bool {
-    let radius: Float = 0.28
+  private func clearWalk(_ p: SIMD2<Float>, height: Float, car: Bool = true,
+                         clearance: Float = 0) -> Bool {
+    let radius: Float = 0.28 + clearance
     guard (layout.footprint != RegionalAtlas.bounds || RegionalAtlas.passable(p, radius: radius)),
       (layout.footprint != RegionalAtlas.bounds || !KesarOutcrop.blocksWalk(from: scene.player.position, to: p, radius: radius)),
       layout.footprint.contains(p, margin: -radius),
       !layout.pedestrianObstacles.contains(where: { $0.contains(p, margin: radius) }),
       InhabitedRooms.at(p)?.furniture.contains(where: { $0.contains(p, margin: radius) }) != true,
-      (!devAtWork || simd_distance_squared(p, dev.position) >= 0.59 * 0.59),
+      (!devAtWork || simd_distance_squared(p, dev.position) >= (0.59 + clearance) * (0.59 + clearance)),
       !householdLife.local.contains(where: { actor in
         if actor.routine.person.usesTeaPerformance && devAtWork { return false }
         let next = simd_distance_squared(p, actor.pose.point)
         let before = simd_distance_squared(scene.player.position, actor.pose.point)
-        return next < 0.62 * 0.62 && !(before < 0.62 * 0.62 && next > before)
+        return next < (0.62 + clearance) * (0.62 + clearance)
+          && !(before < 0.62 * 0.62 && next > before)
       }),
-      !walkers.contains(where: { simd_distance($0.position, p) < 0.64 }),
+      !walkers.contains(where: { simd_distance($0.position, p) < 0.64 + clearance }),
       !TeaResident.stool.contains(p, margin: radius),
       !QuarterLandmarks.furniture.contains(where: { $0.contains(p, margin: radius) }),
       !QuarterLandmarks.parking.contains(where: { $0.contains(p, margin: radius) }),
-      !regionalLife.local.contains(where: { simd_distance(p,$0.pose.position)<0.62 }),
+      !regionalLife.local.contains(where: { simd_distance(p,$0.pose.position)<0.62 + clearance }),
       !Self.serviceCounter.contains(p, margin: radius),
       !Self.benchLegs.contains(where: { $0.contains(p, margin: radius) }),
       !(height > Self.shelfHeight && Self.shelf.contains(p, margin: radius))
@@ -533,6 +551,21 @@ struct QuarterSession {
         && abs(simd_dot(delta, f)) <= 2.18 + simd_dot(abs(f), h)
         && abs(simd_dot(delta, side)) <= 0.90 + simd_dot(abs(side), h)
       {
+        return false
+      }
+    }
+    if physicsWorld != nil {
+      // Conservative stationary collision until a rotating vehicle controller
+      // can return physically resolved contacts.
+      let rotation = simd_float3x3(physicsCrate.orientation)
+      let extent = QuarterPhysicsCrate.halfExtent
+      let h = SIMD2(
+        abs(rotation.columns.0.x) * extent.x + abs(rotation.columns.1.x) * extent.y + abs(rotation.columns.2.x) * extent.z,
+        abs(rotation.columns.0.z) * extent.x + abs(rotation.columns.1.z) * extent.y + abs(rotation.columns.2.z) * extent.z)
+      let d = pose.position - SIMD2(physicsCrate.position.x, physicsCrate.position.z)
+      if abs(d.x) <= h.x + half.x && abs(d.y) <= h.y + half.y
+        && abs(simd_dot(d, f)) <= 2.18 + simd_dot(abs(f), h)
+        && abs(simd_dot(d, side)) <= 0.90 + simd_dot(abs(side), h) {
         return false
       }
     }
@@ -719,6 +752,57 @@ struct QuarterSession {
       message("Driving")
     }
   }
+  private mutating func preparePhysics() {
+    guard physicsWorld != nil else { return }
+    if !isKnownUniquelyReferenced(&physicsWorld) {
+      do { physicsWorld = try physicsWorld!.clone() }
+      catch {
+        physicsFailure = "Experimental physics snapshot failed: \(error)"
+        event = physicsFailure!
+        eventTime = 1.6
+        physicsWorld = nil
+      }
+    }
+  }
+
+  private mutating func stepPhysics(_ dt: Float) {
+    guard let physicsWorld else { return }
+    do {
+      let transform = try physicsWorld.step(player: scene.player.position,
+                                             driving: scene.driving || transfer != nil,
+                                             jumpHeight: jumpHeight, seconds: dt)
+      physicsCrate.position = transform.position
+      physicsCrate.orientation = simd_quatf(vector: transform.rotation)
+      if !scene.driving && transfer == nil {
+        // A crate may move into the walker after its input cast. Resolve any
+        // contact at the new transform without crossing static game blockers.
+        for _ in 0..<3 {
+          guard let overlap = try physicsWorld.overlap() else { break }
+          let normal = SIMD2(overlap.normal.x, overlap.normal.z)
+          let lengthSquared = simd_length_squared(normal)
+          guard overlap.body == physicsWorld.crate, overlap.depth <= 1
+          else { throw PhysicsError.simulationFailed }
+          guard lengthSquared > 0.04 else { throw QuarterPhysicsWorld.Failure.unsupportedVerticalContact }
+          let correction = normal * ((overlap.depth + 0.002) / lengthSquared)
+          let candidate = scene.player.position + correction
+          let height = 1.66 - 0.295 * crouch + jumpHeight
+          guard QuarterPhysicsWorld.correctionIsClear(from: scene.player.position, to: candidate,
+                    clear: { clearWalk($0, height: height, clearance: 0.006) })
+          else { throw QuarterPhysicsWorld.Failure.correctionBlocked }
+          scene.player.position = candidate
+          lastWalkVelocity = .zero
+          try physicsWorld.repositionWalker(candidate, jumpHeight: jumpHeight)
+        }
+        guard try physicsWorld.overlap() == nil else { throw PhysicsError.simulationFailed }
+      }
+    } catch {
+      physicsFailure = "Experimental physics update failed: \(error)"
+      event = physicsFailure!
+      eventTime = 1.6
+      self.physicsWorld = nil
+    }
+  }
+
   private mutating func tick(_ dt: Float) {
     defer { suppressPendingGlance = false }
     if input.reset {
@@ -726,13 +810,15 @@ struct QuarterSession {
       keys.clear()
       let view = shoulderView
       let next = restartCount + 1
-      self = QuarterSession(layout)
+      self = QuarterSession(layout, phoneAvailable: phoneAvailable, experimentalPhysics: experimentalPhysics)
       shoulderView = view
       restartCount = next
       input = keys
       message("Route restarted")
       return
     }
+    preparePhysics()
+    defer { stepPhysics(dt) }
     if input.changeView {
       suppressPendingGlance = true
       greetingLook = nil
@@ -917,6 +1003,32 @@ struct QuarterSession {
       next[axis] += motion[axis] * dt
       if clearWalk(next, height: height) { p = next }
       else if next[axis] != p[axis] { wasBlocked = true }
+    }
+    if let physicsWorld {
+      do {
+        let requested = p - start
+        let result = try physicsWorld.movement(requested, velocity: motion)
+        if simd_distance_squared(result.displacement, requested) > 1e-10 {
+          wasBlocked = true
+          let candidate = start + result.displacement
+          if QuarterPhysicsWorld.correctionIsClear(from: start, to: candidate,
+                 clear: { clearWalk($0, height: height, clearance: 0.006) }) {
+            p = candidate
+            try physicsWorld.push(result.impulse)
+          } else {
+            p = start
+          }
+        } else {
+          try physicsWorld.push(result.impulse)
+        }
+      } catch {
+        physicsFailure = "Experimental physics collision query failed: \(error)"
+        event = physicsFailure!
+        eventTime = 1.6
+        self.physicsWorld = nil
+        p = start
+        wasBlocked = true
+      }
     }
     let d = p - start
     let previousVelocity = lastWalkVelocity

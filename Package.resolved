@@ -1,12 +1,20 @@
 {
-  "originHash" : "bcce610b401865a2445e17173f1019bc3768ce12a57ca7918b848084437186e2",
+  "originHash" : "b1a3ca27ab1fae19d1673b3e7e32ddba509e55fb7cbda27b7a05185dbe594df6",
   "pins" : [
     {
       "identity" : "aegis-engine",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/mehul0810/aegis-engine.git",
       "state" : {
-        "revision" : "c8d8b088fa637d86c3e36d32517a3c43e2968b4b"
+        "revision" : "75d70e26026d7f9705ee1a7da81d619c977ab14b"
+      }
+    },
+    {
+      "identity" : "joltphysics",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/untoldengine/JoltPhysics.git",
+      "state" : {
+        "revision" : "31563d34c249147beadee0eb61994dc3b65b57bf"
       }
     }
   ],
