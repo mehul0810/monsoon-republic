@@ -882,8 +882,29 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(kind==28 && distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
     float dielectricF0=.04;
-    bool skinMaterial=wardrobeSkin(kind,i.uv);
-    if(kind>=64 && kind<=68) {
+    bool skinMaterial=wardrobeSkin(kind,i.uv) || (kind>=70 && kind<=73);
+    if(kind>=70 && kind<=74) {
+        // Packed source color and bump maps, sampled on stable UVs.
+        constexpr sampler skinMap(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(4));
+        float4 mapped=albedo.sample(skinMap,i.uv);
+        base=mapped.rgb*u.color.rgb;
+        rough=kind==74 ? .39 : clamp(.59+(mapped.a-.5)*.10,.48,.70);
+        dielectricF0=kind==74 ? .04 : .028;
+        float detailFade=1.-smoothstep(.35,1.15,max(length(dfdx(i.uv*1300.)),length(dfdy(i.uv*1300.))));
+        float pores=noise2(i.uv*1300.)-.5;
+        if(kind!=74) {
+            base*=1.+.045*pores*detailFade;
+            rough=clamp(rough+.035*pores*detailFade,.48,.72);
+        }
+        float3 dx=dfdx(i.world), dy=dfdy(i.world);
+        float3 a=cross(dy,n), b=cross(n,dx);
+        float determinant=dot(dx,a);
+        if(abs(determinant)>1.e-9) {
+            float3 slope=(a*dfdx(mapped.a)+b*dfdy(mapped.a))/determinant;
+            float lengthSlope=length(slope);
+            if(lengthSlope>1.e-6) n=normalize(n-min(.10,lengthSlope*.0012)*slope/lengthSlope);
+        }
+    } else if(kind>=64 && kind<=68) {
         // Garment colorways share the authored cut and vary in surface response.
         float lightness=dot(i.color.xyz,float3(.2126,.7152,.0722));
         base=u.color.rgb*(.58+.42*lightness);

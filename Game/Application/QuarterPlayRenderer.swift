@@ -261,6 +261,7 @@ final class QuarterPlayRenderer {
   private var homeIndices: (any MTLBuffer)?
   private var homeVertices: (any MTLBuffer)?
   private var homeClips: [String: any MTLBuffer] = [:]
+  private var homeSkinTextures: [any MTLTexture] = []
   private(set) var sampledHomeClip: String?
   func supportsHomeClip(_ name: String) -> Bool { homeClips[name] != nil }
   var supportsHomeWardrobe: Bool { homePlayer?.parts.contains(where: { $0.layer != nil }) ?? false }
@@ -481,6 +482,12 @@ final class QuarterPlayRenderer {
           dev.makeBuffer(bytes: bytes.baseAddress!, length: bytes.count)
         }) ?? nil else { throw QuarterDrawError.allocation }
         homeClips[name] = buffer
+      }
+      if home.hasSkinTextures {
+        for index in 0..<4 {
+          guard let map = home.skinMap(index) else { throw QuarterDrawError.resource }
+          homeSkinTextures.append(try texture(1024,1024,map,false))
+        }
       }
       home.discardUploadData()
       homePlayer = home
@@ -942,9 +949,10 @@ final class QuarterPlayRenderer {
         }
         let item = part.layer.flatMap { $0 == .footwear ? nil : s.homeAppearance.selectedItem(for: $0) }
         let tint = item?.color ?? V3(repeating: 1)
-        let finish = Float(item?.textile.rawValue ?? 0)
+        let finish = part.skin?.finish ?? Float(item?.textile.rawValue ?? 0)
+        let skinTexture = part.skin.map { homeSkinTextures[$0.textureIndex] }
         let draw = PlayDraw(vertices: homeVertices, indices: homeIndices, offset: part.range.lowerBound * 2,
-                            count: part.range.count, color: [1,1,1], surface: [0.82,0,finish,1])
+                            count: part.range.count, color: [1,1,1], surface: [0.82,0,finish,1],texture:skinTexture)
         homeDraw.append((draw, tint))
       }
       homeSample = (buffer, sample)

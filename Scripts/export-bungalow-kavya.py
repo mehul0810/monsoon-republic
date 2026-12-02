@@ -27,7 +27,7 @@ MAX_VERTICES = 12_000
 MAX_INDICES = 150_000
 FPS = 10
 OBJECTS = (
-    (' Mesh', 3_800, 'body'), (' Mesh', 700, 'eyes'),
+    (' Mesh', 3_500, 'body'), (' Mesh', 700, 'eyes'),
     (' Hair Mesh', 1_650, 'base'), (' Eyelashes', 160, 'base'),
     ('Kavya Outfit - Shoes', 800, 'footwear'), (' Earrings', 100, 'base'),
     ('Bra', 700, 'innerTop'), ('Panties', 650, 'innerBottom'),
@@ -65,6 +65,26 @@ CLIPS = (
     ('shower', 'Hygiene | Remove robe and bathe', 409, 2.0),
     ('swim', 'Locomotion | Walk', None, 1.25),
 )
+
+# Cycle travel and planted fraction must match BungalowCharacterPerformance.
+GAITS = {
+    'walk': (1.22,0.62,0.32,0.10), 'jog': (1.65,0.54,0.38,0.15),
+    'run': (2.06,0.45,0.41,0.20), 'sprint': (2.60,0.37,0.46,0.24),
+    'back': (1.10,0.62,0.29,0.08), 'left': (1.00,0.62,0.26,0.07),
+    'right': (1.00,0.62,0.26,0.07),
+}
+
+
+def gait_foot(phase, travel, support, strike, clearance):
+    """A planted foot moves opposite body travel; the free foot recovers."""
+    if phase < support:
+        return strike-travel*phase, 0.0
+    swing = (phase-support)/(1-support)
+    ease = swing*swing*(3-2*swing)
+    backward = strike-travel*support
+    forward = strike+travel*(1-support)
+    position = backward+(forward-backward)*ease-travel*(1-support)*swing
+    return position, clearance*math.sin(math.pi*swing)**2
 
 
 @contextmanager
@@ -153,6 +173,28 @@ def build_lod(source, budget, role, graph, scene):
         decimate = obj.modifiers.new('Bounded topology', 'DECIMATE')
         decimate.ratio = max(0.01, min(1.0, budget / len(obj.data.vertices) * 0.94))
         bpy.ops.object.modifier_apply(modifier=decimate.name)
+    if role == 'body' and obj.data.uv_layers.active:
+        # A vertex on a UV or material seam needs a separate animated vertex
+        # for each side. Preserve the deform weights when splitting edges.
+        bm = bmesh.new()
+        bm.from_mesh(obj.data)
+        uv_layer = bm.loops.layers.uv.active
+        source_vertex = bm.verts.layers.int.new('skin_source_vertex')
+        for index, vertex in enumerate(bm.verts):
+            vertex[source_vertex] = index
+        seams = []
+        for edge in bm.edges:
+            if len(edge.link_loops) != 2:
+                continue
+            a, b = edge.link_loops
+            def at(loop, vertex):
+                return (loop if loop.vert == vertex else loop.link_loop_next)[uv_layer].uv
+            if a.face.material_index != b.face.material_index or any(
+                    (at(a, vertex) - at(b, vertex)).length > 1e-5 for vertex in edge.verts):
+                seams.append(edge)
+        bmesh.ops.split_edges(bm, edges=seams)
+        bm.to_mesh(obj.data)
+        bm.free()
     armature = next((m.object for m in source.modifiers if m.type == 'ARMATURE' and m.object), None)
     if not armature:
         raise ValueError('Missing armature on ' + source.name)
@@ -223,6 +265,77 @@ def mesh_colors(mesh):
     return np.clip(colors, 0, 1)
 
 
+def mesh_uvs(mesh):
+    if not mesh.uv_layers.active:
+        raise ValueError('The body has no texture coordinates')
+    uv = np.empty(len(mesh.loops) * 2, dtype=np.float32)
+    mesh.uv_layers.active.data.foreach_get('uv', uv)
+    uv = uv.reshape((-1, 2))
+    vertices = np.empty(len(mesh.loops), dtype=np.int32)
+    mesh.loops.foreach_get('vertex_index', vertices)
+    result = np.zeros((len(mesh.vertices), 2), dtype=np.float32)
+    selected = np.full(len(mesh.vertices), -1, dtype=np.int32)
+    # The owner uses separate UDIM columns for each mapped body region.
+    # Normalize by its known tile, preserving a coordinate exactly at 1.0.
+    tiles = {'Face-3':0, 'Lips-3':0, 'Torso-3':1, 'Arms-3':3, 'Legs-3':2}
+    for polygon in mesh.polygons:
+        material = mesh.materials[polygon.material_index]
+        if material is None or material.name not in tiles:
+            continue
+        tile = np.array([tiles[material.name],0],dtype=np.float32)
+        for loop in range(polygon.loop_start,polygon.loop_start + polygon.loop_total):
+            vertex = vertices[loop]
+            local = uv[loop] - tile
+            if selected[vertex] < 0:
+                selected[vertex] = loop
+                result[vertex] = local
+            elif np.max(np.abs(result[vertex] - local)) > 1e-4:
+                raise ValueError('Body UV seam did not split at vertex ' + str(vertex))
+    if not np.all(np.isfinite(result)):
+        raise ValueError('Non-finite body texture coordinates')
+    if np.min(result) < -1e-4 or np.max(result) > 1.0001:
+        raise ValueError('Mapped body texture coordinates exceed their UDIM tile')
+    return np.clip(result, 0, 1)
+
+
+def write_skin_pack(destination, body):
+    """Bake source-owned linear color and bump maps into four bounded textures."""
+    size = 1024
+    maps = [('Face-C','Face-B'), ('Torso-C','G8FBaseTorsoMapB_1002'),
+            ('Arms-C','G8FBaseArmsMapB_1004'), ('Legs-C','G8FBaseLegsMapB_1003')]
+    path = os.path.join(destination, 'kavya-home-skin.bin')
+    descriptor, temporary = tempfile.mkstemp(prefix='.kavya-skin-',suffix='.tmp',dir=destination)
+    try:
+        with os.fdopen(descriptor,'wb') as file:
+            uv = mesh_uvs(body.data)
+            file.write(struct.pack('<8sIII', b'KAVSKN01', len(uv), size, len(maps)))
+            file.write(uv.astype('<f4').tobytes())
+            for color_name, bump_name in maps:
+                texture = np.empty((size,size,4),dtype=np.uint8)
+                for image_name, channels in ((color_name, slice(0,3)), (bump_name, slice(3,4))):
+                    image = bpy.data.images.get(image_name)
+                    if image is None or not image.packed_file:
+                        raise ValueError('Missing packed owner texture: ' + image_name)
+                    width,height = image.size
+                    if width != 4096 or height != 4096:
+                        raise ValueError('Unexpected owner texture dimensions: ' + image_name)
+                    pixels = np.empty(width*height*4,dtype=np.float32)
+                    image.pixels.foreach_get(pixels)
+                    pixels = pixels.reshape((height,width,4))
+                    source = pixels[2::4,2::4,:3 if channels.stop == 3 else 1]
+                    texture[:,:,channels] = np.rint(np.clip(source,0,1)*255).astype(np.uint8)
+                    del pixels
+                file.write(texture.tobytes())
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary,path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    with open(path,'rb') as file:
+        return hashlib.file_digest(file,'sha256').hexdigest()
+
+
 def vertex_arrays(obj, graph):
     evaluated = obj.evaluated_get(graph)
     mesh = evaluated.to_mesh(preserve_all_data_layers=False, depsgraph=graph)
@@ -236,6 +349,13 @@ def vertex_arrays(obj, graph):
         p = coordinates.reshape((-1, 3)) @ transform[:3, :3].T + transform[:3, 3]
         normal_transform = np.linalg.inv(transform[:3, :3]).T
         n = normals.reshape((-1, 3)) @ normal_transform.T
+        source = obj.data.attributes.get('skin_source_vertex')
+        if source:
+            groups = np.empty(count,dtype=np.int32)
+            source.data.foreach_get('value',groups)
+            combined = np.zeros((int(groups.max())+1,3),dtype=np.float32)
+            np.add.at(combined,groups,n)
+            n = combined[groups]
         n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-8)
         return p, n
     finally:
@@ -375,14 +495,29 @@ def main():
         raise ValueError('vertex budget exceeded: ' + str(count))
     colors, indices = [], []
     layer_ranges = {}
+    skin_ranges = []
     offset = 0
     for obj, (_, _, role) in zip(objects,OBJECTS):
         mesh = obj.data
         mesh.calc_loop_triangles()
         colors.append(mesh_colors(mesh))
         first_index = len(indices)
-        for triangle in mesh.loop_triangles:
-            indices.extend(offset + vi for vi in triangle.vertices)
+        if role == 'body':
+            materials = {'Face-3':'face', 'Torso-3':'torso', 'Arms-3':'arms',
+                         'Legs-3':'legs', 'Lips-3':'lips'}
+            groups = {name: [] for name in ('base','face','torso','arms','legs','lips')}
+            for triangle in mesh.loop_triangles:
+                material = mesh.materials[triangle.material_index]
+                group = materials.get(material.name if material else '', 'base')
+                groups[group].extend(offset + vi for vi in triangle.vertices)
+            for group, group_indices in groups.items():
+                start = len(indices)
+                indices.extend(group_indices)
+                if group != 'base' and group_indices:
+                    skin_ranges.append({'material':group,'firstIndex':start,'indexCount':len(group_indices)})
+        else:
+            for triangle in mesh.loop_triangles:
+                indices.extend(offset + vi for vi in triangle.vertices)
         if role in {'innerTop','innerBottom','outerTop','outerBottom','footwear'}:
             if role not in layer_ranges:
                 layer_ranges[role] = {'id':role,'firstIndex':first_index,'indexCount':0}
@@ -424,6 +559,8 @@ def main():
         file.write(struct.pack('<8sIII',b'KAVYAH01',count,len(indices),len(CLIPS)))
         file.write(np.concatenate(colors).astype('<f4').tobytes())
         file.write(np.asarray(indices,dtype='<u2').tobytes())
+        foot_rest = {side:rig.pose.bones['foot.ik.'+side].matrix.translation.copy()
+                     for side in ('L','R')}
         for name, action_name, last_frame, duration in CLIPS:
             action = bpy.data.actions[action_name]
             # An action may key only part of the rig. Clear the preceding
@@ -452,9 +589,33 @@ def main():
                 elif name == 'faceGlance':
                     rig.pose.bones['gaze'].location.x *= 2.0
                     rig.pose.bones['gaze'].location.z *= 1.5
-                if name == 'sitSofaRelaxed':
-                    rig.pose.bones['foot.ik.L'].location.x += 0.025
-                    rig.pose.bones['foot.ik.R'].location.x -= 0.025
+                if name in {'sitSofa','sitSofaRelaxed','sitBed'}:
+                    spread = 1.0 if name == 'sitSofaRelaxed' else min(1.0,max(0.0,(progress-0.30)/0.55))
+                    rig.pose.bones['foot.ik.L'].location.x += 0.04*spread
+                    rig.pose.bones['foot.ik.R'].location.x -= 0.04*spread
+                    graph.update()
+                    # Align the knee poles over the feet as the legs spread,
+                    # keeping the lower legs from angling sharply inward.
+                    for side,sign in [('L',1),('R',-1)]:
+                        pole = rig.pose.bones['knee.pt.ik.'+side]
+                        matrix = pole.matrix.copy()
+                        matrix.translation.x += (sign*0.29-matrix.translation.x)*spread
+                        pole.matrix = matrix
+                if name in GAITS:
+                    travel,support,strike,clearance = GAITS[name]
+                    for side,offset in [('L',0.0),('R',0.5)]:
+                        phase = (progress+offset)%1.0
+                        advance,lift = gait_foot(phase,travel,support,strike,clearance)
+                        control = rig.pose.bones['foot.ik.'+side]
+                        matrix = control.matrix.copy()
+                        target = foot_rest[side].copy()
+                        if name in {'left','right'}:
+                            target.x += advance*(1 if name == 'left' else -1)
+                        else:
+                            target.y += advance*(1 if name == 'back' else -1)
+                        target.z += lift
+                        matrix.translation = target
+                        control.matrix = matrix
                 if name == 'sleepBed':
                     closed = min(1.0,max(0.0,(progress-0.55)/0.25))
                     for bone_name,axis,value in blink_channels:
@@ -560,10 +721,13 @@ def main():
           'origin',center.tolist(),flush=True)
     with open(output,'rb') as file:
         digest = hashlib.file_digest(file,'sha256').hexdigest()
+    skin_digest = write_skin_pack(destination,objects[0])
     sidecar = {'version':1,'vertexCount':count,'indexCount':len(indices),
                'packSHA256':digest,'layers':[layer_ranges[key] for key in
                                               ('innerTop','innerBottom','outerTop','outerBottom','footwear')],
-               'handTracks':hand_tracks}
+               'handTracks':hand_tracks,
+               'skin':{'sha256':skin_digest,'vertexCount':len(objects[0].data.vertices),
+                       'size':1024,'ranges':skin_ranges}}
     descriptor, temporary = tempfile.mkstemp(prefix='.kavya-layers-',suffix='.tmp',dir=destination)
     try:
         with os.fdopen(descriptor,'w',encoding='utf-8') as file:

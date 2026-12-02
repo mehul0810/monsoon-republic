@@ -162,12 +162,55 @@ final class KavyaHomePlayerTests: XCTestCase {
     XCTAssertEqual(appearance.expression, .smile)
   }
 
+  func testOptionalSkinPackIsBoundedAndMatchedToRanges() throws {
+    let binary = pack(indexCount: 30)
+    var skin = Data("KAVSKN01".utf8)
+    func u32(_ value: UInt32) {
+      for shift in [0,8,16,24] { skin.append(UInt8(truncatingIfNeeded:value >> shift)) }
+    }
+    u32(3); u32(1024); u32(4)
+    for _ in 0..<3 { u32(Float(1).bitPattern); u32(Float(0).bitPattern) }
+    skin.append(Data(repeating:128,count:4*1024*1024*4))
+    let packDigest = SHA256.hash(data:binary).map { String(format:"%02x",$0) }.joined()
+    let skinDigest = SHA256.hash(data:skin).map { String(format:"%02x",$0) }.joined()
+    let layers: [[String: Any]] = BungalowAppearance.Layer.allCases.filter { $0 != .footwear }.enumerated().map {
+      ["id":$0.element.rawValue,"firstIndex":15+$0.offset*3,"indexCount":3]
+    }
+    let ranges: [[String: Any]] = ["face","torso","arms","legs","lips"].enumerated().map {
+      ["material":$0.element,"firstIndex":$0.offset*3,"indexCount":3]
+    }
+    let manifest: [String: Any] = ["version":1,"vertexCount":3,"indexCount":30,
+      "packSHA256":packDigest,"layers":layers,
+      "skin":["sha256":skinDigest,"vertexCount":3,"size":1024,"ranges":ranges]]
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory:true)
+    try FileManager.default.createDirectory(at:directory,withIntermediateDirectories:true)
+    defer { try? FileManager.default.removeItem(at:directory) }
+    try binary.write(to:directory.appendingPathComponent("kavya-home.bin"))
+    try skin.write(to:directory.appendingPathComponent("kavya-home-skin.bin"))
+    try JSONSerialization.data(withJSONObject:manifest).write(to:directory.appendingPathComponent("kavya-home-layers.json"))
+    var player = try XCTUnwrap(KavyaHomePlayer.loadIfAvailable(from:directory))
+    XCTAssertEqual(player.parts.filter { $0.skin != nil }.count,5)
+    XCTAssertEqual(player.staticVertices()[0].uv.x,1)
+    XCTAssertEqual(player.skinMap(0)?.count,1024*1024*4)
+    player.discardUploadData()
+    XCTAssertFalse(player.hasSkinTextures)
+    var overlapping = ranges
+    overlapping[0]["firstIndex"] = 15
+    var badManifest = manifest
+    badManifest["skin"] = ["sha256":skinDigest,"vertexCount":3,"size":1024,"ranges":overlapping]
+    try JSONSerialization.data(withJSONObject:badManifest).write(to:directory.appendingPathComponent("kavya-home-layers.json"))
+    XCTAssertThrowsError(try KavyaHomePlayer.loadIfAvailable(from:directory))
+    try JSONSerialization.data(withJSONObject:manifest).write(to:directory.appendingPathComponent("kavya-home-layers.json"))
+    skin[0] = 0
+    try skin.write(to:directory.appendingPathComponent("kavya-home-skin.bin"))
+    XCTAssertThrowsError(try KavyaHomePlayer.loadIfAvailable(from:directory))
+  }
+
   func testAppearanceViewStaysClearOfWardrobe() throws {
     var session = QuarterSession(KavyaBungalow.layout, phoneAvailable: false, experimentalPhysics: false)
     session.scene.player.position = KavyaBungalow.wardrobeApproach
     session.facing = 0
-    XCTAssertNil(session.homeAppearanceView(.activities))
-    for tab: BungalowHUDTab in [.wardrobe, .face] {
+    for tab: BungalowPreview in [.wardrobe, .face] {
       let view = try XCTUnwrap(session.homeAppearanceView(tab))
       XCTAssertNotNil(view.playerFacing)
       let shifted = try XCTUnwrap(session.homeAppearanceView(tab,viewportWidth:660,viewportHeight:418,panelWidth:322))

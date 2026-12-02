@@ -26,8 +26,7 @@ final class QuarterPlayView: MTKView {
   var session: QuarterSession
   private(set) var captured = false
   var replaysRoute = false
-  var toggleHomeActions: (() -> Void)?
-  var homeActionsOpen = false
+  var homeKeys: BungalowKeyControls?
   var openMap: (() -> Void)?
   init(device: any MTLDevice, layout: StreetLayout) {
     session = QuarterSession(layout)
@@ -37,7 +36,7 @@ final class QuarterPlayView: MTKView {
   override var acceptsFirstResponder: Bool { true }
   override func mouseDown(with event: NSEvent) {
     guard !replaysRoute else { return }
-    if homeActionsOpen { toggleHomeActions?(); return }
+    if homeKeys?.preview != nil { homeKeys?.closePreview(); return }
     window?.makeFirstResponder(self)
     guard window?.isKeyWindow == true, !captured else { return }
     if CGAssociateMouseAndMouseCursorPosition(0) == .success {
@@ -55,24 +54,19 @@ final class QuarterPlayView: MTKView {
   func releaseLook() {
     releasePointer()
     session.focusLost()
+    homeKeys?.closePreview()
   }
   override func mouseMoved(with event: NSEvent) {
     if captured { session.look(dx: Float(event.deltaX), dy: Float(event.deltaY)) }
   }
   override func scrollWheel(with event: NSEvent) {
-    guard !replaysRoute, !homeActionsOpen, window?.isKeyWindow == true else { return }
+    guard !replaysRoute, homeKeys?.preview == nil, window?.isKeyWindow == true else { return }
     session.zoom(Float(event.scrollingDeltaY) * (event.hasPreciseScrollingDeltas ? 0.12 : 1))
   }
   override func mouseDragged(with event: NSEvent) { mouseMoved(with: event) }
   override func keyDown(with event: NSEvent) {
-    if event.keyCode == 4, let toggleHomeActions, event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
-      if !event.isARepeat { toggleHomeActions() }
-      return
-    }
-    if homeActionsOpen {
-      if event.keyCode == 53 { toggleHomeActions?() }
-      return
-    }
+    if !event.modifierFlags.contains(.command),
+       homeKeys?.press(event.keyCode,repeated:event.isARepeat,in:&session) == true { return }
     if event.keyCode == 46, !KavyaBungalow.isLayout(session.layout), !replaysRoute, !event.isARepeat, event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
       openMap?()
       return
@@ -87,12 +81,12 @@ final class QuarterPlayView: MTKView {
     }
     if !replaysRoute { session.input.receive(event) }
   }
-  override func keyUp(with event: NSEvent) { if !homeActionsOpen { session.input.receive(event) } }
+  override func keyUp(with event: NSEvent) { session.input.receive(event) }
   override func flagsChanged(with event: NSEvent) {
-    if !homeActionsOpen { session.input.receive(event) }
+    session.input.receive(event)
   }
   override func resignFirstResponder() -> Bool {
-    if homeActionsOpen { releasePointer() } else { releaseLook() }
+    releaseLook()
     return super.resignFirstResponder()
   }
 }
@@ -104,10 +98,10 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   let renderer: QuarterPlayRenderer
   let view: QuarterPlayView
   let window: NSWindow
-  private var actions: BungalowActionPanel?
-  private var nextActionsRefresh = 0.0
-  private var supportedExpressions = Set<BungalowAppearance.Expression>()
-  private var supportedClips = Set<String>()
+  private let contextKeys = BungalowKeyHUD(frame:.zero)
+  private let appearanceKeys = BungalowKeyHUD(frame:.zero)
+  private let appearanceBackdrop = BungalowKeyBackdrop()
+  private var nextContextRefresh = 0.0
   private var map: TravelMapPanel?
   private let idrisStart: Bool
   private var guidance: TravelGuidance?
@@ -188,7 +182,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     directions.font = .systemFont(ofSize: 13, weight: .medium)
     directions.textColor = .white
     directions.isHidden = true
-    let stack = NSStackView(views: [summary, directions, hint])
+    let stack = NSStackView(views: [summary, contextKeys, directions, hint])
     stack.orientation = .vertical
     stack.alignment = .leading
     stack.spacing = 4
@@ -205,15 +199,29 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     ])
     view.openMap = { [weak self] in self?.showTravelMap() }
     if replay == nil, KavyaBungalow.isLayout(view.session.layout) {
-      let button = NSButton(title:"Actions  H",target:self,action:#selector(toggleActions))
-      button.toolTip = "Household activities, wardrobe and facial expressions (H)"
-      button.translatesAutoresizingMaskIntoConstraints = false
-      view.addSubview(button)
-      NSLayoutConstraint.activate([button.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-16),
-                                   button.topAnchor.constraint(equalTo:view.topAnchor,constant:14)])
-      supportedExpressions = Set(BungalowAppearance.Expression.allCases.filter(renderer.supportsHomeExpression))
-      supportedClips = Set(HomeAction.allCases.compactMap { $0.clip?.rawValue }.filter(renderer.supportsHomeClip))
-      view.toggleHomeActions = { [weak self] in self?.toggleActions() }
+      view.homeKeys = BungalowKeyControls(
+        clips:Set(HomeAction.allCases.compactMap { $0.clip?.rawValue }.filter(renderer.supportsHomeClip)),
+        layers:BungalowAppearance.Layer.allCases.filter(renderer.supportsHomeLayer),
+        expressions:Set(BungalowAppearance.Expression.allCases.filter(renderer.supportsHomeExpression)))
+      appearanceBackdrop.material = .hudWindow
+      appearanceBackdrop.blendingMode = .withinWindow
+      appearanceBackdrop.state = .active
+      appearanceBackdrop.wantsLayer = true
+      appearanceBackdrop.layer?.cornerRadius = 10
+      appearanceBackdrop.translatesAutoresizingMaskIntoConstraints = false
+      appearanceBackdrop.isHidden = true
+      appearanceKeys.translatesAutoresizingMaskIntoConstraints = false
+      view.addSubview(appearanceBackdrop)
+      appearanceBackdrop.addSubview(appearanceKeys)
+      NSLayoutConstraint.activate([
+        appearanceBackdrop.topAnchor.constraint(equalTo:view.topAnchor,constant:18),
+        appearanceBackdrop.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-18),
+        appearanceBackdrop.widthAnchor.constraint(equalToConstant:249),
+        appearanceKeys.topAnchor.constraint(equalTo:appearanceBackdrop.topAnchor,constant:12),
+        appearanceKeys.bottomAnchor.constraint(equalTo:appearanceBackdrop.bottomAnchor,constant:-12),
+        appearanceKeys.leadingAnchor.constraint(equalTo:appearanceBackdrop.leadingAnchor,constant:12),
+        appearanceKeys.trailingAnchor.constraint(equalTo:appearanceBackdrop.trailingAnchor,constant:-12)
+      ])
     }
     window.center()
     if replay != nil {
@@ -235,52 +243,35 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     window.makeFirstResponder(view)
     NSApp.activate()
   }
-  @objc private func toggleActions() {
-    if let actions {
-      actions.removeFromSuperview()
-      self.actions = nil
-      view.homeActionsOpen = false
-      window.makeFirstResponder(view)
-      return
+  private func refreshHomeKeys(_ session: QuarterSession, controls: BungalowKeyControls) {
+    let prompts = controls.preview == nil ? controls.prompts(in:session) : []
+    contextKeys.show(prompts.map { .init(key:$0.keycap,text:$0.label,active:$0.key == 14) })
+    let rows: [BungalowKeyHUD.Row]
+    switch controls.preview {
+    case .wardrobe:
+      rows = controls.layers.enumerated().map { index,layer in
+        let current = session.homeAppearance.selectedItem(for:layer).name
+        let action = session.homeAppearance.isVisible(layer) ? "Remove" : "Wear"
+        return .init(key:String(index + 1),text:action + " " + current.lowercased(),active:index == controls.layerIndex)
+      } + [.init(key:"↑ ↓",text:"Select layer"),.init(key:"← →",text:"Change style"),.init(key:"Esc",text:"Return to game")]
+    case .face:
+      rows = BungalowAppearance.Expression.allCases.enumerated().compactMap { index,expression in
+        guard controls.expressions.contains(expression) else { return nil }
+        return .init(key:String(index + 1),text:expression.rawValue.capitalized,active:expression == session.homeAppearance.expression)
+      } + [.init(key:"Esc",text:"Return to game")]
+    case nil:
+      rows = controls.showsHelp ? [
+        .init(key:"E",text:"Nearby action or finish"),
+        .init(key:"Q",text:"Alternate action"),
+        .init(key:"G",text:"Door or fixture"),
+        .init(key:"F",text:"Facial expressions"),
+        .init(key:"H",text:"Hide controls")
+      ] : []
     }
-    let panel = BungalowActionPanel()
-    actions = panel
-    view.homeActionsOpen = true
-    view.releasePointer()
-    view.session.input.loseFocus()
-    view.addSubview(panel)
-    panel.translatesAutoresizingMaskIntoConstraints = false
-    let idealHeight = panel.heightAnchor.constraint(equalToConstant:390)
-    idealHeight.priority = .defaultHigh
-    NSLayoutConstraint.activate([panel.widthAnchor.constraint(equalToConstant:310),idealHeight,
-      panel.topAnchor.constraint(equalTo:view.topAnchor,constant:48),
-      panel.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-12),
-      panel.bottomAnchor.constraint(lessThanOrEqualTo:view.bottomAnchor,constant:-68)])
-    panel.close = { [weak self] in self?.toggleActions() }
-    panel.tabChanged = { [weak self] in self?.refreshActions() }
-    panel.select = { [weak self] choice in
-      guard let self, let actions else { return }
-      let applied = view.session.activateHUD(choice,tab:actions.tab,wardrobe:renderer.supportsHomeWardrobe,
-                                             expressions:supportedExpressions,clips:supportedClips,footwear:renderer.supportsHomeLayer(.footwear))
-      if applied && actions.tab == .activities { toggleActions() }
-      else { refreshActions() }
-    }
-    refreshActions()
-    panel.focusList()
+    appearanceBackdrop.isHidden = rows.isEmpty
+    appearanceKeys.show(rows)
   }
 
-  private func refreshActions() {
-    guard let actions else { return }
-    let session = view.session
-    let caption: String
-    switch actions.tab {
-    case .activities: caption = session.activeHomeAction == nil ? "Walk up to a listed location to use it." : "Select the action below to return to exploring."
-    case .wardrobe: caption = !renderer.supportsHomeWardrobe ? "This character pack has no wardrobe layers." :
-      !session.canStyleAtHome ? "Stand still to change clothes." : session.atDressingRail ? "Choose a garment to wear or remove." : "Change worn layers here. Visit the bedroom wardrobe for more styles."
-    case .face: caption = session.canStyleAtHome ? "Choose an expression to see it on Kavya." : "Stand still to change expression."
-    }
-    actions.refresh(session.hudRows(actions.tab,wardrobe:renderer.supportsHomeWardrobe,expressions:supportedExpressions,clips:supportedClips,footwear:renderer.supportsHomeLayer(.footwear)),caption:caption)
-  }
   private func showTravelMap() {
     guard replay == nil, map == nil else { return }
     view.releaseLook()
@@ -409,11 +400,14 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       }
       objective.advance(view.session.scene)
     }
-    if actions != nil, CACurrentMediaTime() >= nextActionsRefresh {
-      refreshActions()
-      nextActionsRefresh = CACurrentMediaTime() + 0.2
-    }
     let s = view.session
+    let previousPreview = view.homeKeys?.preview
+    view.homeKeys?.refresh(s)
+    if let controls = view.homeKeys,
+       previousPreview != controls.preview || CACurrentMediaTime() >= nextContextRefresh {
+      refreshHomeKeys(s,controls:controls)
+      nextContextRefresh = CACurrentMediaTime() + 0.08
+    }
     let title =
       KavyaBungalow.isLayout(s.layout) ? "Explore Kavya’s bungalow and garden" :
       idrisStart && s.restartCount == 0 ? "Meet Idris at Sagar Harbour" :
@@ -439,7 +433,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         : s.dispensing
           ? "Pouring chai · Hold F to fill · G counter view"
           : "Hold F to pour cutting chai · Hold G for counter view") : nil
-    let contextAction = s.interaction.prompt
+    let contextAction = view.homeKeys == nil ? s.interaction.prompt : nil
     let boarding = s.transfer.map {
       $0.entering ? "Boarding the hatchback" : "Stepping out of the hatchback"
     }
@@ -448,7 +442,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     let fallback = (s.eventTime > 0 ? s.event + "   ·   " : "")
       + (visitingCounter && s.teaFill < 1 ? "Try the copper tea urn, or return to the car" : title)
     let homeEvent = KavyaBungalow.isLayout(s.layout) && s.eventTime > 0 && !s.event.isEmpty ? s.event : nil
-    let routineStatus = s.activeHomeAction.map { $0.activityStatus + ($0 == .swim ? " · WASD swim · E leave pool" : " · E finish") }
+    let routineStatus = s.activeHomeAction.map { $0.activityStatus + ($0 == .swim ? " · WASD swim" : "") }
     let text = s.physicsFailure != nil ? "Physics paused · R to restart"
       : (routineStatus ?? boarding ?? spoken ?? phone ?? service ?? homeEvent ?? contextAction ?? fallback)
     if summary.stringValue != text { summary.stringValue = text }
@@ -468,7 +462,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     let routeHint = guidance?.hint(at:observer,driving:s.scene.driving) ?? ""
     if directions.stringValue != routeHint { directions.stringValue = routeHint }
     directions.isHidden = routeHint.isEmpty
-    let visibleHint = replay == nil ? controls + (KavyaBungalow.isLayout(s.layout) ? " · H actions" : " · M map") : "4K presentation replay · " + s.cityClock.display
+    let visibleHint = replay == nil ? controls + (KavyaBungalow.isLayout(s.layout) ? " · H controls" : " · M map") : "4K presentation replay · " + s.cityClock.display
     if hint.stringValue != visibleHint { hint.stringValue = visibleHint }
     guard slots.wait(timeout: .now()) == .success else { return }
     guard let drawable = nextDrawable(), let command = renderer.queue.makeCommandBuffer()
@@ -488,9 +482,9 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       }
       failReplay("drawable size changed from 3840 × 2160 to \(drawable.texture.width) × \(drawable.texture.height) after \(replaySubmitted) submissions")
     }
-    do { try renderer.encode(s, into: drawable.texture, command: command, observation:actions.flatMap { panel in
-      s.homeAppearanceView(panel.tab,viewportWidth:Float(view.bounds.width),viewportHeight:Float(view.bounds.height),
-                           panelWidth:Float(panel.frame.width + 12))
+    do { try renderer.encode(s, into: drawable.texture, command: command, observation:view.homeKeys?.preview.flatMap { preview in
+      s.homeAppearanceView(preview,viewportWidth:Float(view.bounds.width),viewportHeight:Float(view.bounds.height),
+                           panelWidth:267)
     }) } catch {
       slots.signal()
       if replay != nil { failReplay("rendering stopped: \(error)") }

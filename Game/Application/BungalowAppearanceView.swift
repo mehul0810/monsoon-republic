@@ -5,9 +5,9 @@ import simd
 extension QuarterSession {
   /// Look from the character's front when possible, sweeping around nearby
   /// furniture and doors so a wardrobe against a wall remains usable.
-  func homeAppearanceView(_ tab: BungalowHUDTab, viewportWidth: Float = 0,
+  func homeAppearanceView(_ tab: BungalowPreview, viewportWidth: Float = 0,
                           viewportHeight: Float = 0, panelWidth: Float = 0) -> QuarterViewpoint? {
-    guard tab != .activities, canStyleAtHome else { return nil }
+    guard canStyleAtHome else { return nil }
     let position = scene.player.position
     let forward = Pose(position: .zero, heading: facing).forward
     let right = SIMD2<Float>(-forward.y, forward.x)

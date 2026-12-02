@@ -41,6 +41,41 @@ final class BungalowCharacterPerformanceTests: XCTestCase {
     XCTAssertEqual(performance.time, 1.625 / 2, accuracy: 0.001)
   }
 
+  func testGaitPhaseUsesTravelDistanceWithoutMinimumPlaybackRate() {
+    func walked(_ velocity: Float, steps: Int) -> BungalowCharacterPerformance {
+      var performance = BungalowCharacterPerformance()
+      for _ in 0..<steps {
+        performance.advance(0.1, velocity: [0,-velocity], facing: 0, crouch: 0,
+                            squat: 0, jumpPhase: 0, interrupted: false)
+      }
+      return performance
+    }
+    let normal = walked(1.15, steps: 10)
+    let slow = walked(0.575, steps: 20)
+    XCTAssertEqual(normal.clip, .walk)
+    XCTAssertEqual(slow.clip, .walk)
+    XCTAssertEqual(normal.time, slow.time, accuracy: 0.0001)
+    XCTAssertEqual(normal.time, (1.15 / 1.22) * 1.25, accuracy: 0.0001)
+
+    var stopped = normal
+    stopped.advance(0.1, velocity: .zero, facing: 0, crouch: 0,
+                    squat: 0, jumpPhase: 0, interrupted: false)
+    XCTAssertEqual(stopped.clip, .idle)
+  }
+
+  func testHomeWalkUsesCalibratedSpeedAfterAcceleration() {
+    var session = QuarterSession(KavyaBungalow.layout, phoneAvailable: false, experimentalPhysics: false)
+    session.scene.player.position = [46.5,4.5]
+    session.yaw = 0
+    session.input.key(13, pressed:true)
+    for _ in 0..<30 { session.advance(StreetSimulation.fixedStep) }
+    let start = session.scene.player.position
+    for _ in 0..<60 { session.advance(StreetSimulation.fixedStep) }
+    session.input.key(13, pressed:false)
+    XCTAssertEqual(simd_distance(start,session.scene.player.position),1.15,accuracy:0.025)
+    XCTAssertEqual(session.homePerformance.clip,.walk)
+  }
+
   func testAcceptedFixtureStartsReachFacesTargetAndMovementInterrupts() {
     for fixture: BungalowActivities.Fixture in [.bed, .wardrobe, .basin, .toilet] {
       let shot = BungalowQA.fixtureViews.first { $0.fixture == fixture }!

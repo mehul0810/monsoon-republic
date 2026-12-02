@@ -66,7 +66,11 @@ final class BungalowDoorTests: XCTestCase {
     session.scene.player.position = bedroom
     session.yaw = .pi / 2
     session.input.key(13, pressed: true)
-    tick(&session, 180)
+    // Test crossing the threshold independently of the authored gait speed.
+    for _ in 0..<360 {
+      if session.scene.player.position.x > 51.6 { break }
+      session.advance(StreetSimulation.fixedStep)
+    }
     session.input.key(13, pressed: false)
     XCTAssertGreaterThan(session.scene.player.position.x, 51.6)
     XCTAssertLessThan(abs(session.scene.player.position.y - bedroom.y), 0.2)

@@ -143,6 +143,22 @@ enum BungalowQA {
       for _ in 0..<26 { player.advance(StreetSimulation.fixedStep) }
       player.input.key(13,pressed:false)
       try capture(player,"walk","kavya-walk",front,focus)
+      var gait = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+      gait.scene.player.position = [50.4,-15.1]
+      gait.facing = .pi / 2
+      gait.yaw = .pi / 2
+      gait.input.key(13,pressed:true)
+      for _ in 0..<24 { gait.advance(StreetSimulation.fixedStep) }
+      let steadyStart = gait.scene.player.position
+      for step in 1...8 {
+        for _ in 0..<8 { gait.advance(StreetSimulation.fixedStep) }
+        let p = gait.scene.player.position
+        try capture(gait,"walk","kavya-gait-" + String(step),
+                    V3(p.x+0.46,1.14,p.y-3.12), V3(p.x,0.84,p.y))
+      }
+      gait.input.key(13,pressed:false)
+      let pace = simd_distance(steadyStart,gait.scene.player.position) / Float(64 * StreetSimulation.fixedStep)
+      print(String(format:"Bungalow steady walk: %.3f m/s over 64 fixed simulation ticks.",pace))
 
       let sink = BungalowActivities.Fixture.basin
       face(sink,from:[53.65,6.11],in:&player)
@@ -164,59 +180,82 @@ enum BungalowQA {
       try capture(player,"washHands","kavya-wash-late",washEye,washTarget)
     }
     var appearanceFrames = 0
-    if renderer.supportsHomeWardrobe {
+    let clips = Set(HomeAction.allCases.compactMap { $0.clip?.rawValue }.filter(renderer.supportsHomeClip))
+    let layers = BungalowAppearance.Layer.allCases.filter(renderer.supportsHomeLayer)
+    let expressions = Set(BungalowAppearance.Expression.allCases.filter(renderer.supportsHomeExpression))
+    func controls() -> BungalowKeyControls {
+      BungalowKeyControls(clips:clips,layers:layers,expressions:expressions)
+    }
+    if !layers.isEmpty {
       var style = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
-      style.scene.player.position = KavyaBungalow.wardrobeApproach
-      style.facing = 0
-      style.yaw = 0
-      guard let view = style.homeAppearanceView(.wardrobe) else { throw Failure.character("wardrobe view") }
-      let expressions = Set(BungalowAppearance.Expression.allCases.filter { renderer.supportsHomeExpression($0) })
-      let footwear = renderer.supportsHomeLayer(.footwear)
-      let layers = BungalowAppearance.Layer.allCases.filter { renderer.supportsHomeLayer($0) }
+      face(.wardrobe,from:KavyaBungalow.wardrobeApproach,in:&style)
+      var wardrobe = controls()
+      guard wardrobe.press(14,in:&style), wardrobe.preview == .wardrobe,
+            let view = style.homeAppearanceView(.wardrobe) else { throw Failure.character("wardrobe key or view") }
+      func toggle(_ layer: BungalowAppearance.Layer, keys: inout BungalowKeyControls, player: inout QuarterSession) throws {
+        guard let index = layers.firstIndex(of:layer) else { throw Failure.character(layer.rawValue) }
+        let worn = player.homeAppearance.isVisible(layer)
+        keys.press(BungalowKeyControls.numberKeys[index],in:&player)
+        guard player.homeAppearance.isVisible(layer) != worn else { throw Failure.character(layer.rawValue) }
+      }
+      func styles(_ layer: BungalowAppearance.Layer, prefix: String,
+                  keys: BungalowKeyControls, player: QuarterSession) throws {
+        let items = BungalowAppearance.items(for:layer)
+        guard items.count > 1 else { return }
+        var copy = player
+        var preview = keys
+        // Toggle twice to select the layer without affecting visibility.
+        try toggle(layer,keys:&preview,player:&copy)
+        try toggle(layer,keys:&preview,player:&copy)
+        for _ in items.dropFirst() {
+          preview.press(124,in:&copy)
+          let name = copy.homeAppearance.selectedItem(for:layer).id
+          try frame(copy,prefix + name,view:view)
+          appearanceFrames += 1
+        }
+      }
       try frame(style,"appearance-worn",view:view)
       appearanceFrames += 1
       for layer in layers {
         var changed = style
-        guard changed.activateHUD(.toggle(layer),tab:.wardrobe,wardrobe:true,expressions:expressions,footwear:footwear) else { throw Failure.character(layer.rawValue) }
+        var keys = wardrobe
+        try toggle(layer,keys:&keys,player:&changed)
         try frame(changed,"appearance-removed-" + layer.rawValue,view:view)
         appearanceFrames += 1
-        for item in BungalowAppearance.items(for: layer) where item.id != style.homeAppearance.selectedItem(for: layer).id {
-          var dressed = style
-          guard dressed.activateHUD(.wear(item.id),tab:.wardrobe,wardrobe:true,expressions:expressions,footwear:footwear) else { throw Failure.character(item.id) }
-          try frame(dressed,"appearance-" + item.id,view:view)
-          appearanceFrames += 1
-        }
+        try styles(layer,prefix:"appearance-",keys:wardrobe,player:style)
       }
       var inner = style
+      var keys = wardrobe
       for layer: BungalowAppearance.Layer in [.outerTop,.outerBottom] {
-        guard inner.activateHUD(.toggle(layer),tab:.wardrobe,wardrobe:true,expressions:expressions,footwear:footwear) else { throw Failure.character(layer.rawValue) }
+        try toggle(layer,keys:&keys,player:&inner)
       }
       try frame(inner,"appearance-inner-worn",view:view)
       appearanceFrames += 1
       for layer: BungalowAppearance.Layer in [.innerTop,.innerBottom] {
-        for item in BungalowAppearance.items(for: layer) where item.id != inner.homeAppearance.selectedItem(for: layer).id {
-          var changed = inner
-          guard changed.activateHUD(.wear(item.id),tab:.wardrobe,wardrobe:true,expressions:expressions,footwear:footwear) else { throw Failure.character(item.id) }
-          try frame(changed,"appearance-inner-" + item.id,view:view)
-          appearanceFrames += 1
-        }
+        try styles(layer,prefix:"appearance-inner-",keys:keys,player:inner)
       }
-      var undressed = inner
       for layer: BungalowAppearance.Layer in [.innerTop,.innerBottom] {
-        guard undressed.activateHUD(.toggle(layer),tab:.wardrobe,wardrobe:true,expressions:expressions,footwear:footwear) else { throw Failure.character(layer.rawValue) }
+        try toggle(layer,keys:&keys,player:&inner)
       }
-      try frame(undressed,"appearance-layers-removed",view:view)
+      try frame(inner,"appearance-layers-removed",view:view)
       appearanceFrames += 1
       for layer: BungalowAppearance.Layer in [.innerTop,.innerBottom,.outerTop,.outerBottom] {
-        guard undressed.activateHUD(.toggle(layer),tab:.wardrobe,wardrobe:true,expressions:expressions,footwear:footwear) else { throw Failure.character(layer.rawValue) }
+        try toggle(layer,keys:&keys,player:&inner)
       }
-      try frame(undressed,"appearance-layers-restored",view:view)
+      try frame(inner,"appearance-layers-restored",view:view)
       appearanceFrames += 1
-      guard let faceView = style.homeAppearanceView(.face) else { throw Failure.character("face view") }
-      for _ in 0..<40 { style.advance(StreetSimulation.fixedStep) }
-      for expression in BungalowAppearance.Expression.allCases where expressions.contains(expression) {
-        var changed = style
-        guard changed.activateHUD(.expression(expression),tab:.face,wardrobe:true,expressions:expressions,footwear:footwear) else { throw Failure.character(expression.rawValue) }
+    }
+    if expressions.contains(where:{ $0 != .neutral }) {
+      var player = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+      face(.wardrobe,from:KavyaBungalow.wardrobeApproach,in:&player)
+      var keys = controls()
+      guard keys.press(3,in:&player), keys.preview == .face,
+            let faceView = player.homeAppearanceView(.face) else { throw Failure.character("face key or view") }
+      for _ in 0..<40 { player.advance(StreetSimulation.fixedStep) }
+      for (index,expression) in BungalowAppearance.Expression.allCases.enumerated() where expressions.contains(expression) {
+        var changed = player
+        keys.press(BungalowKeyControls.numberKeys[index],in:&changed)
+        guard changed.homeAppearance.expression == expression else { throw Failure.character(expression.rawValue) }
         let frames: Int
         switch expression {
         case .neutral: frames = 0
@@ -229,19 +268,24 @@ enum BungalowQA {
         appearanceFrames += 1
       }
     }
+    func start(_ action: HomeAction, in session: inout QuarterSession) throws {
+      var keys = controls()
+      guard let prompt = keys.prompts(in:session).first(where:{ $0.command == .routine(action) }),
+            keys.press(prompt.key,in:&session), session.activeHomeAction == action
+      else { throw Failure.character(action.rawValue) }
+    }
     var activityFrames = 0
-    let clips = Set(HomeAction.allCases.compactMap { $0.clip?.rawValue }.filter(renderer.supportsHomeClip))
     for action in HomeAction.allCases {
       guard let clip = action.clip, clips.contains(clip.rawValue) else { continue }
       var resident = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
       resident.scene.player.position = action.stance
       if action == .eatFood {
-        guard resident.activateHUD(.routine(.cookFood),tab:.activities,wardrobe:false,expressions:[],clips:clips)
-        else { throw Failure.character("cook for meal") }
+        resident.scene.player.position = HomeAction.cookFood.stance
+        try start(.cookFood,in:&resident)
         for _ in 0..<380 { resident.advance(StreetSimulation.fixedStep) }
       }
-      guard resident.activateHUD(.routine(action),tab:.activities,wardrobe:false,expressions:[],clips:clips)
-      else { throw Failure.character(action.rawValue) }
+      resident.scene.player.position = action.stance
+      try start(action,in:&resident)
       for _ in 0..<Int(60 * action.transitionDuration + 28) { resident.advance(StreetSimulation.fixedStep) }
       let point = resident.scene.player.position
       let focus = V3(point.x,0.88,point.y) + resident.homePoseOffset

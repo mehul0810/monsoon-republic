@@ -22,16 +22,34 @@ struct KavyaHomePlayer {
   struct Part {
     let layer: BungalowAppearance.Layer?
     let range: Range<Int>
+    var skin: SkinMaterial? = nil
+  }
+  enum SkinMaterial: String, CaseIterable {
+    case face, torso, arms, legs, lips
+    var textureIndex: Int {
+      switch self { case .face, .lips: 0; case .torso: 1; case .arms: 2; case .legs: 3 }
+    }
+    var finish: Float {
+      switch self { case .face: 70; case .torso: 71; case .arms: 72; case .legs: 73; case .lips: 74 }
+    }
   }
   private struct LayerManifest: Decodable {
     struct Entry: Decodable { let id: String; let firstIndex: Int; let indexCount: Int }
     struct HandTrack: Decodable { let id: String; let duration: Float; let left: [[Float]]; let right: [[Float]] }
+    struct Skin: Decodable {
+      struct Range: Decodable { let material: String; let firstIndex: Int; let indexCount: Int }
+      let sha256: String
+      let vertexCount: Int
+      let size: Int
+      let ranges: [Range]
+    }
     let version: Int
     let vertexCount: Int
     let indexCount: Int
     let packSHA256: String
     let layers: [Entry]
     let handTracks: [HandTrack]?
+    let skin: Skin?
   }
   private struct HandTrack { let left: [SIMD3<Float>]; let right: [SIMD3<Float>] }
   static let maximumBytes = 256 * 1024 * 1024
@@ -47,6 +65,9 @@ struct KavyaHomePlayer {
   private var colors: [SIMD3<Float>]
   private let clips: [String: Clip]
   private var handTracks: [String: HandTrack] = [:]
+  private var skinData: Data?
+  private var skinUVs: [SIMD2<Float>] = []
+  private var skinManifest: LayerManifest.Skin?
   private(set) var indices: [UInt16]
   let vertexCount: Int
   let indexCount: Int
@@ -54,9 +75,17 @@ struct KavyaHomePlayer {
   var clipNames: [String] { Array(clips.keys) }
 
   func staticVertices() -> [QuarterVertex] {
-    vertices(clip: "idle", time: 0).map {
-      QuarterVertex(.zero, [0,1,0], [$0.p.x,$0.p.y], [$0.tint.x,$0.tint.y,$0.tint.z])
+    vertices(clip: "idle", time: 0).enumerated().map { index, vertex in
+      let uv = index < skinUVs.count ? skinUVs[index] : SIMD2(vertex.p.x,vertex.p.y)
+      return QuarterVertex(.zero, [0,1,0], uv, [vertex.tint.x,vertex.tint.y,vertex.tint.z])
     }
+  }
+
+  var hasSkinTextures: Bool { skinData != nil }
+  func skinMap(_ index: Int) -> Data? {
+    guard let skinData, (0..<4).contains(index) else { return nil }
+    let start = 20 + skinUVs.count * 8 + index * 1024 * 1024 * 4
+    return skinData.subdata(in: start..<(start + 1024 * 1024 * 4))
   }
 
   func withClipBytes<T>(_ name: String, _ body: (UnsafeRawBufferPointer) -> T) -> T? {
@@ -72,6 +101,8 @@ struct KavyaHomePlayer {
     data = nil
     colors = []
     indices = []
+    skinData = nil
+    skinUVs = []
   }
 
   static func loadIfAvailable(from override: URL? = nil) throws -> KavyaHomePlayer? {
@@ -95,6 +126,13 @@ struct KavyaHomePlayer {
             (1...16_384).contains(length),
             let sidecar = try readExactDistrictBytes(from: layerURL, expected: length) else { throw Failure.invalidPack }
       try player.applyLayers(sidecar, pack: bytes)
+      if let skin = player.skinManifest {
+        let skinURL = directory.appendingPathComponent("kavya-home-skin.bin")
+        guard skin.size == 1024, (1...player.vertexCount).contains(skin.vertexCount) else { throw Failure.invalidPack }
+        let expected = 20 + skin.vertexCount * 8 + 4 * 1024 * 1024 * 4
+        guard let payload = try readExactDistrictBytes(from: skinURL, expected: expected) else { throw Failure.invalidPack }
+        try player.applySkin(payload, manifest: skin)
+      }
     }
     return player
   }
@@ -204,6 +242,50 @@ struct KavyaHomePlayer {
     }
     self.parts = parts
     self.handTracks = tracks
+    self.skinManifest = manifest.skin
+  }
+
+  private mutating func applySkin(_ bytes: Data, manifest: LayerManifest.Skin) throws {
+    let expected = 20 + manifest.vertexCount * 8 + 4 * 1024 * 1024 * 4
+    guard bytes.count == expected, String(data: bytes[0..<8], encoding: .ascii) == "KAVSKN01",
+          manifest.sha256 == SHA256.hash(data: bytes).map({ String(format:"%02x",$0) }).joined() else { throw Failure.invalidPack }
+    func u32(_ offset: Int) -> UInt32 {
+      UInt32(bytes[offset]) | UInt32(bytes[offset+1]) << 8 | UInt32(bytes[offset+2]) << 16 | UInt32(bytes[offset+3]) << 24
+    }
+    guard Int(u32(8)) == manifest.vertexCount, u32(12) == 1024, u32(16) == 4,
+          manifest.ranges.count == SkinMaterial.allCases.count else { throw Failure.invalidPack }
+    var uv = [SIMD2<Float>]()
+    uv.reserveCapacity(manifest.vertexCount)
+    for i in 0..<manifest.vertexCount {
+      let point = SIMD2(Float(bitPattern:u32(20+i*8)),Float(bitPattern:u32(24+i*8)))
+      guard point.x.isFinite, point.y.isFinite, (0...1).contains(point.x), (0...1).contains(point.y)
+      else { throw Failure.invalidPack }
+      uv.append(point)
+    }
+    var entries = parts.filter { $0.layer != nil }
+    var seen = Set<SkinMaterial>()
+    for item in manifest.ranges {
+      guard let material = SkinMaterial(rawValue:item.material), seen.insert(material).inserted,
+            item.firstIndex >= 0, item.firstIndex.isMultiple(of:3), item.indexCount > 0,
+            item.indexCount.isMultiple(of:3), item.firstIndex <= indexCount,
+            item.indexCount <= indexCount-item.firstIndex,
+            indices[item.firstIndex..<(item.firstIndex+item.indexCount)].allSatisfy({ Int($0) < manifest.vertexCount })
+      else { throw Failure.invalidPack }
+      entries.append(Part(layer:nil,range:item.firstIndex..<(item.firstIndex+item.indexCount),skin:material))
+    }
+    entries.sort { $0.range.lowerBound < $1.range.lowerBound }
+    var joined = [Part]()
+    var cursor = 0
+    for entry in entries {
+      guard entry.range.lowerBound >= cursor else { throw Failure.invalidPack }
+      if cursor < entry.range.lowerBound { joined.append(Part(layer:nil,range:cursor..<entry.range.lowerBound)) }
+      joined.append(entry)
+      cursor = entry.range.upperBound
+    }
+    if cursor < indexCount { joined.append(Part(layer:nil,range:cursor..<indexCount)) }
+    parts = joined
+    skinUVs = uv
+    skinData = bytes
   }
 
   func handPosition(for sample: Sample, right: Bool) -> SIMD3<Float>? {

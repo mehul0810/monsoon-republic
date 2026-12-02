@@ -31,7 +31,7 @@ struct QuarterInput {
     let nextAxes = axes
     if nextAxes != .zero && nextAxes != previousAxes { gazeFollowsTravel = true }
   }
-  mutating func clear() {
+  mutating func clear(keepingModifiers: Bool = false) {
     gazeFollowsTravel = false
     jump = false
     suppressed.formUnion(held)
@@ -39,9 +39,11 @@ struct QuarterInput {
     interact = false
     changeView = false
     reset = false
-    shift = false
-    option = false
-    control = false
+    if !keepingModifiers {
+      shift = false
+      option = false
+      control = false
+    }
   }
   // A fresh keyDown after focus returns is authoritative even if keyUp occurred in another app.
   mutating func loseFocus() { self = QuarterInput() }
@@ -678,15 +680,29 @@ struct QuarterSession {
     }
     let blockers = layout.pedestrianObstacles + bungalowDoors.blockers
     return HomeAction.allCases.filter { $0 != .exit }.map { action in
-      let distance = simd_distance(scene.player.position, action.stance)
       let allowed = !scene.driving && transfer == nil && jumpHeight == 0 && homeBasinApproach == nil
-        && distance <= 1.8
+        && crouch < 0.05 && squat < 0.05 && !input.crouch && !input.squat
         && (action != .eatFood || bungalowActivities.cooking == .cooked)
         && (action != .cookFood || bungalowActivities.cooking == .ready)
-      let clear = allowed && FollowCamera.clearDistance(from: scene.player.position, toward: action.stance,
-        blockers: blockers, padding: 0.28) >= distance - 0.001
+      let distance = simd_distance(scene.player.position, action.stance)
+      let clear: Bool
+      if action == .swim {
+        clear = allowed && accessiblePoolAccess(blockers: blockers) != nil
+      } else {
+        clear = allowed && distance <= 1.8 && FollowCamera.clearDistance(
+          from: scene.player.position, toward: action.stance, blockers: blockers, padding: 0.28) >= distance - 0.001
+      }
       return HomeActionOption(id: action, title: action.title, enabled: clear)
     }
+  }
+
+  private func accessiblePoolAccess(blockers: [Bounds]) -> PoolAccess? {
+    let position = scene.player.position
+    return PoolAccess.candidates(near: position).filter { candidate in
+      let distance = simd_distance(position, candidate.entry)
+      return distance <= 1.8 && FollowCamera.clearDistance(from: position, toward: candidate.entry,
+        blockers: blockers, padding: 0.28) >= distance - 0.001
+    }.min { simd_distance_squared(position, $0.entry) < simd_distance_squared(position, $1.entry) }
   }
 
   mutating func performHomeAction(_ action: HomeAction) {
@@ -695,8 +711,18 @@ struct QuarterSession {
       return
     }
     guard homeActions.contains(where: { $0.id == action && $0.enabled }) else { return }
+    let pool: PoolAccess?
+    if action == .swim {
+      pool = accessiblePoolAccess(blockers: layout.pedestrianObstacles + bungalowDoors.blockers)
+      guard pool != nil else { return }
+    } else {
+      pool = nil
+    }
+    // A held movement key before activation must not immediately cancel the
+    // approach. Releasing and pressing it again remains an explicit cancel.
+    input.clear(keepingModifiers: true)
     homePerformance.interrupt()
-    homeRoutine = HomeRoutine(action: action)
+    homeRoutine = HomeRoutine(action: action, pool: pool)
   }
 
   private mutating func requestHomeExit() {
@@ -741,7 +767,7 @@ struct QuarterSession {
   }
 
   /// Advances an in-progress home action. Approaches use the same collision
-  /// checks as walking. Pool boundary traversal is confined to the west entry.
+  /// checks as walking. Pool boundary traversal uses the selected entry.
   private mutating func advanceHomeRoutine(_ dt: Float, jumpPressed: Bool) -> Bool {
     guard var routine = homeRoutine else { return false }
     let movementRequested = input.axes != .zero || input.turn != 0 || input.crouch || input.squat || jumpPressed
@@ -757,11 +783,11 @@ struct QuarterSession {
       routine = next
     }
     if routine.phase == .approach {
-      let delta = routine.action.stance - scene.player.position
+      let delta = routine.stance - scene.player.position
       if simd_length(delta) < 0.01 {
         routine.phase = .enter
         routine.elapsed = 0
-        facing = routine.action.heading
+        facing = routine.heading
         scene.player.heading = facing
         if let clip = routine.action.clip { homePerformance.beginHousehold(clip) }
         if routine.action == .washDishes && !bungalowActivities.kitchenTapOn {
@@ -793,7 +819,7 @@ struct QuarterSession {
       routine.elapsed = min(routine.action.transitionDuration, routine.elapsed + dt)
       let progress = routine.elapsed / routine.action.transitionDuration
       if routine.action == .swim {
-        let next = routine.action.stance + (HomeRoutine.poolInside - routine.action.stance) * progress
+        let next = routine.stance + (routine.poolLanding - routine.stance) * progress
         guard clearPoolStep(next) else {
           // The entry corridor has no other obstacle; stay at the last safe position.
           routine.exitDuration = max(0.05, routine.elapsed)
@@ -838,7 +864,7 @@ struct QuarterSession {
       }
     } else if routine.phase == .exit {
       if routine.action == .swim && routine.swimmingExitReturn {
-        let delta = HomeRoutine.poolInside - scene.player.position
+        let delta = routine.poolLanding - scene.player.position
         if simd_length(delta) < 0.01 {
           routine.swimmingExitReturn = false
           routine.elapsed = 0
@@ -852,7 +878,7 @@ struct QuarterSession {
         routine.elapsed = min(routine.exitDuration, routine.elapsed + dt)
         let progress = routine.elapsed / routine.exitDuration
         if routine.action == .swim {
-          let next = routine.poolExitStart + (routine.action.stance - routine.poolExitStart) * progress
+          let next = routine.poolExitStart + (routine.stance - routine.poolExitStart) * progress
           guard clearPoolStep(next) else { homeRoutine = routine; return true }
           scene.player.position = next
           homePoseOffset = routine.exitOffset * (1-progress)
@@ -992,7 +1018,7 @@ struct QuarterSession {
     else { return .unavailable("Approach the driver’s door") }
     return .enter
   }
-  mutating func interact() {
+  private mutating func interact() {
     if homeBasinApproach != nil {
       homeBasinApproach = nil
       return
@@ -1008,7 +1034,7 @@ struct QuarterSession {
     case .bungalowFixture(let fixture, _):
       if fixture == .basin {
         guard clearWalk(HomeBasinApproach.stance, height: 1.66) else {
-          message("Move clear of the basin, then press E")
+          message("Move clear of the basin and try again")
           return
         }
         homePerformance.interrupt()
@@ -1319,8 +1345,10 @@ struct QuarterSession {
       squatting || input.crouch || Self.shelf.contains(scene.player.position, margin: 0.28)
     let target: Float = wantsLow ? 1 : 0
     crouch += min(dt * 5, max(-dt * 5, target - crouch))
-    let speed: Float = crouch > 0.05 ? 1.30
-      : (input.shift ? Self.sprintSpeed : (input.option ? Self.runSpeed : Self.walkSpeed))
+    let atHome = KavyaBungalow.isLayout(layout)
+    let homeWalkSpeed: Float = atHome ? 1.15 : Self.walkSpeed
+    let speed: Float = crouch > 0.05 ? (atHome ? 0.78 : 1.30)
+      : (input.shift ? Self.sprintSpeed : (input.option ? Self.runSpeed : homeWalkSpeed))
     let forward = Pose(position: .zero, heading: yaw).forward
     let wish = (forward * axes.y + SIMD2(-forward.y, forward.x) * axes.x)
       / max(1, simd_length(axes))

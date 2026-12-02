@@ -32,15 +32,19 @@ final class BungalowHouseholdTests: XCTestCase {
     XCTAssertFalse(session.homeActions.contains { $0.id == .eatFood && $0.enabled })
   }
 
-  func testHUDDispatchChecksCurrentOptionsAndCanExit() {
+  func testContextKeyChecksRangeClipAndExits() {
     var session = QuarterSession(KavyaBungalow.layout, phoneAvailable: false, experimentalPhysics: false)
-    XCTAssertFalse(session.activateHUD(.routine(.sitSofa), tab: .activities, wardrobe: true, expressions: []))
+    var keys = BungalowKeyControls(clips:["sitSofa"],layers:[],expressions:[])
+    keys.press(14,in:&session)
+    XCTAssertNil(session.activeHomeAction)
     session.scene.player.position = HomeAction.sitSofa.stance
-    XCTAssertFalse(session.activateHUD(.routine(.sitSofa), tab: .activities, wardrobe: true, expressions: [], clips: []))
-    XCTAssertTrue(session.activateHUD(.routine(.sitSofa), tab: .activities, wardrobe: true, expressions: [], clips: ["sitSofa"]))
+    var older = BungalowKeyControls(clips:[],layers:[],expressions:[])
+    older.press(14,in:&session)
+    XCTAssertNil(session.activeHomeAction)
+    keys.press(14,in:&session)
     tick(&session, 90)
     XCTAssertEqual(session.activeHomeAction, .sitSofa)
-    XCTAssertTrue(session.activateHUD(.routine(.exit), tab: .activities, wardrobe: true, expressions: []))
+    keys.press(14,in:&session)
     tick(&session, 90)
     XCTAssertNil(session.activeHomeAction)
   }

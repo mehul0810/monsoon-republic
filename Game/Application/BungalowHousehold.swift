@@ -114,9 +114,35 @@ struct HomeActionOption {
   let enabled: Bool
 }
 
+struct PoolAccess {
+  let entry: SIMD2<Float>
+  let landing: SIMD2<Float>
+  let heading: Float
+
+  static func candidates(near point: SIMD2<Float>) -> [PoolAccess] {
+    let x = min(57.6, max(53.4, point.x))
+    let z = min(15.6, max(12.4, point.y))
+    return [
+      PoolAccess(entry:[51.58,z], landing:[53.4,z], heading:.pi/2),
+      PoolAccess(entry:[59.42,z], landing:[57.6,z], heading:-.pi/2),
+      PoolAccess(entry:[x,10.58], landing:[x,12.4], heading:.pi),
+      PoolAccess(entry:[x,17.42], landing:[x,15.6], heading:0),
+    ]
+  }
+}
+
 struct HomeRoutine {
   enum Phase { case approach, enter, active, exit }
   let action: HomeAction
+  let stance: SIMD2<Float>
+  let poolLanding: SIMD2<Float>
+  let heading: Float
+  init(action: HomeAction, pool: PoolAccess? = nil) {
+    self.action = action
+    stance = pool?.entry ?? action.stance
+    poolLanding = pool?.landing ?? Self.poolInside
+    heading = pool?.heading ?? action.heading
+  }
   var phase: Phase = .approach
   var elapsed: Float = 0
   var ownsWater = false

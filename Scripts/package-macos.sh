@@ -61,6 +61,8 @@ if [[ -n "$home_pack" ]]; then
         echo "The Kavya home character has an invalid header or exceeds its size limit." >&2; exit 2;
     }
     home_layers="$home_pack/kavya-home-layers.json"
+    home_skin="$home_pack/kavya-home-skin.bin"
+    home_skin_hash=""
     if [[ -e "$home_layers" || -L "$home_layers" ]]; then
         [[ -f "$home_layers" && ! -L "$home_layers" && -s "$home_layers" && "$(stat -f %z "$home_layers")" -le 16384 ]] || {
             echo "The Kavya clothing manifest is invalid." >&2; exit 2;
@@ -68,6 +70,21 @@ if [[ -n "$home_pack" ]]; then
         expected_hash=$(plutil -extract packSHA256 raw -o - "$home_layers")
         actual_hash=$(shasum -a 256 "$home_file" | cut -d' ' -f1)
         [[ "$expected_hash" == "$actual_hash" ]] || { echo "The Kavya clothing manifest belongs to another pack." >&2; exit 2; }
+        home_skin_hash=$(plutil -extract skin.sha256 raw -o - "$home_layers" 2>/dev/null || true)
+    fi
+    if [[ -n "$home_skin_hash" || -e "$home_skin" || -L "$home_skin" ]]; then
+        [[ "$home_skin_hash" =~ ^[0-9a-f]{64}$ && -f "$home_skin" && ! -L "$home_skin" ]] || {
+            echo "The Kavya skin textures need their matching manifest and payload." >&2; exit 2;
+        }
+        skin_vertices=$(plutil -extract skin.vertexCount raw -o - "$home_layers")
+        [[ "$skin_vertices" =~ ^[1-9][0-9]{0,4}$ && "$skin_vertices" -le 12000 &&
+           "$(plutil -extract skin.size raw -o - "$home_layers")" == 1024 &&
+           "$(stat -f %z "$home_skin")" -eq $((20 + 8 * skin_vertices + 4 * 1024 * 1024 * 4)) &&
+           "$(head -c 8 "$home_skin")" == KAVSKN01 ]] || {
+            echo "The Kavya skin textures have unexpected dimensions or a malformed header." >&2; exit 2;
+        }
+        actual_skin_hash=$(shasum -a 256 "$home_skin" | cut -d' ' -f1)
+        [[ "$home_skin_hash" == "$actual_skin_hash" ]] || { echo "The Kavya skin textures belong to another pack." >&2; exit 2; }
     fi
 fi
 # Each row records a distributable build. Validate the history before creating anything.
@@ -144,6 +161,9 @@ if [[ -n "$home_pack" ]]; then
     install -m 644 "$home_file" "$app/Contents/Resources/KavyaHome/kavya-home.bin"
     if [[ -f "$home_layers" ]]; then
         install -m 644 "$home_layers" "$app/Contents/Resources/KavyaHome/kavya-home-layers.json"
+    fi
+    if [[ -n "$home_skin_hash" ]]; then
+        install -m 644 "$home_skin" "$app/Contents/Resources/KavyaHome/kavya-home-skin.bin"
     fi
 fi
 cat > "$app/Contents/Info.plist" <<PLIST

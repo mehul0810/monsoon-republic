@@ -17,6 +17,7 @@ struct BungalowCharacterPerformance {
   private var actionClipDuration: Float = 0
   private var actionDoor: BungalowDoors.Room?
   private var household: Clip?
+  private var gaitPhase: Float = 0
   private static let interactionClipDuration: Float = 1.2
   private static let jumpClipDuration: Float = 1.625
 
@@ -116,16 +117,23 @@ struct BungalowCharacterPerformance {
     if next == .jump {
       time = min(1, max(0, jumpPhase)) * Self.jumpClipDuration
     } else {
-      let nominalSpeed: Float
+      let cycleDistance: Float
+      let clipDuration: Float
       switch next {
-      case .walk, .back, .left, .right: nominalSpeed = 1.58
-      case .jog: nominalSpeed = 2.2
-      case .run: nominalSpeed = 3.35
-      case .sprint: nominalSpeed = 5.2
-      default: nominalSpeed = 0
+      case .walk: (cycleDistance, clipDuration) = (1.22, 1.25)
+      case .jog: (cycleDistance, clipDuration) = (1.65, 22.0 / 24)
+      case .run: (cycleDistance, clipDuration) = (2.06, 0.75)
+      case .sprint: (cycleDistance, clipDuration) = (2.60, 14.0 / 24)
+      case .back: (cycleDistance, clipDuration) = (1.10, 1.50)
+      case .left, .right: (cycleDistance, clipDuration) = (1.00, 40.0 / 24)
+      default: (cycleDistance, clipDuration) = (0, 0)
       }
-      let rate = nominalSpeed > 0 ? max(0.35, min(1.5, speed / nominalSpeed)) : 1
-      time += dt * rate
+      if cycleDistance > 0 {
+        gaitPhase = (gaitPhase + speed * dt / cycleDistance).truncatingRemainder(dividingBy: 1)
+        time = gaitPhase * clipDuration
+      } else {
+        time += dt
+      }
     }
   }
 }
