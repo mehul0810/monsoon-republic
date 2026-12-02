@@ -1,4 +1,5 @@
 import AegisCore
+import Foundation
 import MonsoonWorld
 import simd
 
@@ -8,7 +9,8 @@ struct BungalowNeighbors {
   enum Expression: Float { case neutral = 0, pleased = 1, concerned = -1 }
 
   struct Person {
-    let name: String
+    let id: BungalowNeighborID
+    var name: String { id.rawValue }
     let appearance: Int
     let speed: Float
     let lane: Float
@@ -24,19 +26,22 @@ struct BungalowNeighbors {
     var responseTime: Float = 0
     var visitTime: Float = 0
     var expression: Expression = .neutral
+    var openingPending = false
+    var suggestedVisit = false
   }
 
   private(set) var people: [Person] = [
-    Person(name:"Idris",appearance:0,speed:0.84,lane:-17.55,
+    Person(id:.idris,appearance:0,speed:0.84,lane:-17.55,
            lines:["I like to check the road after the rain.", "The trees make this a pleasant walk.", "It is nice to know the people living nearby."],
            position:[42,-17.55],heading:.pi/2,towardEast:true),
-    Person(name:"Elena",appearance:1,speed:0.72,lane:-16.70,
+    Person(id:.elena,appearance:1,speed:0.72,lane:-16.70,
            lines:["The light on your garden is lovely.", "I enjoy noticing how the seasons change the colors here.", "I would enjoy seeing the garden sometime."],
            position:[50,-16.70],heading:-.pi/2,towardEast:false),
-    Person(name:"Mahesh",appearance:2,speed:0.65,lane:-15.85,
+    Person(id:.mahesh,appearance:2,speed:0.65,lane:-15.85,
            lines:["I take this route to look at the neighborhood buildings.", "The stonework looks different after a shower.", "It is good to stop and talk on my walk."],
            position:[58,-15.85],heading:-.pi/2,towardEast:false)
   ]
+  var history = BungalowSocialHistory()
   private(set) var playerExpression: BungalowAppearance.Expression?
   private var expressionTime: Float = 0
   private(set) var expressionAge: Float = 0
@@ -54,7 +59,9 @@ struct BungalowNeighbors {
   }
 
   func canInvite(_ index: Int) -> Bool {
-    people.indices.contains(index) && people[index].bond >= Self.requiredConversations && people[index].visit == .walking
+    people.indices.contains(index) && !history[people[index].id].takingSpace
+      && (people[index].bond >= Self.requiredConversations || history[people[index].id].relationship != .neighbor)
+      && people[index].visit == .walking
   }
 
   mutating func talk(_ index: Int, player: SIMD2<Float>) -> String? {
@@ -85,16 +92,74 @@ struct BungalowNeighbors {
     return people[index].name + ": Thank you. I’ll meet you at the front door."
   }
 
+  private func canSuggestVisit(_ index: Int) -> Bool {
+    let relationship = history[people[index].id].relationship
+    return relationship != .neighbor && relationship != .exPartner && !people[index].suggestedVisit
+      && people[index].responseTime == 0 && canInvite(index)
+  }
+
+  private func hasVisitOpening(_ index: Int) -> Bool {
+    people[index].visit == .visiting && people[index].openingPending && teaGuestID != index
+  }
+
+  var hasConversationToStart: Bool {
+    people.indices.contains { hasVisitOpening($0) || canSuggestVisit($0) }
+  }
+
+  mutating func initiateConversation(_ index: Int, player: SIMD2<Float>) -> String? {
+    guard people.indices.contains(index) else { return nil }
+    let id = people[index].id
+    if canSuggestVisit(index) {
+      people[index].suggestedVisit = true
+      reactToConversation(index, player: player, expression: .neutral)
+      return id.rawValue + ": " + id.visitRequest
+    }
+    guard hasVisitOpening(index) else { return nil }
+    people[index].openingPending = false
+    let line = history.recallOutfit(for: id).map(id.outfitRecall) ?? id.opening
+    reactToConversation(index, player: player, expression: .pleased)
+    return id.rawValue + ": " + line
+  }
+
+  mutating func respond(_ choice: BungalowSocialHistory.Choice?, to index: Int, player: SIMD2<Float>, typed: String?) -> String {
+    let id = people[index].id
+    let reply: String
+    if let choice {
+      let visiting = people[index].visit == .visiting
+      reply = history.respond(to: choice, from: id, visiting: visiting)
+      if choice == .compliment, visiting { people[index].openingPending = false }
+      if choice == .takeSpace || choice == .breakUp, visiting, teaGuestID != index {
+        people[index].visit = .leaving
+      }
+    } else {
+      if history[id].takingSpace {
+        reply = "Could we talk about whether we’re ready to see each other again?"
+      } else if typed?.localizedCaseInsensitiveContains("dress") == true {
+        reply = "Which dress? I’m wearing my walking clothes today."
+      } else {
+        reply = "I missed what you meant. Were you talking about my outfit?"
+      }
+    }
+    reactToConversation(index, player: player, expression: choice == .compliment ? .pleased : .neutral)
+    return id.rawValue + ": " + reply
+  }
+
+  private mutating func reactToConversation(_ index: Int, player: SIMD2<Float>, expression: Expression) {
+    people[index].responseTime = 2.8
+    people[index].expression = expression
+    faceGuest(index,player:player)
+  }
+
   mutating func holdForTea(_ index: Int, player: SIMD2<Float>? = nil) -> Bool {
     guard teaGuestID == nil, people.indices.contains(index), people[index].visit == .visiting else { return false }
     teaGuestID = index
-    faceTeaGuest(index,player:player)
+    faceGuest(index,player:player)
     return true
   }
 
   mutating func receiveTea(_ index: Int, mint: Bool, player: SIMD2<Float>? = nil) -> String? {
     guard teaGuestID == index, people.indices.contains(index), people[index].visit == .visiting else { return nil }
-    faceTeaGuest(index,player:player)
+    faceGuest(index,player:player)
     people[index].expression = .pleased
     people[index].responseTime = 3
     playerExpression = .smile
@@ -105,7 +170,7 @@ struct BungalowNeighbors {
     return people[index].name + ": " + (mint ? mintLines[index] : plain[index])
   }
 
-  private mutating func faceTeaGuest(_ index: Int, player: SIMD2<Float>?) {
+  private mutating func faceGuest(_ index: Int, player: SIMD2<Float>?) {
     guard let player else { return }
     let delta = player - people[index].position
     if simd_length_squared(delta) > 0.0001 { people[index].heading = atan2(delta.x,-delta.y) }
@@ -159,7 +224,10 @@ struct BungalowNeighbors {
           if !activeVisit && !earlierWaiting { people[index].visit = .crossing }
         case .crossing: people[index].visit = .porch
         case .porch: people[index].visit = .entering
-        case .entering: people[index].visit = .visiting; people[index].visitTime = 0
+        case .entering:
+          people[index].visit = .visiting
+          people[index].visitTime = 0
+          people[index].openingPending = true
         case .leaving: people[index].visit = .returning
         case .returning: people[index].visit = .walking
         case .visiting: break

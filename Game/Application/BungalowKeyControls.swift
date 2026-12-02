@@ -14,6 +14,7 @@ struct BungalowKeyControls {
     case cleanWetSpot
     case changeWetClothes
     case inviteNeighbor(Int)
+    case conversation(Int)
   }
 
   struct Prompt: Equatable {
@@ -32,6 +33,7 @@ struct BungalowKeyControls {
       case BungalowKeyControls.cleanupKey: "K"
       case BungalowKeyControls.dryClothesKey: "Y"
       case BungalowKeyControls.inviteKey: "I"
+      case BungalowKeyControls.conversationKey: "N"
       default: "G"
       }
     }
@@ -50,7 +52,16 @@ struct BungalowKeyControls {
   static let putAwayKey: UInt16 = 32
   static let teaKey: UInt16 = 11
   static let inviteKey: UInt16 = 34
+  static let conversationKey: UInt16 = 45
+  private var conversationTarget: Int? = nil
   static let numberKeys: [UInt16] = [18,19,20,21,23]
+
+  init(clips: Set<String>, layers: [BungalowAppearance.Layer],
+       expressions: Set<BungalowAppearance.Expression>) {
+    self.clips = clips
+    self.layers = layers
+    self.expressions = expressions
+  }
 
   func prompts(in session: QuarterSession) -> [Prompt] {
     guard KavyaBungalow.isLayout(session.layout), session.physicsFailure == nil else { return [] }
@@ -88,6 +99,7 @@ struct BungalowKeyControls {
     var prompts: [Prompt] = []
     if case .bungalowNeighbor(let index, let name, let canInvite) = session.interaction {
       prompts.append(Prompt(key:14,label:"Talk to \(name)",command:.fixture))
+      prompts.append(Prompt(key:Self.conversationKey,label:"Say something to \(name)",command:.conversation(index)))
       if canInvite { prompts.append(Prompt(key:Self.inviteKey,label:"Invite \(name) inside",command:.inviteNeighbor(index))) }
       fixtureLabel = nil
     }
@@ -124,6 +136,11 @@ struct BungalowKeyControls {
       prompts.append(Prompt(key:Self.dryClothesKey,label:"Change into dry clothes",command:.changeWetClothes))
     }
     return prompts
+  }
+
+  mutating func takeConversationTarget() -> Int? {
+    defer { conversationTarget = nil }
+    return conversationTarget
   }
 
   mutating func release(_ key: UInt16) {
@@ -196,7 +213,7 @@ struct BungalowKeyControls {
       }
       return true
     }
-    guard [14,12,5,Self.cleanupKey,Self.dryClothesKey,Self.inviteKey,Self.teaKey,Self.putAwayKey].contains(key) else { return false }
+    guard [14,12,5,Self.cleanupKey,Self.dryClothesKey,Self.inviteKey,Self.conversationKey,Self.teaKey,Self.putAwayKey].contains(key) else { return false }
     guard let prompt = prompts(in:session).first(where: { $0.key == key }) else {
       // Q still turns the camera when there is no alternate action in reach.
       return key != 12
@@ -220,6 +237,8 @@ struct BungalowKeyControls {
       session.refreshWetClothes()
     case .inviteNeighbor(let index):
       session.inviteBungalowNeighbor(index)
+    case .conversation(let index):
+      conversationTarget = index
     case .wardrobe:
       session.input.clear(keepingModifiers:true)
       preview = .wardrobe
