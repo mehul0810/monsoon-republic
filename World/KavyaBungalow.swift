@@ -8,6 +8,9 @@ public enum KavyaBungalow {
   public static let house = Bounds([41, -8], [59, 8])
   public static let frontDoor = Bounds([49, -8], [51, -7.8])
   public static let backDoor = Bounds([49, 7.8], [51, 8])
+  /// Top surface of the front canopy, also used for weather shelter.
+  public static let verandaRoof = Bounds([44.25, -10.15], [55.75, -7.95])
+  public static let verandaRoofTop: Float = 2.84
   public static let pool = Bounds([52, 11], [59, 17])
   public static let wardrobe = Bounds([44.8, 7.0], [47.8, 7.7])
   public static let bed = Bounds([42.0, 3.2], [44.05, 5.25])
@@ -28,9 +31,16 @@ public enum KavyaBungalow {
   ]
   public static let sofa = Bounds([41.5,-6.8],[42.7,-3.4])
   public static let coffeeTable = Bounds([44,-5.4],[45.4,-4.4])
+  public static let televisionConsole = Bounds([47.35,-1.19],[48.45,-0.81])
+  public static let verandaColumns: [Bounds] = [44.7,55.3].map { x in
+    Bounds([x-0.155,-10.055],[x+0.155,-9.745])
+  }
+  public static let planters: [Bounds] = [Float(37.5),39,61,62.5].flatMap { x in
+    [Float(-14),12,18].map { z in Bounds([x-0.35,z-0.35],[x+0.35,z+0.35]) }
+  }
   public static let kitchenCounter = Bounds([53,-7.65],[58.6,-6.65])
   public static let kitchenIsland = Bounds([54,-4.7],[56,-3.8])
-  public static let furniture = [sofa,coffeeTable,kitchenCounter,kitchenIsland,bed,wardrobe,toilet,washbasin]
+  public static let furniture = [sofa,coffeeTable,televisionConsole,kitchenCounter,kitchenIsland,bed,wardrobe,toilet,washbasin]
   // Until a swimming controller is available, the pool edge is solid, so the
   // walking controller cannot pretend the water is a walkable solid surface.
   public static let poolEdge: [Bounds] = [
@@ -39,7 +49,7 @@ public enum KavyaBungalow {
   ]
   public static let start = SIMD2<Float>(50,-14)
   public static let wardrobeApproach = SIMD2<Float>(46.3,6.25)
-  public static let layout = StreetLayout(footprint: plot, buildings: walls + furniture + poolEdge,
+  public static let layout = StreetLayout(footprint: plot, buildings: walls + furniture + verandaColumns + planters + poolEdge,
     playerStart: start, carStart: [2000,2000], goal: [2000,2000])
 
   public static func isLayout(_ layout: StreetLayout) -> Bool { layout.footprint == plot }

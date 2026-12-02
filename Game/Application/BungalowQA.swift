@@ -17,7 +17,9 @@ enum BungalowQA {
       ("front",[50,-14],.pi), ("living",[46,-4.4],-.pi/2),
       ("kitchen",[53,-4.4],.pi/2), ("bedroom",[46,3],-.pi/2),
       ("wardrobe",[46.3,6.1],.pi), ("bathroom",[54,3],.pi/2),
-      ("backyard",[50,10],.pi/2),
+      ("backyard",[50,10],.pi/2), ("veranda-rain",[50,-9.1],.pi),
+      ("house-rain",[50,-5],.pi),
+      ("wardrobe-far",[50,0],-2.664), ("wardrobe-near",[49.9,0.2],-2.656),
     ]
     for (name, position, yaw) in shots {
       var session = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
@@ -25,6 +27,7 @@ enum BungalowQA {
       session.scene.player.heading = yaw
       session.yaw = yaw
       session.facing = yaw
+      if name.hasSuffix("-rain") { session.weather.advance(50) }
       session.advance(StreetSimulation.fixedStep)
       guard let command = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
       try renderer.encode(session,into:target,command:command)
@@ -40,6 +43,6 @@ enum BungalowQA {
       try export.write(pixels,width:width,height:height,name:name+".png")
     }
     let budget = renderer.regionalBudget
-    print("Bungalow: rendered seven scripted offscreen views; regional sectors resident: \(budget.sectors). Interactive visibility remains unverified.")
+    print("Bungalow: rendered eleven scripted offscreen views, including rain; regional sectors resident: \(budget.sectors). Interactive visibility remains unverified.")
   }
 }

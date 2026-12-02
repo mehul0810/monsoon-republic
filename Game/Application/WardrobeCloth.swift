@@ -1,3 +1,4 @@
+import Foundation
 import simd
 
 /// Bounded hanging-fabric prototype. Coordinates are local metres. This is a
@@ -13,6 +14,29 @@ struct WardrobeCloth {
       case .jacket: [0.56, 0.72]
       case .bra: [0.34, 0.20]
       case .briefs: [0.32, 0.25]
+      }
+    }
+
+    func widthFactor(_ t: Float) -> Float {
+      switch self {
+      case .shirt, .jacket:
+        if t < 0.20 { return 0.60 + t * 2.0 }
+        if t < 0.30 { return 1.0 }
+        if t < 0.40 { return 1.0 - (t - 0.30) * 3.0 }
+        return self == .jacket ? 0.70 + max(0, t - 0.65) * 0.12 : 0.70
+      case .trousers: return 0.94 - min(t, 0.5) * 0.12
+      case .bra: return 0.96 - t * 0.10
+      case .briefs: return max(0.34, 0.96 - t * 0.62)
+      }
+    }
+
+    var maximumHalfDepth: Float {
+      switch self {
+      case .shirt: 0.050
+      case .jacket: 0.065
+      case .trousers: 0.045
+      case .bra: 0.035
+      case .briefs: 0.025
       }
     }
   }
@@ -50,8 +74,9 @@ struct WardrobeCloth {
     var points: [SIMD3<Float>] = []
     for row in 0..<Self.rows {
       for col in 0..<Self.columns {
-        let x = (Float(col) / Float(Self.columns - 1) - 0.5) * w
-        let y = -Float(row) / Float(Self.rows - 1) * h
+        let t = Float(row) / Float(Self.rows - 1)
+        let x = (Float(col) / Float(Self.columns - 1) - 0.5) * w * kind.widthFactor(t)
+        let y = -t * h
         points.append([x, y, 0])
       }
     }
@@ -76,39 +101,59 @@ struct WardrobeCloth {
     constraints = edges
   }
 
-  /// A two-sided hanging panel with a garment-specific outline. The panel is an
-  /// engineering visualization, not a sewn 3D garment or a wearable asset.
+  /// Smoothed front/back wardrobe studies driven by the same bounded
+  /// sheet simulation. Fullness is a static shape offset, not sewn cloth or
+  /// independent front/back physics; these cannot be fitted to an avatar.
   func renderVertices(origin: SIMD3<Float>, color: SIMD3<Float>) -> [QuarterVertex] {
-    func inside(_ x: Float, _ y: Float) -> Bool {
-      let a = abs(x)
+    func cellIsPresent(_ col: Int, _ row: Int) -> Bool {
       switch kind {
-      case .shirt, .jacket:
-        return y < 0.28 ? a < 0.50 - 0.22 * y : a < 0.33
-      case .trousers:
-        return a < 0.46 && (y < 0.30 || a > 0.06 + (y - 0.30) * 0.07)
+      case .shirt, .jacket: return !(row == 0 && (col == 3 || col == 4))
+      case .trousers: return !(row >= 4 && (col == 3 || col == 4))
       case .bra:
-        return y < 0.75 && a < 0.48 && (y > 0.22 || a > 0.08)
-      case .briefs:
-        return a < 0.47 - 0.31 * y
+        if row < 2 { return col == 1 || col == 6 }
+        if row >= 8 { return false }
+        return !(row < 5 && (col == 3 || col == 4))
+      case .briefs: return true
       }
+    }
+    func thickness(_ u: Float, _ t: Float) -> Float {
+      let depth = kind.maximumHalfDepth
+      let transverse = max(0, 1 - abs(2 * u - 1))
+      return depth * sqrt(transverse) * sin(.pi * min(1, max(0, t)))
+    }
+    func point(_ col: Int, _ row: Int, side: Float) -> SIMD3<Float> {
+      let u = Float(col) / Float(Self.columns - 1)
+      let t = Float(row) / Float(Self.rows - 1)
+      let index = row * Self.columns + col
+      let p = positions[index]
+      // The simulated control grid already carries the garment outline.
+      // Both render faces share its deformation and add bounded visual depth.
+      return origin + SIMD3(p.x, p.y, p.z + side * thickness(u, t))
+    }
+    func tint(_ col: Int, _ row: Int) -> SIMD3<Float> {
+      let hem = row >= Self.rows - 2 ? Float(0.88) : 1
+      let seam: Float = kind == .jacket && (col == 3 || col == 5) ? 0.80 : 1
+      return color * (hem * seam)
     }
     var result: [QuarterVertex] = []
     result.reserveCapacity((Self.rows - 1) * (Self.columns - 1) * 12)
     for row in 0..<(Self.rows - 1) {
       for col in 0..<(Self.columns - 1) {
-        let x = (Float(col) + 0.5) / Float(Self.columns - 1) - 0.5
-        let y = (Float(row) + 0.5) / Float(Self.rows - 1)
-        guard inside(x, y) else { continue }
-        let ids = [row * Self.columns + col, row * Self.columns + col + 1,
-                   (row + 1) * Self.columns + col + 1, (row + 1) * Self.columns + col]
-        let p = ids.map { positions[$0] + origin }
-        let cross = simd_cross(p[1] - p[0], p[2] - p[0])
-        guard simd_length_squared(cross) > 1e-12 else { continue }
-        let n = simd_normalize(cross)
+        guard cellIsPresent(col, row) else { continue }
+        let grid = [(col,row),(col+1,row),(col+1,row+1),(col,row+1)]
         let uv: [SIMD2<Float>] = [[Float(col),Float(row)], [Float(col+1),Float(row)],
                                   [Float(col+1),Float(row+1)], [Float(col),Float(row+1)]]
-        for index in [0,1,2,0,2,3] { result.append(QuarterVertex(p[index], n, uv[index] / 10, color)) }
-        for index in [2,1,0,3,2,0] { result.append(QuarterVertex(p[index], -n, uv[index] / 10, color)) }
+        for side: Float in [-1, 1] {
+          let p = grid.map { point($0.0, $0.1, side: side) }
+          let cross = simd_cross(p[1] - p[0], p[2] - p[0])
+          guard simd_length_squared(cross) > 1e-12 else { continue }
+          let n = simd_normalize(cross) * -side
+          let winding = side < 0 ? [0,1,2,0,2,3] : [2,1,0,3,2,0]
+          for i in winding {
+            result.append(QuarterVertex(p[i], n, uv[i] / 10,
+                                        tint(grid[i].0, grid[i].1)))
+          }
+        }
       }
     }
     return result
@@ -150,9 +195,10 @@ struct WardrobeCloth {
         for i in Self.columns..<positions.count {
           let delta = positions[i] - sphere.center
           let distance = simd_length(delta)
-          if distance < sphere.radius {
+          let conservativeRadius = sphere.radius + kind.maximumHalfDepth
+          if distance < conservativeRadius {
             let direction: SIMD3<Float> = distance > 1e-7 ? delta / distance : [0, 0, 1]
-            positions[i] = sphere.center + direction * sphere.radius
+            positions[i] = sphere.center + direction * conservativeRadius
           }
         }
       }
@@ -169,6 +215,9 @@ struct WardrobeDisplay {
     let color: SIMD3<Float>
     var cloth: WardrobeCloth
   }
+  // Copies may fork into different simulations. A fresh token on each active
+  // update keeps the renderer cache correct across resets and copied sessions.
+  private(set) var renderKey = UUID()
   private static let center = SIMD2<Float>(46.3, 7.15)
   static let activeRadius: Float = 8
   private var items: [Item] = [
@@ -183,15 +232,23 @@ struct WardrobeDisplay {
     simd_distance_squared(player, center) < activeRadius * activeRadius
   }
 
-  mutating func advance(_ dt: Float, player: SIMD2<Float>, velocity: SIMD2<Float>) {
-    guard Self.isActive(at: player), velocity.x.isFinite, velocity.y.isFinite else { return }
-    let airflow = min(2, simd_length(velocity) * 0.5)
+  mutating func advance(_ dt: Float, player: SIMD2<Float>, velocity: SIMD2<Float>,
+                        facing: Float = .pi, chestHeight: Float = 1.38) {
+    guard Self.isActive(at: player), velocity.x.isFinite, velocity.y.isFinite,
+          facing.isFinite, chestHeight.isFinite, (0...4).contains(chestHeight) else { return }
+    // A bounded chest proxy follows heading and approximate posture. It is not
+    // derived from the animated body mesh or an accurate body collider.
+    let forward = SIMD2<Float>(sin(facing), -cos(facing))
+    let proxy = player + forward * 0.14
+    let speed = simd_length(velocity)
+    let airflow = speed > 1e-5 ? -velocity * min(0.5, 2 / speed) : .zero
     for i in items.indices {
       let o = items[i].origin
-      let local = SIMD3(player.x - o.x, 1.1 - o.y, player.y - o.z)
-      let body = WardrobeCloth.Sphere(center: local, radius: 0.32)
-      items[i].cloth.advance(dt, wind: [0, 0, airflow], collider: body)
+      let local = SIMD3(proxy.x - o.x, chestHeight - o.y, proxy.y - o.z)
+      let body = WardrobeCloth.Sphere(center: local, radius: 0.36)
+      items[i].cloth.advance(dt, wind: [airflow.x, 0, airflow.y], collider: body)
     }
+    renderKey = UUID()
   }
 
   func vertices() -> [QuarterVertex] {

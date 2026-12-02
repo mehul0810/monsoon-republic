@@ -213,6 +213,9 @@ final class QuarterPlayRenderer {
   private let devCount: Int
   private let roofCell: [PlayDraw]
   private var physicsCrate: [PlayDraw] = []
+  private(set) var wardrobeUploadCount = 0
+  private var cachedWardrobeKey: UUID?
+  private var cachedWardrobeDraws: [PlayDraw] = []
   private let resident: [PlayDraw]
   private let apron: WalkingMesh
   private let complexion: any MTLTexture
@@ -318,7 +321,10 @@ final class QuarterPlayRenderer {
       ] : []) + (KavyaBungalow.isLayout(layout) ? [
         RainShelter(bounds: V4(KavyaBungalow.house.lower.x, KavyaBungalow.house.lower.y,
                                KavyaBungalow.house.upper.x, KavyaBungalow.house.upper.y),
-                    ceiling: SIMD2(repeating: 3.0))
+                    ceiling: SIMD2(repeating: 3.0)),
+        RainShelter(bounds: V4(KavyaBungalow.verandaRoof.lower.x, KavyaBungalow.verandaRoof.lower.y,
+                               KavyaBungalow.verandaRoof.upper.x, KavyaBungalow.verandaRoof.upper.y),
+                    ceiling: SIMD2(repeating: KavyaBungalow.verandaRoofTop))
       ] : [])
     self.occluders = occluders
     guard let dev = MTLCreateSystemDefaultDevice(), let queue = dev.makeCommandQueue() else {
@@ -385,12 +391,20 @@ final class QuarterPlayRenderer {
     white = try texture(1, 1, [UInt8](repeating: 255, count: 4), true)
     var materials = try CityMaterials.bake(device: dev, queue: queue, library: library)
     materials[.asphalt] = try texture(1024, 1024, DistrictDecoration.quarterRaster("asphalt-color-roughness", size: 1024), true)
-    materials[.regionalGround] = try texture(1024, 1024, DistrictDecoration.quarterRaster("terrain-rock-color-roughness", size: 1024), true)
-    terrainNormal = try texture(1024, 1024, DistrictDecoration.quarterRaster("terrain-rock-normal", size: 1024), false)
-    materials[.sangamTerrazzo] = try texture(512, 512,
-      DistrictDecoration.quarterRaster("sangam-terrazzo-color-ao", size: 512), true)
-    sangamTerrazzoNormal = try texture(512, 512,
-      DistrictDecoration.quarterRaster("sangam-terrazzo-normal-roughness", size: 512), false)
+    if KavyaBungalow.isLayout(layout) {
+      // These regional surfaces are not present in the bungalow mesh.
+      materials[.regionalGround] = white
+      terrainNormal = white
+      materials[.sangamTerrazzo] = white
+      sangamTerrazzoNormal = white
+    } else {
+      materials[.regionalGround] = try texture(1024, 1024, DistrictDecoration.quarterRaster("terrain-rock-color-roughness", size: 1024), true)
+      terrainNormal = try texture(1024, 1024, DistrictDecoration.quarterRaster("terrain-rock-normal", size: 1024), false)
+      materials[.sangamTerrazzo] = try texture(512, 512,
+        DistrictDecoration.quarterRaster("sangam-terrazzo-color-ao", size: 512), true)
+      sangamTerrazzoNormal = try texture(512, 512,
+        DistrictDecoration.quarterRaster("sangam-terrazzo-normal-roughness", size: 512), false)
+    }
     cityMaterials = materials
     asphaltNormal = try texture(1024, 1024, DistrictDecoration.quarterRaster("asphalt-normal", size: 1024), false)
     let b = appearance.frontage.baseColor
@@ -555,11 +569,17 @@ final class QuarterPlayRenderer {
       }
     }
     roofCell = try KavyaBungalow.isLayout(layout) ? [] : draws(DistrictDecoration.authoredMesh("quarter-rooftop-cell"))
-    let shopkeeper = try DistrictDecoration.authoredMesh("dev")
-    devCount = shopkeeper.vertices.count
-    resident = try draws(shopkeeper)
-    devPoses = try readPoses("dev", count: devCount, clips: 4)
     poseBuffer = try readPoses(playerName, count: poseCount)
+    if KavyaBungalow.isLayout(layout) {
+      devCount = 0
+      resident = []
+      devPoses = poseBuffer
+    } else {
+      let shopkeeper = try DistrictDecoration.authoredMesh("dev")
+      devCount = shopkeeper.vertices.count
+      resident = try draws(shopkeeper)
+      devPoses = try readPoses("dev", count: devCount, clips: 4)
+    }
     func readFootContact(_ name: String, vertices: Int, hasSamples: Bool, maximumVertices: Int = SceneMesh.vertexLimit) throws -> QuarterFootContact {
       let url = try DistrictDecoration.quarterResource(name, extension: "feet")
       guard let data = try QuarterFootContact.read(from: url, vertices: vertices, hasSamples: hasSamples, maximumVertices: maximumVertices)
@@ -601,10 +621,14 @@ final class QuarterPlayRenderer {
     } else {
       avatar = try draws(player,kavya:!preview,photo:preview ? playerName : nil)
     }
-    let apronMesh = try DistrictDecoration.authoredMesh("dev-apron")
-    apron = try WalkingMesh(parts: draws(apronMesh, clothing: true),
-                            poses: readPoses("dev-apron", count: apronMesh.vertices.count, clips: 4),
-                            count: apronMesh.vertices.count)
+    if KavyaBungalow.isLayout(layout) {
+      apron = WalkingMesh(parts: [], poses: poseBuffer, count: 0)
+    } else {
+      let apronMesh = try DistrictDecoration.authoredMesh("dev-apron")
+      apron = try WalkingMesh(parts: draws(apronMesh, clothing: true),
+                              poses: readPoses("dev-apron", count: apronMesh.vertices.count, clips: 4),
+                              count: apronMesh.vertices.count)
+    }
     if KavyaBungalow.isLayout(layout) {
       body = []; steeringWheel = []; door = []; wheels = []
     } else {
@@ -809,17 +833,21 @@ final class QuarterPlayRenderer {
     // Frame-local immutable buffer: Metal retains it for the command's lifetime,
     // so in-flight frames never overwrite a previous garment pose.
     var wardrobeDraws: [PlayDraw] = []
-    if let wardrobe = s.wardrobeDisplay, WardrobeDisplay.isActive(at: s.scene.player.position) {
-      let vertices = wardrobe.vertices()
-      if !vertices.isEmpty {
-        guard vertices.count <= 5 * 960,
+    if let wardrobe = s.wardrobeDisplay {
+      if cachedWardrobeKey != wardrobe.renderKey {
+        let vertices = wardrobe.vertices()
+        guard !vertices.isEmpty, vertices.count <= 5 * 960,
               let buffer = device.makeBuffer(bytes: vertices,
                     length: vertices.count * MemoryLayout<QuarterVertex>.stride) else {
           throw QuarterDrawError.allocation
         }
-        wardrobeDraws = [PlayDraw(vertices: buffer, count: vertices.count, color: [1,1,1],
-                                 surface: [0.9,0,Float(QuarterStreetscape.Finish.painted.rawValue),1])]
+        // Never rewrite the old buffer: previous commands may still retain it.
+        cachedWardrobeDraws = [PlayDraw(vertices: buffer, count: vertices.count, color: [1,1,1],
+                                       surface: [0.9,0,Float(QuarterStreetscape.Finish.painted.rawValue),1])]
+        cachedWardrobeKey = wardrobe.renderKey
+        wardrobeUploadCount += 1
       }
+      wardrobeDraws = cachedWardrobeDraws
     }
     let passCenter = SIMD2(passOccluders.origin.x, passOccluders.origin.z)
     let nearRocks = outcrop != nil && simd_distance_squared(s.scene.controlledPose.position, passCenter) < 120*120

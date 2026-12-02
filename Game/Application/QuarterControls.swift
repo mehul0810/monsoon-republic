@@ -709,6 +709,9 @@ struct QuarterSession {
   }
 
   var interaction: Interaction {
+    // The focus scene has no vehicle, residents, or usable wardrobe action yet.
+    // Do not offer or execute interactions from the full-world route.
+    guard !KavyaBungalow.isLayout(layout) else { return .unavailable("") }
     guard transfer == nil && jumpHeight == 0 else { return .unavailable("") }
     if !scene.driving, layout.footprint.contains(PatilWindow.center),
        PatilWindow.reachable(from:scene.player.position,facing:Pose(position:.zero,heading:yaw).forward) {
@@ -892,7 +895,8 @@ struct QuarterSession {
       message("Route restarted")
       return
     }
-    wardrobeDisplay?.advance(dt, player: scene.player.position, velocity: lastWalkVelocity)
+    wardrobeDisplay?.advance(dt, player: scene.player.position, velocity: lastWalkVelocity,
+                             facing: facing, chestHeight: 1.38 - 0.295 * crouch - 0.4 * squat + jumpHeight)
     preparePhysics()
     defer { stepPhysics(dt) }
     if input.changeView {

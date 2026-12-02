@@ -20,6 +20,10 @@ final class WardrobeClothTests: XCTestCase {
     for point in cloth.positions.dropFirst(WardrobeCloth.columns) {
       XCTAssertGreaterThanOrEqual(simd_distance(point, sphere.center), sphere.radius - 0.0001)
     }
+    for vertex in cloth.renderVertices(origin: .zero, color: [1, 1, 1]) {
+      XCTAssertGreaterThanOrEqual(simd_distance(SIMD3(vertex.p.x, vertex.p.y, vertex.p.z), sphere.center),
+                                  sphere.radius - 0.0002)
+    }
     let before = cloth.positions
     cloth.advance(.nan)
     cloth.advance(1, wind: [.infinity, 0, 0])
@@ -46,9 +50,70 @@ final class WardrobeClothTests: XCTestCase {
     XCTAssertNotEqual(original, display.vertices().map(\.p))
   }
 
+  func testWardrobeProxyCanReachGarmentsFromAValidPlayerPosition() {
+    let validApproach = SIMD2<Float>(46.3, 6.70)
+    XCTAssertFalse(KavyaBungalow.wardrobe.contains(validApproach, margin: 0.28))
+    var contact = WardrobeDisplay(), control = WardrobeDisplay()
+    for _ in 0..<120 {
+      contact.advance(1 / 120, player: validApproach, velocity: .zero)
+      control.advance(1 / 120, player: [46.3, 5.7], velocity: .zero)
+    }
+    let a = contact.vertices().map(\.p), b = control.vertices().map(\.p)
+    XCTAssertEqual(a.count, b.count)
+    let maxDisplacement = zip(a, b).map { simd_distance($0, $1) }.max() ?? 0
+    XCTAssertGreaterThan(maxDisplacement, 0.01)
+  }
+
+  func testContactFollowsPlayerFacingAndPosture() {
+    var toward = WardrobeDisplay(), away = WardrobeDisplay(), jumped = WardrobeDisplay()
+    for _ in 0..<120 {
+      toward.advance(1 / 120, player: [46.3, 6.70], velocity: .zero, facing: .pi)
+      away.advance(1 / 120, player: [46.3, 6.70], velocity: .zero, facing: 0)
+      jumped.advance(1 / 120, player: [46.3, 6.70], velocity: .zero, facing: .pi, chestHeight: 2.6)
+    }
+    let a = toward.vertices().map(\.p)
+    XCTAssertNotEqual(a, away.vertices().map(\.p))
+    XCTAssertNotEqual(a, jumped.vertices().map(\.p))
+  }
+
+  func testVelocityReversalReversesTheAirflowResponse() {
+    var left = WardrobeDisplay(), right = WardrobeDisplay()
+    for _ in 0..<120 {
+      left.advance(1 / 120, player: [46.3, 5.7], velocity: [0, -2])
+      right.advance(1 / 120, player: [46.3, 5.7], velocity: [0, 2])
+    }
+    let a = left.vertices().map(\.p), b = right.vertices().map(\.p)
+    XCTAssertEqual(a.count, b.count)
+    let averageDifference = zip(a,b).reduce(Float(0)) { $0 + ($1.0.z - $1.1.z) } / Float(a.count)
+    XCTAssertGreaterThan(averageDifference, 0.01)
+  }
+
+  func testGarmentsHaveFiniteVolumetricDepthAndRemainBounded() {
+    for kind in WardrobeCloth.Kind.allCases {
+      let vertices = WardrobeCloth(kind: kind).renderVertices(origin: .zero, color: [1,1,1])
+      XCTAssertLessThanOrEqual(vertices.count, 960)
+      XCTAssertTrue(vertices.allSatisfy { $0.p.x.isFinite && $0.p.y.isFinite && $0.p.z.isFinite })
+      let depths = vertices.map(\.p.z)
+      XCTAssertGreaterThan((depths.max() ?? 0) - (depths.min() ?? 0), 0.01)
+    }
+  }
+
+  func testRenderKeyTracksActiveChangesAndIndependentCopies() {
+    var display = WardrobeDisplay()
+    let initial = display.renderKey
+    display.advance(1 / 60, player: [0,0], velocity: .zero)
+    XCTAssertEqual(display.renderKey, initial)
+    var fork = display
+    display.advance(1 / 60, player: [46.3,6.25], velocity: [1,0])
+    fork.advance(1 / 60, player: [46.3,6.25], velocity: [-1,0])
+    XCTAssertNotEqual(display.renderKey, initial)
+    XCTAssertNotEqual(display.renderKey, fork.renderKey)
+  }
+
   func testHomeShelterAppliesInsideOnly() {
     let layout = KavyaBungalow.layout
     XCTAssertTrue(PhotoCastPreview.sheltered([50, 0], layout: layout))
+    XCTAssertTrue(PhotoCastPreview.sheltered([50, -9], layout: layout))
     XCTAssertFalse(PhotoCastPreview.sheltered([50, -14], layout: layout))
   }
 

@@ -82,15 +82,21 @@ extension QuarterStreetscape {
         s.box([x+dx,1.48,-8.21],[0.035,1.38,0.04],.wood,[0.46,0.31,0.20])
       }
     }
-    s.box([50,2.75,-9.05],[11.5,0.18,2.2],.wood,[0.34,0.24,0.18])
+    let veranda = KavyaBungalow.verandaRoof
+    let verandaCenter = (veranda.lower + veranda.upper) / 2
+    let verandaSize = veranda.upper - veranda.lower
+    s.box([verandaCenter.x,KavyaBungalow.verandaRoofTop-0.09,verandaCenter.y],
+          [verandaSize.x,0.18,verandaSize.y],.wood,[0.34,0.24,0.18])
     s.box([50,2.81,-10.11],[11.6,0.16,0.10],.wood,[0.23,0.16,0.11])
     for x in stride(from: Float(44.7), through: Float(55.3), by: 0.66) {
       s.box([x,2.63,-9.03],[0.08,0.07,2.0],.wood,[0.27,0.19,0.13])
     }
-    for x: Float in [44.7,55.3] {
-      s.box([x,1.39,-9.9],[0.17,2.70,0.17],.wood,trim)
-      s.box([x,0.16,-9.9],[0.31,0.24,0.31],.cement,[0.49,0.45,0.39])
-      s.box([x,2.57,-9.9],[0.31,0.12,0.31],.wood,[0.26,0.18,0.12])
+    for column in KavyaBungalow.verandaColumns {
+      let center = (column.lower + column.upper) / 2
+      let size = column.upper - column.lower
+      s.box([center.x,1.39,center.y],[0.17,2.70,0.17],.wood,trim)
+      s.box([center.x,0.16,center.y],[size.x,0.24,size.y],.cement,[0.49,0.45,0.39])
+      s.box([center.x,2.57,center.y],[size.x,0.12,size.y],.wood,[0.26,0.18,0.12])
     }
     // Ceiling lights and framed pieces are above the walkable path.
     for x: Float in [44.7,50,55.3] { for z: Float in [-4,4] {
@@ -111,7 +117,7 @@ extension QuarterStreetscape {
     s.box([41.65,1.04,-5.1],[0.25,0.85,3.25],.painted,[0.38,0.44,0.38])
     furnish(KavyaBungalow.coffeeTable,0.04,0.49,.wood,wood)
     s.box([46.4,0.058,-4.9],[3.8,0.012,4.2],.painted,[0.50,0.42,0.32])
-    s.box([47.9,0.50,-1.0],[1.05,0.75,0.38],.wood,wood)
+    furnish(KavyaBungalow.televisionConsole,0.125,0.875,.wood,wood)
     s.box([47.9,1.15,-1.0],[1.1,0.62,0.08],.painted,[0.08,0.10,0.11])
     // Kitchen counters, sink, tap, hob and dining island.
     furnish(KavyaBungalow.kitchenCounter,0.04,0.88,.wood,[0.48,0.43,0.35])
@@ -184,13 +190,15 @@ extension QuarterStreetscape {
     for y: Float in [0.30,0.55] {
       s.box([58.78,y,14.60],[0.055,0.045,0.70],.metal,[0.62,0.65,0.64])
     }
-    // Planting is kept behind the safe plot boundary, separate from the path.
-    for x: Float in [37.5,39,61,62.5] { for z: Float in [-14,12,18] {
+    // Render and collide against the same game-owned planter footprints.
+    for planter in KavyaBungalow.planters {
+      let center = (planter.lower + planter.upper) / 2
+      let x = center.x, z = center.y
       s.box([x,0.13,z],[0.64,0.22,0.64],.cement,[0.44,0.38,0.28])
       for offset: V3 in [[-0.16,0.44,0],[0.16,0.47,0.07],[0,0.65,-0.08]] {
         s.box(V3(x,0,z)+offset,[0.38,0.46,0.38],.painted,[0.17,0.29,0.12])
       }
-    }}
+    }
     return s
   }
 }
