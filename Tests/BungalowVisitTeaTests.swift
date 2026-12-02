@@ -89,7 +89,23 @@ final class BungalowVisitTeaTests: XCTestCase {
     XCTAssertEqual(session.visitShot?.kind,.serve(1))
     XCTAssertTrue(session.event.contains("mint"))
     XCTAssertTrue(session.event.contains("Elena"))
-    tick(&session,370)
+    XCTAssertTrue(session.isApproachingTeaGuest)
+    for _ in 0..<110 where session.isApproachingTeaGuest {
+      let previous = session.scene.player.position
+      tick(&session,1)
+      XCTAssertLessThanOrEqual(simd_distance(previous,session.scene.player.position),0.019)
+    }
+    XCTAssertEqual(session.homePerformance.clip,.giveCup)
+    tick(&session,48)
+    let recipient = BungalowNeighborMotion.receivingHand(neighbor:session.bungalowNeighbors.people[1]).position
+    // Horizontal position of Kavya’s fully extended right palm in the give clip.
+    let angle = Float.pi-session.facing
+    let contact = session.scene.player.position + SIMD2<Float>(
+      cos(angle) * -0.299 + sin(angle) * 0.341, -sin(angle) * -0.299 + cos(angle) * 0.341)
+    XCTAssertLessThan(simd_distance(contact,[recipient.x,recipient.z]),0.035)
+    XCTAssertGreaterThan(session.cupReachTime,0.70)
+    XCTAssertLessThan(session.cupReachTime,0.98)
+    tick(&session,322)
     XCTAssertNil(session.bungalowNeighbors.teaGuestID)
     XCTAssertNotEqual(session.bungalowNeighbors.people[1].visit,.visiting)
     face(.kitchenTap,from:[53.7,-5.70],session:&session)

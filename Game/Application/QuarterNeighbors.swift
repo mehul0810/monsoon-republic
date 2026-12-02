@@ -31,6 +31,9 @@ enum QuarterAdult: Int, CaseIterable {
     case .kavya: 1.534
     }
   }
+  /// Two fore-aft foot excursions per cycle in the bundled pedestrian clips.
+  var walkingStrideLength: Float { self == .dev ? 1.72 : 0.98 * eyeHeight }
+
   var routine: String {
     switch self {
     case .dev: "Tend Varsha Tea and rest on the stool"

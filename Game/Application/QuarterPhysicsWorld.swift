@@ -26,11 +26,13 @@ final class QuarterPhysicsWorld {
     return true
   }
 
+  let layout: StreetLayout
   let world: PhysicsWorld
   let crate: PhysicsBody
   private(set) var walker: PhysicsBody?
 
   init(layout: StreetLayout, player: SIMD2<Float>) throws {
+    self.layout = layout
     let initial = QuarterPhysicsCrate()
     let center = QuarterPhysicsCrate.startingPoint
     let nearby = layout.pedestrianObstacles.filter {
@@ -52,11 +54,12 @@ final class QuarterPhysicsWorld {
     crate = try world.createBox(position: initial.position,
                                 halfExtent: QuarterPhysicsCrate.halfExtent,
                                 motion: .dynamic, mass: 8)
-    walker = try world.createBox(position: Self.walkerPosition(player),
+    walker = try world.createBox(position: Self.walkerPosition(player, layout:layout),
                                  halfExtent: [0.28, 0.75, 0.28], motion: .queryOnly)
   }
 
-  private init(world: PhysicsWorld, crate: PhysicsBody, walker: PhysicsBody?) {
+  private init(layout: StreetLayout, world: PhysicsWorld, crate: PhysicsBody, walker: PhysicsBody?) {
+    self.layout = layout
     self.world = world
     self.crate = crate
     self.walker = walker
@@ -72,11 +75,13 @@ final class QuarterPhysicsWorld {
     } else {
       walkerCopy = nil
     }
-    return QuarterPhysicsWorld(world: clone.world, crate: body, walker: walkerCopy)
+    return QuarterPhysicsWorld(layout:layout, world: clone.world, crate: body, walker: walkerCopy)
   }
 
-  static func walkerPosition(_ point: SIMD2<Float>, jumpHeight: Float = 0) -> SIMD3<Float> {
-    [point.x, QuarterSession.floor(at: point) + 0.75 + jumpHeight, point.y]
+  static func walkerPosition(_ point: SIMD2<Float>, jumpHeight: Float = 0,
+                             layout: StreetLayout? = nil) -> SIMD3<Float> {
+    let ground = layout.map { QuarterSession.floor(at:point,layout:$0) } ?? QuarterSession.floor(at:point)
+    return [point.x, ground + 0.75 + jumpHeight, point.y]
   }
 
   func movement(_ displacement: SIMD2<Float>, velocity: SIMD2<Float>) throws
@@ -109,7 +114,7 @@ final class QuarterPhysicsWorld {
 
   func repositionWalker(_ point: SIMD2<Float>, jumpHeight: Float) throws {
     if let walker { try world.remove(walker) }
-    walker = try world.createBox(position: Self.walkerPosition(point, jumpHeight: jumpHeight),
+    walker = try world.createBox(position: Self.walkerPosition(point, jumpHeight: jumpHeight, layout:layout),
                                  halfExtent: [0.28, 0.75, 0.28], motion: .queryOnly)
   }
 
@@ -121,9 +126,9 @@ final class QuarterPhysicsWorld {
         self.walker = nil
       }
     } else if let walker {
-      try world.moveKinematic(walker, to: Self.walkerPosition(player, jumpHeight: jumpHeight), seconds: seconds)
+      try world.moveKinematic(walker, to: Self.walkerPosition(player, jumpHeight: jumpHeight, layout:layout), seconds: seconds)
     } else {
-      walker = try world.createBox(position: Self.walkerPosition(player, jumpHeight: jumpHeight),
+      walker = try world.createBox(position: Self.walkerPosition(player, jumpHeight: jumpHeight, layout:layout),
                                    halfExtent: [0.28, 0.75, 0.28], motion: .queryOnly)
     }
     try world.step(seconds: seconds)

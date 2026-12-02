@@ -12,7 +12,8 @@ final class KavyaHomePlayerTests: XCTestCase {
   private let names = ["idle", "walk", "jog", "run", "sprint", "back", "left", "right",
                        "crouch", "squat", "jump", "pushDoor", "pullDoor", "reach", "washHands"]
 
-  private func pack(indexCount: Int = 3) -> Data {
+  private func pack(indexCount: Int = 3, clipNames: [String]? = nil) -> Data {
+    let names = clipNames ?? self.names
     var bytes = Data("KAVYAH01".utf8)
     func u16(_ value: UInt16) {
       bytes.append(UInt8(truncatingIfNeeded: value))
@@ -71,6 +72,13 @@ final class KavyaHomePlayerTests: XCTestCase {
     XCTAssertNil(uploaded.withClipBytes("walk") { $0.count })
   }
 
+  func testAdditionalAuthoredClipsStayBounded() throws {
+    let extra = (0..<27).map { "extra\($0)" }
+    let player = try KavyaHomePlayer(data:pack(clipNames:names + extra))
+    XCTAssertNotNil(player.sample(clip:"extra26",time:0.5))
+    XCTAssertThrowsError(try KavyaHomePlayer(data:pack(clipNames:names + (0..<34).map { "extra\($0)" })))
+  }
+
   func testRejectsTruncatedOversizedAndInvalidData() {
     let original = pack()
     XCTAssertThrowsError(try KavyaHomePlayer(data: original.dropLast()))
@@ -106,7 +114,13 @@ final class KavyaHomePlayerTests: XCTestCase {
     }
     var player = try KavyaHomePlayer(data: binary)
     XCTAssertEqual(player.parts.count, 1)
-    try player.applyLayers(manifest(entries), pack: binary)
+    let normalManifest = try manifest(entries)
+    try player.applyLayers(normalManifest, pack: binary)
+    var expandedManifest = normalManifest
+    expandedManifest.append(Data(repeating:32,count:20_000))
+    try player.applyLayers(expandedManifest,pack:binary)
+    expandedManifest.append(Data(repeating:32,count:65_537-expandedManifest.count))
+    XCTAssertThrowsError(try player.applyLayers(expandedManifest,pack:binary))
     XCTAssertEqual(player.parts.count, 5)
     XCTAssertNil(player.parts[0].layer)
     XCTAssertEqual(player.parts.map(\.range), [0..<3,3..<6,6..<9,9..<12,12..<15])
@@ -240,6 +254,39 @@ final class KavyaHomePlayerTests: XCTestCase {
       XCTAssertGreaterThanOrEqual(FollowCamera.clearDistance(from: session.scene.player.position, toward: eye,
         blockers: session.layout.pedestrianObstacles + session.bungalowDoors.blockers, padding: 0), distance - 0.01)
     }
+  }
+
+  func testAuthoredGaitBlendRendersOnMetal() throws {
+    try XCTSkipUnless(MTLCreateSystemDefaultDevice() != nil,"Requires a Metal GPU")
+    guard let path = ProcessInfo.processInfo.environment["MONSOON_KAVYA_HOME"] else {
+      throw XCTSkip("Requires the private authored character pack")
+    }
+    let directory = URL(fileURLWithPath:path,isDirectory:true)
+    let home = KavyaBungalow.layout
+    let renderer = try QuarterPlayRenderer(layout:home,art:DistrictDecoration.roomAwning(),
+      appearance:QuarterAppearance(),occluders:.empty,homePackDirectory:directory)
+    var session = QuarterSession(home,phoneAvailable:false,experimentalPhysics:false)
+    session.scene.player.position = [38,-20]
+    session.yaw = .pi / 2
+    session.facing = .pi / 2
+    session.input.key(13,pressed:true)
+    for _ in 0..<40 { session.advance(StreetSimulation.fixedStep) }
+    session.input.key(37,pressed:true)
+    for _ in 0..<30 {
+      session.advance(StreetSimulation.fixedStep)
+      if session.homePerformance.gaitBlend != nil { break }
+    }
+    XCTAssertEqual(session.homePerformance.clip,.jog)
+    XCTAssertEqual(session.homePerformance.gaitBlend?.clip,.walk)
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm_srgb,width:160,height:90,mipmapped:false)
+    descriptor.usage = .renderTarget
+    let target = try XCTUnwrap(renderer.device.makeTexture(descriptor:descriptor))
+    let command = try XCTUnwrap(renderer.queue.makeCommandBuffer())
+    try renderer.encode(session,into:target,command:command)
+    command.commit(); command.waitUntilCompleted()
+    XCTAssertEqual(command.status,.completed,command.error?.localizedDescription ?? "Metal command incomplete")
+    XCTAssertEqual(renderer.sampledHomeClip,"jog")
+    XCTAssertEqual(renderer.sampledHomeGaitClip,"walk")
   }
 
   func testHomePackSelectionAndLegacyFallback() throws {

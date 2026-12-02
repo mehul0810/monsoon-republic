@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct SkeletalInfluence { ushort4 joints; float4 weights; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
@@ -116,7 +116,15 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         p=mix(float3(homeA[id].pos),float3(homeB[id].pos),u.skeletal.z)*.001;
         float3 normal=mix(float3(homeA[id].norm),float3(homeB[id].norm),u.skeletal.z)/32767.;
         n=dot(normal,normal)>1e-8 ? normalize(normal) : float3(0.,1.,0.);
-        if(u.faceOverlay.x>0. && a.uv.z>0.) {
+        if(u.faceOverlay.x>1.5) {
+            // The same pose buffers are reused for the previous gait clip.
+            // All body and garment vertices receive the same phase-matched blend.
+            float3 previous=mix(float3(faceA[id].pos),float3(faceB[id].pos),u.faceOverlay.y)*.001;
+            float3 oldNormal=mix(float3(faceA[id].norm),float3(faceB[id].norm),u.faceOverlay.y)/32767.;
+            p=mix(p,previous,u.faceOverlay.z);
+            float3 blended=mix(n,oldNormal,u.faceOverlay.z);
+            if(dot(blended,blended)>1e-8) n=normalize(blended);
+        } else if(u.faceOverlay.x>0. && a.uv.z>0.) {
             float weight=u.faceOverlay.z*a.uv.z;
             float3 facePosition=mix(float3(faceA[id].pos),float3(faceB[id].pos),u.faceOverlay.y);
             float3 faceNormal=mix(float3(faceA[id].norm),float3(faceB[id].norm),u.faceOverlay.y);
@@ -134,25 +142,43 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         float4 cloth=u.garmentDynamics;
         if(cloth.w>0.0 || cloth.x>0.001 || cloth.y>0.001) {
             float3 original=p;
-            float bottom=cloth.z>0.5 ? 0.92 : 0.48;
-            float top=cloth.z>0.5 ? 1.50 : 1.03;
+            bool wardrobe=cloth.z>=2.;
+            bool upper=fmod(cloth.z,2.)>0.5;
+            float bottom=upper ? 0.92 : 0.48;
+            float top=upper ? 1.50 : 1.03;
             float t=clamp((p.y-bottom)/(top-bottom),0.,1.);
             float drop=mix(cloth.y,cloth.x,t);
             float bunch=smoothstep(0.35,0.72,drop)*(1.-t);
             // Tops lift upward; bottoms slide down toward the ankles.
-            p.y=max(0.06,p.y+(cloth.z>0.5 ? drop : -drop) + bunch*0.035*sin(p.x*55.+p.z*37.));
+            p.y=max(0.06,p.y+(upper ? drop : -drop) + bunch*0.035*sin(p.x*55.+p.z*37.));
             // Guide the final part of the removal toward the nearby garment stack.
-            p.x+=0.40*smoothstep(0.65,1.,cloth.w);
+            if(!wardrobe) p.x+=0.40*smoothstep(0.65,1.,cloth.w);
             // Ease fabric outward while it passes the hips and thighs.
             float clearance=0.15*sin(clamp(cloth.w,0.,1.)*3.14159265);
             p.xz*=1.+clearance+bunch*0.08;
             // During the lift, guide fabric toward the sampled palm midpoint.
             // The authored pack supplies positions rather than a grip orientation.
-            if(u.garmentGrip.w>0.5) {
-                float3 center=cloth.z>0.5 ? float3(0.,1.25,0.02) : float3(0.,0.88,0.02);
-                float3 held=original+(u.garmentGrip.xyz-center);
+            if(u.garmentGrip.w>0.5 && upper) {
+                // Tops gather toward the hands; compress the free fabric
+                // vertically rather than carrying a rigid torso-shaped shell.
+                // Bottoms stay on their downward leg path instead of being
+                // pulled back up toward waist-height palms.
+                float3 center=float3(0.,1.25,0.02);
                 float influence=smoothstep(0.15,0.65,cloth.w);
-                p=mix(p,held,influence*0.95);
+                float3 local=original-center;
+                local.y*=1.-0.35*influence;
+                local.x*=1.-0.12*influence;
+                float3 held=u.garmentGrip.xyz+local;
+                p=mix(p,held,influence*0.72);
+            } else if(u.garmentGrip.w>0.5 && wardrobe && !upper) {
+                // During the guided portion of a wardrobe change, keep the
+                // waistband near both sampled palms. The pose exporter uses
+                // the same bounded hip drop, so the estimate follows the bend.
+                float bend=smoothstep(.10,.45,cloth.w)*(1.-smoothstep(.86,1.,cloth.w));
+                float3 center=float3(0.,.88-.30*bend,.02);
+                float3 held=original+(u.garmentGrip.xyz-center);
+                float guide=smoothstep(.10,.32,cloth.w)*(1.-smoothstep(.78,.96,cloth.w));
+                p=mix(p,held,guide*.82);
             }
         }
     } else if(u.skeletal.x>0.5) {
@@ -166,7 +192,15 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
     } else if(u.interaction.w>0) {
         int count=int(u.phase.z);
         float3x2 pose=poseSample(poses,id,count,0,u.phase.x);
-        pose+=(poseSample(poses,id,count,1,u.phase.y)-pose)*u.motion.y;
+        float3x2 stride=poseSample(poses,id,count,1,u.phase.y);
+        if(u.interaction.w>1.5 && u.neighborPosture.z>0.5) {
+            float run=smoothstep(1.15,2.2,u.neighborPosture.y);
+            float sprint=smoothstep(2.2,4.2,u.neighborPosture.y);
+            float3x2 faster=poseSample(poses,id,count,4,u.phase.y);
+            faster+=(poseSample(poses,id,count,5,u.phase.y)-faster)*sprint;
+            stride+=(faster-stride)*run;
+        }
+        pose+=(stride-pose)*u.motion.y;
         if(u.interaction.w<1.5) {
             pose+=(poseSample(poses,id,count,2,0)-pose)*u.motion.w;
             pose+=(poseSample(poses,id,count,3,u.phase.x)-pose)*u.motion.z;
@@ -350,6 +384,51 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         upperBody(p,n,weights,joints.bodyMotion,joints.waistAndTurn,joints.neckPivot.xyz,joints.headPivot.xyz,joints.headAngles,
                   joints.skullRotation,joints.skullOrigin.xyz,
                   u.skeletal.x>.5 && u.phonePose.x>0. ? 1. : u.motion.w);
+    }
+    if(u.interaction.w>1.5 && u.neighborPosture.x>0.001) {
+        // Keep the pelvis at the cushion and bring both feet forward to the floor.
+        float sit=clamp(u.neighborPosture.x,0.,1.);
+        float arm=smoothstep(.15,.21,abs(a.p.x))*smoothstep(.62,.80,a.p.y);
+        float torso=max(smoothstep(.86,.98,a.p.y),arm);
+        float lowerY=a.p.y<.50 ? p.y : .50+(p.y-.50)*.16;
+        float lowered=mix(lowerY,p.y-.35,torso);
+        p.y=mix(p.y,lowered,sit);
+        float forward=1.-smoothstep(.50,.93,a.p.y);
+        p.z+=.34*sit*(1.-torso)*forward;
+    }
+    if(u.interaction.w>1.5 && u.neighborMotion.x>0.001) {
+        // Actor-specific V14 arm skin weights preserve topology during handoff.
+        device const uchar *weights=(device const uchar *)(greeting+2);
+        float shoulder=float(weights[id*2])/255.;
+        float elbow=float(weights[id*2+1])/255.;
+        float weight=clamp(u.neighborMotion.x,0.,1.);
+        // The original hand has one wrist bone. Curl the distal weighted
+        // vertices gently before applying the arm transforms.
+        float fingertip=elbow*smoothstep(.005,.070,u.neighborMotion.w-a.p.y)*weight;
+        p.y+=.022*fingertip; p.z+=.036*fingertip;
+        if(shoulder>0.) {
+            float3 offset=float3(0.,-.35*u.neighborPosture.x,0.);
+            float3 shoulderPivot=greeting[0].xyz+offset;
+            float3 upperP=p, upperN=n;
+            float3 angles=float3(0.,-.40,.10)*weight;
+            rotateJoint(upperP,upperN,shoulderPivot,angles);
+            float3 originalP=p, originalN=n;
+            p+=shoulder*(upperP-originalP); n+=shoulder*(upperN-originalN);
+            if(elbow>0.) {
+                float3 elbowPivot=greeting[1].xyz+offset, scratch=float3(0.,1.,0.);
+                rotateJoint(elbowPivot,scratch,shoulderPivot,angles);
+                float3 bentP=upperP, bentN=upperN;
+                rotateJoint(bentP,bentN,elbowPivot,float3(0.,-u.neighborPosture.w*weight,0.));
+                p+=elbow*(bentP-upperP); n+=elbow*(bentN-upperN);
+            }
+        }
+    }
+    if(u.interaction.w>1.5 && u.neighborMotion.y>0.001) {
+        // A brief neck-led glance follows the cup before attention returns.
+        float neck=u.neighborMotion.z-.16;
+        float influence=smoothstep(neck-.06,neck+.07,a.p.y);
+        float3 pivot=float3(0.,neck-.35*u.neighborPosture.x,0.);
+        rotateJoint(p,n,pivot,float3(0.,.16*u.neighborMotion.y*influence,0.));
     }
     if(u.interaction.w>1.5 && abs(u.skeletal.w)>.01) {
         // Localized mouth-corner motion for a neighboring walker. The source

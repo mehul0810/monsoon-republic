@@ -29,7 +29,9 @@ final class BungalowCharacterPerformanceTests: XCTestCase {
     XCTAssertEqual(performance.clip, .idle)
     update([0,-1.58]); XCTAssertEqual(performance.clip, .walk)
     update([0,-2.2]); XCTAssertEqual(performance.clip, .jog)
+    for _ in 0..<12 { update([0,-2.2]) }
     update([0,-3.35]); XCTAssertEqual(performance.clip, .run)
+    for _ in 0..<12 { update([0,-3.35]) }
     update([0,-5.2]); XCTAssertEqual(performance.clip, .sprint)
     update([0,1]); XCTAssertEqual(performance.clip, .back)
     update([-1,0]); XCTAssertEqual(performance.clip, .left)
@@ -39,6 +41,33 @@ final class BungalowCharacterPerformanceTests: XCTestCase {
     update(.zero, jump: 0.5)
     XCTAssertEqual(performance.clip, .jump)
     XCTAssertEqual(performance.time, 1.625 / 2, accuracy: 0.001)
+  }
+
+  func testGaitTransitionsBlendPhaseAndDoNotAffectActions() {
+    var performance = BungalowCharacterPerformance()
+    func step(_ speed: Float) {
+      performance.advance(1/60,velocity:[0,-speed],facing:0,crouch:0,squat:0,jumpPhase:0,interrupted:false)
+    }
+    for _ in 0..<30 { step(1.15) }
+    step(2.30)
+    XCTAssertEqual(performance.clip,.jog)
+    let beginning = performance.gaitBlend
+    XCTAssertEqual(beginning?.clip,.walk)
+    XCTAssertEqual(beginning?.weight ?? -1,1,accuracy:0.0001)
+    let phase = performance.time / (22.0/24)
+    XCTAssertEqual((beginning?.time ?? 0) / 1.25,phase,accuracy:0.0001)
+    for _ in 0..<6 { step(2.30) }
+    XCTAssertLessThan(performance.gaitBlend?.weight ?? 1,0.6)
+    for _ in 0..<6 { step(2.30) }
+    XCTAssertNil(performance.gaitBlend)
+    step(4.7)
+    XCTAssertEqual(performance.clip,.run) // transitions through neighboring paces
+    XCTAssertEqual(performance.gaitBlend?.clip,.jog)
+    performance.beginReach()
+    XCTAssertNil(performance.gaitBlend)
+    XCTAssertEqual(performance.clip,.reach)
+    performance.beginHousehold(.sitBed)
+    XCTAssertNil(performance.gaitBlend)
   }
 
   func testGaitPhaseUsesTravelDistanceWithoutMinimumPlaybackRate() {
@@ -135,6 +164,78 @@ final class BungalowCharacterPerformanceTests: XCTestCase {
       XCTAssertEqual(jumper.jumpHeight, 0)
       XCTAssertEqual(jumper.homePerformance.clip, .idle)
     }
+  }
+
+  func testHomeJogIsDeliberateAndFasterModifiersTakePrecedence() {
+    func pace(jog: Bool, option: Bool, shift: Bool) -> (Float,BungalowCharacterPerformance.Clip) {
+      var session = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+      session.scene.player.position = [38,-20]
+      session.yaw = .pi / 2
+      session.facing = .pi / 2
+      session.input.option = option
+      session.input.shift = shift
+      if jog { session.input.key(37,pressed:true) }
+      session.input.key(13,pressed:true)
+      for _ in 0..<40 { session.advance(StreetSimulation.fixedStep) }
+      let start = session.scene.player.position
+      for _ in 0..<60 { session.advance(StreetSimulation.fixedStep) }
+      return (simd_distance(start,session.scene.player.position),session.homePerformance.clip)
+    }
+    let walk = pace(jog:false,option:false,shift:false)
+    let jog = pace(jog:true,option:false,shift:false)
+    let run = pace(jog:true,option:true,shift:false)
+    let sprint = pace(jog:true,option:true,shift:true)
+    XCTAssertEqual(walk.0,1.15,accuracy:0.04); XCTAssertEqual(walk.1,.walk)
+    XCTAssertEqual(jog.0,2.30,accuracy:0.04); XCTAssertEqual(jog.1,.jog)
+    XCTAssertEqual(run.0,3.35,accuracy:0.04); XCTAssertEqual(run.1,.run)
+    XCTAssertEqual(sprint.0,4.70,accuracy:0.04); XCTAssertEqual(sprint.1,.sprint)
+  }
+
+  func testBungalowFloorMatchesOakAndBedroomRugWithoutChangingOtherLayouts() throws {
+    let rug: SIMD2<Float> = [44.3,5.25]
+    let oak: SIMD2<Float> = [46.0,5.25]
+    let home = KavyaBungalow.layout
+    XCTAssertEqual(QuarterSession.floor(at:rug,layout:home),0.078,accuracy:0.0001)
+    XCTAssertEqual(QuarterSession.floor(at:oak,layout:home),0.061,accuracy:0.0001)
+    XCTAssertEqual(QuarterPhysicsWorld.walkerPosition(rug,layout:home).y,0.828,accuracy:0.0001)
+    let legacy = try DistrictLayout.loadQuarter()
+    XCTAssertEqual(QuarterSession.floor(at:rug,layout:legacy),QuarterSession.floor(at:rug),accuracy:0.0001)
+    XCTAssertEqual(QuarterSession.floor(at:[50,-14],layout:home),QuarterSession.floor(at:[50,-14]),accuracy:0.0001)
+  }
+
+  func testBedSitApproachesBedFrontWithoutSidewaysTeleport() {
+    let start = HomeAction.sitBed.stance
+    let offset = HomeAction.sitBed.poseOffset
+    XCTAssertEqual(start.x,44.3,accuracy:0.001)
+    XCTAssertEqual(offset.x,0,accuracy:0.001)
+    XCTAssertEqual(start.y + offset.z,5.67,accuracy:0.001)
+    var session = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+    session.scene.player.position = start
+    session.performHomeAction(.sitBed)
+    var prior = session.homePoseOffset
+    for _ in 0..<90 {
+      session.advance(StreetSimulation.fixedStep)
+      XCTAssertLessThan(simd_distance(prior,session.homePoseOffset),0.02)
+      prior = session.homePoseOffset
+    }
+    XCTAssertEqual(session.activeHomeAction,.sitBed)
+    XCTAssertEqual(session.homePoseOffset.z,0.42,accuracy:0.001)
+    session.performHomeAction(.exit)
+    for _ in 0..<90 { session.advance(StreetSimulation.fixedStep) }
+    XCTAssertNil(session.activeHomeAction)
+    XCTAssertLessThan(simd_length(session.homePoseOffset),0.001)
+
+    var interrupted = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+    interrupted.scene.player.position = start
+    interrupted.performHomeAction(.sitBed)
+    for _ in 0..<35 { interrupted.advance(StreetSimulation.fixedStep) }
+    let beforeExit = interrupted.homePoseOffset
+    interrupted.performHomeAction(.exit)
+    interrupted.advance(StreetSimulation.fixedStep)
+    XCTAssertLessThan(simd_distance(beforeExit,interrupted.homePoseOffset),0.02)
+    for _ in 0..<90 { interrupted.advance(StreetSimulation.fixedStep) }
+    XCTAssertNil(interrupted.activeHomeAction)
+    XCTAssertLessThan(simd_length(interrupted.homePoseOffset),0.001)
   }
 
   func testSprintPlaybackUsesAuthoredCycleDistance() {

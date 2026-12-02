@@ -123,7 +123,7 @@ final class HouseholdLifeTests: XCTestCase {
       let next = routine.pose(daylightSeconds:walkingTime+0.15)
       XCTAssertEqual(start.activity,.goingToWork)
       let cycleDelta = (next.cycle-start.cycle+1).truncatingRemainder(dividingBy:1)
-      XCTAssertEqual(cycleDelta,routine.walkingSpeed*0.15/1.32,accuracy:0.001)
+      XCTAssertEqual(cycleDelta,routine.walkingSpeed*0.15/routine.walkCycleDistance,accuracy:0.001)
       var last = routine.pose(daylightSeconds:719.5)
       var visited = Set<HouseholdRoutine.Activity>()
       for sample in 0..<1440 {

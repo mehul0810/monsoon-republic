@@ -6,6 +6,12 @@ import simd
 public enum KavyaBungalow {
   public static let plot = Bounds([35, -22], [65, 21])
   public static let house = Bounds([41, -8], [59, 8])
+  /// The rug top is 0.078 m after the common bedroom-bed transform.
+  public static let bedroomRug = Bounds([42.635, 4.90], [45.975, 7.66])
+  public static func interiorFloor(at point: SIMD2<Float>) -> Float? {
+    guard house.contains(point) else { return nil }
+    return bedroomRug.contains(point) ? 0.078 : 0.061
+  }
   public static let frontDoor = Bounds([49, -8], [51, -7.8])
   public static let backDoor = Bounds([49, 7.8], [51, 8])
   /// Top surface of the front canopy, also used for weather shelter.

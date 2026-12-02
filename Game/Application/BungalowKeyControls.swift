@@ -236,7 +236,7 @@ struct BungalowKeyControls {
         session.refreshWetClothes()
       } else if let number, layers.indices.contains(number) {
         layerIndex = number
-        session.homeAppearance.perform(.toggle(layers[number]),atWardrobe:true,standing:true)
+        session.changeWardrobe(.toggle(layers[number]),supportedClips:clips)
       } else if key == 125 || key == 126 {
         layerIndex = (layerIndex + layers.count + (key == 125 ? 1 : -1)) % layers.count
       } else if key == 123 || key == 124 {
@@ -245,7 +245,7 @@ struct BungalowKeyControls {
         let worn = session.homeAppearance.selectedItem(for:layer)
         if let index = items.firstIndex(where: { $0.id == worn.id }) {
           let next = (index + items.count + (key == 124 ? 1 : -1)) % items.count
-          session.homeAppearance.perform(.wear(items[next].id),atWardrobe:true,standing:true)
+          session.changeWardrobe(.wear(items[next].id),supportedClips:clips)
         }
       }
     case .face:
@@ -263,7 +263,7 @@ extension QuarterSession {
     case .idle:
       if visitTea.mintCollected { return "Garden mint picked · Fill the kettle at the kitchen sink" }
       if let guest = bungalowNeighbors.people.first(where: { $0.visit == .visiting }) {
-        return "\(guest.name) is visiting · Meet in the front hall to offer tea"
+        return "\(guest.name) is visiting · Meet in the \(KavyaBungalow.place(at:guest.position).lowercased()) to offer tea"
       }
       return nil
     case .offered: return "Fill the kettle at the kitchen sink"
@@ -271,7 +271,10 @@ extension QuarterSession {
     case .brewing: return "Tea is brewing at the hob"
     case .ready: return "Collect the tea from the hob"
     case .carrying:
-      if let guest = visitTea.guestID { return "Bring the tea to \(bungalowNeighbors.people[guest].name) in the front hall" }
+      if let index = visitTea.guestID {
+        let guest = bungalowNeighbors.people[index]
+        return "Bring the tea to \(guest.name) in the \(KavyaBungalow.place(at:guest.position).lowercased())"
+      }
       return "Find a place to enjoy your tea"
     case .served, .drunk: return "Wash the tea things at the kitchen sink"
     }

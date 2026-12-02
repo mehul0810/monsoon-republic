@@ -64,7 +64,7 @@ if [[ -n "$home_pack" ]]; then
     home_skin="$home_pack/kavya-home-skin.bin"
     home_skin_hash=""
     if [[ -e "$home_layers" || -L "$home_layers" ]]; then
-        [[ -f "$home_layers" && ! -L "$home_layers" && -s "$home_layers" && "$(stat -f %z "$home_layers")" -le 16384 ]] || {
+        [[ -f "$home_layers" && ! -L "$home_layers" && -s "$home_layers" && "$(stat -f %z "$home_layers")" -le 65536 ]] || {
             echo "The Kavya clothing manifest is invalid." >&2; exit 2;
         }
         expected_hash=$(plutil -extract packSHA256 raw -o - "$home_layers")

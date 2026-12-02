@@ -7,7 +7,7 @@ struct BungalowCharacterPerformance {
     case idle, walk, jog, run, sprint, back, left, right
     case crouch, squat, jump, jumpHigh, stretch, pushDoor, pullDoor, reach, washHands
     case sitSofa, sitSofaRelaxed, sitBed, sleepBed, washDishes, eatFood
-    case cookFood, useToilet, shower, swim
+    case cookFood, useToilet, shower, swim, giveCup
   }
 
   private(set) var clip: Clip = .idle
@@ -18,6 +18,29 @@ struct BungalowCharacterPerformance {
   private var actionDoor: BungalowDoors.Room?
   private var household: Clip?
   private var gaitPhase: Float = 0
+  private var gaitSource: Clip?
+  private var gaitBlendElapsed: Float = 0
+  private static let gaitBlendDuration: Float = 0.18
+  private static let forwardGaits: [Clip] = [.walk,.jog,.run,.sprint]
+
+  /// Previous clip stays phase-matched while it fades out on pace changes.
+  var gaitBlend: (clip: Clip, time: Float, weight: Float)? {
+    guard let gaitSource else { return nil }
+    let fraction = min(1, max(0, gaitBlendElapsed / Self.gaitBlendDuration))
+    let smooth = fraction * fraction * (3 - 2 * fraction)
+    return (gaitSource, gaitPhase * Self.gaitDuration(gaitSource), 1 - smooth)
+  }
+
+  private static func gaitDuration(_ clip: Clip) -> Float {
+    switch clip {
+    case .walk: 1.25
+    case .jog: 22.0 / 24
+    case .run: 0.75
+    case .sprint: 14.0 / 24
+    default: 0
+    }
+  }
+
   private static let interactionClipDuration: Float = 1.2
   private static let jumpClipDuration: Float = 1.625
 
@@ -39,6 +62,10 @@ struct BungalowCharacterPerformance {
     begin(.reach, duration: Self.interactionClipDuration, door: nil)
   }
 
+  mutating func beginGiveCup() {
+    begin(.giveCup, duration: 1.6, door: nil, clipDuration: 1.6)
+  }
+
   mutating func beginSip() {
     // The existing hand-to-mouth cycle includes a tracked right palm.
     begin(.eatFood, duration: 1.8, door: nil, clipDuration: 1.2)
@@ -50,6 +77,7 @@ struct BungalowCharacterPerformance {
 
   private mutating func begin(_ next: Clip, duration: Float, door: BungalowDoors.Room?,
                               clipDuration: Float = Self.interactionClipDuration) {
+    gaitSource = nil
     clip = next
     time = 0
     actionElapsed = 0
@@ -65,6 +93,7 @@ struct BungalowCharacterPerformance {
   mutating func beginHousehold(_ next: Clip) {
     cancelAction()
     household = next
+    gaitSource = nil
     clip = next
     time = 0
   }
@@ -122,14 +151,35 @@ struct BungalowCharacterPerformance {
       else if speed < 4.2 { next = .run }
       else { next = .sprint }
     }
-    if clip != next { clip = next; time = 0 }
-    if next == .jump || next == .jumpHigh {
+    var selected = next
+    var beganBlend = false
+    if let currentIndex = Self.forwardGaits.firstIndex(of:clip),
+       let desiredIndex = Self.forwardGaits.firstIndex(of:next), currentIndex != desiredIndex {
+      // Finish the current pair before moving to the next neighboring pace.
+      // This avoids replacing a partially blended pose with a third clip.
+      if gaitSource != nil { selected = clip }
+      else {
+        selected = Self.forwardGaits[currentIndex + (desiredIndex > currentIndex ? 1 : -1)]
+        gaitSource = clip
+        gaitBlendElapsed = 0
+        beganBlend = true
+      }
+    } else if !Self.forwardGaits.contains(next) {
+      gaitSource = nil
+    }
+    if clip != selected { clip = selected; time = 0 }
+    if gaitSource != nil && !beganBlend {
+      gaitBlendElapsed += dt
+      if gaitBlendElapsed >= Self.gaitBlendDuration { gaitSource = nil }
+    }
+    let rendered = selected
+    if rendered == .jump || rendered == .jumpHigh {
       let phase = jumpPhase < 0 ? 1 + jumpPhase * 0.18 : min(1, jumpPhase)
       time = max(0, phase) * Self.jumpClipDuration
     } else {
       let cycleDistance: Float
       let clipDuration: Float
-      switch next {
+      switch rendered {
       case .walk: (cycleDistance, clipDuration) = (1.22, 1.25)
       case .jog: (cycleDistance, clipDuration) = (1.65, 22.0 / 24)
       case .run: (cycleDistance, clipDuration) = (2.06, 0.75)

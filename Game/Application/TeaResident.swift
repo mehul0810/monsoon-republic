@@ -75,7 +75,7 @@ struct TeaResident {
         if !(bodyPresent ?? onFoot) || simd_distance(next, player) >= 0.59 {
           position = next
           moved = distance
-          cycle = (cycle + distance / 1.35 * (backing ? -1 : 1)).remainder(dividingBy: 1)
+          cycle = (cycle + distance / QuarterAdult.dev.walkingStrideLength * (backing ? -1 : 1)).remainder(dividingBy: 1)
         } else if outward {
           change(to: .waiting)
         }

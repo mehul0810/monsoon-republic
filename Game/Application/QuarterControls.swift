@@ -52,6 +52,7 @@ struct QuarterInput {
   mutating func loseFocus() { self = QuarterInput() }
   private func down(_ keys: UInt16...) -> Float { keys.contains(where: held.contains) ? 1 : 0 }
   var axes: SIMD2<Float> { [down(2, 124) - down(0, 123), down(13, 126) - down(1, 125)] }
+  var jog: Bool { held.contains(37) }  // L, bungalow pace modifier
   var serveTea: Bool { held.contains(3) }  // F
   var counterView: Bool { held.contains(5) }  // G
   var phone: Bool { held.contains(35) }  // P
@@ -93,8 +94,11 @@ struct QuarterSession {
   var bungalowNeighbors = BungalowNeighbors()
   var visitShot: BungalowVisitShot?
   private(set) var visitTea = BungalowVisitTea()
+  private var teaServingMark: Pose?
+  private var teaReachStart: Float = 0
   private(set) var homePerformance = BungalowCharacterPerformance()
   var homeAppearance = BungalowAppearance()
+  var wardrobeDressing: BungalowWardrobeDressing?
   private(set) var hygiene: BungalowHygiene
   /// 0 means worn; 1 means temporarily removed. Appearance selections never change.
   func hygieneGarmentProgress(_ layer: BungalowAppearance.Layer) -> Float {
@@ -654,6 +658,7 @@ struct QuarterSession {
   }
   mutating func focusLost() {
     input.loseFocus()
+    finishTeaHandoffPresentation()
     homeBasinApproach = nil
     if homeRoutine?.phase == .approach { homeRoutine = nil }
     if homeRoutine == nil { homePerformance.interrupt() }
@@ -672,6 +677,10 @@ struct QuarterSession {
     dispensing = false
     teaReach = 0
     clock = FixedStepClock()
+  }
+  static func floor(at p: SIMD2<Float>, layout: StreetLayout) -> Float {
+    if KavyaBungalow.isLayout(layout), let floor = KavyaBungalow.interiorFloor(at:p) { return floor }
+    return floor(at:p)
   }
   static func floor(at p: SIMD2<Float>) -> Float {
     if !CityPlan.bounds.contains(p) { return RegionalHomes.floor(at: p) ?? RegionalShops.floor(at: p) ?? RegionalAtlas.surface(p) }
@@ -892,10 +901,16 @@ struct QuarterSession {
       homePerformance.beginReach()
       message("Tea ready to serve")
     case .serve(let guest):
-      target = bungalowNeighbors.people[guest].position
+      // Face and step up to the receiving hand before extending the cup.
+      guard let mark = servingMark(for:guest) else {
+        message("Step closer to the guest’s free hand")
+        return false
+      }
       guard let reply = bungalowNeighbors.receiveTea(guest,mint:visitTea.mintCollected,player:scene.player.position) else { return false }
       visitTea.serve()
-      homePerformance.beginReach()
+      teaServingMark = mark
+      teaReachStart = 0
+      homePerformance.interrupt()
       message(reply,spoken:true)
       beginVisitShot(.serve(guest))
     case .drink:
@@ -919,6 +934,78 @@ struct QuarterSession {
       }
     }
     return true
+  }
+
+  private func servingMark(for index: Int) -> Pose? {
+    var guest = bungalowNeighbors.people[index]
+    let host = scene.player.position
+    let offset = host - guest.position
+    guest.heading = atan2(offset.x,-offset.y)
+    guest.handReach = 1
+    let palm = BungalowNeighborMotion.receivingHand(neighbor:guest).position
+    let hand = SIMD2<Float>(palm.x,palm.z)
+    let toward = hand - host
+    // Right-palm location at contact in the authored giveCup clip, X/Z metres.
+    let palmSide: Float = 0.299, palmForward: Float = 0.341
+    let reach = hypot(palmSide,palmForward)
+    let targetYaw = atan2(toward.x,-toward.y)
+    let localYaw = atan2(palmSide,palmForward)
+    // A nearby alternate stance keeps the route around furniture or a door jamb.
+    for turn: Float in [0,0.22,-0.22,0.43,-0.43] {
+      let ray = targetYaw + turn
+      let position = hand - SIMD2(sin(ray),-cos(ray))*reach
+      let segment = position - host
+      let length = simd_length(segment)
+      guard length < 1.55 else { continue }
+      let steps = max(1, Int(ceil(length/0.09)))
+      if (1...steps).allSatisfy({ clearWalk(host + segment * (Float($0)/Float(steps)),height:1.66) }) {
+        return Pose(position:position,heading:ray-localYaw)
+      }
+    }
+    return nil
+  }
+
+  private mutating func advanceTeaServingMark(_ dt: Float, jumped: Bool) -> Bool {
+    guard let mark = teaServingMark else { return false }
+    guard visitShot != nil, visitTea.stage == .served, homeRoutine == nil, !jumped,
+          input.axes == .zero, !input.crouch, !input.squat else {
+      finishTeaHandoffPresentation()
+      return false
+    }
+    let delta = mark.position-scene.player.position
+    let distance = simd_length(delta)
+    if distance <= 0.015 {
+      teaServingMark = nil
+      facing = mark.heading
+      scene.player.heading = facing
+      lastWalkVelocity = .zero
+      teaReachStart = visitTea.servedSeconds
+      homePerformance.beginGiveCup()
+      return true
+    }
+    let step = delta / distance * min(distance,dt*1.05)
+    let next = scene.player.position + step
+    guard clearWalk(next,height:1.66) else {
+      finishTeaHandoffPresentation()
+      return false
+    }
+    // Keep the chest turned toward the recipient while stepping into reach.
+    let angle = mark.heading-facing
+    facing += min(dt*4.5,max(-dt*4.5,atan2(sin(angle),cos(angle))))
+    scene.player = Pose(position:next,heading:facing)
+    lastWalkVelocity = step/dt
+    homePerformance.advance(dt,velocity:lastWalkVelocity,facing:facing,crouch:0,squat:0,jumpPhase:0,interrupted:false)
+    return true
+  }
+
+  var isApproachingTeaGuest: Bool { teaServingMark != nil }
+  var cupReachTime: Float { isApproachingTeaGuest ? 0 : max(0,visitTea.servedSeconds-teaReachStart) }
+
+  mutating func finishTeaHandoffPresentation() {
+    if visitTea.stage == .served {
+      teaServingMark = nil
+      teaReachStart = -1.6
+    }
   }
 
   private var nearestReachablePuddle: Int? {
@@ -979,7 +1066,10 @@ struct QuarterSession {
       } else if action == .swim {
         clear = allowed && accessiblePoolAccess(blockers: blockers) != nil
       } else {
-        clear = allowed && distance <= 1.8 && FollowCamera.clearDistance(
+        // The bed's sit stance is at its center-front; allow a longer,
+        // unobstructed approach from the bedroom doorway.
+        let reach: Float = action == .sitBed ? 2.8 : 1.8
+        clear = allowed && distance <= reach && FollowCamera.clearDistance(
           from: scene.player.position, toward: action.stance, blockers: blockers, padding: 0.28) >= distance - 0.001
       }
       return HomeActionOption(id: action, title: action.title, enabled: clear)
@@ -1193,7 +1283,9 @@ struct QuarterSession {
         scene.player.position = next
         homePoseOffset = [0,-0.7*progress,0]
       } else {
-        homePoseOffset = routine.action.poseOffset * progress
+        let seated = routine.action == .sitSofa || routine.action == .sitSofaRelaxed || routine.action == .sitBed
+        let blend = seated ? progress * progress * (3 - 2 * progress) : progress
+        homePoseOffset = routine.action.poseOffset * blend
       }
       if progress >= 1 {
         routine.phase = .active; routine.elapsed = 0
@@ -1248,7 +1340,14 @@ struct QuarterSession {
           scene.player.position = next
           homePoseOffset = routine.exitOffset * (1-progress)
         } else {
-          homePoseOffset = routine.exitOffset * (1-progress)
+          let seated = routine.action == .sitSofa || routine.action == .sitSofaRelaxed || routine.action == .sitBed
+          if seated {
+            // Match the reversed clip's own phase, including early cancellation.
+            let phase = min(1, max(0, routine.exitClipTime / routine.transitionDuration * (1-progress)))
+            homePoseOffset = routine.action.poseOffset * (phase * phase * (3 - 2 * phase))
+          } else {
+            homePoseOffset = routine.exitOffset * (1-progress)
+          }
         }
         if progress >= 1 {
           finishHomeRoutine(routine)
@@ -1558,6 +1657,14 @@ struct QuarterSession {
   }
 
   private mutating func tick(_ dt: Float) {
+    if wardrobeDressing != nil {
+      if input.axes != .zero || input.turn != 0 || input.crouch || input.squat || homeRoutine != nil {
+        wardrobeDressing = nil
+      } else {
+        wardrobeDressing?.advance(dt)
+        if wardrobeDressing?.complete == true { wardrobeDressing = nil }
+      }
+    }
     advanceVisitShot(dt)
     defer { suppressPendingGlance = false }
     if input.reset {
@@ -1581,7 +1688,7 @@ struct QuarterSession {
             || ($0.phase == .exit && $0.reliefCompleted))
       } ?? false
       if hygiene.advance(dt, reliefStarted: reliefStarted, position: scene.player.position, appearance: homeAppearance,
-                         running: (input.shift || input.option) && input.axes != .zero
+                         running: (input.shift || input.option || input.jog) && input.axes != .zero
                            && simd_length_squared(lastWalkVelocity) > 1.44 && homeRoutine == nil) {
         message(hygiene.isWornWet(homeAppearance) ? "Accident · Clothes and floor are wet" : "Accident · Wet spot on floor")
       }
@@ -1669,7 +1776,10 @@ struct QuarterSession {
       case .releaseGuest(let index): bungalowNeighbors.releaseTeaGuest(index)
       case .expired(let index): bungalowNeighbors.releaseTeaGuest(index); message("Tea visit ended · guest left")
       }
-      bungalowNeighbors.advance(dt,player:scene.player.position,blockers:layout.pedestrianObstacles + bungalowDoors.blockers)
+      bungalowNeighbors.advance(dt,player:scene.player.position,blockers:layout.pedestrianObstacles + bungalowDoors.blockers,rain:weather.rain)
+      if bungalowNeighbors.needsLivingDoorOpen && bungalowDoors.nextActionOpens(.living) {
+        bungalowDoors.toggle(.living)
+      }
     } else { advanceNeighbors(dt) }
     let jumpPressed = input.jump
     let stretchPressed = input.stretch
@@ -1712,6 +1822,7 @@ struct QuarterSession {
       input.interact = false
       return
     }
+    if advanceTeaServingMark(dt,jumped:jumpPressed) { return }
     if advanceHomeRoutine(dt, jumpPressed: jumpPressed) { return }
     if input.interact {
       input.interact = false
@@ -1775,7 +1886,8 @@ struct QuarterSession {
     let atHome = KavyaBungalow.isLayout(layout)
     let homeWalkSpeed: Float = atHome ? 1.15 : Self.walkSpeed
     let speed: Float = crouch > 0.05 ? (atHome ? 0.78 : 1.30)
-      : (input.shift ? (atHome ? Self.homeSprintSpeed : Self.sprintSpeed) : (input.option ? Self.runSpeed : homeWalkSpeed))
+      : (input.shift ? (atHome ? Self.homeSprintSpeed : Self.sprintSpeed)
+         : (input.option ? Self.runSpeed : (atHome && input.jog ? 2.30 : homeWalkSpeed)))
     let forward = Pose(position: .zero, heading: yaw).forward
     let wish = (forward * axes.y + SIMD2(-forward.y, forward.x) * axes.x)
       / max(1, simd_length(axes))

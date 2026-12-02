@@ -150,7 +150,7 @@ def body_weights(scene, body, vertices, triangle_budget=3000):
 
 
 def bake(scene, body, vertices, body_count, floor, destination, shop_resident=False, pedestrian=False,
-         accessory_bones=None, body_triangles=None, photo_rig=None, photo_skin=None, photo_center=(0,0), photo_walk_only=False, pose_callback=None):
+         accessory_bones=None, body_triangles=None, photo_rig=None, photo_skin=None, photo_center=(0,0), photo_walk_only=False, pose_callback=None, regional_extended=False):
     rig = photo_rig if photo_rig is not None else body.parent
     skin = photo_skin if photo_skin is not None else body_weights(
         scene, body, vertices[:body_count], 1150 if pedestrian else 2450 if shop_resident else 3000)
@@ -204,7 +204,7 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
     seated = actual(73 if photo_rig is not None else 81)
     # The workbench bench pose has vertical shins. Extend its lower legs into
     # the car footwell around the actual posed knees, retaining level shoes.
-    for suffix in (() if shop_resident else ('.L','.R')):
+    for suffix in (() if shop_resident or regional_extended else ('.L','.R')):
         shin=names.index('shin'+suffix)
         ankle=names.index('foot'+suffix)
         knee=seated[shin] @ bind[shin].translation
@@ -468,6 +468,8 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
         modes=['idle','walk','seat','welcome']
     if pedestrian or photo_walk_only:
         modes=['idle','walk']
+    if regional_extended:
+        modes=['idle','walk','seat','welcome','run','sprint']
     samples=12
     grip_samples = {}
     contact_frames = array.array('h')
@@ -510,7 +512,7 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                     pp.append(vp);nn.append(vn.normalized())
                 low=min(v.y for v in pp)
                 offset=Vector((0,low if grounded else 0,0))
-                if mode=='seat' and shop_resident:
+                if mode=='seat' and (shop_resident or regional_extended):
                     # Keep both shoe soles under their standing positions during the rise.
                     feet=[i for i,v in enumerate(pos) if v.y < .055]
                     offset.z=sum(pp[i].z-pos[i].z for i in feet)/len(feet)

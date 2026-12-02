@@ -246,7 +246,7 @@ struct HouseholdLife {
          pose.activity == old.activity, step > 0, step <= 0.1 {
         let travelled = simd_distance(old.point,pose.point)
         if travelled <= step * 2 {
-          pose.cycle = (old.cycle + travelled / 1.32).truncatingRemainder(dividingBy:1)
+          pose.cycle = (old.cycle + travelled / routine.walkCycleDistance).truncatingRemainder(dividingBy:1)
         }
       }
       if routine.person.usesTeaPerformance { devAtWork = pose.activity == .atWork }

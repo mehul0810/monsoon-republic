@@ -57,7 +57,7 @@ CLIPS = (
     ('faceSmile', 'Face | Small Smile', None, 3.0),
     ('faceGlance', 'Face | Glance and Refocus', None, 3.0),
     ('sitSofa', 'Physical | Sit Down', None, 1.4),
-    ('sitSofaRelaxed', 'Physical | Seated idle', None, 2.0),
+    ('sitSofaRelaxed', 'Physical | Sit Down', None, 2.0),
     ('sitBed', 'Physical | Sit Down', None, 1.4),
     ('sleepBed', 'Everyday | Bedtime wind-down', 333, 2.0),
     ('washDishes', 'Hygiene | Indian squat toilet and wash hands', 413, 2.8),
@@ -68,6 +68,17 @@ CLIPS = (
     ('swim', 'Locomotion | Walk', None, 1.25),
     ('dressLower', 'Hygiene | Indian squat toilet and wash hands', 60, 2.4),
     ('dressAll', 'Hygiene | Indian squat toilet and wash hands', 60, 3.6),
+    # Independent owner-authored dressing actions for the normal wardrobe.
+    ('putInnerTop', 'Dressing | Put On Inner Top', None, 4.5),
+    ('takeInnerTop', 'Dressing | Remove Inner Top', None, 4.5),
+    ('putOuterTop', 'Dressing | Put On Outer Top', None, 4.5),
+    ('takeOuterTop', 'Dressing | Remove Outer Top', None, 4.5),
+    ('putInnerBottom', 'Dressing | Put On Inner Bottom', None, 3.5),
+    ('takeInnerBottom', 'Dressing | Remove Inner Bottom', None, 3.5),
+    ('putOuterBottom', 'Dressing | Put On Outer Bottom', None, 3.5),
+    ('takeOuterBottom', 'Dressing | Remove Outer Bottom', None, 3.5),
+    ('giveCup', 'Gestures | Reach Forward', None, 1.6),
+    ('gripCup', 'Idle | Relaxed breathing', 25, 1.0),
 )
 
 # Cycle travel and planted fraction must match BungalowCharacterPerformance.
@@ -616,6 +627,8 @@ def main():
         file.write(np.asarray(indices,dtype='<u2').tobytes())
         foot_rest = {side:rig.pose.bones['foot.ik.'+side].matrix.translation.copy()
                      for side in ('L','R')}
+        hand_rest = {side:rig.pose.bones['hand.ik.'+side].matrix.translation.copy()
+                     for side in ('L','R')}
         for name, action_name, last_frame, duration in CLIPS:
             action = bpy.data.actions[action_name]
             # An action may key only part of the rig. Clear the preceding
@@ -638,6 +651,10 @@ def main():
                     lower = progress if name == 'dressLower' else max(0.0,(progress-0.4)/0.6)
                     # Reuse the owner's authored shallow squat and return.
                     frame = float(np.interp(lower,[0,0.22,0.48,0.65,0.82,1],[1,20,52,100,40,1]))
+                if name == 'giveCup':
+                    # Ease forward, hold for a visible exchange at 0.7–1.0 s,
+                    # then return to the original reach action's end pose.
+                    frame = float(np.interp(progress,[0,0.44,0.63,1],[first,44,44,last]))
                 whole = int(math.floor(frame))
                 scene.frame_set(whole,subframe=float(frame-whole))
                 progress = frame_index / (frames-1)
@@ -675,6 +692,69 @@ def main():
                         envelope = float(np.interp(lower,[0,0.15,0.85,1],[0,1,1,0]))
                         matrix.translation = foot_rest[suffix].lerp(matrix.translation,envelope)
                         foot.matrix = matrix
+                if name in {'putInnerTop','takeInnerTop','putOuterTop','takeOuterTop',
+                            'putInnerBottom','takeInnerBottom','putOuterBottom','takeOuterBottom'}:
+                    # The authored actions start/end in their held-garment
+                    # poses. Ease hands/feet to the normal idle controls so
+                    # choosing or finishing an item does not snap limbs.
+                    envelope = float(np.interp(progress,[0,0.12,0.88,1],[0,1,1,0]))
+                    for side in ('L','R'):
+                        for prefix,rest in [('hand.ik.',hand_rest),('foot.ik.',foot_rest)]:
+                            control = rig.pose.bones[prefix+side]
+                            matrix = control.matrix.copy()
+                            matrix.translation = rest[side].lerp(matrix.translation,envelope)
+                            control.matrix = matrix
+                if name in {'putInnerBottom','takeInnerBottom','putOuterBottom','takeOuterBottom'}:
+                    # The owner's lower-body clips initially keep the palms
+                    # near the waist. Guide them toward the thighs and knees
+                    # as the garment travels down, and reverse for dressing.
+                    removal = progress if name.startswith('take') else 1-progress
+                    travel = max(0.0,min(1.0,(removal-0.12)/0.68))
+                    travel = travel*travel*(3-2*travel)
+                    rise = max(0.0,min(1.0,(removal-0.10)/0.35))
+                    release = max(0.0,min(1.0,(removal-0.86)/0.14))
+                    rise = rise*rise*(3-2*rise)
+                    release = release*release*(3-2*release)
+                    bend = rise*(1-release)
+                    hip = rig.pose.bones['hip']
+                    matrix = hip.matrix.copy()
+                    matrix.translation += Vector((0,-0.03*bend,-0.30*bend))
+                    hip.matrix = matrix
+                    # Re-evaluate before placing knee poles: otherwise their
+                    # parent-relative transforms invert as the pelvis lowers.
+                    graph.update()
+                    for suffix,side in [('L',1),('R',-1)]:
+                        knee = rig.pose.bones['knee.pt.ik.'+suffix]
+                        matrix = knee.matrix.copy()
+                        matrix.translation = Vector((side*(0.15+0.10*bend),-0.65,0.40))
+                        knee.matrix = matrix
+                    graph.update()
+                    blend = float(np.interp(progress,[0,0.12,0.88,1],[0,1,1,0]))
+                    for suffix,side in [('L',1),('R',-1)]:
+                        control = rig.pose.bones['hand.ik.'+suffix]
+                        matrix = control.matrix.copy()
+                        target = Vector((side*(0.21-0.04*travel),-0.12-0.04*travel,1.0-0.56*travel))
+                        matrix.translation = matrix.translation.lerp(target,0.9*blend)
+                        control.matrix = matrix
+                if name in {'giveCup','gripCup','reach','eatFood','cookFood'}:
+                    # Rig's finger master drives the four digits through its
+                    # existing constraints. A modest thumb curl opposes them.
+                    if name == 'giveCup':
+                        grip = float(np.interp(progress,[0,0.08,0.44,0.62,0.75,1],[0,0.55,0.55,0.20,0,0]))
+                    elif name == 'gripCup':
+                        grip = min(1.0,progress*6)*0.55
+                        hand = rig.pose.bones['hand.ik.R']
+                        matrix = hand.matrix.copy()
+                        matrix.translation = matrix.translation.lerp(Vector((-0.25,-0.12,1.04)),min(1.0,progress*6))
+                        hand.matrix = matrix
+                    else:
+                        grip = 0.30 * math.sin(math.pi*progress)**2
+                    rig.pose.bones['fingers.R'].rotation_euler.x += grip
+                    rig.pose.bones['thumb.R'].rotation_euler.x += 0.35*grip
+                    if name in {'giveCup','gripCup','eatFood'}:
+                        attention = min(1.0,progress*5) * (1.0 if name == 'gripCup' else min(1.0,(1-progress)*5))
+                        rig.pose.bones['gaze'].location.x -= 0.015*attention
+                        rig.pose.bones['gaze'].location.z -= 0.012*attention
                 if name in {'jumpHigh','stretch'}:
                     # Add a smooth arm reach and, for the high jump, a modest
                     # knee tuck to the existing authored pose. The controller
@@ -695,16 +775,26 @@ def main():
                             matrix.translation += Vector((0,0.05,0.12))*envelope
                             foot.matrix = matrix
                 if name in {'sitSofa','sitSofaRelaxed','sitBed'}:
-                    spread = 1.0 if name == 'sitSofaRelaxed' else min(1.0,max(0.0,(progress-0.30)/0.55))
-                    rig.pose.bones['foot.ik.L'].location.x += 0.04*spread
-                    rig.pose.bones['foot.ik.R'].location.x -= 0.04*spread
+                    spread = min(1.0,max(0.0,(progress-0.30)/0.55))
+                    ease = progress*progress*(3-2*progress)
+                    # Counter the matching world-space seat translation, so
+                    # the planted shoes stay near their approach positions.
+                    compensation = 0.42 if name == 'sitBed' else 0.25
+                    outward = 0.10 if name == 'sitSofaRelaxed' else 0.04
+                    for side,sign in [('L',1),('R',-1)]:
+                        foot = rig.pose.bones['foot.ik.'+side]
+                        matrix = foot.matrix.copy()
+                        matrix.translation.y -= compensation*ease
+                        matrix.translation.x += sign*outward*spread
+                        foot.matrix = matrix
                     graph.update()
                     # Align the knee poles over the feet as the legs spread,
                     # keeping the lower legs from angling sharply inward.
                     for side,sign in [('L',1),('R',-1)]:
                         pole = rig.pose.bones['knee.pt.ik.'+side]
                         matrix = pole.matrix.copy()
-                        matrix.translation.x += (sign*0.29-matrix.translation.x)*spread
+                        pole_span = 0.34 if name == 'sitSofaRelaxed' else 0.29
+                        matrix.translation.x += (sign*pole_span-matrix.translation.x)*spread
                         pole.matrix = matrix
                 if name in GAITS:
                     travel,support,strike,clearance = GAITS[name]
@@ -809,7 +899,10 @@ def main():
                 'idle','walk','jog','run','sprint','jump','jumpHigh','stretch','reach'
             } else 0.0
             max_hem = bake_hem_springs(samples,hem_selections,seconds,cyclic)
-            if name in {'eatFood','cookFood','washDishes','dressLower','dressAll'}:
+            if name in {'idle','walk','reach','pushDoor','pullDoor','giveCup','gripCup',
+                        'eatFood','cookFood','washDishes','dressLower','dressAll',
+                        'putInnerTop','takeInnerTop','putOuterTop','takeOuterTop',
+                        'putInnerBottom','takeInnerBottom','putOuterBottom','takeOuterBottom'}:
                 hand_track = {'id':name,'duration':seconds,'left':[],'right':[]}
                 for p,_ in samples:
                     for label,key in [('left','hand0.L'),('right','hand0.R')]:
@@ -836,10 +929,15 @@ def main():
                'handTracks':hand_tracks,
                'skin':{'sha256':skin_digest,'vertexCount':len(objects[0].data.vertices),
                        'size':1024,'ranges':skin_ranges}}
+    # Keep the hash-bound sidecar within the same limit enforced by the
+    # runtime loader and macOS packaging script before publishing it.
+    sidecar_json = json.dumps(sidecar,separators=(',',':'),allow_nan=False)
+    if len(sidecar_json.encode('utf-8')) > 65_536:
+        raise ValueError('Kavya clothing manifest exceeds 64 KiB')
     descriptor, temporary = tempfile.mkstemp(prefix='.kavya-layers-',suffix='.tmp',dir=destination)
     try:
         with os.fdopen(descriptor,'w',encoding='utf-8') as file:
-            json.dump(sidecar,file,separators=(',',':'))
+            file.write(sidecar_json)
             file.flush()
             os.fsync(file.fileno())
         os.replace(temporary,os.path.join(destination,'kavya-home-layers.json'))

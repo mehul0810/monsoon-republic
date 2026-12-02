@@ -21,13 +21,13 @@ The HUD shows available keys when Kavya is within reach. **E** starts the primar
 
 Beside the bed, press **E** to sit or **Q** to sleep. Beside the sofa, **E** sits and **Q** takes the relaxed corner seat. At the pool, **E** enters, **WASD** swims, and **E** returns Kavya to the entry side. **E** also finishes other routines.
 
-Use **WASD** to walk, **Option** to run and **Shift** to sprint. **Space** hops and **Shift+Space** makes a higher jump with a knee tuck. Press **J** for a standing stretch. Moving ends the stretch.
+Use **WASD** to walk. While moving, hold **L** to jog, **Option** to run or **Shift** to sprint. **Space** hops and **Shift+Space** makes a higher jump with a knee tuck. Press **J** for a standing stretch. Moving ends the stretch.
 
 The bladder meter rises one percentage point every five seconds while walking or resting, and every second while running or sprinting. Press **E** at the toilet at any urge level. From **20%**, **T** starts relief elsewhere or queues it after leaving the current activity. Above **50%**, a pale yellow stream increases with the starting urge. At **100%**, an accident wets the ground and any worn bottoms. **K** cleans a nearby wet spot and **Y** at the wardrobe changes wet items for dry ones.
 
 Kavya sets aside worn bottoms for a toilet routine and removes her worn layers before turning on the shower. The local character pack supplies the dressing poses and hand tracks. Clothing moves with a damped waist-and-hem model and switches to folded items beside her. The sequence reverses when she dresses again. Hand contact and cloth collision are approximate.
 
-Idris, Elena and Mahesh each walk their own route near the road. Approach a neighbor, face them and press **E** to talk. After three conversations with the same person, **I** invites them into the bungalow. Guests use the front entrance and later resume their walk.
+Idris, Elena and Mahesh each walk their own route near the road. Approach a neighbor, face them and press **E** to talk. After three conversations with the same person, **I** invites them into the bungalow. Visitors use the front entrance, find a seat on the living room sofa when the path is clear, and stand to greet Kavya over tea. Outdoors they adjust their rain layer and pick up their pace as the rain intensifies.
 
 To host a guest, face them inside and press **B** to offer tea. The same key picks optional mint from the front planter, fills the kettle at the kitchen tap, and starts it at the hob. When the tea is ready, collect it and bring the tray back to your guest. Their reply depends on who is visiting and what you brewed. **Space** or **Esc** skips the welcome or handoff scene. To make a cup for yourself, start at the sink. Press **U** when “Put tea away” appears to cancel preparation, or clean up at the sink after drinking to start again.
 

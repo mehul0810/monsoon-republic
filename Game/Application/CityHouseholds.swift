@@ -153,6 +153,11 @@ struct HouseholdRoutine {
   let duration: Float
   let walkingSpeed: Float
 
+  var walkCycleDistance: Float {
+    person.usesTeaPerformance ? QuarterAdult.dev.walkingStrideLength
+      : RegionalResident.roster[person.appearance.rawValue].walkCycleDistance
+  }
+
   static func walkingSpeed(age: Int) -> Float { age >= 65 ? 1.10 : 1.48 }
 
   init(person: CityHouseholds.Person, family: CityHouseholds.Family, home: SIMD2<Float>,
@@ -216,10 +221,9 @@ struct HouseholdRoutine {
       let t = edge/ramp
       heading = restHeading + delta*t*t*(3-2*t)
     }
-    // One full left/right stride covers the same 1.32 m as the pavement actors.
     let activity: Activity = outward ? (errand == nil ? .goingToWork : .goingOnErrand) : .goingHome
     return Pose(point:point(at:distance),heading:heading,speed:stride,
-                cycle:(travelled / 1.32).truncatingRemainder(dividingBy:1),activity:activity)
+                cycle:(travelled / walkCycleDistance).truncatingRemainder(dividingBy:1),activity:activity)
   }
 
   private func point(at distance: Float) -> SIMD2<Float> {

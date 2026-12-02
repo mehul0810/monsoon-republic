@@ -128,7 +128,7 @@ struct KavyaHomePlayer {
     if FileManager.default.fileExists(atPath: layerURL.path) {
       let attributes = try FileManager.default.attributesOfItem(atPath: layerURL.path)
       guard let length = (attributes[.size] as? NSNumber)?.intValue,
-            (1...16_384).contains(length),
+            (1...65_536).contains(length),
             let sidecar = try readExactDistrictBytes(from: layerURL, expected: length) else { throw Failure.invalidPack }
       try player.applyLayers(sidecar, pack: bytes)
       if let skin = player.skinManifest {
@@ -163,7 +163,7 @@ struct KavyaHomePlayer {
     let indexCount = Int(u32(try take(4)))
     let clipCount = Int(u32(try take(4)))
     guard (1...Self.maximumVertices).contains(vertices), (3...Self.maximumIndices).contains(indexCount),
-          indexCount.isMultiple(of: 3), (1...32).contains(clipCount) else { throw Failure.invalidPack }
+          indexCount.isMultiple(of: 3), (1...48).contains(clipCount) else { throw Failure.invalidPack }
     var colors = [SIMD3<Float>]()
     colors.reserveCapacity(vertices)
     for _ in 0..<vertices {
@@ -204,7 +204,7 @@ struct KavyaHomePlayer {
   }
 
   mutating func applyLayers(_ data: Data, pack: Data) throws {
-    guard data.count <= 16_384,
+    guard data.count <= 65_536,
           let manifest = try? JSONDecoder().decode(LayerManifest.self, from: data),
           manifest.version == 1, manifest.vertexCount == vertexCount, manifest.indexCount == indexCount,
           manifest.packSHA256 == SHA256.hash(data: pack).map({ String(format: "%02x", $0) }).joined(),

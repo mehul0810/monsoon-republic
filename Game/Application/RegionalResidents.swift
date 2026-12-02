@@ -15,6 +15,10 @@ struct RegionalResident {
     .init(name:"Omar",job:"Mountain guide",goal:"Check the pass approach",reply:"The marked road is clear. The high ridge is much steeper.",start:[1839,-2150],end:[1853,-2149],speed:1.04,dwell:9,phase:16,patience:2.4,eyeHeight:1.757),
     .init(name:"Sofia",job:"Estuary field observer",goal:"Check the western bridge approach",reply:"Watch the waterline beneath the bridge. It changes through the day.",start:[-1988,-677],end:[-2000,-677],speed:0.82,dwell:12,phase:3,patience:3.4,eyeHeight:1.524)
   ]
+  // In the bundled walk clips, twice the fore-aft sole excursion is
+  // approximately 0.98 times eye height across these seven actor meshes.
+  var walkCycleDistance: Float { 0.98 * eyeHeight }
+
   struct Pose { var position:SIMD2<Float>;var heading,pace,cycle:Float; var velocity = SIMD2<Float>.zero }
   func scheduled(_ seconds: Float) -> Pose {
     let path = end - start
@@ -41,7 +45,7 @@ struct RegionalResident {
       else if remaining < ramp { travelled = distance - 0.5 * cruise * remaining * pace }
       else { travelled = cruise * (leg - 0.5 * ramp) }
       return Pose(position: origin + direction * travelled, heading: heading,
-                  pace: pace, cycle: travelled * 4.85, velocity: direction * cruise * pace)
+                  pace: pace, cycle: travelled / walkCycleDistance, velocity: direction * cruise * pace)
     }
 
     // Before departing, take two short steps through the turn on the spot.
@@ -52,12 +56,15 @@ struct RegionalResident {
     let step = sin(.pi * turn)
     return Pose(position: outbound ? end : start,
                 heading: heading + (outbound ? 1 : -1) * .pi * eased,
-                pace: 0.46 * step * step, cycle: distance * 4.85 + 2 * .pi * turn)
+                pace: 0.46 * step * step, cycle: distance / walkCycleDistance + turn)
   }
 }
 
 struct RegionalLife {
-  struct Encounter { var delay:Float=0, pause:Float=0, cooldown:Float=0, crowded:Float=0 }
+  struct Encounter {
+    var delay:Float=0, pause:Float=0, cooldown:Float=0, crowded:Float=0
+    var facing: Float?
+  }
   struct Local { let index:Int; var pose:RegionalResident.Pose }
   private(set) var local: [Local] = []
   private(set) var encounters=Array(repeating:Encounter(),count:RegionalResident.roster.count)
@@ -67,7 +74,10 @@ struct RegionalLife {
     eligible=nil
     var closest:Float=1.9, line:String?
     for (i,r) in RegionalResident.roster.enumerated() {
-      guard simd_distance_squared(observer,r.start)<100*100 else { continue }
+      guard simd_distance_squared(observer,r.start)<100*100 else {
+        encounters[i].facing = nil
+        continue
+      }
       var e=encounters[i]
       var p=r.scheduled(time-e.delay)
       let v=observer-p.position,d=simd_length(v)
@@ -85,6 +95,12 @@ struct RegionalLife {
         p.velocity = .zero
         if seen { p.heading=atan2(v.x,-v.y) }
       }
+      if let previous = e.facing {
+        let delta = atan2(sin(p.heading-previous), cos(p.heading-previous))
+        let limit = min(0.1,max(0,dt)) * 3.8
+        p.heading = previous + min(limit,max(-limit,delta))
+      }
+      e.facing = p.heading
       if seen && d<closest && time>=e.cooldown { eligible=i;closest=d }
       encounters[i]=e
       local.append(Local(index:i,pose:p))

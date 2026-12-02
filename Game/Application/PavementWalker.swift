@@ -76,14 +76,14 @@ struct PavementWalker {
       let sidestep = abs(next.x - position.x)
       if sidestep > 0.0001 {
         pace = max(pace, sidestep / (speed * dt))
-        cycle = (cycle + sidestep / 1.32).truncatingRemainder(dividingBy: 1)
+        cycle = (cycle + sidestep / adult.walkingStrideLength).truncatingRemainder(dividingBy: 1)
       }
       position.x = next.x
     }
     if walking {
       let step = min(abs(target - position.y), speed * pace * dt)
       position.y += direction * step
-      cycle = (cycle + step / 1.32).truncatingRemainder(dividingBy: 1)
+      cycle = (cycle + step / adult.walkingStrideLength).truncatingRemainder(dividingBy: 1)
       if abs(target - position.y) < 0.001 {
         northbound.toggle()
         switch adult {

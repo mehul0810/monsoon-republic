@@ -36,7 +36,10 @@ extension QuarterSession {
     visitShot?.view = view
   }
 
-  mutating func skipVisitShot() { visitShot = nil }
+  mutating func skipVisitShot() {
+    if case .serve = visitShot?.kind { finishTeaHandoffPresentation() }
+    visitShot = nil
+  }
 
   mutating func advanceVisitShot(_ dt: Float) {
     guard var shot = visitShot, dt.isFinite, dt > 0, dt <= 0.1 else { return }
@@ -80,7 +83,7 @@ extension QuarterSession {
             blockers:blockers,padding:0.06) >= distance - 0.01
         }
         guard clear else { continue }
-        let floor = (QuarterSession.floor(at:player) + QuarterSession.floor(at:guest)) * 0.5
+        let floor = (QuarterSession.floor(at:player,layout:layout) + QuarterSession.floor(at:guest,layout:layout)) * 0.5
         return QuarterViewpoint(eye:[eye2.x,floor+1.42,eye2.y],target:[middle.x,floor+1.24,middle.y])
       }
     }

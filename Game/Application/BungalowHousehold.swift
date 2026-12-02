@@ -52,7 +52,8 @@ enum HomeAction: String, CaseIterable {
     switch self {
     case .sitSofa: [43.05,-5.10]
     case .sitSofaRelaxed: [43.05,-4.05]
-    case .sitBed, .sleepBed: [46.0,5.25]
+    case .sitBed: [44.3,5.25]
+    case .sleepBed: [46.0,5.25]
     case .washDishes: [53.7,-6.30]
     case .eatFood: [54.70,-3.40]
     case .cookFood: [54.51,-3.50]
@@ -67,7 +68,7 @@ enum HomeAction: String, CaseIterable {
     switch self {
     case .sitSofa: [-0.25,0,0]
     case .sitSofaRelaxed: [-0.25,0,0]
-    case .sitBed: [-1.7,0,0.42]
+    case .sitBed: [0,0,0.42]
     case .sleepBed: [-1.7,0,1.65]
     case .useToilet: [0,0,0.60]
     case .shower: [0.9,0,0]

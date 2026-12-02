@@ -30,7 +30,7 @@ struct PlayUniform {
     carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero, bedrock = V4.zero,
     teaMinimum = V4.zero, teaMaximum = V4.zero, roomLight = V4.zero, roomBounds = V4.zero, homeWindow = V4.zero, homeOpening = V4.zero, castClimate = V4.zero,
     shopBounds = V4.zero, shopDoor = V4.zero, shopCanopy = V4.zero, shopHeight = V4.zero,
-    phonePose = V4.zero, skeletal = V4.zero, bungalowLighting = V4(repeating: -1), garmentDynamics = V4.zero, faceOverlay = V4.zero, garmentGrip = V4.zero
+    phonePose = V4.zero, skeletal = V4.zero, bungalowLighting = V4(repeating: -1), garmentDynamics = V4.zero, faceOverlay = V4.zero, garmentGrip = V4.zero, neighborMotion = V4.zero, neighborPosture = V4.zero
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -125,7 +125,7 @@ struct QuarterViewpoint {
     // The shoulder camera moves to Kavya’s phone side while keeping orbit,
     // zoom and the existing wall/ceiling sweep available during the check.
     let phone = near * s.phoneFraming
-    let ground = QuarterSession.floor(at: anchor)
+    let ground = QuarterSession.floor(at: anchor, layout: layout)
     let f = Pose(position: .zero, heading: s.yaw).forward
     let right = SIMD2(-f.y, f.x)
     let offset: Float = near * 0.225 + 0.25 * phone
@@ -243,6 +243,8 @@ final class QuarterPlayRenderer {
     let count: Int
   }
   private let regionalPeople: [WalkingMesh]
+  private var bungalowNeighborOuterwear: [WalkingMesh] = []
+  private let bungalowNeighborGreeting: [any MTLBuffer]
   private let photoIdris: WalkingMesh?
   private let photoKavyaGreeting: (any MTLBuffer)?
   private let photoIdrisGreeting: (any MTLBuffer)?
@@ -270,6 +272,7 @@ final class QuarterPlayRenderer {
   }
   private(set) var sampledHomeClip: String?
   private(set) var sampledHomeFaceClip: String?
+  private(set) var sampledHomeGaitClip: String?
   func supportsHomeClip(_ name: String) -> Bool { homeClips[name] != nil }
   var supportsHomeWardrobe: Bool { homePlayer?.parts.contains(where: { $0.layer != nil }) ?? false }
   func supportsHomeLayer(_ layer: BungalowAppearance.Layer) -> Bool {
@@ -644,7 +647,29 @@ final class QuarterPlayRenderer {
       : KavyaBungalow.isLayout(layout) ? Array(RegionalResident.roster.prefix(3)) : []
     regionalPeople = try people.map { person in
       let name=person.name.lowercased(), mesh=try DistrictDecoration.authoredMesh(name)
-      return WalkingMesh(parts:try draws(mesh),poses:try readPoses(name,count:mesh.vertices.count,clips:2),count:mesh.vertices.count)
+      return WalkingMesh(parts:try draws(mesh),poses:try readPoses(name,count:mesh.vertices.count,clips:["idris","elena","mahesh"].contains(name) ? 6 : 2),count:mesh.vertices.count)
+    }
+    if KavyaBungalow.isLayout(layout) {
+      for person in RegionalResident.roster.prefix(3) {
+        let name=person.name.lowercased(), mesh=try DistrictDecoration.authoredMesh(name)
+        let url=try DistrictDecoration.quarterResource(name,extension:"poses")
+        guard let source=try readExactDistrictBytes(from:url,expected:16+mesh.vertices.count*6*12*12),
+              let layer=BungalowNeighborOuterwear.build(mesh:mesh,source:source,clearance: bungalowNeighborOuterwear.isEmpty ? 35 : 20),
+              let vertices=dev.makeBuffer(bytes:mesh.vertices.map { QuarterVertex($0.position,$0.normal,$0.uv,[1,1,1]) },
+                                         length:mesh.vertices.count*MemoryLayout<QuarterVertex>.stride),
+              let indices=dev.makeBuffer(bytes:layer.indices,length:layer.indices.count*MemoryLayout<UInt16>.stride),
+              let poses=layer.poses.withUnsafeBytes({ dev.makeBuffer(bytes:$0.baseAddress!,length:$0.count) })
+        else { throw QuarterDrawError.resource }
+        let colors: [V3] = [[0.15,0.25,0.29],[0.38,0.25,0.16],[0.25,0.30,0.18]]
+        let item=PlayDraw(vertices:vertices,indices:indices,count:layer.indices.count,color:colors[bungalowNeighborOuterwear.count],
+                          surface:[0.66,0,0,1])
+        bungalowNeighborOuterwear.append(WalkingMesh(parts:[item],poses:poses,count:mesh.vertices.count))
+      }
+    }
+    bungalowNeighborGreeting = try (KavyaBungalow.isLayout(layout) ? Array(RegionalResident.roster.prefix(3)) : []).map { person in
+      let name = person.name.lowercased()
+      let mesh = try DistrictDecoration.authoredMesh(name)
+      return try greetingSkin(name + ".npc", count:mesh.vertices.count)
     }
     if preview && layout.footprint == RegionalAtlas.bounds {
       let name = "idris-photo"
@@ -974,13 +999,18 @@ final class QuarterPlayRenderer {
     var homeDraw: [(item: PlayDraw, tint: V3, wet: Bool, garment: V4, grip: V4, faceEligible: Bool)] = []
     var homeSample: (buffer: any MTLBuffer, sample: KavyaHomePlayer.Sample)?
     var homeFace: (buffer: any MTLBuffer, rest: any MTLBuffer, sample: KavyaHomePlayer.Sample, strength: Float)?
+    var homeGait: (buffer: any MTLBuffer, sample: KavyaHomePlayer.Sample, weight: Float)?
     sampledHomeClip = nil
     sampledHomeFaceClip = nil
+    sampledHomeGaitClip = nil
     if let homePlayer, let homeIndices, let homeVertices {
-      let dressing = s.hygieneDressingPlayback
-      let requestedClip = dressing.flatMap { homeClips[$0.name] == nil ? nil : $0.name } ?? s.homePerformance.clip.rawValue
+      let dressing = s.hygieneDressingPlayback ?? s.wardrobeDressing?.playback
+      let holdingCup = s.activeHomeAction == nil && s.homePerformance.clip == .idle &&
+        (s.visitTea.stage == .carrying || (s.visitTea.stage == .served && s.visitTea.servedSeconds < BungalowVisitTea.servedPause))
+      let bodyClip = holdingCup && homeClips["gripCup"] != nil ? "gripCup" : s.homePerformance.clip.rawValue
+      let requestedClip = dressing.flatMap { homeClips[$0.name] == nil ? nil : $0.name } ?? bodyClip
       let performanceClip = homeClips[requestedClip] == nil
-        ? (requestedClip == "jumpHigh" ? "jump" : "idle") : requestedClip
+        ? (requestedClip == "jumpHigh" ? "jump" : requestedClip == "giveCup" ? "reach" : "idle") : requestedClip
       let socialExpression = KavyaBungalow.isLayout(layout) ? s.bungalowNeighbors.playerExpression : nil
       let socialClip = socialExpression?.clip
       let selectedExpression = Self.availableHomeExpression(social:socialClip, manual:s.homeAppearance.expression.clip) {
@@ -999,6 +1029,14 @@ final class QuarterPlayRenderer {
         homeFace = (faceBuffer,rest,faceSample,min(1,max(0,s.homePerformance.time/0.25)))
         sampledHomeFaceClip = expression.clip
       }
+      if dressing == nil, clip == s.homePerformance.clip.rawValue,
+         let blend = s.homePerformance.gaitBlend,
+         let oldBuffer = homeClips[blend.clip.rawValue],
+         let oldSample = homePlayer.sample(clip:blend.clip.rawValue,time:blend.time),
+         oldSample.clip == blend.clip.rawValue {
+        homeGait = (oldBuffer,oldSample,blend.weight)
+        sampledHomeGaitClip = oldSample.clip
+      }
       let leftGrip = homePlayer.handPosition(for:sample,right:false)
       let rightGrip = homePlayer.handPosition(for:sample,right:true)
       let grip: V4
@@ -1007,11 +1045,19 @@ final class QuarterPlayRenderer {
       } else { grip = .zero }
       for part in homePlayer.parts {
         if let layer = part.layer {
-          if !s.homeAppearance.isVisible(layer) || s.hygieneGarmentProgress(layer) >= 1 { continue }
+          let wardrobeProgress = s.wardrobeGarmentProgress(layer)
+          let isTransitioning = s.wardrobeDressing?.layer == layer
+          if (!s.homeAppearance.isVisible(layer) && !isTransitioning) ||
+             max(s.hygieneGarmentProgress(layer),wardrobeProgress) >= 1 { continue }
           if layer == .footwear && s.homeRoutineIsPerforming &&
              (s.activeHomeAction == .swim || s.activeHomeAction == .sleepBed) { continue }
         }
-        let item = part.layer.flatMap { $0 == .footwear ? nil : s.homeAppearance.selectedItem(for: $0) }
+        let item = part.layer.flatMap { layer -> BungalowAppearance.Item? in
+          guard layer != .footwear else { return nil }
+          if let change = s.wardrobeDressing, change.layer == layer,
+             change.replacing && change.elapsed < change.duration { return change.previousItem }
+          return s.homeAppearance.selectedItem(for:layer)
+        }
         let wet = part.layer.flatMap { layer in item.map { BungalowHygieneVisuals.isWet(layer,itemID:$0.id,wetItemIDs:s.hygiene.wetItemIDs) } } ?? false
         let tint = item?.color ?? V3(repeating: 1)
         let finish = part.skin?.finish ?? Float(item?.textile.rawValue ?? 0)
@@ -1020,8 +1066,11 @@ final class QuarterPlayRenderer {
                             count: part.range.count, color: [1,1,1], surface: [0.82,0,finish,1],texture:skinTexture)
         let garment: V4 = part.layer.map { layer in
           let strand = s.hygieneGarmentDynamics.sample(layer)
-          let kind: Float = (layer == .outerTop || layer == .innerTop) ? 1 : 0
-          return [strand.waist,strand.hem,kind,s.hygieneGarmentProgress(layer)]
+          let upper: Float = (layer == .outerTop || layer == .innerTop) ? 1 : 0
+          let kind = upper + (s.wardrobeDressing?.layer == layer ? 2 : 0)
+          let wardrobe = s.wardrobeGarmentProgress(layer)
+          return [max(strand.waist,wardrobe*0.72),max(strand.hem,wardrobe*0.72),kind,
+                  max(s.hygieneGarmentProgress(layer),wardrobe)]
         } ?? .zero
         homeDraw.append((draw, tint, wet, garment, grip, part.layer == nil))
       }
@@ -1119,7 +1168,7 @@ final class QuarterPlayRenderer {
       * rotate(s.pitchLoad, [1, 0, 0])
     var seatBlend: Float = s.scene.driving ? 1 : 0
     let driverAnchor = DriverEntry.seat
-    let playerFloor = QuarterSession.floor(at: s.scene.player.position)
+    let playerFloor = QuarterSession.floor(at: s.scene.player.position, layout: layout)
     var modelPlayer =
       s.scene.driving
       ? modelCar * translate(driverAnchor) * rotate(.pi, [0, 1, 0])
@@ -1208,7 +1257,8 @@ final class QuarterPlayRenderer {
         scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1], climate: V4 = .zero,
         phone: V4 = .zero, skeletal: Bool = false, homeBlend: Float? = nil,
         neighborExpression: (value: Float, eyeHeight: Float)? = nil, garmentDynamics: V4 = .zero, garmentGrip: V4 = .zero,
-        face: (blend: Float, strength: Float)? = nil
+        face: (blend: Float, strength: Float)? = nil, gait: (blend: Float, weight: Float)? = nil,
+        neighborMotion: V4 = .zero, neighborPosture: V4 = .zero
       ) {
         var material = uniforms
         if residentPose {
@@ -1229,7 +1279,10 @@ final class QuarterPlayRenderer {
         material.model = model
         material.garmentDynamics = garmentDynamics
         material.garmentGrip = garmentGrip
-        material.faceOverlay = face.map { [1,$0.blend,$0.strength,0] } ?? .zero
+        material.neighborMotion = neighborMotion
+        material.neighborPosture = neighborPosture
+        material.faceOverlay = gait.map { [2,$0.blend,$0.weight,0] }
+          ?? face.map { [1,$0.blend,$0.strength,0] } ?? .zero
         material.castClimate = climate
         material.phonePose = phone
         if let expression = neighborExpression { material.phonePose.z = expression.eyeHeight }
@@ -1324,17 +1377,20 @@ final class QuarterPlayRenderer {
           teaProp(.cup,tray * translate([-0.095,0.025,0]))
           if tea.guestID != nil { teaProp(.cup,tray * translate([0.095,0.025,0])) }
         } else if handsFree && tea.stage == .served && tea.servedSeconds < BungalowVisitTea.servedPause {
-          let hand = homeSample.flatMap { homePlayer?.handPosition(for:$0.sample,right:true) } ?? V3(-0.25,0.93,0.10)
-          teaProp(.cup,modelPlayer * translate(hand + V3(0,0.025,0.02)))
+          let right = homeSample.flatMap { homePlayer?.handPosition(for:$0.sample,right:true) } ?? V3(-0.26,1.02,0.13)
+          let left = homeSample.flatMap { homePlayer?.handPosition(for:$0.sample,right:false) } ?? V3(0.30,0.98,0.08)
+          teaProp(.cup,modelPlayer * translate(left + V3(0,0.015,0.025)))
           if let index = tea.guestID, s.bungalowNeighbors.people.indices.contains(index) {
             let guest = s.bungalowNeighbors.people[index]
-            let model = translate([guest.position.x,QuarterSession.floor(at:guest.position),guest.position.y]) * rotate(.pi-guest.heading,[0,1,0])
-            let source = (modelPlayer * translate(hand + V3(0.095,0.060,0.05))).columns.3
-            let destination = (model * translate([guest.appearance == 1 ? -0.22 : 0.22,guest.appearance == 1 ? 0.83 : 0.87,0.06])).columns.3
-            let t = min(1,tea.servedSeconds / 0.95)
-            let progress = t * t * (3 - 2 * t)
-            let point = source + (destination-source) * progress
-            teaProp(.cup,translate([point.x,point.y + 0.06 * sin(.pi * t),point.z]))
+            let giver = modelPlayer * V4(right + V3(0,0.015,0.025),1)
+            let recipient = BungalowNeighborMotion.receivingHand(neighbor:guest)
+            // Transfer the cup at its handle, keeping the body clear of both wrists.
+            let t = min(1,max(0,(s.cupReachTime - 0.70) / 0.28))
+            let eased = t*t*(3-2*t)
+            let grip = simd_mix(V3(giver.x,giver.y,giver.z),recipient.position,V3(repeating:eased))
+            let turn = s.facing-recipient.heading
+            let cupYaw = 1.5 * Float.pi - s.facing + eased*atan2(sin(turn),cos(turn))
+            teaProp(.cup,translate(grip) * rotate(cupYaw,[0,1,0]) * translate([-0.070,-0.040,0]))
           }
         } else {
           teaProp(.tray,translate([55.55,0.96,-7.0]))
@@ -1412,7 +1468,10 @@ final class QuarterPlayRenderer {
         enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
         enc.setVertexBuffer(homeSample.buffer, offset: homeSample.sample.firstOffset, index: 10)
         enc.setVertexBuffer(homeSample.buffer, offset: homeSample.sample.secondOffset, index: 11)
-        if let homeFace {
+        if let homeGait {
+          enc.setVertexBuffer(homeGait.buffer,offset:homeGait.sample.firstOffset,index:12)
+          enc.setVertexBuffer(homeGait.buffer,offset:homeGait.sample.secondOffset,index:13)
+        } else if let homeFace {
           enc.setVertexBuffer(homeFace.buffer,offset:homeFace.sample.firstOffset,index:12)
           enc.setVertexBuffer(homeFace.buffer,offset:homeFace.sample.secondOffset,index:13)
           enc.setVertexBuffer(homeFace.rest,offset:0,index:14)
@@ -1420,7 +1479,8 @@ final class QuarterPlayRenderer {
         for part in homeDraw {
           draw([part.item], modelPlayer, 0, tint: part.tint, climate:[0,0,part.wet ? 1 : 0,0],
                homeBlend: homeSample.sample.blend, garmentDynamics:part.garment, garmentGrip:part.grip,
-               face:part.faceEligible ? homeFace.map { ($0.sample.blend,$0.strength) } : nil)
+               face:part.faceEligible ? homeFace.map { ($0.sample.blend,$0.strength) } : nil,
+               gait:homeGait.map { ($0.sample.blend,$0.weight) })
         }
       } else {
         var playerClimate = s.kavyaClimate.uniforms
@@ -1504,10 +1564,27 @@ final class QuarterPlayRenderer {
         for neighbor in s.bungalowNeighbors.people where regionalPeople.indices.contains(neighbor.appearance) {
           let mesh = regionalPeople[neighbor.appearance]
           let p = neighbor.position
-          let model = translate([p.x,QuarterSession.floor(at:p),p.y]) * rotate(.pi-neighbor.heading,[0,1,0])
+          let model = translate([p.x-0.48*neighbor.seatAmount,QuarterSession.floor(at:p, layout:layout),p.y]) * rotate(.pi-neighbor.heading,[0,1,0])
           enc.setVertexBuffer(mesh.poses,offset:0,index:2)
+          if bungalowNeighborGreeting.indices.contains(neighbor.appearance) {
+            enc.setVertexBuffer(bungalowNeighborGreeting[neighbor.appearance],offset:0,index:6)
+          }
           draw(mesh.parts,model,mesh.count,walker:(neighbor.pace,neighbor.cycle),
-               neighborExpression:(neighbor.expression.rawValue,RegionalResident.roster[neighbor.appearance].eyeHeight))
+               neighborExpression:(neighbor.expression.rawValue,RegionalResident.roster[neighbor.appearance].eyeHeight),
+               neighborMotion:[neighbor.handReach,neighbor.cupLook,
+                               RegionalResident.roster[neighbor.appearance].eyeHeight,BungalowNeighborMotion.palmHeight(neighbor)],
+               neighborPosture:[neighbor.seatAmount,neighbor.gaitSpeed,1,BungalowNeighborMotion.elbowPitch(neighbor)])
+          if neighbor.rainLayer > 0.02, bungalowNeighborOuterwear.indices.contains(neighbor.appearance) {
+            let layer = bungalowNeighborOuterwear[neighbor.appearance]
+            let scale=0.82+0.18*neighbor.rainLayer
+            let fit = translate([0,1.18,0]) * simd_float4x4(diagonal:[scale,scale,scale,1]) * translate([0,-1.18,0])
+            enc.setVertexBuffer(layer.poses,offset:0,index:2)
+            draw(layer.parts,model*fit,layer.count,walker:(neighbor.pace,neighbor.cycle),
+                 neighborMotion:[neighbor.handReach,neighbor.cupLook,
+                               RegionalResident.roster[neighbor.appearance].eyeHeight,BungalowNeighborMotion.palmHeight(neighbor)],
+                 neighborPosture:[neighbor.seatAmount,neighbor.gaitSpeed,1,BungalowNeighborMotion.elbowPitch(neighbor)])
+          }
+          enc.setVertexBuffer(bodyLegWeights,offset:0,index:6)
         }
       }
       for actor in s.regionalLife.local {
@@ -1516,7 +1593,7 @@ final class QuarterPlayRenderer {
         let mesh = experimental ?? regionalPeople[actor.index]
         let model=translate([p.x,QuarterSession.floor(at:p),p.y])*rotate(.pi-actor.pose.heading,[0,1,0])
         enc.setVertexBuffer(mesh.poses,offset:0,index:2)
-        let cycle = experimental == nil ? actor.pose.cycle : actor.pose.cycle * (2 * .pi / (4.85 * 1.22 * 0.86))
+        let cycle = experimental == nil ? actor.pose.cycle : actor.pose.cycle * (RegionalResident.roster[actor.index].walkCycleDistance / (1.22 * 0.86))
         var climate = experimental == nil ? V4.zero : s.idrisClimate.uniforms
         if let greeting = photoIdrisGreeting, experimental != nil {
           enc.setVertexBuffer(greeting,offset:0,index:6)

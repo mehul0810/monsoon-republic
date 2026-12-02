@@ -45,6 +45,32 @@ final class RegionalLifeTests:XCTestCase {
     }
   }
 
+  func testWalkCyclesTrackTravelAndGreetingTurnsStayContinuous() {
+    for (index, actor) in RegionalResident.roster.enumerated() {
+      let period = 2 * (simd_distance(actor.start,actor.end)/actor.speed + actor.dwell)
+      let time: Float = period + 2 - actor.phase
+      let first = actor.scheduled(time), next = actor.scheduled(time + 0.25)
+      XCTAssertEqual((next.cycle-first.cycle)*actor.walkCycleDistance,
+                     simd_distance(first.position,next.position), accuracy:0.001, actor.name)
+      XCTAssertLessThan(next.cycle-first.cycle,0.35,actor.name)
+      var life = RegionalLife()
+      let forward = SIMD2(sin(first.heading),-cos(first.heading))
+      let observer = first.position + SIMD2(-forward.y,forward.x) * 1.4
+      _ = life.tick(1/60,time:time,observer:observer,onFoot:true,blockers:[])
+      XCTAssertEqual(life.eligible,index,actor.name)
+      _ = life.greet(index,time:time)
+      var previous = first.heading
+      for frame in 1...20 {
+        _ = life.tick(1/60,time:time+Float(frame)/60,observer:observer,onFoot:true,blockers:[])
+        guard let pose = life.local.first(where: { $0.index == index })?.pose else { return XCTFail(actor.name) }
+        let change = atan2(sin(pose.heading-previous),cos(pose.heading-previous))
+        XCTAssertLessThan(abs(change),0.065,actor.name)
+        previous = pose.heading
+      }
+      XCTAssertGreaterThan(abs(atan2(sin(previous-first.heading),cos(previous-first.heading))),0.5,actor.name)
+    }
+  }
+
   func testEveryResidentReturnsToTheSameErrandAfterGreeting() {
     for (i,r) in RegionalResident.roster.enumerated() {
       var life=RegionalLife()

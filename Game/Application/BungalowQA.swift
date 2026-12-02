@@ -104,9 +104,15 @@ enum BungalowQA {
     try frame(session,"tea-tray",nil)
     try press(BungalowKeyControls.teaKey,"Serve tea")
     guard session.visitShot?.kind == .serve(0), session.visitShotViewpoint() != nil else { throw Failure.visit("serving camera") }
+    for _ in 0..<110 where session.isApproachingTeaGuest { tick(1) }
+    guard !session.isApproachingTeaGuest, session.homePerformance.clip == .giveCup else {
+      throw Failure.visit("giver steps into reach")
+    }
     tick(18)
+    try frame(session,"tea-reach",nil)
+    tick(31)
     try frame(session,"tea-handoff",nil)
-    tick(90)
+    tick(55)
     try frame(session,"tea-guest-reply",nil)
     tick(100)
     guard session.visitShot == nil, session.visitTea.stage == .served else { throw Failure.visit("return to play") }
@@ -171,6 +177,7 @@ enum BungalowQA {
     }
     func hygienePass() throws {
       let clips = Set(HomeAction.allCases.compactMap { $0.clip?.rawValue }.filter(renderer.supportsHomeClip))
+      .union(BungalowWardrobeDressing.clipIDs.filter(renderer.supportsHomeClip))
       let layers = BungalowAppearance.Layer.allCases.filter(renderer.supportsHomeLayer)
       let expressions = Set(BungalowAppearance.Expression.allCases.filter(renderer.supportsHomeExpression))
       func controls() -> BungalowKeyControls { BungalowKeyControls(clips:clips,layers:layers,expressions:expressions) }
@@ -362,6 +369,58 @@ enum BungalowQA {
       }
       sprint.input.key(13,pressed:false)
 
+      // Exercise the real pace keys and sample the middle of each crossfade.
+      var paced = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+      paced.scene.player.position = [37,-20]
+      paced.facing = .pi / 2; paced.yaw = .pi / 2
+      paced.input.key(13,pressed:true)
+      for _ in 0..<40 { paced.advance(StreetSimulation.fixedStep) }
+      for (source,target) in [("walk","jog"),("jog","run"),("run","sprint"),
+                              ("sprint","run"),("run","jog"),("jog","walk")] {
+        switch target {
+        case "walk": paced.input.key(37,pressed:false); paced.input.option = false; paced.input.shift = false
+        case "jog": paced.input.key(37,pressed:true); paced.input.option = false; paced.input.shift = false
+        case "run": paced.input.key(37,pressed:true); paced.input.option = true; paced.input.shift = false
+        default: paced.input.key(37,pressed:true); paced.input.option = true; paced.input.shift = true
+        }
+        for _ in 0..<120 {
+          paced.advance(StreetSimulation.fixedStep)
+          if paced.homePerformance.clip.rawValue == target && paced.homePerformance.gaitBlend?.clip.rawValue == source { break }
+        }
+        guard paced.homePerformance.clip.rawValue == target,
+              paced.homePerformance.gaitBlend?.clip.rawValue == source else { throw Failure.character("gait \(source) to \(target)") }
+        for _ in 0..<5 { paced.advance(StreetSimulation.fixedStep) }
+        let p = paced.scene.player.position
+        try capture(paced,target,"kavya-transition-"+source+"-"+target,
+                    V3(p.x+0.3,1.13,p.y+2.7),V3(p.x,0.85,p.y))
+        guard renderer.sampledHomeGaitClip == source else { throw Failure.character("gait blend \(source)") }
+        for _ in 0..<24 { paced.advance(StreetSimulation.fixedStep) }
+      }
+
+      // Capture the same actual seat action on approach, lowering and rising.
+      for action: HomeAction in [.sitSofa,.sitSofaRelaxed,.sitBed] {
+        guard let clip = action.clip, renderer.supportsHomeClip(clip.rawValue) else { continue }
+        var seat = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+        seat.scene.player.position = action.stance
+        seat.performHomeAction(action)
+        let total = Int((action.transitionDuration * 60).rounded())
+        let chunk = max(1,total / 4)
+        let p = action.stance
+        let eye: V3 = action == .sitBed ? [46.7,1.20,4.40] : [45.05,1.20,p.y-0.6]
+        let focus = V3(p.x,0.70,p.y) + action.poseOffset * 0.5
+        for beat in 1...4 {
+          for _ in 0..<chunk { seat.advance(StreetSimulation.fixedStep) }
+          try capture(seat,clip.rawValue,"kavya-seat-"+action.rawValue+"-down-"+String(beat),eye,focus)
+        }
+        seat.performHomeAction(.exit)
+        for beat in 1...3 {
+          for _ in 0..<chunk { seat.advance(StreetSimulation.fixedStep) }
+          try capture(seat,clip.rawValue,"kavya-seat-"+action.rawValue+"-up-"+String(beat),eye,focus)
+        }
+        for _ in 0..<(chunk+3) { seat.advance(StreetSimulation.fixedStep) }
+        guard seat.activeHomeAction == nil else { throw Failure.character("seat recovery") }
+      }
+
       if renderer.supportsHomeClip("jumpHigh") && renderer.supportsHomeClip("stretch") {
         for high in [false,true] {
           var jumping = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
@@ -419,6 +478,7 @@ enum BungalowQA {
     }
 
     let clips = Set(HomeAction.allCases.compactMap { $0.clip?.rawValue }.filter(renderer.supportsHomeClip))
+      .union(BungalowWardrobeDressing.clipIDs.filter(renderer.supportsHomeClip))
     let layers = BungalowAppearance.Layer.allCases.filter(renderer.supportsHomeLayer)
     let expressions = Set(BungalowAppearance.Expression.allCases.filter(renderer.supportsHomeExpression))
     func controls() -> BungalowKeyControls {
@@ -434,7 +494,9 @@ enum BungalowQA {
         guard let index = layers.firstIndex(of:layer) else { throw Failure.character(layer.rawValue) }
         let worn = player.homeAppearance.isVisible(layer)
         keys.press(BungalowKeyControls.numberKeys[index],in:&player)
-        guard player.homeAppearance.isVisible(layer) != worn else { throw Failure.character(layer.rawValue) }
+        for _ in 0..<650 where player.wardrobeDressing != nil { player.advance(StreetSimulation.fixedStep) }
+        guard player.wardrobeDressing == nil, player.homeAppearance.isVisible(layer) != worn
+        else { throw Failure.character(layer.rawValue) }
       }
       func styles(_ layer: BungalowAppearance.Layer, prefix: String,
                   keys: BungalowKeyControls, player: QuarterSession) throws {
@@ -447,12 +509,26 @@ enum BungalowQA {
         try toggle(layer,keys:&preview,player:&copy)
         for _ in items.dropFirst() {
           preview.press(124,in:&copy)
+          for _ in 0..<650 where copy.wardrobeDressing != nil { copy.advance(StreetSimulation.fixedStep) }
+          guard copy.wardrobeDressing == nil else { throw Failure.character("wardrobe style") }
           let name = copy.homeAppearance.selectedItem(for:layer).id
           try frame(copy,prefix + name,view:view)
 
         }
       }
       try frame(style,"appearance-worn",view:view)
+      if layers.contains(.outerTop), renderer.supportsHomeClip("takeOuterTop"),
+         let index = layers.firstIndex(of:.outerTop) {
+        var animated = style
+        var liveKeys = wardrobe
+        liveKeys.press(BungalowKeyControls.numberKeys[index],in:&animated)
+        guard animated.wardrobeDressing != nil else { throw Failure.character("wardrobe animation") }
+        for _ in 0..<90 { animated.advance(StreetSimulation.fixedStep) }
+        try frame(animated,"appearance-dressing-outerTop",view:view)
+        guard renderer.sampledHomeClip == "takeOuterTop" else { throw Failure.character("wardrobe removal pose") }
+        for _ in 0..<650 where animated.wardrobeDressing != nil { animated.advance(StreetSimulation.fixedStep) }
+        guard animated.wardrobeDressing == nil else { throw Failure.character("wardrobe completion") }
+      }
 
       for layer in layers {
         var changed = style

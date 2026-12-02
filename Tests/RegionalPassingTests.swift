@@ -41,7 +41,7 @@ final class RegionalPassingTests: XCTestCase {
         XCTAssertLessThan(moved,0.045)
         if actor.pose.activity == previous.activity, actor.pose.speed > 0 {
           let advance = (actor.pose.cycle - previous.cycle + 1).truncatingRemainder(dividingBy:1)
-          XCTAssertEqual(advance,moved/1.32,accuracy:0.0002)
+          XCTAssertEqual(advance,moved/routine.walkCycleDistance,accuracy:0.0002)
         }
       }
       previous = actor.pose
