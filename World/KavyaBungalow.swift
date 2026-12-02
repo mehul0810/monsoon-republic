@@ -51,8 +51,7 @@ public enum KavyaBungalow {
   /// their lower edge overlaps a standing character's height.
   public static let kitchenWallCabinet = Bounds([58.32,-5.8],[58.8,-2.2])
   public static let furniture = [sofa,coffeeTable,televisionConsole,kitchenCounter,kitchenIsland,kitchenWallCabinet,bed,wardrobe,wardrobeExtension,toilet,washbasin,showerScreen] + bedsideTables
-  // Until a swimming controller is available, the pool edge is solid, so the
-  // walking controller cannot pretend the water is a walkable solid surface.
+  // Walking stops at the coping. The swim routine crosses at its west entry.
   public static let poolEdge: [Bounds] = [
     Bounds([51.9,10.9],[59.1,11.1]), Bounds([51.9,16.9],[59.1,17.1]),
     Bounds([51.9,11.1],[52.1,16.9]), Bounds([58.9,11.1],[59.1,16.9]),

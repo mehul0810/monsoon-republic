@@ -1,10 +1,11 @@
 import simd
 
-/// Small immutable meshes for the objects that visibly respond to E. All
-/// positions are in world metres, except the wardrobe's sliding panel.
+/// Small immutable meshes for interactive objects. Held props and the
+/// sliding wardrobe panel use local coordinates.
 enum BungalowFitting: CaseIterable {
   case screen, pan, heat, rawEgg, cookedEgg, runner, foldedRunner, wardrobePanel
   case kitchenWater, basinWater, showerWater, toiletWater
+  case dishPlate, dishUtensil, heldPlate, sponge, mealPlate, mealSpoon, handSpoon, spatula, handSpatula
 
   func mesh() -> QuarterStreetscape {
     var kit = QuarterStreetscape()
@@ -64,6 +65,52 @@ enum BungalowFitting: CaseIterable {
       kit.box([0,2.79,3.794],[1.36,0.027,0.018],.metal,[0.19,0.19,0.17])
       kit.box([0,0.19,3.794],[1.36,0.027,0.018],.metal,[0.19,0.19,0.17])
       kit.box([-0.52,1.17,3.795],[0.025,0.34,0.012],.metal,[0.18,0.19,0.18])
+    case .dishPlate:
+      disk([53.46,0.906,-7.18],[0.22,0.17],.bungalowCeramic,[0.88,0.86,0.81])
+      disk([53.46,0.911,-7.18],[0.17,0.12],.bungalowCeramic,[0.77,0.77,0.73])
+    case .heldPlate:
+      disk([0.075,0,0],[0.113,0.100],.bungalowCeramic,[0.87,0.87,0.83])
+      disk([0.075,0.003,0],[0.092,0.080],.bungalowCeramic,[0.74,0.76,0.75])
+    case .sponge:
+      kit.bungalowRoundedBox([0,-0.018,0.018],[0.075,0.032,0.052],radius:0.010,
+                             finish:.painted,color:[0.70,0.51,0.17])
+      kit.bungalowRoundedBox([0,-0.033,0.018],[0.073,0.008,0.050],radius:0.004,
+                             finish:.painted,color:[0.21,0.35,0.18])
+    case .dishUtensil:
+      kit.bungalowRoundedBox([53.60,0.943,-7.08],[0.030,0.012,0.24],radius:0.005,
+                             finish:.metal,color:[0.58,0.59,0.56])
+      kit.bungalowRoundedBox([53.60,0.946,-7.21],[0.069,0.014,0.075],radius:0.006,
+                             finish:.metal,color:[0.65,0.65,0.61])
+    case .mealPlate:
+      disk([54.22,0.960,-4.06],[0.23,0.19],.bungalowCeramic,[0.89,0.88,0.84])
+      disk([54.22,0.965,-4.06],[0.16,0.12],.bungalowCeramic,[0.78,0.79,0.76])
+      disk([54.22,0.973,-4.06],[0.11,0.09],.painted,[0.94,0.90,0.75])
+      disk([54.22,0.979,-4.06],[0.045,0.04],.painted,[0.95,0.54,0.12])
+    case .mealSpoon:
+      kit.bungalowRoundedBox([54.40,0.979,-3.99],[0.035,0.012,0.23],radius:0.005,
+                             finish:.metal,color:[0.58,0.59,0.56])
+      kit.bungalowRoundedBox([54.40,0.983,-4.11],[0.073,0.015,0.079],radius:0.006,
+                             finish:.metal,color:[0.65,0.65,0.62])
+    case .handSpoon:
+      // The centroid track has no wrist orientation. This fixed local angle
+      // places the bowl near the mouth at the authored bite's midpoint.
+      let tail: V3 = [-0.037,-0.070,0.044], tip: V3 = [0.029,0.054,-0.034]
+      let side: V3 = [0.010,0,0.008]
+      kit.quad(tail-side,tip-side,tip+side,tail+side,.metal,[0.58,0.59,0.56])
+      kit.bungalowRoundedBox(tip,[0.044,0.015,0.052],radius:0.006,
+                             finish:.metal,color:[0.65,0.65,0.62])
+    case .spatula:
+      kit.bungalowRoundedBox([54.70,1.06,-3.94],[0.035,0.030,0.34],radius:0.012,
+                             finish:.wood,color:[0.42,0.29,0.17])
+      kit.bungalowRoundedBox([54.70,1.055,-4.15],[0.13,0.020,0.12],radius:0.008,
+                             finish:.metal,color:[0.27,0.29,0.28])
+    case .handSpatula:
+      // Local angle is estimated from the standing palm and pan positions.
+      let tail: V3 = [0,0,-0.05], tip: V3 = [0,-0.06,0.34]
+      let side: V3 = [0.014,0,0]
+      kit.quad(tail-side,tip-side,tip+side,tail+side,.wood,[0.42,0.29,0.17])
+      kit.bungalowRoundedBox([0,-0.06,0.36],[0.10,0.015,0.09],radius:0.006,
+                             finish:.metal,color:[0.27,0.29,0.28])
     case .kitchenWater:
       jet(from:[53.70,1.31,-7.26],to:[53.70,0.898,-7.26],radius:0.012)
     case .basinWater:
@@ -80,5 +127,18 @@ enum BungalowFitting: CaseIterable {
       kit.placeBedroomBed()
     }
     return kit
+  }
+}
+
+/// Small fixture-anchored movements; these props do not follow a hand socket.
+enum BungalowProps {
+  static func offset(_ piece: BungalowFitting, time: Float) -> SIMD3<Float> {
+    guard time.isFinite else { return .zero }
+    switch piece {
+    case .dishUtensil: return [0.025 * sin(time * 3), 0, 0.018 * cos(time * 3)]
+    case .mealSpoon: return [0.018 * sin(time * 2.5), 0, 0]
+    case .spatula: return [0.035 * sin(time * 3), 0, 0.018 * cos(time * 3)]
+    default: return .zero
+    }
   }
 }

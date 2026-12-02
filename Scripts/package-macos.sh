@@ -50,7 +50,7 @@ if [[ $# == 4 ]]; then
     skeletal=true
 fi
 # The home pack is a local derivative of the artist's Blender file. Copy only
-# the single compiled runtime asset, independently of the regional player pack.
+# the compiled runtime files, independently of the regional player pack.
 home_pack=${MONSOON_PACKAGE_KAVYA_HOME:-}
 if [[ -n "$home_pack" ]]; then
     home_file="$home_pack/kavya-home.bin"
@@ -60,6 +60,15 @@ if [[ -n "$home_pack" ]]; then
     [[ "$(head -c 8 "$home_file")" == "KAVYAH01" && "$(stat -f %z "$home_file")" -le 268435456 ]] || {
         echo "The Kavya home character has an invalid header or exceeds its size limit." >&2; exit 2;
     }
+    home_layers="$home_pack/kavya-home-layers.json"
+    if [[ -e "$home_layers" || -L "$home_layers" ]]; then
+        [[ -f "$home_layers" && ! -L "$home_layers" && -s "$home_layers" && "$(stat -f %z "$home_layers")" -le 16384 ]] || {
+            echo "The Kavya clothing manifest is invalid." >&2; exit 2;
+        }
+        expected_hash=$(plutil -extract packSHA256 raw -o - "$home_layers")
+        actual_hash=$(shasum -a 256 "$home_file" | cut -d' ' -f1)
+        [[ "$expected_hash" == "$actual_hash" ]] || { echo "The Kavya clothing manifest belongs to another pack." >&2; exit 2; }
+    fi
 fi
 # Each row records a distributable build. Validate the history before creating anything.
 versions="$(dirname "$0")/../Configuration/game-versions.tsv"
@@ -133,6 +142,9 @@ fi
 if [[ -n "$home_pack" ]]; then
     install -d -m 755 "$app/Contents/Resources/KavyaHome"
     install -m 644 "$home_file" "$app/Contents/Resources/KavyaHome/kavya-home.bin"
+    if [[ -f "$home_layers" ]]; then
+        install -m 644 "$home_layers" "$app/Contents/Resources/KavyaHome/kavya-home-layers.json"
+    fi
 fi
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

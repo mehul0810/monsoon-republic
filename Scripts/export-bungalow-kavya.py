@@ -9,6 +9,8 @@ The loaded blend is read only. The resulting pack contains owner-provided
 artwork and stays outside git.
 """
 from contextlib import contextmanager
+import hashlib
+import json
 import math
 import os
 import struct
@@ -25,10 +27,12 @@ MAX_VERTICES = 12_000
 MAX_INDICES = 150_000
 FPS = 10
 OBJECTS = (
-    (' Mesh', 4_500), (' Hair Mesh', 2_200), (' Eyelashes', 180),
-    ('Kavya Outfit - Top', 900), ('Kavya Outfit - Shorts', 1_500),
-    ('Kavya Outfit - Shoes', 1_000), ('Kavya Outfit - Top hem', 180),
-    (' Earrings', 120),
+    (' Mesh', 3_800, 'body'), (' Mesh', 700, 'eyes'),
+    (' Hair Mesh', 1_650, 'base'), (' Eyelashes', 160, 'base'),
+    ('Kavya Outfit - Shoes', 800, 'footwear'), (' Earrings', 100, 'base'),
+    ('Bra', 700, 'innerTop'), ('Panties', 650, 'innerBottom'),
+    ('Kavya Outfit - Top', 800, 'outerTop'), ('Kavya Outfit - Top hem', 150, 'outerTop'),
+    ('Kavya Outfit - Shorts', 1_150, 'outerBottom'),
 )
 # ID, source action, last source frame (None = action end), playback seconds.
 CLIPS = (
@@ -47,6 +51,19 @@ CLIPS = (
     ('pullDoor', 'Interactions | Pull Door', None, 1.2),
     ('reach', 'Gestures | Reach Forward', None, 1.2),
     ('washHands', 'Hygiene | Indian squat toilet and wash hands', 413, 2.8),
+    ('faceBlink', 'Face | Blink', None, 0.5),
+    ('faceSmile', 'Face | Small Smile', None, 3.0),
+    ('faceGlance', 'Face | Glance and Refocus', None, 3.0),
+    ('sitSofa', 'Physical | Sit Down', None, 1.4),
+    ('sitSofaRelaxed', 'Physical | Seated idle', None, 2.0),
+    ('sitBed', 'Physical | Sit Down', None, 1.4),
+    ('sleepBed', 'Everyday | Bedtime wind-down', 333, 2.0),
+    ('washDishes', 'Hygiene | Indian squat toilet and wash hands', 413, 2.8),
+    ('eatFood', 'Gestures | Reach Forward', None, 1.2),
+    ('cookFood', 'Interactions | Place Object on Counter', None, 2.0),
+    ('useToilet', 'Physical | Sit Down', None, 1.4),
+    ('shower', 'Hygiene | Remove robe and bathe', 409, 2.0),
+    ('swim', 'Locomotion | Walk', None, 1.25),
 )
 
 
@@ -86,6 +103,10 @@ def atomic_pack(output):
 
 def source_base_mesh(obj, graph):
     # Bake shape keys into a rest mesh while preserving deform groups and UVs.
+    original_hidden = obj.hide_viewport
+    obj.hide_viewport = False
+    if obj.name in bpy.context.view_layer.objects:
+        obj.hide_set(False)
     switches = [modifier.show_viewport for modifier in obj.modifiers]
     for modifier in obj.modifiers:
         modifier.show_viewport = False
@@ -94,27 +115,33 @@ def source_base_mesh(obj, graph):
                                            preserve_all_data_layers=True, depsgraph=graph)
     for modifier, state in zip(obj.modifiers, switches):
         modifier.show_viewport = state
+    obj.hide_viewport = original_hidden
     graph.update()
     return mesh
 
 
-def build_lod(source, budget, graph, scene):
+def build_lod(source, budget, role, graph, scene):
     obj = source.copy()
     obj.data = source_base_mesh(source, graph)
     obj.name = 'Export LOD · ' + source.name
     scene.collection.objects.link(obj)
+    obj.hide_viewport = False
+    obj.hide_render = False
+    obj.hide_set(False)
     for modifier in list(obj.modifiers):
         obj.modifiers.remove(modifier)
     if source.name == ' Mesh':
         # Transparent eye shells become opaque in the simple vertex-color pass.
         # Non-visible anatomical materials are excluded from the clothed model.
-        omitted = {'EyeMoisture-4', 'Cornea-3', 'Genitalia-1', 'Anus-2'}
+        eyes = {'Sclera-3','Irises-3','Pupils-3'}
+        omitted = {'EyeMoisture-4', 'Cornea-3'} | eyes
         bm = bmesh.new()
         bm.from_mesh(obj.data)
         faces = [face for face in bm.faces
                  if face.material_index < len(obj.data.materials)
                  and obj.data.materials[face.material_index]
-                 and obj.data.materials[face.material_index].name in omitted]
+                 and ((obj.data.materials[face.material_index].name not in eyes) if role == 'eyes'
+                      else (obj.data.materials[face.material_index].name in omitted))]
         bmesh.ops.delete(bm, geom=faces, context='FACES')
         bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context='VERTS')
         bm.to_mesh(obj.data)
@@ -138,6 +165,12 @@ def build_lod(source, budget, graph, scene):
 def material_color(material):
     if not material:
         return (0.5, 0.5, 0.5), None
+    # The source's eye shader uses a layered node graph. Preserve separate
+    # opaque geometry and distinct eye-region colors in the compact format.
+    eye_colors = {'Sclera-3': (0.76,0.75,0.71), 'Irises-3': (0.075,0.043,0.025),
+                  'Pupils-3': (0.004,0.003,0.002)}
+    if material.name in eye_colors:
+        return eye_colors[material.name], None
     if not material.use_nodes:
         return tuple(material.diffuse_color[:3]), None
     shader = next((n for n in material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None)
@@ -209,7 +242,7 @@ def vertex_arrays(obj, graph):
         evaluated.to_mesh_clear()
 
 
-def fitted_top_binding(body, rest_body, rest_top):
+def fitted_top_binding(body, rest_body, rest_top, minimum, maximum):
     """Bind the top's vertices to nearby triangles of the complete body LOD."""
     body.data.calc_loop_triangles()
     triangles = np.asarray([tuple(t.vertices) for t in body.data.loop_triangles],dtype=np.int32)
@@ -235,7 +268,7 @@ def fitted_top_binding(body, rest_body, rest_top):
         w = (d00*d21-d01*d20)/denom
         bindings[index] = tri
         weights[index] = (1-v-w,v,w)
-        distances[index] = min(0.022,max(0.012,distance))
+        distances[index] = min(maximum,max(minimum,distance))
     print('TOP BINDING',len(bindings),'max original distance',farthest,flush=True)
     return bindings,weights,distances
 
@@ -248,6 +281,52 @@ def fit_top(body_positions, body_normals, binding):
     return positions + normals*distances[:,None],normals
 
 
+def bake_hem_springs(samples, selections, seconds, loop):
+    """Bake bounded tangential spring lag for outer garment hems.
+
+    Each selected point follows its fitted surface with a damped spring. The
+    tangential component is capped at 8 mm, preserving normal clearance from
+    the body. Cyclic clips are pre-rolled twice before recording the loop.
+    """
+    frame_count = len(samples)
+    interval = seconds / (frame_count-1)
+    substeps = max(1,math.ceil(interval/0.01))
+    step = interval/substeps
+    max_offset = 0.0
+    for vertices,weight in selections:
+        targets = np.stack([p[vertices] for p,_ in samples])
+        state = targets[0].copy()
+        velocity = np.zeros_like(state)
+        cycle = loop and np.max(np.abs(targets[-1]-targets[0])) < 0.003
+        recorded = np.zeros_like(targets)
+        for pass_index in range(3 if cycle else 1):
+            if not cycle:
+                recorded[0] = targets[0]
+            for index in range(1,frame_count):
+                previous,target = targets[index-1],targets[index]
+                for substep in range(1,substeps+1):
+                    goal = previous+(target-previous)*(substep/substeps)
+                    velocity += ((goal-state)*320.0-velocity*28.0)*step
+                    state += velocity*step
+                    delta = state-goal
+                    length = np.linalg.norm(delta,axis=1,keepdims=True)
+                    state = goal + delta*np.minimum(1.0,0.008/np.maximum(length,1e-8))
+                normal = samples[index][1][vertices]
+                delta = state-target
+                delta -= normal*np.sum(delta*normal,axis=1,keepdims=True)
+                delta *= weight[:,None]
+                recorded[index] = target+delta
+                if len(delta):
+                    max_offset = max(max_offset,float(np.max(np.linalg.norm(delta,axis=1))))
+            if cycle:
+                recorded[0] = recorded[-1]
+        if cycle:
+            recorded[-1] = recorded[0]
+        for index,(p,_) in enumerate(samples):
+            p[vertices] = recorded[index]
+    return max_offset
+
+
 def main():
     if '--' not in sys.argv or len(sys.argv) - sys.argv.index('--') != 2:
         raise ValueError('Pass exactly one output directory after --')
@@ -255,37 +334,75 @@ def main():
     os.makedirs(destination, exist_ok=True)
     scene = bpy.data.scenes['Scene']
     bpy.context.window.scene = scene
-    retained = {name for name, _ in OBJECTS}
+    retained = {name for name, _, _ in OBJECTS}
     for obj in scene.objects:
         if obj.type == 'MESH' and obj.name not in retained and obj.name in bpy.context.view_layer.objects:
             obj.hide_set(True)
     rig = bpy.data.objects['Lucia']
     if not rig.animation_data:
         raise ValueError('Lucia rig has no authored actions')
+    # The source eyelid channels are keyed directly, but their constraints
+    # copy from script-driven helper bones. Auto-execution remains disabled;
+    # exposing the keyed controls gives the exported mesh the authored blink.
+    for bone in rig.pose.bones:
+        if bone.name.startswith('eyelid'):
+            for constraint in bone.constraints:
+                if constraint.type == 'COPY_TRANSFORMS' and '(drv)' in constraint.subtarget:
+                    constraint.mute = True
+    blink = bpy.data.actions['Face | Blink']
+    blink_channels = []
+    for layer in blink.layers:
+        for strip in layer.strips:
+            for slot in blink.slots:
+                bag = strip.channelbag(slot)
+                if bag:
+                    for curve in bag.fcurves:
+                        if 'pose.bones["eyelid' in curve.data_path and curve.data_path.endswith('.rotation_euler'):
+                            bone_name = curve.data_path.split('"')[1]
+                            blink_channels.append((bone_name,curve.array_index,float(curve.evaluate(5))))
+    if not blink_channels:
+        raise ValueError('The source blink has no eyelid channels')
     for track in rig.animation_data.nla_tracks:
         track.mute = True
     rig.animation_data.action = bpy.data.actions['Idle | Relaxed breathing']
     scene.frame_set(1)
     graph = bpy.context.evaluated_depsgraph_get()
-    objects = [build_lod(bpy.data.objects[name], budget, graph, scene) for name,budget in OBJECTS]
+    objects = [build_lod(bpy.data.objects[name], budget, role, graph, scene)
+               for name,budget,role in OBJECTS]
     print('LOD', [(o.name, len(o.data.vertices), len(o.data.polygons)) for o in objects], flush=True)
     count = sum(len(o.data.vertices) for o in objects)
     if not 0 < count <= MAX_VERTICES:
         raise ValueError('vertex budget exceeded: ' + str(count))
     colors, indices = [], []
+    layer_ranges = {}
     offset = 0
-    for obj in objects:
+    for obj, (_, _, role) in zip(objects,OBJECTS):
         mesh = obj.data
         mesh.calc_loop_triangles()
         colors.append(mesh_colors(mesh))
+        first_index = len(indices)
         for triangle in mesh.loop_triangles:
             indices.extend(offset + vi for vi in triangle.vertices)
+        if role in {'innerTop','innerBottom','outerTop','outerBottom','footwear'}:
+            if role not in layer_ranges:
+                layer_ranges[role] = {'id':role,'firstIndex':first_index,'indexCount':0}
+            layer_ranges[role]['indexCount'] += len(indices)-first_index
         offset += len(mesh.vertices)
     if not 0 < len(indices) <= MAX_INDICES or max(indices) >= count:
         raise ValueError('index budget exceeded or invalid')
     graph.update()
     initial = [vertex_arrays(o, graph)[0] for o in objects]
-    top_binding = fitted_top_binding(objects[0],initial[0],initial[3])
+    clearances = {6:(0.004,0.008), 7:(0.004,0.008),
+                  8:(0.018,0.030), 9:(0.018,0.030), 10:(0.026,0.045)}
+    bindings = {index:fitted_top_binding(objects[0],initial[0],initial[index],*clearance)
+                for index,clearance in clearances.items()}
+    hem_selections = []
+    for index in (8,9,10):
+        height = initial[index][:,2]
+        weight = np.clip((float(np.min(height))+0.09-height)/0.07,0,1)
+        local = np.flatnonzero(weight > 0)
+        start = sum(len(obj.data.vertices) for obj in objects[:index])
+        hem_selections.append((local+start,weight[local]))
     points = np.concatenate(initial)
     floor = float(np.min(points[:,2]))
     center = np.array([(points[:,0].min()+points[:,0].max())/2,
@@ -302,31 +419,88 @@ def main():
         hands[name] = (np.asarray([item[0] for item in weighted],dtype=np.int32),
                        np.asarray([item[1] for item in weighted],dtype=np.float32))
     output = os.path.join(destination, 'kavya-home.bin')
+    hand_tracks = []
     with atomic_pack(output) as file:
         file.write(struct.pack('<8sIII',b'KAVYAH01',count,len(indices),len(CLIPS)))
         file.write(np.concatenate(colors).astype('<f4').tobytes())
         file.write(np.asarray(indices,dtype='<u2').tobytes())
         for name, action_name, last_frame, duration in CLIPS:
             action = bpy.data.actions[action_name]
-            first = 346.0 if name == 'washHands' else float(action.frame_range[0])
+            # An action may key only part of the rig. Clear the preceding
+            # action's pose so unkeyed channels cannot leak into this clip.
+            rig.animation_data.action = None
+            for bone in rig.pose.bones:
+                bone.matrix_basis.identity()
+            rig.animation_data.action = action
+            if action.slots:
+                rig.animation_data.action_slot = action.slots[0]
+            first = 346.0 if name in {'washHands','washDishes'} else 210.0 if name == 'sleepBed' else 225.0 if name == 'shower' else float(action.frame_range[0])
             last = float(last_frame or action.frame_range[1])
             seconds = float(duration if duration is not None else (last-first)/24.0)
             frames = max(2, int(round(seconds*FPS))+1)
             file.write(struct.pack('<16sIf',name.encode('ascii'),frames,seconds))
+            samples = []
             for frame_index, frame in enumerate(np.linspace(first,last,frames)):
                 whole = int(math.floor(frame))
-                rig.animation_data.action = action
-                if name == 'washHands' and action.slots:
-                    rig.animation_data.action_slot = action.slots[0]
                 scene.frame_set(whole,subframe=float(frame-whole))
+                progress = frame_index / (frames-1)
+                if name == 'faceSmile':
+                    smile = math.sin(math.pi*progress)**2
+                    for suffix in ('L','R'):
+                        rig.pose.bones['lipCorner.'+suffix].location *= 2.2
+                        rig.pose.bones['cheekUpper.'+suffix].location.z -= 0.002*smile
+                elif name == 'faceGlance':
+                    rig.pose.bones['gaze'].location.x *= 2.0
+                    rig.pose.bones['gaze'].location.z *= 1.5
+                if name == 'sitSofaRelaxed':
+                    rig.pose.bones['foot.ik.L'].location.x += 0.025
+                    rig.pose.bones['foot.ik.R'].location.x -= 0.025
+                if name == 'sleepBed':
+                    closed = min(1.0,max(0.0,(progress-0.55)/0.25))
+                    for bone_name,axis,value in blink_channels:
+                        rig.pose.bones[bone_name].rotation_euler[axis] = value*closed
+                    hip = rig.pose.bones['hip'].matrix.translation
+                    for suffix,side in [('L',1),('R',-1)]:
+                        foot = rig.pose.bones['foot.ik.'+suffix]
+                        matrix = foot.matrix.copy()
+                        target = hip + Vector((side*0.11,-0.80,-0.02))
+                        matrix.translation = matrix.translation.lerp(target,closed)
+                        foot.matrix = matrix
+                if name in {'swim','eatFood','cookFood'}:
+                    phase = 2*math.pi*progress
+                    if name == 'swim':
+                        for suffix, side, offset in [('L',1,0),('R',-1,math.pi)]:
+                            stroke = phase+offset
+                            control = rig.pose.bones['hand.ik.'+suffix]
+                            matrix = control.matrix.copy()
+                            matrix.translation = Vector((side*0.20,0.02+0.10*max(0,math.sin(stroke)),
+                                                         1.32+0.31*math.cos(stroke)))
+                            control.matrix = matrix
+                            foot = rig.pose.bones['foot.ik.'+suffix]
+                            matrix = foot.matrix.copy()
+                            matrix.translation += Vector((0,0.07*math.sin(stroke),0.025*math.sin(stroke)))
+                            foot.matrix = matrix
+                    else:
+                        control = rig.pose.bones['hand.ik.R']
+                        matrix = control.matrix.copy()
+                        if name == 'eatFood':
+                            head = rig.pose.bones['head'].matrix.translation
+                            mouth = head + Vector((0.045,-0.10,0.04))
+                            matrix.translation = matrix.translation.lerp(mouth,0.82*math.sin(math.pi*progress)**2)
+                        else:
+                            hip = rig.pose.bones['hip'].matrix.translation
+                            matrix.translation = Vector((hip.x-0.18,hip.y-0.34+0.035*math.cos(phase),
+                                                         1.03+0.025*math.sin(phase)))
+                        control.matrix = matrix
                 graph.update()
                 data = [vertex_arrays(o, graph) for o in objects]
-                data[3] = fit_top(data[0][0],data[0][1],top_binding)
+                for garment_index,binding in bindings.items():
+                    data[garment_index] = fit_top(data[0][0],data[0][1],binding)
                 if any(len(p) != len(o.data.vertices) for o,(p,n) in zip(objects,data)):
                     raise ValueError('Topology changed during ' + name)
                 p = np.concatenate([d[0] for d in data])
                 n = np.concatenate([d[1] for d in data])
-                if name == 'washHands':
+                if name in {'washHands','washDishes','sleepBed','shower'}:
                     # The authored sink sequence moves the actor through a
                     # private room. Keep only local motion at the game sink.
                     root = np.asarray(rig.evaluated_get(graph).matrix_world, dtype=np.float32)
@@ -336,12 +510,26 @@ def main():
                     n /= np.maximum(np.linalg.norm(n,axis=1,keepdims=True),1e-8)
                     hip = np.asarray(rig.pose.bones['hip'].matrix.translation,dtype=np.float32)
                     p[:,:2] -= hip[:2]-initial_hip[:2]
+                    if name == 'sleepBed':
+                        upper = np.clip((p[:,1]-initial_hip[1]-0.03)/0.48,0,1)
+                        p[:,2] -= 0.13*closed*upper
                 p -= center
                 if name == 'jump':
                     hip = np.asarray(rig.pose.bones['hip'].matrix.translation,dtype=np.float32)
                     p[:,2] -= max(0.0, float(hip[2]-initial_hip[2]))
                 p = p[:,[0,2,1]] * np.array([1,1,-1],dtype=np.float32)
                 n = n[:,[0,2,1]] * np.array([1,1,-1],dtype=np.float32)
+                if name == 'swim':
+                    # Horizontal posture, with a modest roll about the stroke
+                    # axis. The water controller supplies world placement.
+                    p[:,[1,2]] = np.stack((0.85-p[:,2],p[:,1]-0.85),axis=1)
+                    n[:,[1,2]] = np.stack((-n[:,2],n[:,1]),axis=1)
+                    roll = 0.10*math.sin(2*math.pi*progress)
+                    cosine,sine = math.cos(roll),math.sin(roll)
+                    px,py = p[:,0].copy(),p[:,1].copy()-0.85
+                    nx,ny = n[:,0].copy(),n[:,1].copy()
+                    p[:,0],p[:,1] = cosine*px-sine*py,0.85+sine*px+cosine*py
+                    n[:,0],n[:,1] = cosine*nx-sine*ny,sine*nx+cosine*ny
                 if name in {'reach','washHands','pushDoor','pullDoor'} and (
                     frame_index == frames//2 or name == 'washHands' and frame_index in {0,frames//4,3*frames//4,frames-1}
                 ):
@@ -349,6 +537,17 @@ def main():
                     for hand, (vertices,weights) in hands.items():
                         positions[hand] = np.average(p[vertices],axis=0,weights=weights).round(4).tolist()
                     print('HAND',name,round(frame_index*seconds/(frames-1),3),positions,flush=True)
+                samples.append((p,n))
+            cyclic = name in {'idle','walk','jog','run','sprint','back','left','right','swim','sitSofaRelaxed'}
+            max_hem = bake_hem_springs(samples,hem_selections,seconds,cyclic)
+            if name in {'eatFood','cookFood','washDishes'}:
+                hand_track = {'id':name,'duration':seconds,'left':[],'right':[]}
+                for p,_ in samples:
+                    for label,key in [('left','hand0.L'),('right','hand0.R')]:
+                        vertices,weights = hands[key]
+                        hand_track[label].append(np.average(p[vertices],axis=0,weights=weights).round(4).tolist())
+                hand_tracks.append(hand_track)
+            for p,n in samples:
                 packed = np.empty((count,6),dtype='<i2')
                 mm = np.rint(p*1000)
                 if not np.all(np.isfinite(mm)) or np.max(np.abs(mm)) > 32767:
@@ -356,9 +555,26 @@ def main():
                 packed[:,:3] = mm.astype(np.int16)
                 packed[:,3:] = np.rint(np.clip(n,-1,1)*32767).astype(np.int16)
                 file.write(packed.tobytes())
-            print('CLIP',name,frames,round(seconds,3),flush=True)
+            print('CLIP',name,frames,round(seconds,3),'max hem offset mm',round(max_hem*1000,3),flush=True)
     print('PACK', output, os.path.getsize(output), 'vertices',count,'indices',len(indices),
           'origin',center.tolist(),flush=True)
+    with open(output,'rb') as file:
+        digest = hashlib.file_digest(file,'sha256').hexdigest()
+    sidecar = {'version':1,'vertexCount':count,'indexCount':len(indices),
+               'packSHA256':digest,'layers':[layer_ranges[key] for key in
+                                              ('innerTop','innerBottom','outerTop','outerBottom','footwear')],
+               'handTracks':hand_tracks}
+    descriptor, temporary = tempfile.mkstemp(prefix='.kavya-layers-',suffix='.tmp',dir=destination)
+    try:
+        with os.fdopen(descriptor,'w',encoding='utf-8') as file:
+            json.dump(sidecar,file,separators=(',',':'))
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(temporary,os.path.join(destination,'kavya-home-layers.json'))
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    print('LAYERS',sidecar['layers'],'hand tracks',len(hand_tracks),flush=True)
 
 
 if __name__ == '__main__':

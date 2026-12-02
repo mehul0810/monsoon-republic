@@ -1,8 +1,10 @@
 import AegisCore
+import CryptoKit
 import Foundation
 import Metal
 import MonsoonAssets
 import MonsoonWorld
+import simd
 import XCTest
 @testable import MonsoonApplication
 
@@ -10,7 +12,7 @@ final class KavyaHomePlayerTests: XCTestCase {
   private let names = ["idle", "walk", "jog", "run", "sprint", "back", "left", "right",
                        "crouch", "squat", "jump", "pushDoor", "pullDoor", "reach", "washHands"]
 
-  private func pack() -> Data {
+  private func pack(indexCount: Int = 3) -> Data {
     var bytes = Data("KAVYAH01".utf8)
     func u16(_ value: UInt16) {
       bytes.append(UInt8(truncatingIfNeeded: value))
@@ -20,9 +22,9 @@ final class KavyaHomePlayerTests: XCTestCase {
       u16(UInt16(truncatingIfNeeded: value))
       u16(UInt16(truncatingIfNeeded: value >> 16))
     }
-    u32(3); u32(3); u32(UInt32(names.count))
+    u32(3); u32(UInt32(indexCount)); u32(UInt32(names.count))
     for _ in 0..<3 { u32(Float(0.5).bitPattern); u32(Float(0.4).bitPattern); u32(Float(0.3).bitPattern) }
-    u16(0); u16(1); u16(2)
+    for index in 0..<indexCount { u16(UInt16(index % 3)) }
     for (clip, name) in names.enumerated() {
       let nameBytes = Array(name.utf8)
       bytes.append(contentsOf: nameBytes)
@@ -83,6 +85,111 @@ final class KavyaHomePlayerTests: XCTestCase {
     XCTAssertThrowsError(try KavyaHomePlayer(data: trailing))
   }
 
+  func testLayerManifestValidatesPackIdentityAndDisjointRanges() throws {
+    let binary = pack(indexCount: 15)
+    let digest = SHA256.hash(data: binary).map { String(format: "%02x", $0) }.joined()
+    var entries: [[String: Any]] = BungalowAppearance.Layer.allCases.filter { $0 != .footwear }.enumerated().map {
+      ["id": $0.element.rawValue, "firstIndex": 3 + $0.offset * 3, "indexCount": 3]
+    }
+    func manifest(_ layers: [[String: Any]], hash: String? = nil, tracks: [[String: Any]] = []) throws -> Data {
+      try JSONSerialization.data(withJSONObject: ["version": 1, "vertexCount": 3, "indexCount": 15,
+                                                   "packSHA256": hash ?? digest, "layers": layers, "handTracks": tracks])
+    }
+    var player = try KavyaHomePlayer(data: binary)
+    XCTAssertEqual(player.parts.count, 1)
+    try player.applyLayers(manifest(entries), pack: binary)
+    XCTAssertEqual(player.parts.count, 5)
+    XCTAssertNil(player.parts[0].layer)
+    XCTAssertEqual(player.parts.map(\.range), [0..<3,3..<6,6..<9,9..<12,12..<15])
+    let track: [String: Any] = ["id":"walk", "duration":2.0,
+      "left":[[0,0,0],[1,0,0]], "right":[[0,0,0],[0,1,0]]]
+    try player.applyLayers(manifest(entries, tracks:[track]), pack: binary)
+    let sample = try XCTUnwrap(player.sample(clip:"walk",time:1))
+    XCTAssertEqual(try XCTUnwrap(player.handPosition(for:sample,right:true)).y,0.5,accuracy:0.0001)
+    var invalidTrack = track
+    invalidTrack["right"] = [[0,0,0]]
+    XCTAssertThrowsError(try player.applyLayers(manifest(entries, tracks:[invalidTrack]), pack: binary))
+    invalidTrack = track
+    invalidTrack["duration"] = 3.0
+    XCTAssertThrowsError(try player.applyLayers(manifest(entries, tracks:[invalidTrack]), pack: binary))
+    XCTAssertThrowsError(try player.applyLayers(manifest(entries, hash: String(repeating: "0", count: 64)), pack: binary))
+    entries[1]["firstIndex"] = 3
+    XCTAssertThrowsError(try player.applyLayers(manifest(entries), pack: binary))
+    entries.removeLast()
+    XCTAssertThrowsError(try player.applyLayers(manifest(entries), pack: binary))
+
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    try binary.write(to: directory.appendingPathComponent("kavya-home.bin"))
+    let legacy = try XCTUnwrap(KavyaHomePlayer.loadIfAvailable(from: directory))
+    XCTAssertEqual(legacy.parts.count, 1)
+    XCTAssertNil(legacy.parts[0].layer)
+    let sidecar = directory.appendingPathComponent("kavya-home-layers.json")
+    try Data("{}".utf8).write(to: sidecar)
+    XCTAssertThrowsError(try KavyaHomePlayer.loadIfAvailable(from: directory))
+    let validEntries: [[String: Any]] = BungalowAppearance.Layer.allCases.filter { $0 != .footwear }.enumerated().map {
+      ["id": $0.element.rawValue, "firstIndex": 3 + $0.offset * 3, "indexCount": 3]
+    }
+    try manifest(validEntries).write(to: sidecar)
+    XCTAssertEqual(try KavyaHomePlayer.loadIfAvailable(from: directory)?.parts.count, 5)
+    let withShoes = pack(indexCount: 18)
+    let shoesDigest = SHA256.hash(data: withShoes).map { String(format: "%02x", $0) }.joined()
+    let shoesEntries: [[String: Any]] = BungalowAppearance.Layer.allCases.enumerated().map {
+      ["id": $0.element.rawValue, "firstIndex": 3 + $0.offset * 3, "indexCount": 3]
+    }
+    let shoesManifest = try JSONSerialization.data(withJSONObject: ["version":1, "vertexCount":3, "indexCount":18,
+                                                                     "packSHA256":shoesDigest, "layers":shoesEntries])
+    var shoesPlayer = try KavyaHomePlayer(data: withShoes)
+    try shoesPlayer.applyLayers(shoesManifest, pack: withShoes)
+    XCTAssertTrue(shoesPlayer.parts.contains { $0.layer == .footwear })
+  }
+
+  func testWardrobeActionsAreBoundedToStandingAndProximity() {
+    var appearance = BungalowAppearance()
+    XCTAssertTrue(appearance.perform(.toggle(.outerTop), atWardrobe: false, standing: true))
+    XCTAssertTrue(appearance.perform(.toggle(.outerTop), atWardrobe: false, standing: true))
+    XCTAssertFalse(appearance.perform(.toggle(.outerTop), atWardrobe: true, standing: false))
+    XCTAssertTrue(appearance.perform(.toggle(.outerTop), atWardrobe: true, standing: true))
+    XCTAssertFalse(appearance.isVisible(.outerTop))
+    let item = BungalowAppearance.items(for: .outerTop)[1]
+    XCTAssertFalse(appearance.perform(.wear(item.id), atWardrobe: false, standing: true))
+    XCTAssertTrue(appearance.perform(.wear(item.id), atWardrobe: true, standing: true))
+    XCTAssertTrue(appearance.isVisible(.outerTop))
+    XCTAssertEqual(appearance.selectedItem(for: .outerTop).id, item.id)
+    XCTAssertFalse(appearance.perform(.wear("unknown"), atWardrobe: true, standing: true))
+    XCTAssertTrue(appearance.perform(.expression(.smile), atWardrobe: false, standing: true))
+    XCTAssertEqual(appearance.expression, .smile)
+  }
+
+  func testAppearanceViewStaysClearOfWardrobe() throws {
+    var session = QuarterSession(KavyaBungalow.layout, phoneAvailable: false, experimentalPhysics: false)
+    session.scene.player.position = KavyaBungalow.wardrobeApproach
+    session.facing = 0
+    XCTAssertNil(session.homeAppearanceView(.activities))
+    for tab: BungalowHUDTab in [.wardrobe, .face] {
+      let view = try XCTUnwrap(session.homeAppearanceView(tab))
+      XCTAssertNotNil(view.playerFacing)
+      let shifted = try XCTUnwrap(session.homeAppearanceView(tab,viewportWidth:660,viewportHeight:418,panelWidth:322))
+      XCTAssertEqual(view.eye, shifted.eye)
+      XCTAssertNotEqual(view.target, shifted.target)
+      let axis = simd_normalize(shifted.target - shifted.eye)
+      let screenRight = simd_normalize(simd_cross(axis, SIMD3<Float>(0,1,0)))
+      let focusHeight: Float = tab == .face ? 1.53 : 0.99
+      let actor = SIMD3<Float>(session.scene.player.position.x,focusHeight,session.scene.player.position.y)
+      let relative = actor - shifted.eye
+      let projected = simd_dot(relative, screenRight) / (simd_dot(relative,axis) * tan(0.5) * (660.0/418.0))
+      let pixelX = (projected + 1) * 330
+      XCTAssertEqual(pixelX,169,accuracy:45)
+      let eye = SIMD2<Float>(view.eye.x, view.eye.z)
+      XCTAssertFalse(session.layout.pedestrianObstacles.contains { $0.contains(eye, margin: 0.08) })
+      let distance = simd_distance(session.scene.player.position, eye)
+      XCTAssertGreaterThan(distance, 0.35)
+      XCTAssertGreaterThanOrEqual(FollowCamera.clearDistance(from: session.scene.player.position, toward: eye,
+        blockers: session.layout.pedestrianObstacles + session.bungalowDoors.blockers, padding: 0), distance - 0.01)
+    }
+  }
+
   func testHomePackSelectionAndLegacyFallback() throws {
     try XCTSkipUnless(MTLCreateSystemDefaultDevice() != nil, "Requires a Metal GPU")
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -104,11 +211,23 @@ final class KavyaHomePlayerTests: XCTestCase {
                                          occluders: .empty, homePackDirectory: directory)
     try draw(legacy, layout: home)
     XCTAssertNil(legacy.sampledHomeClip)
-    try pack().write(to: file)
+    XCTAssertFalse(legacy.supportsHomeWardrobe)
+    let binary = pack(indexCount: 15)
+    try binary.write(to: file)
+    let entries: [[String: Any]] = BungalowAppearance.Layer.allCases.filter { $0 != .footwear }.enumerated().map {
+      ["id": $0.element.rawValue, "firstIndex": 3 + $0.offset * 3, "indexCount": 3]
+    }
+    let digest = SHA256.hash(data: binary).map { String(format: "%02x", $0) }.joined()
+    let sidecar = try JSONSerialization.data(withJSONObject: ["version": 1, "vertexCount": 3, "indexCount": 15,
+                                                               "packSHA256": digest, "layers": entries])
+    try sidecar.write(to: directory.appendingPathComponent("kavya-home-layers.json"))
     let animated = try QuarterPlayRenderer(layout: home, art: DistrictDecoration.roomAwning(), appearance: QuarterAppearance(),
                                            occluders: .empty, homePackDirectory: directory)
     try draw(animated, layout: home)
     XCTAssertEqual(animated.sampledHomeClip, "idle")
+    XCTAssertTrue(animated.supportsHomeWardrobe)
+    XCTAssertTrue(animated.supportsHomeExpression(.neutral))
+    XCTAssertFalse(animated.supportsHomeExpression(.smile))
     try Data("invalid".utf8).write(to: file)
     XCTAssertThrowsError(try QuarterPlayRenderer(layout: home, art: DistrictDecoration.roomAwning(), appearance: QuarterAppearance(),
                                                  occluders: .empty, homePackDirectory: directory))

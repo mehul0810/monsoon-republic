@@ -163,7 +163,119 @@ enum BungalowQA {
       for _ in 0..<48 { player.advance(StreetSimulation.fixedStep) }
       try capture(player,"washHands","kavya-wash-late",washEye,washTarget)
     }
+    var appearanceFrames = 0
+    if renderer.supportsHomeWardrobe {
+      var style = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+      style.scene.player.position = KavyaBungalow.wardrobeApproach
+      style.facing = 0
+      style.yaw = 0
+      guard let view = style.homeAppearanceView(.wardrobe) else { throw Failure.character("wardrobe view") }
+      let expressions = Set(BungalowAppearance.Expression.allCases.filter { renderer.supportsHomeExpression($0) })
+      let footwear = renderer.supportsHomeLayer(.footwear)
+      let layers = BungalowAppearance.Layer.allCases.filter { renderer.supportsHomeLayer($0) }
+      try frame(style,"appearance-worn",view:view)
+      appearanceFrames += 1
+      for layer in layers {
+        var changed = style
+        guard changed.activateHUD(.toggle(layer),tab:.wardrobe,wardrobe:true,expressions:expressions,footwear:footwear) else { throw Failure.character(layer.rawValue) }
+        try frame(changed,"appearance-removed-" + layer.rawValue,view:view)
+        appearanceFrames += 1
+        for item in BungalowAppearance.items(for: layer) where item.id != style.homeAppearance.selectedItem(for: layer).id {
+          var dressed = style
+          guard dressed.activateHUD(.wear(item.id),tab:.wardrobe,wardrobe:true,expressions:expressions,footwear:footwear) else { throw Failure.character(item.id) }
+          try frame(dressed,"appearance-" + item.id,view:view)
+          appearanceFrames += 1
+        }
+      }
+      var inner = style
+      for layer: BungalowAppearance.Layer in [.outerTop,.outerBottom] {
+        guard inner.activateHUD(.toggle(layer),tab:.wardrobe,wardrobe:true,expressions:expressions,footwear:footwear) else { throw Failure.character(layer.rawValue) }
+      }
+      try frame(inner,"appearance-inner-worn",view:view)
+      appearanceFrames += 1
+      for layer: BungalowAppearance.Layer in [.innerTop,.innerBottom] {
+        for item in BungalowAppearance.items(for: layer) where item.id != inner.homeAppearance.selectedItem(for: layer).id {
+          var changed = inner
+          guard changed.activateHUD(.wear(item.id),tab:.wardrobe,wardrobe:true,expressions:expressions,footwear:footwear) else { throw Failure.character(item.id) }
+          try frame(changed,"appearance-inner-" + item.id,view:view)
+          appearanceFrames += 1
+        }
+      }
+      var undressed = inner
+      for layer: BungalowAppearance.Layer in [.innerTop,.innerBottom] {
+        guard undressed.activateHUD(.toggle(layer),tab:.wardrobe,wardrobe:true,expressions:expressions,footwear:footwear) else { throw Failure.character(layer.rawValue) }
+      }
+      try frame(undressed,"appearance-layers-removed",view:view)
+      appearanceFrames += 1
+      for layer: BungalowAppearance.Layer in [.innerTop,.innerBottom,.outerTop,.outerBottom] {
+        guard undressed.activateHUD(.toggle(layer),tab:.wardrobe,wardrobe:true,expressions:expressions,footwear:footwear) else { throw Failure.character(layer.rawValue) }
+      }
+      try frame(undressed,"appearance-layers-restored",view:view)
+      appearanceFrames += 1
+      guard let faceView = style.homeAppearanceView(.face) else { throw Failure.character("face view") }
+      for _ in 0..<40 { style.advance(StreetSimulation.fixedStep) }
+      for expression in BungalowAppearance.Expression.allCases where expressions.contains(expression) {
+        var changed = style
+        guard changed.activateHUD(.expression(expression),tab:.face,wardrobe:true,expressions:expressions,footwear:footwear) else { throw Failure.character(expression.rawValue) }
+        let frames: Int
+        switch expression {
+        case .neutral: frames = 0
+        case .blink: frames = 10
+        case .smile: frames = 90
+        case .glance: frames = 45
+        }
+        for _ in 0..<frames { changed.advance(StreetSimulation.fixedStep) }
+        try frame(changed,"appearance-face-" + expression.rawValue,view:faceView)
+        appearanceFrames += 1
+      }
+    }
+    var activityFrames = 0
+    let clips = Set(HomeAction.allCases.compactMap { $0.clip?.rawValue }.filter(renderer.supportsHomeClip))
+    for action in HomeAction.allCases {
+      guard let clip = action.clip, clips.contains(clip.rawValue) else { continue }
+      var resident = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+      resident.scene.player.position = action.stance
+      if action == .eatFood {
+        guard resident.activateHUD(.routine(.cookFood),tab:.activities,wardrobe:false,expressions:[],clips:clips)
+        else { throw Failure.character("cook for meal") }
+        for _ in 0..<380 { resident.advance(StreetSimulation.fixedStep) }
+      }
+      guard resident.activateHUD(.routine(action),tab:.activities,wardrobe:false,expressions:[],clips:clips)
+      else { throw Failure.character(action.rawValue) }
+      for _ in 0..<Int(60 * action.transitionDuration + 28) { resident.advance(StreetSimulation.fixedStep) }
+      let point = resident.scene.player.position
+      let focus = V3(point.x,0.88,point.y) + resident.homePoseOffset
+      let camera: V3
+      switch action {
+      case .sitSofa,.sitSofaRelaxed: camera = [45.05,1.43,-4.66]
+      case .sleepBed,.sitBed: camera = [46.70,1.65,4.40]
+      case .cookFood,.eatFood: camera = [52.95,1.62,-3.55]
+      case .washDishes: camera = [55.34,1.64,-5.49]
+      case .useToilet,.shower: camera = [55.5,1.59,4.99]
+      case .swim: camera = [50.5,1.35,12.0]
+      case .exit: continue
+      }
+      try frame(resident,"routine-" + action.rawValue,view:.init(eye:camera,target:focus))
+      guard renderer.sampledHomeClip == clip.rawValue else { throw Failure.character(clip.rawValue) }
+      activityFrames += 1
+      if action == .eatFood {
+        // Include the preparation, lift and return from the same bite cycle.
+        // The slightly elevated side view keeps both the near hand and lips visible.
+        let mealView = QuarterViewpoint(eye:[53.67,1.56,-3.76],target:[54.69,1.31,-3.52])
+        for beat in 1...4 {
+          for _ in 0..<8 { resident.advance(StreetSimulation.fixedStep) }
+          try frame(resident,"routine-eat-bite-" + String(beat),view:mealView)
+          activityFrames += 1
+        }
+        // Capture the middle of the second 1.2-second bite.
+        for _ in 0..<36 where resident.homePerformance.time < 1.8 {
+          resident.advance(StreetSimulation.fixedStep)
+        }
+        try frame(resident,"routine-eat-midbite",view:mealView)
+        activityFrames += 1
+      }
+    }
     let budget = renderer.regionalBudget
-    print("Bungalow: rendered \(shots.count+4+2*fixtureViews.count+performanceFrames) scripted offscreen views at \(width)×\(height) on \(renderer.device.name), including fixture actions; regional sectors resident: \(budget.sectors).")
+    print("Bungalow: rendered \(shots.count+4+2*fixtureViews.count+performanceFrames+appearanceFrames+activityFrames) scripted offscreen views at \(width)×\(height) on \(renderer.device.name), including fixture actions; regional sectors resident: \(budget.sectors).")
   }
 }

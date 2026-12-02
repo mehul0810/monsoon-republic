@@ -141,6 +141,10 @@ struct BungalowActivities {
     }
   }
 
+  mutating func consumeCookedFood() {
+    if cooking == .cooked { cooking = .ready; cookSeconds = 0 }
+  }
+
   mutating func advance(_ dt: Float) {
     guard dt.isFinite, dt > 0, dt <= 0.1 else { return }
     washSeconds = max(0, washSeconds - dt)

@@ -92,6 +92,7 @@ private struct PlayDraw {
 
 struct QuarterViewpoint {
   let eye: V3, target: V3
+  var playerFacing: Float? = nil
   static func follow(_ s: QuarterSession, occluders: CameraOccluders) -> Self {
     let layout = s.layout
     let blockers = layout.pedestrianObstacles + (KavyaBungalow.isLayout(layout) ? s.bungalowDoors.blockers : [])
@@ -171,6 +172,18 @@ struct QuarterViewpoint {
       eye.y = min(QuarterSession.floor(at:eyeXZ) + ceiling - 0.23, eye.y)
     }
     var lookTarget = target
+    if let routine = s.activeHomeAction {
+      // Keep the camera sweep anchored in the clear aisle while framing the
+      // body on its cushion, mattress or water surface throughout entry/exit.
+      lookTarget += s.homePoseOffset
+      let length = simd_length(routine.poseOffset)
+      let progress = length > 0 ? min(1, simd_length(s.homePoseOffset) / length) : 0
+      switch routine {
+      case .sleepBed: lookTarget.y -= 0.34 * progress
+      case .sitBed, .sitSofa, .sitSofaRelaxed, .useToilet: lookTarget.y -= 0.20 * progress
+      default: break
+      }
+    }
     if phone > 0 {
       // Keep both the hand and face in frame as the player orbits the actor.
       // Only the look point moves here; the eye has passed the collision sweep.
@@ -249,6 +262,15 @@ final class QuarterPlayRenderer {
   private var homeVertices: (any MTLBuffer)?
   private var homeClips: [String: any MTLBuffer] = [:]
   private(set) var sampledHomeClip: String?
+  func supportsHomeClip(_ name: String) -> Bool { homeClips[name] != nil }
+  var supportsHomeWardrobe: Bool { homePlayer?.parts.contains(where: { $0.layer != nil }) ?? false }
+  func supportsHomeLayer(_ layer: BungalowAppearance.Layer) -> Bool {
+    homePlayer?.parts.contains(where: { $0.layer == layer }) ?? false
+  }
+  func supportsHomeExpression(_ expression: BungalowAppearance.Expression) -> Bool {
+    guard homePlayer != nil else { return false }
+    return expression.clip.map { homeClips[$0] != nil } ?? true
+  }
   private let footContact: QuarterFootContact
   private let lookRig: QuarterLookRig
   private let bodyLegWeights: any MTLBuffer
@@ -903,15 +925,28 @@ final class QuarterPlayRenderer {
       }
       wardrobeDraws = cachedWardrobeDraws
     }
-    var homeDraw: [PlayDraw] = []
+    var homeDraw: [(item: PlayDraw, tint: V3)] = []
     var homeSample: (buffer: any MTLBuffer, sample: KavyaHomePlayer.Sample)?
     sampledHomeClip = nil
     if let homePlayer, let homeIndices, let homeVertices {
-      let clip = s.homePerformance.clip.rawValue
-      guard let sample = homePlayer.sample(clip: clip, time: s.homePerformance.time),
+      let performanceClip = s.homePerformance.clip.rawValue
+      let clip = performanceClip == "idle" ? (s.homeAppearance.expression.clip ?? performanceClip) : performanceClip
+      let playbackTime = clip == performanceClip ? s.homePerformance.time : max(0, s.time - s.homeAppearance.expressionStartedAt)
+      guard let sample = homePlayer.sample(clip: clip, time: playbackTime),
             let buffer = homeClips[sample.clip] else { throw QuarterDrawError.invalidPose }
-      homeDraw = [PlayDraw(vertices: homeVertices, indices: homeIndices, count: homePlayer.indexCount,
-                           color: [1,1,1], surface: [0.82,0,0,1])]
+      for part in homePlayer.parts {
+        if let layer = part.layer {
+          if !s.homeAppearance.isVisible(layer) { continue }
+          if layer == .footwear && s.homeRoutineIsPerforming &&
+             (s.activeHomeAction == .swim || s.activeHomeAction == .shower || s.activeHomeAction == .sleepBed) { continue }
+        }
+        let item = part.layer.flatMap { $0 == .footwear ? nil : s.homeAppearance.selectedItem(for: $0) }
+        let tint = item?.color ?? V3(repeating: 1)
+        let finish = Float(item?.textile.rawValue ?? 0)
+        let draw = PlayDraw(vertices: homeVertices, indices: homeIndices, offset: part.range.lowerBound * 2,
+                            count: part.range.count, color: [1,1,1], surface: [0.82,0,finish,1])
+        homeDraw.append((draw, tint))
+      }
       homeSample = (buffer, sample)
       sampledHomeClip = sample.clip
     }
@@ -1010,7 +1045,10 @@ final class QuarterPlayRenderer {
       : translate([
         s.scene.player.position.x, playerFloor + s.jumpHeight,
         s.scene.player.position.y,
-      ]) * rotate(.pi - s.facing, [0, 1, 0])
+      ]) * rotate(.pi - (homePlayer == nil ? s.facing : (observation?.playerFacing ?? s.facing)), [0, 1, 0])
+    if homePlayer != nil && KavyaBungalow.isLayout(layout), homeClips[s.homePerformance.clip.rawValue] != nil {
+      modelPlayer.columns.3 += V4(s.homePoseOffset, 0)
+    }
     var doorAngle: Float = 0
     if let t = s.transfer, let entry = t.entry {
       let pose = entry.frame(t.progress)
@@ -1162,8 +1200,34 @@ final class QuarterPlayRenderer {
         }
         fitting(.pan)
         if home.cooking == .heating { fitting(.heat); fitting(.rawEgg) }
-        if home.cooking == .cooked { fitting(.cookedEgg) }
+        if home.cooking == .cooked && !(s.homeRoutineIsPerforming && s.activeHomeAction == .eatFood) {
+          fitting(.cookedEgg)
+        }
         fitting(home.bedMade ? .runner : .foldedRunner)
+        if s.homeRoutineIsPerforming {
+          let props: [BungalowFitting]
+          switch s.activeHomeAction {
+          case .washDishes: props = [.dishPlate, .dishUtensil]
+          case .eatFood: props = [.mealPlate, .mealSpoon]
+          case .cookFood: props = [.spatula]
+          default: props = []
+          }
+          let rightHand = homeSample.flatMap { homePlayer?.handPosition(for:$0.sample,right:true) }
+          let leftHand = homeSample.flatMap { homePlayer?.handPosition(for:$0.sample,right:false) }
+          for prop in props {
+            switch (prop, leftHand, rightHand) {
+            case (.dishPlate, let left?, let right?):
+              fitting(.heldPlate, modelPlayer * translate(left + V3(0,-0.045,0.026)) * rotate(0.24,[1,0,0]))
+              fitting(.sponge, modelPlayer * translate(right))
+            case (.mealSpoon, _, let hand?):
+              fitting(.handSpoon, modelPlayer * translate(hand))
+            case (.spatula, _, let hand?):
+              fitting(.handSpatula, modelPlayer * translate(hand))
+            default:
+              fitting(prop, translate(BungalowProps.offset(prop, time:s.time)))
+            }
+          }
+        }
         let slide = home.wardrobeSlide
         fitting(.wardrobePanel, translate([45.24 - 1.47 * slide * slide * (3 - 2 * slide),0,0]))
         if home.televisionOn && !depthOnly { fitting(.screen) }
@@ -1183,7 +1247,7 @@ final class QuarterPlayRenderer {
         enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
         enc.setVertexBuffer(homeSample.buffer, offset: homeSample.sample.firstOffset, index: 10)
         enc.setVertexBuffer(homeSample.buffer, offset: homeSample.sample.secondOffset, index: 11)
-        draw(homeDraw, modelPlayer, 0, homeBlend: homeSample.sample.blend)
+        for part in homeDraw { draw([part.item], modelPlayer, 0, tint: part.tint, homeBlend: homeSample.sample.blend) }
       } else {
         var playerClimate = s.kavyaClimate.uniforms
         if let greeting = photoKavyaGreeting {

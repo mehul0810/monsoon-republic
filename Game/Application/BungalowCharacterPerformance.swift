@@ -6,6 +6,8 @@ struct BungalowCharacterPerformance {
   enum Clip: String {
     case idle, walk, jog, run, sprint, back, left, right
     case crouch, squat, jump, pushDoor, pullDoor, reach, washHands
+    case sitSofa, sitSofaRelaxed, sitBed, sleepBed, washDishes, eatFood
+    case cookFood, useToilet, shower, swim
   }
 
   private(set) var clip: Clip = .idle
@@ -14,6 +16,7 @@ struct BungalowCharacterPerformance {
   private var actionElapsed: Float = 0
   private var actionClipDuration: Float = 0
   private var actionDoor: BungalowDoors.Room?
+  private var household: Clip?
   private static let interactionClipDuration: Float = 1.2
   private static let jumpClipDuration: Float = 1.625
 
@@ -49,7 +52,21 @@ struct BungalowCharacterPerformance {
     if actionDoor == room { cancelAction() }
   }
 
-  mutating func interrupt() { cancelAction() }
+  mutating func beginHousehold(_ next: Clip) {
+    cancelAction()
+    household = next
+    clip = next
+    time = 0
+  }
+
+  mutating func endHousehold() { household = nil }
+
+  mutating func sampleHousehold(at seconds: Float) {
+    guard household != nil else { return }
+    time = max(0, seconds)
+  }
+
+  mutating func interrupt() { cancelAction(); endHousehold() }
 
   private mutating func cancelAction() {
     actionDuration = 0
@@ -62,6 +79,11 @@ struct BungalowCharacterPerformance {
                         interrupted: Bool) {
     guard dt.isFinite, dt > 0, dt <= 0.1 else { return }
     if interrupted { cancelAction() }
+    if let household {
+      if clip != household { clip = household; time = 0 }
+      time += dt
+      return
+    }
     if actionDuration > 0 {
       actionElapsed = min(actionDuration, actionElapsed + dt)
       time = actionElapsed / actionDuration * actionClipDuration

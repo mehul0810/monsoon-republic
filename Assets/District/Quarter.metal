@@ -346,7 +346,9 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
     o.position=u.vp*float4(o.world,1);
     o.clip=dot(u.clipPlane,float4(o.world,1));
     o.light=u.light*float4(o.world,1);
-    o.normal=normalize((u.model*float4(n,0)).xyz);o.uv=a.uv.xy;o.color=float4((finish==23 || finish==24) ? a.p.xyz : a.tint.xyz*u.color.xyz,1.);
+    o.normal=normalize((u.model*float4(n,0)).xyz);
+    o.uv=a.uv.xy;
+    o.color=float4((finish==23 || finish==24) ? a.p.xyz : (finish>=64 && finish<=68) ? a.tint.xyz : a.tint.xyz*u.color.xyz,1.);
     if(finish==7) o.color.w=a.tint.w; // Crate boards use a vertex material marker.
     if(finish==34) o.color=a.tint; // Room dimensions and the bay's stable style.
     return o;
@@ -881,7 +883,20 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
     float dielectricF0=.04;
     bool skinMaterial=wardrobeSkin(kind,i.uv);
-    if(kind==33) {
+    if(kind>=64 && kind<=68) {
+        // Garment colorways share the authored cut and vary in surface response.
+        float lightness=dot(i.color.xyz,float3(.2126,.7152,.0722));
+        base=u.color.rgb*(.58+.42*lightness);
+        float2 uv=i.uv;
+        float rib=sin(uv.x*410.);
+        float twill=sin((uv.x+uv.y*.65)*310.);
+        float fade=1.-smoothstep(.2,.8,max(fwidth(uv.x*410.),fwidth(uv.y*410.)));
+        if(kind==64) { rough=.9; base*=.98+.025*noise2(uv*180.)*fade; }
+        if(kind==65) { rough=.77; base*=1.+.10*rib*fade; }
+        if(kind==66) { rough=.83; base*=1.+.08*rib*twill*fade; }
+        if(kind==67) { rough=.28; base*=1.+.05*twill*fade; }
+        if(kind==68) { rough=.87; base*=1.+.10*twill*fade; }
+    } else if(kind==33) {
         constexpr sampler rock(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(4));
         float4 scan=albedo.sample(rock,i.uv);
         base=u.color.rgb*scan.rgb*(1.-.20*u.weather.z);

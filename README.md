@@ -16,23 +16,25 @@ The engine dependency is pinned to an exact remote revision in Package.swift; no
 The default launch starts Kavya in front of a single-storey home. Walk through the
 central hall to the living room, kitchen or bedroom. The en-suite opens from
 the private vestibule beside the bed. Both the vestibule and the living room
-have routes to the pool garden. The pool rim is solid in this prototype;
-swimming and water entry are not implemented.
+have routes to the pool garden. Approach the west edge to enter the pool.
 Approach and face a door or fixture, then press **E** when its action appears.
 A door stops if Kavya is in its way. Move clear and press **E** to retry it.
 Each room has a light switch beside its door. **R** returns Kavya to the front
 garden and resets the doors and fixtures.
 
-| Room | Actions |
-|---|---|
-| Living room | Turn the TV on or off |
-| Kitchen | Run the tap, fry an egg, cancel cooking, or clear the finished pan |
-| Bedroom | Lay out or fold the bed runner, and slide the wardrobe panel |
-| Bathroom | Wash hands at the basin, flush the toilet, or switch the shower on or off |
+Press **H** or click **Actions** to open the HUD. The Activities tab lists each routine and where to start it. Walk up to the furniture or fixture and select an available action. Press **E** or select the exit action to finish. In the pool, **WASD** swims and **Leave the pool** returns Kavya to the entry edge.
 
-The private Blender character pack gives Kavya authored movement, push, pull,
-reach and handwashing animations in the bungalow. The wardrobe has six hanging
-garments with cloth simulation. The regional route is available with `--full-world`.
+| Place | Activities |
+|---|---|
+| Living room | Sit on the sofa, relax in its corner, or switch the TV on or off |
+| Kitchen | Wash dishes at the sink, cook at the hob, and eat the prepared meal |
+| Bedroom | Sit on the edge of the bed, lie down to sleep, fold the runner, and slide the wardrobe door |
+| En-suite | Use or flush the toilet, wash hands at the basin, and take a shower |
+| Backyard | Enter the pool, swim, and climb out |
+
+Choose **Actions → Wardrobe** while standing to remove or put back the inner top, briefs, outer top and shorts independently. Kavya sets her shoes aside when sleeping, showering or swimming, and you can also remove or put them back on manually. Stand facing the bedroom wardrobe to pick a different style. Each of the four clothing cuts comes in three fabric and colour combinations. The original collection draws on everyday cotton camisoles and satin lounge shorts. [Hunkemöller cotton camisole](https://www.hunkemoller.co.uk/cotton-cami-green-205136.html) · [Hunkemöller loungewear](https://www.hunkemoller.co.uk/loungewear/lounge-pants)
+
+Choose **Actions → Face** while standing to preview Kavya’s neutral expression, smile, blink and glance. The local Blender pack supplies her eyes, animated body, and fitted garment layers. Baked damped springs add up to 8 mm of secondary motion at the outer hems. Hanging garments in the wardrobe have a separate cloth simulation. The regional route is available with `--full-world`.
 
 To rebuild the private player, open the artist’s `Kavya.blend` in background
 Blender using the command in `Scripts/export-bungalow-kavya.py`. Set

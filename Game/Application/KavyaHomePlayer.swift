@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import simd
 
@@ -18,6 +19,21 @@ struct KavyaHomePlayer {
     let secondOffset: Int
     let blend: Float
   }
+  struct Part {
+    let layer: BungalowAppearance.Layer?
+    let range: Range<Int>
+  }
+  private struct LayerManifest: Decodable {
+    struct Entry: Decodable { let id: String; let firstIndex: Int; let indexCount: Int }
+    struct HandTrack: Decodable { let id: String; let duration: Float; let left: [[Float]]; let right: [[Float]] }
+    let version: Int
+    let vertexCount: Int
+    let indexCount: Int
+    let packSHA256: String
+    let layers: [Entry]
+    let handTracks: [HandTrack]?
+  }
+  private struct HandTrack { let left: [SIMD3<Float>]; let right: [SIMD3<Float>] }
   static let maximumBytes = 256 * 1024 * 1024
   static let maximumVertices = 12_000
   static let maximumIndices = 150_000
@@ -25,17 +41,22 @@ struct KavyaHomePlayer {
     "idle", "walk", "jog", "run", "sprint", "back", "left", "right",
     "crouch", "squat", "jump", "pushDoor", "pullDoor", "reach", "washHands"
   ]
-  private static let looping: Set<String> = ["idle", "walk", "jog", "run", "sprint", "back", "left", "right"]
+  private static let looping: Set<String> = ["idle", "walk", "jog", "run", "sprint", "back", "left", "right",
+                                            "washDishes", "eatFood", "cookFood", "shower", "swim"]
   private var data: Data?
   private var colors: [SIMD3<Float>]
   private let clips: [String: Clip]
+  private var handTracks: [String: HandTrack] = [:]
   private(set) var indices: [UInt16]
   let vertexCount: Int
   let indexCount: Int
+  private(set) var parts: [Part]
   var clipNames: [String] { Array(clips.keys) }
 
   func staticVertices() -> [QuarterVertex] {
-    colors.map { QuarterVertex(.zero, [0,1,0], .zero, $0) }
+    vertices(clip: "idle", time: 0).map {
+      QuarterVertex(.zero, [0,1,0], [$0.p.x,$0.p.y], [$0.tint.x,$0.tint.y,$0.tint.z])
+    }
   }
 
   func withClipBytes<T>(_ name: String, _ body: (UnsafeRawBufferPointer) -> T) -> T? {
@@ -66,7 +87,16 @@ struct KavyaHomePlayer {
     guard let bytes = try readExactDistrictBytes(from: url, expected: size) else {
       throw Failure.invalidPack
     }
-    return try KavyaHomePlayer(data: bytes)
+    var player = try KavyaHomePlayer(data: bytes)
+    let layerURL = directory.appendingPathComponent("kavya-home-layers.json")
+    if FileManager.default.fileExists(atPath: layerURL.path) {
+      let attributes = try FileManager.default.attributesOfItem(atPath: layerURL.path)
+      guard let length = (attributes[.size] as? NSNumber)?.intValue,
+            (1...16_384).contains(length),
+            let sidecar = try readExactDistrictBytes(from: layerURL, expected: length) else { throw Failure.invalidPack }
+      try player.applyLayers(sidecar, pack: bytes)
+    }
+    return player
   }
 
   init(data: Data) throws {
@@ -127,6 +157,62 @@ struct KavyaHomePlayer {
     self.vertexCount = vertices
     self.indexCount = indexCount
     self.clips = clips
+    self.parts = [Part(layer: nil, range: 0..<indexCount)]
+  }
+
+  mutating func applyLayers(_ data: Data, pack: Data) throws {
+    guard data.count <= 16_384,
+          let manifest = try? JSONDecoder().decode(LayerManifest.self, from: data),
+          manifest.version == 1, manifest.vertexCount == vertexCount, manifest.indexCount == indexCount,
+          manifest.packSHA256 == SHA256.hash(data: pack).map({ String(format: "%02x", $0) }).joined(),
+          (4...5).contains(manifest.layers.count) else { throw Failure.invalidPack }
+    var seen = Set<BungalowAppearance.Layer>()
+    var entries = [(BungalowAppearance.Layer, Range<Int>)]()
+    for item in manifest.layers {
+      guard let layer = BungalowAppearance.Layer(rawValue: item.id), seen.insert(layer).inserted,
+            item.firstIndex >= 0, item.firstIndex.isMultiple(of: 3), item.indexCount > 0,
+            item.indexCount.isMultiple(of: 3), item.firstIndex <= indexCount,
+            item.indexCount <= indexCount - item.firstIndex else { throw Failure.invalidPack }
+      entries.append((layer, item.firstIndex..<(item.firstIndex + item.indexCount)))
+    }
+    guard Set([BungalowAppearance.Layer.innerTop, .innerBottom, .outerTop, .outerBottom]).isSubset(of: seen)
+    else { throw Failure.invalidPack }
+    entries.sort { $0.1.lowerBound < $1.1.lowerBound }
+    var cursor = 0
+    var parts = [Part]()
+    for (layer, range) in entries {
+      guard range.lowerBound >= cursor else { throw Failure.invalidPack }
+      if cursor < range.lowerBound { parts.append(Part(layer: nil, range: cursor..<range.lowerBound)) }
+      parts.append(Part(layer: layer, range: range))
+      cursor = range.upperBound
+    }
+    if cursor < indexCount { parts.append(Part(layer: nil, range: cursor..<indexCount)) }
+    var tracks = [String: HandTrack]()
+    let inputTracks = manifest.handTracks ?? []
+    guard inputTracks.count <= 32 else { throw Failure.invalidPack }
+    for track in inputTracks {
+      guard let clip = clips[track.id], tracks[track.id] == nil,
+            track.duration.isFinite, abs(track.duration - clip.duration) < 0.0001,
+            track.left.count == clip.frames, track.right.count == clip.frames else { throw Failure.invalidPack }
+      func points(_ samples: [[Float]]) throws -> [SIMD3<Float>] {
+        try samples.map { sample in
+          guard sample.count == 3, sample.allSatisfy({ $0.isFinite && abs($0) <= 4 }) else { throw Failure.invalidPack }
+          return SIMD3(sample[0],sample[1],sample[2])
+        }
+      }
+      tracks[track.id] = try HandTrack(left: points(track.left), right: points(track.right))
+    }
+    self.parts = parts
+    self.handTracks = tracks
+  }
+
+  func handPosition(for sample: Sample, right: Bool) -> SIMD3<Float>? {
+    guard let track = handTracks[sample.clip] else { return nil }
+    let positions = right ? track.right : track.left
+    let frameSize = vertexCount * 12
+    let first = sample.firstOffset / frameSize, second = sample.secondOffset / frameSize
+    guard positions.indices.contains(first), positions.indices.contains(second) else { return nil }
+    return simd_mix(positions[first], positions[second], SIMD3(repeating: sample.blend))
   }
 
   func sample(clip name: String, time: Float) -> Sample? {

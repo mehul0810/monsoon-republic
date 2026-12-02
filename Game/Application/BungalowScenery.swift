@@ -339,8 +339,7 @@ extension QuarterStreetscape {
     for slot in 0..<10 {
       s.box([58.49,0.069,4.11+Float(slot)*0.073],[0.045,0.002,0.024],.painted,trim)
     }
-    // Pool is a visible lined basin with water and coping. Walking is blocked
-    // at its edge until swimming and water entry are implemented.
+    // The swim routine uses the west edge of the lined basin.
     let p = KavyaBungalow.pool
     // Reuse the game's time-varying water lighting for a bounded pool surface.
     // This is a rendered surface; the edge remains a walking barrier.

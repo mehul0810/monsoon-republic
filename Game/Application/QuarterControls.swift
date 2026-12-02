@@ -86,11 +86,16 @@ struct QuarterSession {
   var scene: SceneSnapshot
   var bungalowDoors = BungalowDoors()
   private(set) var homePerformance = BungalowCharacterPerformance()
+  var homeAppearance = BungalowAppearance()
   private struct HomeBasinApproach {
     static let stance = SIMD2<Float>(53.45, 6.66)
     var crossing = false
   }
   private var homeBasinApproach: HomeBasinApproach?
+  private var homeRoutine: HomeRoutine?
+  private(set) var homePoseOffset = SIMD3<Float>.zero
+  var activeHomeAction: HomeAction? { homeRoutine?.action }
+  var homeRoutineIsPerforming: Bool { homeRoutine?.phase == .enter || homeRoutine?.phase == .active }
   private(set) var bungalowActivities = BungalowActivities()
   var physicsCrate = QuarterPhysicsCrate()
   private(set) var physicsWorld: QuarterPhysicsWorld?
@@ -547,7 +552,8 @@ struct QuarterSession {
   mutating func focusLost() {
     input.loseFocus()
     homeBasinApproach = nil
-    homePerformance.interrupt()
+    if homeRoutine?.phase == .approach { homeRoutine = nil }
+    if homeRoutine == nil { homePerformance.interrupt() }
     suppressPendingGlance = false
     upperBody = QuarterUpperBody()
     greetingLook = nil
@@ -665,6 +671,210 @@ struct QuarterSession {
     spokenLine = spoken
     eventTime = spoken ? 3.4 : 1.6
   }
+  var homeActions: [HomeActionOption] {
+    guard KavyaBungalow.isLayout(layout) else { return [] }
+    if let homeRoutine {
+      return [HomeActionOption(id: .exit, title: homeRoutine.action.exitTitle, enabled: homeRoutine.phase != .exit)]
+    }
+    let blockers = layout.pedestrianObstacles + bungalowDoors.blockers
+    return HomeAction.allCases.filter { $0 != .exit }.map { action in
+      let distance = simd_distance(scene.player.position, action.stance)
+      let allowed = !scene.driving && transfer == nil && jumpHeight == 0 && homeBasinApproach == nil
+        && distance <= 1.8
+        && (action != .eatFood || bungalowActivities.cooking == .cooked)
+        && (action != .cookFood || bungalowActivities.cooking == .ready)
+      let clear = allowed && FollowCamera.clearDistance(from: scene.player.position, toward: action.stance,
+        blockers: blockers, padding: 0.28) >= distance - 0.001
+      return HomeActionOption(id: action, title: action.title, enabled: clear)
+    }
+  }
+
+  mutating func performHomeAction(_ action: HomeAction) {
+    if action == .exit {
+      requestHomeExit()
+      return
+    }
+    guard homeActions.contains(where: { $0.id == action && $0.enabled }) else { return }
+    homePerformance.interrupt()
+    homeRoutine = HomeRoutine(action: action)
+  }
+
+  private mutating func requestHomeExit() {
+    guard var routine = homeRoutine, routine.phase != .exit else { return }
+    if routine.phase == .approach {
+      homeRoutine = nil
+      homePerformance.endHousehold()
+      homePoseOffset = .zero
+      return
+    }
+    routine.swimmingExitReturn = routine.action == .swim && routine.phase == .active
+    routine.exitOffset = homePoseOffset
+    routine.poolExitStart = scene.player.position
+    routine.exitClipTime = min(homePerformance.time, routine.action.transitionDuration)
+    routine.exitDuration = routine.phase == .enter ? max(0.05, routine.elapsed) : routine.action.transitionDuration
+    routine.phase = .exit
+    routine.elapsed = 0
+    homeRoutine = routine
+  }
+
+  private mutating func finishHomeRoutine(_ routine: HomeRoutine) {
+    if routine.action == .washDishes && routine.ownsWater && bungalowActivities.kitchenTapOn {
+      bungalowActivities.use(.kitchenTap)
+    }
+    if routine.action == .shower && routine.ownsWater && bungalowActivities.showerOn {
+      bungalowActivities.use(.shower)
+    }
+    if routine.action == .cookFood && bungalowActivities.cooking == .heating {
+      bungalowActivities.use(.cooktop)
+    }
+    homeRoutine = nil
+    homePoseOffset = .zero
+    homePerformance.endHousehold()
+    lastWalkVelocity = .zero
+  }
+
+  private func clearPoolStep(_ point: SIMD2<Float>) -> Bool {
+    guard layout.footprint.contains(point, margin: -0.28) else { return false }
+    let blockers = layout.pedestrianObstacles.filter { !KavyaBungalow.poolEdge.contains($0) }
+    return !blockers.contains { $0.contains(point, margin: 0.28) }
+      && !bungalowDoors.blockers.contains { $0.contains(point, margin: 0.28) }
+  }
+
+  /// Advances an in-progress home action. Approaches use the same collision
+  /// checks as walking. Pool boundary traversal is confined to the west entry.
+  private mutating func advanceHomeRoutine(_ dt: Float, jumpPressed: Bool) -> Bool {
+    guard var routine = homeRoutine else { return false }
+    let movementRequested = input.axes != .zero || input.turn != 0 || input.crouch || input.squat || jumpPressed
+    if input.interact {
+      input.interact = false
+      requestHomeExit()
+      guard let next = homeRoutine else { return false }
+      routine = next
+    }
+    if movementRequested && routine.action != .swim && routine.phase != .exit {
+      requestHomeExit()
+      guard let next = homeRoutine else { return false }
+      routine = next
+    }
+    if routine.phase == .approach {
+      let delta = routine.action.stance - scene.player.position
+      if simd_length(delta) < 0.01 {
+        routine.phase = .enter
+        routine.elapsed = 0
+        facing = routine.action.heading
+        scene.player.heading = facing
+        if let clip = routine.action.clip { homePerformance.beginHousehold(clip) }
+        if routine.action == .washDishes && !bungalowActivities.kitchenTapOn {
+          bungalowActivities.use(.kitchenTap); routine.ownsWater = true
+        }
+        if routine.action == .shower && !bungalowActivities.showerOn {
+          bungalowActivities.use(.shower); routine.ownsWater = true
+        }
+        if routine.action == .cookFood && bungalowActivities.cooking == .ready {
+          bungalowActivities.use(.cooktop)
+        }
+      } else {
+        let step = delta / max(dt, simd_length(delta) / 0.9) * dt
+        let next = scene.player.position + step
+        guard clearWalk(next, height: 1.66) else {
+          finishHomeRoutine(routine)
+          message("Approach blocked · Move clear and try again")
+          return false
+        }
+        facing = atan2(step.x, -step.y)
+        scene.player = Pose(position: next, heading: facing)
+        homePerformance.advance(dt, velocity: step / dt, facing: facing,
+                                crouch: 0, squat: 0, jumpPhase: 0, interrupted: false)
+        homeRoutine = routine
+        return true
+      }
+    }
+    if routine.phase == .enter {
+      routine.elapsed = min(routine.action.transitionDuration, routine.elapsed + dt)
+      let progress = routine.elapsed / routine.action.transitionDuration
+      if routine.action == .swim {
+        let next = routine.action.stance + (HomeRoutine.poolInside - routine.action.stance) * progress
+        guard clearPoolStep(next) else {
+          // The entry corridor has no other obstacle; stay at the last safe position.
+          routine.exitDuration = max(0.05, routine.elapsed)
+          routine.phase = .exit; routine.elapsed = 0; routine.swimmingExitReturn = false
+          routine.exitOffset = homePoseOffset
+          routine.poolExitStart = scene.player.position
+          routine.exitClipTime = homePerformance.time
+          homeRoutine = routine
+          return true
+        }
+        scene.player.position = next
+        homePoseOffset = [0,-0.7*progress,0]
+      } else {
+        homePoseOffset = routine.action.poseOffset * progress
+      }
+      if progress >= 1 { routine.phase = .active; routine.elapsed = 0 }
+    } else if routine.phase == .active {
+      routine.elapsed += dt
+      if routine.action == .swim {
+        let forward = SIMD2<Float>(sin(yaw), -cos(yaw))
+        let right = SIMD2<Float>(-forward.y, forward.x)
+        let axes = input.axes
+        let wish = (forward * axes.y + right * axes.x) / max(1, simd_length(axes))
+        let candidate = simd_clamp(scene.player.position + wish * (1.2 * dt),
+                                   HomeRoutine.poolBounds.lower, HomeRoutine.poolBounds.upper)
+        if clearPoolStep(candidate) { scene.player.position = candidate }
+        if wish != .zero {
+          facing = atan2(wish.x, -wish.y)
+          scene.player.heading = facing
+        }
+      }
+      if routine.action == .cookFood && bungalowActivities.cooking == .cooked {
+        routine.phase = .exit; routine.elapsed = 0; routine.exitOffset = homePoseOffset
+        routine.exitDuration = routine.action.transitionDuration
+        routine.exitClipTime = min(homePerformance.time, routine.action.transitionDuration)
+      }
+      if routine.action == .eatFood && routine.elapsed >= 3 {
+        bungalowActivities.consumeCookedFood()
+        routine.phase = .exit; routine.elapsed = 0; routine.exitOffset = homePoseOffset
+        routine.exitDuration = routine.action.transitionDuration
+        routine.exitClipTime = min(homePerformance.time, routine.action.transitionDuration)
+      }
+    } else if routine.phase == .exit {
+      if routine.action == .swim && routine.swimmingExitReturn {
+        let delta = HomeRoutine.poolInside - scene.player.position
+        if simd_length(delta) < 0.01 {
+          routine.swimmingExitReturn = false
+          routine.elapsed = 0
+          routine.poolExitStart = scene.player.position
+        } else {
+          let next = scene.player.position + delta / max(dt, simd_length(delta) / 1.2) * dt
+          guard clearPoolStep(next) else { homeRoutine = routine; return true }
+          scene.player.position = next
+        }
+      } else {
+        routine.elapsed = min(routine.exitDuration, routine.elapsed + dt)
+        let progress = routine.elapsed / routine.exitDuration
+        if routine.action == .swim {
+          let next = routine.poolExitStart + (routine.action.stance - routine.poolExitStart) * progress
+          guard clearPoolStep(next) else { homeRoutine = routine; return true }
+          scene.player.position = next
+          homePoseOffset = routine.exitOffset * (1-progress)
+        } else {
+          homePoseOffset = routine.exitOffset * (1-progress)
+        }
+        if progress >= 1 {
+          finishHomeRoutine(routine)
+          return true
+        }
+      }
+    }
+    lastWalkVelocity = .zero
+    homePerformance.advance(dt, velocity: .zero, facing: facing, crouch: 0,
+                            squat: 0, jumpPhase: 0, interrupted: false)
+    if routine.phase == .exit && routine.action != .swim {
+      homePerformance.sampleHousehold(at: routine.exitClipTime * (1 - routine.elapsed / routine.exitDuration))
+    }
+    homeRoutine = routine
+    return true
+  }
+
   enum Interaction {
     case bungalowDoor(BungalowDoors.Room, opening: Bool)
     case bungalowFixture(BungalowActivities.Fixture, action: String)
@@ -725,7 +935,7 @@ struct QuarterSession {
 
   var interaction: Interaction {
     if KavyaBungalow.isLayout(layout) {
-      guard transfer == nil, jumpHeight == 0, homeBasinApproach == nil else { return .unavailable("") }
+      guard transfer == nil, jumpHeight == 0, homeBasinApproach == nil, homeRoutine == nil else { return .unavailable("") }
       let player = scene.player.position
       let door = bungalowDoors.candidate(player: player, facing: yaw)
       if let fixture = BungalowActivities.candidate(player: player, yaw: yaw, doors: bungalowDoors),
@@ -782,7 +992,7 @@ struct QuarterSession {
     else { return .unavailable("Approach the driver’s door") }
     return .enter
   }
-  private mutating func interact() {
+  mutating func interact() {
     if homeBasinApproach != nil {
       homeBasinApproach = nil
       return
@@ -1063,6 +1273,7 @@ struct QuarterSession {
       input.interact = false
       return
     }
+    if advanceHomeRoutine(dt, jumpPressed: jumpPressed) { return }
     if input.interact {
       input.interact = false
       input.cancelPhone()
