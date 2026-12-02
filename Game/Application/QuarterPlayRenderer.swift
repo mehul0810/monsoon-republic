@@ -312,6 +312,7 @@ final class QuarterPlayRenderer {
   }
   private var nativeContactTargets: ContactTargets?
   private var spatialContactTargets: ContactTargets?
+  private var bungalowTeaProps: [BungalowTeaVisual: [PlayDraw]] = [:]
   private var bungalowTree: [PlayDraw] = []
   private var bungalowTreeInstances: [(model: simd_float4x4, center: V3, radius: Float)] = []
   private var district: [PlayDraw] = [], avatar: [PlayDraw] = [], body: [PlayDraw] = [], steeringWheel: [PlayDraw] = [],
@@ -799,6 +800,7 @@ final class QuarterPlayRenderer {
     physicsCrate = try upload(QuarterPhysicsCrate.mesh())
     if KavyaBungalow.isLayout(layout) {
       bungalowDoorLeaf = try upload(BungalowDoors.mesh())
+      for prop in BungalowTeaVisual.allCases { bungalowTeaProps[prop] = try upload(prop.mesh()) }
       for fitting in BungalowFitting.allCases { bungalowFittings[fitting] = try upload(fitting.mesh()) }
       hygienePuddle = try upload(BungalowHygieneVisuals.puddleMesh())
     }
@@ -1028,7 +1030,7 @@ final class QuarterPlayRenderer {
     }
     let passCenter = SIMD2(passOccluders.origin.x, passOccluders.origin.z)
     let nearRocks = outcrop != nil && simd_distance_squared(s.scene.controlledPose.position, passCenter) < 120*120
-    let view = observation ?? QuarterViewpoint.follow(s, occluders: nearRocks ? passOccluders : occluders)
+    let view = observation ?? s.visitShotViewpoint() ?? QuarterViewpoint.follow(s, occluders: nearRocks ? passOccluders : occluders)
     let target = view.target
     let eye = view.eye
     var u = PlayUniform()
@@ -1063,7 +1065,10 @@ final class QuarterPlayRenderer {
                         shop.floorY + SangamStorefront.innerCanopyHeight)
     }
     let aspect = Float(output.width) / Float(output.height)
-    let sy: Float = 1 / tan(0.50)
+    // A wider lens fits both people and the cup in the narrow hall.
+    let shotLens = observation == nil && s.visitShotViewpoint() != nil
+    // Preserve the width of the two-shot in the resizable native window.
+    let sy: Float = shotLens ? min(1,aspect / (16.0/9.0)) / tan(0.64) : 1 / tan(0.50)
     let near: Float = 0.045
     let far: Float = layout.footprint == RegionalAtlas.bounds ? 7500 : 290
     let projection = simd_float4x4(
@@ -1292,6 +1297,50 @@ final class QuarterPlayRenderer {
           let model = translate([hinge.x, 0, hinge.y]) * rotate(s.bungalowDoors.angle(room), [0,1,0])
           draw(bungalowDoorLeaf, model, 0)
         }
+        let tea = s.visitTea
+        func teaProp(_ piece: BungalowTeaVisual, _ model: simd_float4x4) {
+          if let items = bungalowTeaProps[piece] { draw(items,model,0) }
+        }
+        let mintModel = translate([BungalowVisitTea.mintPosition.x,0,BungalowVisitTea.mintPosition.y])
+        teaProp(.mintPot,mintModel)
+        if !tea.mintCollected { teaProp(.mint,mintModel) }
+        let teaKettlePosition: V3
+        switch tea.stage {
+        case .idle, .offered, .carrying, .served, .drunk: teaKettlePosition = [56.3,0.96,-7.06]
+        case .filled: teaKettlePosition = [53.70,0.91,-7.26]
+        case .brewing, .ready: teaKettlePosition = [55.15,1.0,-4.25]
+        }
+        teaProp(tea.stage == .filled && tea.fillSeconds > 0 ? .kettleOpen : .kettle,translate(teaKettlePosition))
+        let handsFree = s.activeHomeAction == nil
+        if tea.stage == .drunk, handsFree, s.homePerformance.clip == .eatFood {
+          let hand = homeSample.flatMap { homePlayer?.handPosition(for:$0.sample,right:true) } ?? V3(-0.25,0.93,0.10)
+          let tilt = sin(min(1,s.homePerformance.time/1.2) * .pi)
+          teaProp(.cup,modelPlayer * translate(hand + V3(0,0.006,0.022)) * rotate(-0.35*tilt,[1,0,0]))
+          teaProp(.tray,translate([55.55,0.96,-7.0]))
+        } else if tea.stage == .carrying, handsFree {
+          let hand = homeSample.flatMap { homePlayer?.handPosition(for:$0.sample,right:true) } ?? V3(-0.25,0.93,0.10)
+          let tray = modelPlayer * translate(hand + V3(0,0.035,0.05))
+          teaProp(.tray,tray)
+          teaProp(.cup,tray * translate([-0.095,0.025,0]))
+          if tea.guestID != nil { teaProp(.cup,tray * translate([0.095,0.025,0])) }
+        } else if handsFree && tea.stage == .served && tea.servedSeconds < BungalowVisitTea.servedPause {
+          let hand = homeSample.flatMap { homePlayer?.handPosition(for:$0.sample,right:true) } ?? V3(-0.25,0.93,0.10)
+          teaProp(.cup,modelPlayer * translate(hand + V3(0,0.025,0.02)))
+          if let index = tea.guestID, s.bungalowNeighbors.people.indices.contains(index) {
+            let guest = s.bungalowNeighbors.people[index]
+            let model = translate([guest.position.x,QuarterSession.floor(at:guest.position),guest.position.y]) * rotate(.pi-guest.heading,[0,1,0])
+            let source = (modelPlayer * translate(hand + V3(0.095,0.060,0.05))).columns.3
+            let destination = (model * translate([guest.appearance == 1 ? -0.22 : 0.22,guest.appearance == 1 ? 0.83 : 0.87,0.06])).columns.3
+            let t = min(1,tea.servedSeconds / 0.95)
+            let progress = t * t * (3 - 2 * t)
+            let point = source + (destination-source) * progress
+            teaProp(.cup,translate([point.x,point.y + 0.06 * sin(.pi * t),point.z]))
+          }
+        } else {
+          teaProp(.tray,translate([55.55,0.96,-7.0]))
+          teaProp(.cup,translate([55.48,0.99,-7.0]))
+          if tea.guestID != nil { teaProp(.cup,translate([55.64,0.99,-7.0])) }
+        }
         let home = s.bungalowActivities
         func fitting(_ piece: BungalowFitting, _ model: simd_float4x4 = identity) {
           if let items = bungalowFittings[piece] { draw(items, model, 0) }
@@ -1497,6 +1546,15 @@ final class QuarterPlayRenderer {
         draw(district, identity, 0, transparent: true)
         if KavyaBungalow.isLayout(layout) {
           let home = s.bungalowActivities
+          if s.visitTea.stage == .filled && s.visitTea.fillSeconds > 0,
+             let stream = bungalowTeaProps[.fillWater] {
+            draw(stream,translate([53.70,1.31,-7.26]),0,transparent:true)
+          }
+          if (s.visitTea.stage == .brewing || s.visitTea.stage == .ready),
+             let steam = bungalowTeaProps[.steam] {
+            let drift = 0.012 * sin(s.time * 2)
+            draw(steam,translate([55.15+drift,1.24,-4.25]),0,transparent:true)
+          }
           func water(_ piece: BungalowFitting) {
             if let items = bungalowFittings[piece] { draw(items, identity, 0, transparent: true) }
           }

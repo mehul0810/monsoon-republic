@@ -40,6 +40,7 @@ struct BungalowNeighbors {
   private(set) var playerExpression: BungalowAppearance.Expression?
   private var expressionTime: Float = 0
   private(set) var expressionAge: Float = 0
+  private(set) var teaGuestID: Int?
   static let requiredConversations = 3
 
   func candidate(player: SIMD2<Float>, yaw: Float, blockers: [Bounds]) -> Int? {
@@ -84,6 +85,41 @@ struct BungalowNeighbors {
     return people[index].name + ": Thank you. I’ll meet you at the front door."
   }
 
+  mutating func holdForTea(_ index: Int, player: SIMD2<Float>? = nil) -> Bool {
+    guard teaGuestID == nil, people.indices.contains(index), people[index].visit == .visiting else { return false }
+    teaGuestID = index
+    faceTeaGuest(index,player:player)
+    return true
+  }
+
+  mutating func receiveTea(_ index: Int, mint: Bool, player: SIMD2<Float>? = nil) -> String? {
+    guard teaGuestID == index, people.indices.contains(index), people[index].visit == .visiting else { return nil }
+    faceTeaGuest(index,player:player)
+    people[index].expression = .pleased
+    people[index].responseTime = 3
+    playerExpression = .smile
+    expressionTime = 3
+    expressionAge = 0
+    let plain = ["Thank you. This tea is just right.", "Thank you, I was hoping for a warm cup.", "Thank you. A quiet cup is lovely."]
+    let mintLines = ["Thank you, the mint smells wonderful.", "Fresh mint is a lovely touch, thank you.", "Thank you. The mint makes this special."]
+    return people[index].name + ": " + (mint ? mintLines[index] : plain[index])
+  }
+
+  private mutating func faceTeaGuest(_ index: Int, player: SIMD2<Float>?) {
+    guard let player else { return }
+    let delta = player - people[index].position
+    if simd_length_squared(delta) > 0.0001 { people[index].heading = atan2(delta.x,-delta.y) }
+  }
+
+  mutating func releaseTeaGuest(_ index: Int) {
+    guard teaGuestID == index else { return }
+    teaGuestID = nil
+    if people.indices.contains(index), people[index].visit == .visiting {
+      people[index].visit = .leaving
+      people[index].responseTime = 0
+    }
+  }
+
   mutating func advance(_ dt: Float, player: SIMD2<Float>, blockers: [Bounds]) {
     guard dt.isFinite, dt > 0, dt <= 0.1 else { return }
     expressionTime = max(0,expressionTime-dt)
@@ -95,7 +131,7 @@ struct BungalowNeighbors {
       if people[index].responseTime == 0 {
         people[index].expression = simd_distance(player,people[index].position) < 0.90 ? .concerned : .neutral
       }
-      if people[index].visit == .visiting {
+      if people[index].visit == .visiting && teaGuestID != index {
         people[index].visitTime += dt
         if people[index].visitTime >= 30 { people[index].visit = .leaving }
       }

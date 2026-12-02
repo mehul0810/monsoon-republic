@@ -7,6 +7,9 @@ struct BungalowKeyControls {
   enum Command: Equatable {
     case routine(HomeAction)
     case fixture
+    case tea
+    case putAwayTea
+    case skipVisit
     case wardrobe
     case cleanWetSpot
     case changeWetClothes
@@ -22,6 +25,9 @@ struct BungalowKeyControls {
       switch key {
       case 14: "E"
       case 12: "Q"
+      case BungalowKeyControls.teaKey: "B"
+      case BungalowKeyControls.putAwayKey: "U"
+      case 49: "Space"
       case BungalowKeyControls.emergencyKey: "T"
       case BungalowKeyControls.cleanupKey: "K"
       case BungalowKeyControls.dryClothesKey: "Y"
@@ -40,6 +46,9 @@ struct BungalowKeyControls {
   static let emergencyKey: UInt16 = 17
   static let cleanupKey: UInt16 = 40
   static let dryClothesKey: UInt16 = 16
+  private(set) var skippedWith: UInt16? = nil
+  static let putAwayKey: UInt16 = 32
+  static let teaKey: UInt16 = 11
   static let inviteKey: UInt16 = 34
   static let numberKeys: [UInt16] = [18,19,20,21,23]
 
@@ -51,6 +60,13 @@ struct BungalowKeyControls {
       // Hygiene still needs a way to resolve urgency with the bundled avatar.
       if option.id == .useToilet || option.id == .emergencyRelief { return true }
       return option.id.clip.map { clips.contains($0.rawValue) } ?? true
+    }
+    if session.visitShot != nil {
+      var choices = [Prompt(key:49,label:"Skip scene",command:.skipVisit)]
+      if let relief = available.first(where: { $0.id == .emergencyRelief }) {
+        choices.append(Prompt(key:Self.emergencyKey,label:relief.title,command:.routine(relief.id)))
+      }
+      return choices
     }
     if session.activeHomeAction != nil {
       return available.map { Prompt(key:$0.id == .emergencyRelief ? Self.emergencyKey : 14,label:$0.title,command:.routine($0.id)) }
@@ -91,6 +107,13 @@ struct BungalowKeyControls {
     if let fixtureLabel {
       prompts.append(Prompt(key:prompts.isEmpty ? 14 : 5,label:fixtureLabel,command:.fixture))
     }
+    if let action = session.visitTeaCommand {
+      if case .cancel = action {
+        prompts.append(Prompt(key:Self.putAwayKey,label:action.label,command:.putAwayTea))
+      } else {
+        prompts.append(Prompt(key:Self.teaKey,label:action.label,command:.tea))
+      }
+    }
     if let emergency {
       prompts.append(Prompt(key:Self.emergencyKey,label:emergency.title,command:.routine(emergency.id)))
     }
@@ -101,6 +124,10 @@ struct BungalowKeyControls {
       prompts.append(Prompt(key:Self.dryClothesKey,label:"Change into dry clothes",command:.changeWetClothes))
     }
     return prompts
+  }
+
+  mutating func release(_ key: UInt16) {
+    if skippedWith == key { skippedWith = nil }
   }
 
   mutating func closePreview() { preview = nil }
@@ -118,6 +145,27 @@ struct BungalowKeyControls {
                                          in session: inout QuarterSession) -> Bool {
     guard KavyaBungalow.isLayout(session.layout) else { return false }
     refresh(session)
+    if skippedWith == key {
+      if repeated { return true }
+      skippedWith = nil
+    }
+    if session.visitShot != nil {
+      switch key {
+      case 49, 53:
+        if !repeated { session.skipVisitShot(); skippedWith = key }
+        return true
+      case Self.emergencyKey:
+        if !repeated, prompts(in:session).contains(where: { $0.key == key }) {
+          session.skipVisitShot()
+          session.performHomeAction(.emergencyRelief)
+        }
+        return true
+      case 0, 1, 2, 13, 123...126, 15:
+        if !repeated { session.skipVisitShot() }
+        return false
+      default: return true
+      }
+    }
     if key == 4 {
       if !repeated { showsHelp.toggle() }
       return true
@@ -148,7 +196,7 @@ struct BungalowKeyControls {
       }
       return true
     }
-    guard [14,12,5,Self.cleanupKey,Self.dryClothesKey,Self.inviteKey].contains(key) else { return false }
+    guard [14,12,5,Self.cleanupKey,Self.dryClothesKey,Self.inviteKey,Self.teaKey,Self.putAwayKey].contains(key) else { return false }
     guard let prompt = prompts(in:session).first(where: { $0.key == key }) else {
       // Q still turns the camera when there is no alternate action in reach.
       return key != 12
@@ -160,6 +208,12 @@ struct BungalowKeyControls {
       session.input.key(14,pressed:false)
     case .routine(let action):
       session.performHomeAction(action)
+    case .tea:
+      session.performVisitTeaInteraction()
+    case .putAwayTea:
+      session.putTeaAway()
+    case .skipVisit:
+      session.skipVisitShot()
     case .cleanWetSpot:
       session.cleanNearestPuddle()
     case .changeWetClothes:
@@ -204,6 +258,25 @@ struct BungalowKeyControls {
 }
 
 extension QuarterSession {
+  var teaObjective: String? {
+    switch visitTea.stage {
+    case .idle:
+      if visitTea.mintCollected { return "Garden mint picked · Fill the kettle at the kitchen sink" }
+      if let guest = bungalowNeighbors.people.first(where: { $0.visit == .visiting }) {
+        return "\(guest.name) is visiting · Meet in the front hall to offer tea"
+      }
+      return nil
+    case .offered: return "Fill the kettle at the kitchen sink"
+    case .filled: return bungalowActivities.cooking == .ready ? "Take the kettle to the kitchen hob" : "Clear the pan to free the hob"
+    case .brewing: return "Tea is brewing at the hob"
+    case .ready: return "Collect the tea from the hob"
+    case .carrying:
+      if let guest = visitTea.guestID { return "Bring the tea to \(bungalowNeighbors.people[guest].name) in the front hall" }
+      return "Find a place to enjoy your tea"
+    case .served, .drunk: return "Wash the tea things at the kitchen sink"
+    }
+  }
+
   var canStyleAtHome: Bool {
     KavyaBungalow.isLayout(layout) && activeHomeAction == nil && homePerformance.clip == .idle &&
       !scene.driving && jumpHeight == 0 && crouch < 0.05 && squat < 0.05 && !input.crouch && !input.squat

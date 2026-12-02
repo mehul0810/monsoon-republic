@@ -29,6 +29,8 @@ Kavya sets aside worn bottoms for a toilet routine and removes her worn layers b
 
 Idris, Elena and Mahesh each walk their own route near the road. Approach a neighbor, face them and press **E** to talk. After three conversations with the same person, **I** invites them into the bungalow. Guests use the front entrance and later resume their walk.
 
+To host a guest, face them inside and press **B** to offer tea. The same key picks optional mint from the front planter, fills the kettle at the kitchen tap, and starts it at the hob. When the tea is ready, collect it and bring the tray back to your guest. Their reply depends on who is visiting and what you brewed. **Space** or **Esc** skips the welcome or handoff scene. To make a cup for yourself, start at the sink. Press **U** when “Put tea away” appears to cancel preparation, or clean up at the sink after drinking to start again.
+
 
 | Place | Activities |
 |---|---|

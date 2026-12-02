@@ -39,6 +39,11 @@ struct BungalowCharacterPerformance {
     begin(.reach, duration: Self.interactionClipDuration, door: nil)
   }
 
+  mutating func beginSip() {
+    // The existing hand-to-mouth cycle includes a tracked right palm.
+    begin(.eatFood, duration: 1.8, door: nil, clipDuration: 1.2)
+  }
+
   mutating func beginWashHands() {
     begin(.washHands, duration: 3, door: nil, clipDuration: 2.8)
   }

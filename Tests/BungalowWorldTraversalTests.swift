@@ -25,6 +25,70 @@ final class BungalowWorldTraversalTests: XCTestCase {
                       "blocked at \(session.scene.player.position), target \(target)", file: file, line: line)
   }
 
+  func testWalkThroughKitchenDoorToPrepareAndServeGuestTea() throws {
+    var neighbors = BungalowNeighbors()
+    let blockers = KavyaBungalow.layout.pedestrianObstacles + BungalowDoors().blockers
+    for _ in 0..<3 {
+      XCTAssertNotNil(neighbors.talk(0, player:[35,-10]))
+      for _ in 0..<41 { neighbors.advance(0.1, player:[38,-12], blockers:blockers) }
+    }
+    XCTAssertNotNil(neighbors.invite(0))
+    for _ in 0..<1200 where neighbors.people[0].visit != .visiting {
+      neighbors.advance(0.1, player:[38,-12], blockers:blockers)
+    }
+    XCTAssertEqual(neighbors.people[0].visit, .visiting)
+    var session = QuarterSession(KavyaBungalow.layout, phoneAvailable:false, experimentalPhysics:false)
+    session.bungalowNeighbors = neighbors
+    var input = controls()
+
+    func face(_ point: SIMD2<Float>) {
+      let delta = point - session.scene.player.position
+      session.yaw = atan2(delta.x,-delta.y)
+    }
+    func press(_ key: UInt16, _ label: String) throws {
+      XCTAssertTrue(input.prompts(in:session).contains { $0.key == key && $0.label == label },
+                    "Missing \(label) at \(session.scene.player.position)")
+      guard input.press(key,in:&session) else { return XCTFail("Could not press \(label)") }
+      input.release(key)
+      session.advance(StreetSimulation.fixedStep)
+    }
+
+    walk([50.72,-8.12],session:&session)
+    face(session.bungalowNeighbors.people[0].position)
+    try press(BungalowKeyControls.teaKey,"Offer tea")
+    XCTAssertEqual(session.visitTea.stage,.offered)
+    try press(49,"Skip scene")
+    walk([50.72,-5.80],session:&session)
+    walk([50,-4.40],session:&session)
+    face([51.2,-4.4])
+    let closeKey = try XCTUnwrap(input.prompts(in:session).first { $0.label == "Close kitchen door" }?.key)
+    try press(closeKey,"Close kitchen door")
+    for _ in 0..<45 { session.advance(StreetSimulation.fixedStep) }
+    XCTAssertEqual(session.bungalowDoors.progress(.kitchen),0,accuracy:0.001)
+    try press(closeKey,"Open kitchen door")
+    for _ in 0..<45 { session.advance(StreetSimulation.fixedStep) }
+    XCTAssertEqual(session.bungalowDoors.progress(.kitchen),1,accuracy:0.001)
+    walk([53,-4.4],session:&session)
+    walk([53.7,-5.70],session:&session)
+    face(BungalowActivities.Fixture.kitchenTap.point)
+    try press(BungalowKeyControls.teaKey,"Fill the kettle")
+    walk([53.35,-5.45],session:&session)
+    walk([53.35,-3.32],session:&session)
+    walk([54.70,-3.32],session:&session)
+    face(BungalowActivities.Fixture.cooktop.point)
+    try press(BungalowKeyControls.teaKey,"Brew tea")
+    for _ in 0..<425 { session.advance(StreetSimulation.fixedStep) }
+    try press(BungalowKeyControls.teaKey,"Collect brewed tea")
+    walk([53.35,-3.32],session:&session)
+    walk([53,-4.40],session:&session)
+    walk([50.72,-4.40],session:&session)
+    walk([50.72,-5.80],session:&session)
+    face(session.bungalowNeighbors.people[0].position)
+    try press(BungalowKeyControls.teaKey,"Serve tea")
+    XCTAssertEqual(session.visitTea.stage,.served)
+    XCTAssertEqual(session.visitShot?.kind,.serve(0))
+  }
+
   func testWalkFromFrontGardenToPublicPoolEntryAndSwim() {
     var session = QuarterSession(KavyaBungalow.layout, phoneAvailable: false, experimentalPhysics: false)
     walk([50,-5],session:&session)

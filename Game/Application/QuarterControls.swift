@@ -91,6 +91,8 @@ struct QuarterSession {
   var scene: SceneSnapshot
   var bungalowDoors = BungalowDoors()
   var bungalowNeighbors = BungalowNeighbors()
+  var visitShot: BungalowVisitShot?
+  private(set) var visitTea = BungalowVisitTea()
   private(set) var homePerformance = BungalowCharacterPerformance()
   var homeAppearance = BungalowAppearance()
   private(set) var hygiene: BungalowHygiene
@@ -775,6 +777,150 @@ struct QuarterSession {
     spokenLine = spoken
     eventTime = spoken ? 3.4 : 1.6
   }
+  enum VisitTeaCommand {
+    case mint, offer(Int), fill, brew, collect, serve(Int), drink, cleanup, cancel
+    var label: String {
+      switch self {
+      case .mint: "Pick garden mint"
+      case .offer: "Offer tea"
+      case .fill: "Fill the kettle"
+      case .brew: "Brew tea"
+      case .collect: "Collect brewed tea"
+      case .serve: "Serve tea"
+      case .drink: "Drink tea"
+      case .cleanup: "Clean up tea"
+      case .cancel: "Put tea away"
+      }
+    }
+  }
+
+  var visitTeaCommand: VisitTeaCommand? {
+    guard KavyaBungalow.isLayout(layout), physicsFailure == nil, !scene.driving, transfer == nil,
+          homeRoutine == nil, homeBasinApproach == nil, visitShot == nil, jumpHeight == 0,
+          crouch < 0.05, squat < 0.05, !input.crouch, !input.squat,
+          input.axes == .zero, input.turn == 0, !input.jump, !input.stretch,
+          simd_length_squared(lastWalkVelocity) < 0.04 else { return nil }
+    let player = scene.player.position
+    let forward = SIMD2<Float>(sin(yaw),-cos(yaw))
+    let blockers = layout.pedestrianObstacles + bungalowDoors.blockers
+    let guest = bungalowNeighbors.candidate(player:player,yaw:yaw,blockers:blockers)
+    let fixture = BungalowActivities.candidate(player:player,yaw:yaw,doors:bungalowDoors)
+    if visitTea.stage == .idle, let guest, bungalowNeighbors.people[guest].visit == .visiting { return .offer(guest) }
+    if (visitTea.stage == .idle || visitTea.stage == .offered) && !visitTea.mintCollected {
+      let delta = BungalowVisitTea.mintPosition-player
+      let distance = simd_length(delta)
+      if distance > 0.05 && distance <= 1.3 && simd_dot(delta,forward) > distance*0.52 &&
+         FollowCamera.clearDistance(from:player,toward:BungalowVisitTea.mintPosition,blockers:blockers,padding:0) >= distance - 0.001 {
+        return .mint
+      }
+    }
+    switch visitTea.stage {
+    case .idle:
+      if fixture == .kitchenTap { return .fill }
+    case .offered:
+      if fixture == .kitchenTap { return .fill }
+      return .cancel
+    case .filled:
+      if fixture == .cooktop { return bungalowActivities.cooking == .ready ? .brew : nil }
+      return .cancel
+    case .brewing: return .cancel
+    case .ready:
+      if fixture == .cooktop { return .collect }
+      return .cancel
+    case .carrying:
+      if let target = visitTea.guestID {
+        if guest == target, bungalowNeighbors.people[target].visit == .visiting { return .serve(target) }
+      } else { return .drink }
+      return .cancel
+    case .served, .drunk:
+      if fixture == .kitchenTap { return .cleanup }
+    }
+    return nil
+  }
+
+  private var teaOccupiesCooktop: Bool {
+    visitTea.stage == .brewing || visitTea.stage == .ready
+  }
+
+  var visitTeaPrompt: String? {
+    guard let command = visitTeaCommand else { return nil }
+    if case .cancel = command { return nil }
+    return command.label
+  }
+
+  var canPutTeaAway: Bool {
+    if case .cancel = visitTeaCommand { return true }
+    return false
+  }
+
+  @discardableResult mutating func putTeaAway() -> Bool {
+    guard canPutTeaAway else { return false }
+    if let guest = visitTea.guestID { bungalowNeighbors.releaseTeaGuest(guest) }
+    visitTea.reset()
+    message("Tea put away")
+    return true
+  }
+
+  @discardableResult mutating func performVisitTeaInteraction() -> Bool {
+    guard let command = visitTeaCommand else { return false }
+    var target: SIMD2<Float>?
+    switch command {
+    case .mint:
+      target = BungalowVisitTea.mintPosition
+      visitTea.collectMint()
+      homePerformance.beginReach()
+      message("Mint picked")
+    case .offer(let guest):
+      target = bungalowNeighbors.people[guest].position
+      guard bungalowNeighbors.holdForTea(guest,player:scene.player.position) else { return false }
+      visitTea.offer(to:guest)
+      message("\(bungalowNeighbors.people[guest].name): Tea sounds lovely.",spoken:true)
+      beginVisitShot(.welcome(guest))
+    case .fill:
+      target = BungalowActivities.Fixture.kitchenTap.point
+      visitTea.fill()
+      homePerformance.beginReach()
+      message("Kettle filled")
+    case .brew:
+      target = BungalowActivities.Fixture.cooktop.point
+      visitTea.brew()
+      homePerformance.beginReach()
+      message("Tea brewing")
+    case .collect:
+      target = BungalowActivities.Fixture.cooktop.point
+      visitTea.collect()
+      homePerformance.beginReach()
+      message("Tea ready to serve")
+    case .serve(let guest):
+      target = bungalowNeighbors.people[guest].position
+      guard let reply = bungalowNeighbors.receiveTea(guest,mint:visitTea.mintCollected,player:scene.player.position) else { return false }
+      visitTea.serve()
+      homePerformance.beginReach()
+      message(reply,spoken:true)
+      beginVisitShot(.serve(guest))
+    case .drink:
+      visitTea.drink()
+      homePerformance.beginSip()
+      message("Enjoyed your tea")
+    case .cleanup:
+      target = BungalowActivities.Fixture.kitchenTap.point
+      if let guest = visitTea.guestID { bungalowNeighbors.releaseTeaGuest(guest) }
+      visitTea.reset()
+      homePerformance.beginReach()
+      message("Tea things cleaned up")
+    case .cancel:
+      return false
+    }
+    if let target {
+      let delta = target - scene.player.position
+      if simd_length_squared(delta) > 0.0001 {
+        facing = atan2(delta.x,-delta.y)
+        scene.player.heading = facing
+      }
+    }
+    return true
+  }
+
   private var nearestReachablePuddle: Int? {
     guard KavyaBungalow.isLayout(layout), homeRoutine == nil, homeBasinApproach == nil,
           jumpHeight == 0, crouch < 0.05, squat < 0.05, !input.crouch, !input.squat else { return nil }
@@ -825,7 +971,7 @@ struct QuarterSession {
       let allowed = !scene.driving && transfer == nil && jumpHeight == 0 && homeBasinApproach == nil
         && crouch < 0.05 && squat < 0.05 && !input.crouch && !input.squat
         && (action != .eatFood || bungalowActivities.cooking == .cooked)
-        && (action != .cookFood || bungalowActivities.cooking == .ready)
+        && (action != .cookFood || (bungalowActivities.cooking == .ready && !teaOccupiesCooktop))
       let distance = simd_distance(scene.player.position, action.stance)
       let clear: Bool
       if action == .emergencyRelief {
@@ -1194,6 +1340,7 @@ struct QuarterSession {
       }
       if let fixture = BungalowActivities.candidate(player: player, yaw: yaw, doors: bungalowDoors),
          door.map({ simd_distance_squared(player, fixture.point) < simd_distance_squared(player, $0.threshold) }) ?? true {
+        if fixture == .cooktop && teaOccupiesCooktop { return .unavailable("") }
         guard let action = bungalowActivities.action(for: fixture) else { return .unavailable("") }
         return .bungalowFixture(fixture, action: action)
       }
@@ -1411,6 +1558,7 @@ struct QuarterSession {
   }
 
   private mutating func tick(_ dt: Float) {
+    advanceVisitShot(dt)
     defer { suppressPendingGlance = false }
     if input.reset {
       var keys = input
@@ -1515,6 +1663,12 @@ struct QuarterSession {
         }
     }
     if KavyaBungalow.isLayout(layout) {
+      switch visitTea.advance(dt) {
+      case .none: break
+      case .ready: message("Kettle ready · collect the tea")
+      case .releaseGuest(let index): bungalowNeighbors.releaseTeaGuest(index)
+      case .expired(let index): bungalowNeighbors.releaseTeaGuest(index); message("Tea visit ended · guest left")
+      }
       bungalowNeighbors.advance(dt,player:scene.player.position,blockers:layout.pedestrianObstacles + bungalowDoors.blockers)
     } else { advanceNeighbors(dt) }
     let jumpPressed = input.jump

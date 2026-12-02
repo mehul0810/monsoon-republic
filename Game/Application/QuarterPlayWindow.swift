@@ -57,10 +57,10 @@ final class QuarterPlayView: MTKView {
     homeKeys?.closePreview()
   }
   override func mouseMoved(with event: NSEvent) {
-    if captured { session.look(dx: Float(event.deltaX), dy: Float(event.deltaY)) }
+    if captured, session.visitShot == nil { session.look(dx: Float(event.deltaX), dy: Float(event.deltaY)) }
   }
   override func scrollWheel(with event: NSEvent) {
-    guard !replaysRoute, homeKeys?.preview == nil, window?.isKeyWindow == true else { return }
+    guard !replaysRoute, homeKeys?.preview == nil, session.visitShot == nil, window?.isKeyWindow == true else { return }
     session.zoom(Float(event.scrollingDeltaY) * (event.hasPreciseScrollingDeltas ? 0.12 : 1))
   }
   override func mouseDragged(with event: NSEvent) { mouseMoved(with: event) }
@@ -81,7 +81,10 @@ final class QuarterPlayView: MTKView {
     }
     if !replaysRoute { session.input.receive(event) }
   }
-  override func keyUp(with event: NSEvent) { session.input.receive(event) }
+  override func keyUp(with event: NSEvent) {
+    homeKeys?.release(event.keyCode)
+    session.input.receive(event)
+  }
   override func flagsChanged(with event: NSEvent) {
     session.input.receive(event)
   }
@@ -176,6 +179,8 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     view.addSubview(panel)
     summary.font = .systemFont(ofSize: 14, weight: .semibold)
     summary.textColor = .white
+    summary.maximumNumberOfLines = 2
+    summary.lineBreakMode = .byWordWrapping
     hint.font = .systemFont(ofSize: 12)
     hint.textColor = .white
     hint.lineBreakMode = .byWordWrapping
@@ -254,7 +259,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     if urgeReadout.stringValue != readout { urgeReadout.stringValue = readout }
     urgeReadout.isHidden = false
     urgeReadout.textColor = urgePercent >= 80 ? NSColor(calibratedRed:1,green:0.81,blue:0.55,alpha:1) : .white
-    contextKeys.show(prompts.map { .init(key:$0.keycap,text:$0.label,active:$0.key == 14) })
+    contextKeys.show(prompts.map { .init(key:$0.keycap,text:$0.label,active:$0.key == 14 || $0.command == .skipVisit) })
     let rows: [BungalowKeyHUD.Row]
     switch controls.preview {
     case .wardrobe:
@@ -270,12 +275,14 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         return .init(key:String(index + 1),text:expression.rawValue.capitalized,active:expression == session.homeAppearance.expression)
       } + [.init(key:"Esc",text:"Return to game")]
     case nil:
-      rows = controls.showsHelp ? [
+      rows = controls.showsHelp && session.visitShot == nil ? [
         .init(key:"E",text:"Nearby action or finish"),
         .init(key:"Q",text:"Alternate action"),
         .init(key:"G",text:"Door or fixture"),
         .init(key:"F",text:"Facial expressions"),
-        .init(key:"T",text:"Emergency relief at 80%"),
+        .init(key:"I",text:"Invite a familiar neighbor"),
+        .init(key:"B",text:"Gather mint, make or share tea"),
+        .init(key:"T",text:"Relieve bladder from 20%"),
         .init(key:"K",text:"Clean nearby wet spot"),
         .init(key:"H",text:"Hide controls")
       ] : []
@@ -457,7 +464,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     let homeEvent = KavyaBungalow.isLayout(s.layout) && s.eventTime > 0 && !s.event.isEmpty ? s.event : nil
     let routineStatus = s.activeHomeAction.map { $0.activityStatus + ($0 == .swim ? " · WASD swim" : "") }
     let text = s.physicsFailure != nil ? "Physics paused · R to restart"
-      : (homeEvent ?? routineStatus ?? boarding ?? spoken ?? phone ?? service ?? contextAction ?? fallback)
+      : (s.visitShot?.caption ?? homeEvent ?? routineStatus ?? boarding ?? spoken ?? phone ?? service ?? contextAction ?? fallback)
     if summary.stringValue != text { summary.stringValue = text }
     let landmark =
       s.layout.interiors[QuarterLandmarks.hospital]?.bounds.contains(
@@ -472,10 +479,13 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       + (view.captured ? " · Esc release" : " · Click street to look") + " · R reset"
     let observer = s.scene.controlledPose.position
     if !s.scene.driving { guidance?.update(at:observer) }
-    let routeHint = guidance?.hint(at:observer,driving:s.scene.driving) ?? ""
+    let routeHint = KavyaBungalow.isLayout(s.layout)
+      ? (s.visitShot == nil ? (s.teaObjective ?? "") : "")
+      : (guidance?.hint(at:observer,driving:s.scene.driving) ?? "")
     if directions.stringValue != routeHint { directions.stringValue = routeHint }
     directions.isHidden = routeHint.isEmpty
     let visibleHint = replay == nil ? controls + (KavyaBungalow.isLayout(s.layout) ? " · H controls" : " · M map") : "4K presentation replay · " + s.cityClock.display
+    hint.isHidden = s.visitShot != nil
     if hint.stringValue != visibleHint { hint.stringValue = visibleHint }
     guard slots.wait(timeout: .now()) == .success else { return }
     guard let drawable = nextDrawable(), let command = renderer.queue.makeCommandBuffer()

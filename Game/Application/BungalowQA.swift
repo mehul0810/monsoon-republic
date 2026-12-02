@@ -5,7 +5,7 @@ import simd
 
 /// Offscreen same-build inspection views; these do not replace a native playtest.
 enum BungalowQA {
-  enum Failure: Error { case gpu, blank(String), fixture(BungalowActivities.Fixture), character(String), hygiene(String) }
+  enum Failure: Error { case gpu, blank(String), fixture(BungalowActivities.Fixture), character(String), hygiene(String), visit(String) }
   struct FixtureView {
     let fixture: BungalowActivities.Fixture
     let name: String
@@ -46,6 +46,83 @@ enum BungalowQA {
     session.yaw = atan2(delta.x, -delta.y)
     session.facing = session.yaw
     session.scene.player.heading = session.yaw
+  }
+
+  /// Stage the approaches, then use the live HUD bindings, guest route, timers
+  /// and default cinematic camera for each moment of a complete visit.
+  private static func teaVisit(frame: (QuarterSession, String, QuarterViewpoint?) throws -> Void) throws {
+    var session = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
+    var keys = BungalowKeyControls(clips:[],layers:[],expressions:[])
+    func tick(_ count: Int) {
+      for _ in 0..<count { session.advance(StreetSimulation.fixedStep) }
+    }
+    func meet(_ offset: SIMD2<Float>) {
+      let guest = session.bungalowNeighbors.people[0]
+      session.scene.player.position = guest.position + offset
+      session.yaw = atan2(-offset.x,offset.y)
+      session.facing = session.yaw
+      session.scene.player.heading = session.yaw
+    }
+    func press(_ key: UInt16, _ label: String) throws {
+      guard keys.prompts(in:session).contains(where: { $0.key == key && $0.label == label }),
+            keys.press(key,in:&session) else { throw Failure.visit(label) }
+      keys.release(key)
+    }
+    for turn in 1...3 {
+      meet([0,-0.9])
+      try press(14,"Talk to Idris")
+      tick(1)
+      guard session.bungalowNeighbors.people[0].bond == turn else { throw Failure.visit("conversation") }
+      if turn < 3 { tick(250) }
+    }
+    meet([0,-0.9])
+    try press(BungalowKeyControls.inviteKey,"Invite Idris inside")
+    session.scene.player.position = [38,-12]
+    for _ in 0..<5000 where session.bungalowNeighbors.people[0].visit != .visiting { tick(1) }
+    guard session.visitShot == nil else { throw Failure.visit("remote camera") }
+    meet([0.12,1.05])
+    try press(BungalowKeyControls.teaKey,"Offer tea")
+    guard session.visitShot?.kind == .welcome(0), session.visitShotViewpoint() != nil else { throw Failure.visit("welcome camera") }
+    tick(24)
+    try frame(session,"tea-welcome",nil)
+    try press(49,"Skip scene")
+    guard session.visitShot == nil, session.visitTea.stage == .offered else { throw Failure.visit("skip") }
+    session.scene.player.position = [48,-11]
+    session.yaw = 0
+    try press(BungalowKeyControls.teaKey,"Pick garden mint")
+    face(.kitchenTap,from:[53.7,-5.70],in:&session)
+    try press(BungalowKeyControls.teaKey,"Fill the kettle")
+    tick(20)
+    try frame(session,"tea-fill",.init(eye:[53.27,1.53,-5.68],target:[53.7,1.05,-7.26]))
+    face(.cooktop,from:[54.70,-3.32],in:&session)
+    try press(BungalowKeyControls.teaKey,"Brew tea")
+    tick(425)
+    guard session.visitTea.stage == .ready else { throw Failure.visit("brew timer") }
+    try frame(session,"tea-ready",.init(eye:[54.1,1.52,-3.41],target:[55.15,1.15,-4.25]))
+    try press(BungalowKeyControls.teaKey,"Collect brewed tea")
+    meet([0.12,1.05])
+    try frame(session,"tea-tray",nil)
+    try press(BungalowKeyControls.teaKey,"Serve tea")
+    guard session.visitShot?.kind == .serve(0), session.visitShotViewpoint() != nil else { throw Failure.visit("serving camera") }
+    tick(18)
+    try frame(session,"tea-handoff",nil)
+    tick(90)
+    try frame(session,"tea-guest-reply",nil)
+    tick(100)
+    guard session.visitShot == nil, session.visitTea.stage == .served else { throw Failure.visit("return to play") }
+    face(.kitchenTap,from:[53.7,-5.70],in:&session)
+    try press(BungalowKeyControls.teaKey,"Clean up tea")
+    guard session.visitTea.stage == .idle, session.bungalowNeighbors.teaGuestID == nil else { throw Failure.visit("clean up") }
+    try press(BungalowKeyControls.teaKey,"Fill the kettle")
+    face(.cooktop,from:[54.70,-3.32],in:&session)
+    try press(BungalowKeyControls.teaKey,"Brew tea")
+    tick(425)
+    try press(BungalowKeyControls.teaKey,"Collect brewed tea")
+    session.scene.player.position = [53.8,-2.9]
+    try press(BungalowKeyControls.teaKey,"Drink tea")
+    tick(52)
+    guard session.visitTea.stage == .drunk, session.homePerformance.clip == .eatFood else { throw Failure.visit("sip") }
+    try frame(session,"tea-sip",.init(eye:[54.1,1.63,-4.16],target:[53.8,1.34,-2.9]))
   }
 
   static func run(renderer: QuarterPlayRenderer, export: SmokeFrameExport,
@@ -490,6 +567,7 @@ enum BungalowQA {
       }
     }
     try hygienePass()
+    try teaVisit { resident, name, camera in try frame(resident,name,view:camera) }
     var neighbor = QuarterSession(KavyaBungalow.layout,phoneAvailable:false,experimentalPhysics:false)
     let npc = neighbor.bungalowNeighbors.people[0]
     neighbor.scene.player.position = npc.position + [1,0]

@@ -61,6 +61,19 @@ final class BungalowKeyControlTests: XCTestCase {
     XCTAssertNil(player.session.activeHomeAction)
     try key(14,"e")
     XCTAssertEqual(player.session.activeHomeAction,.sitBed)
+
+    // Key events follow the same responder path as the running app.
+    try key(14,"e")
+    BungalowQA.face(.kitchenTap,from:[53.7,-5.70],in:&player.session)
+    try key(11,"b")
+    XCTAssertEqual(player.session.visitTea.stage,.filled)
+    try key(11,"b",repeatKey:true)
+    try key(11,"b",type:.keyUp)
+    try key(11,"b")
+    XCTAssertEqual(player.session.visitTea.stage,.filled)
+    try key(32,"u")
+    XCTAssertEqual(player.session.visitTea.stage,.idle)
+    XCTAssertTrue(window.firstResponder === player)
   }
 
   func testToiletThresholdAndCleanupUseGameKeys() {
