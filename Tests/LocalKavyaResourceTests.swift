@@ -16,7 +16,8 @@ final class LocalKavyaResourceTests: XCTestCase {
             ("kavya-photo", "greet"), ("kavya-photo", "phone"),
             ("kavya-photo-body-base", "rgba"), ("kavya-photo-body-normal", "rgba"),
             ("kavya-photo-body-roughness", "rgba"), ("kavya-photo-head-base", "rgba"),
-            ("kavya-photo-head-normal", "rgba"), ("kavya-photo-head-roughness", "rgba")
+            ("kavya-photo-head-normal", "rgba"), ("kavya-photo-head-roughness", "rgba"),
+            ("kavya-photo-skin-detail", "rgba")
         ]
         for (name, ext) in names {
             let file = directory.appendingPathComponent("\(name).\(ext)")

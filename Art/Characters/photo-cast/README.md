@@ -79,3 +79,13 @@ For a local development build, set `MONSOON_PHOTO_CAST=1` and
 directory holding the five compiled rig files to enable skeletal playback.
 The private packaging script accepts those two directories as optional third
 and fourth arguments. Each local playtest has its own application identifier.
+
+The local wardrobe material reads skin separately from eyes, teeth and clothing.
+Its legacy atlas encodes specular strength in the green channel of the skin
+tiles. The renderer decodes that value for the dielectric reflection and uses
+the skin material's roughness. The optional 256 × 256 linear RGBA8 file
+`kavya-photo-skin-detail.rgba` carries a repeating, neutral surface sample.
+R modulates luminance, G and B perturb the tangent normal, and A varies
+roughness. Each channel is centered on byte 128. A missing tile uses the
+ordinary skin maps. The photo cast survey includes matched 4K daylight and
+rain portraits for checking the material after packaging.

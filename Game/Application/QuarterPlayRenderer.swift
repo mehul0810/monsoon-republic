@@ -237,6 +237,7 @@ final class QuarterPlayRenderer {
   private let lookRig: QuarterLookRig
   private let bodyLegWeights: any MTLBuffer
   private let outfitLegWeights: any MTLBuffer
+  private let skinDetail: (any MTLTexture)?
   private let white: any MTLTexture
   private let cityMaterials: [QuarterStreetscape.Finish: MTLTexture]
   private let plaster: any MTLTexture
@@ -388,6 +389,13 @@ final class QuarterPlayRenderer {
     guard let sm = dev.makeTexture(descriptor: sd) else { throw QuarterDrawError.allocation }
     shadow = sm
     let localWardrobe = PhotoCastPreview.enabled && DistrictDecoration.localKavyaPack != nil
+    let detailName = "kavya-photo-skin-detail"
+    if localWardrobe, let directory = DistrictDecoration.localKavyaPack,
+       FileManager.default.fileExists(atPath: directory.appendingPathComponent(detailName + ".rgba").path) {
+      skinDetail = try texture(256, 256, DistrictDecoration.quarterRaster(detailName, size: 256), false)
+    } else {
+      skinDetail = nil
+    }
     typealias SurfaceMaps = [UInt16:(any MTLTexture, any MTLTexture, any MTLTexture)]
     var cachedPhotoMaps = [String:SurfaceMaps]()
     func vertexBuffer(_ vertices: [SceneMesh.Vertex]) throws -> any MTLBuffer {
@@ -446,6 +454,8 @@ final class QuarterPlayRenderer {
           default: break
           }
           if photo == "kavya-photo", localWardrobe {
+            if sub.material.rawValue == 0 { finish = 46 } // Local body atlas, including eyes and teeth.
+            if sub.material.rawValue == 1 { finish = 47 } // Local face atlas.
             if sub.material.rawValue == 2 { finish = 44 }
             if (3...5).contains(sub.material.rawValue) { finish = 45 }
           }
@@ -1173,6 +1183,7 @@ final class QuarterPlayRenderer {
       enc.setFragmentTexture(skyLight, index: 15)
       enc.setFragmentTexture(white,index:16)
       enc.setFragmentTexture(white,index:17)
+      enc.setFragmentTexture(skinDetail ?? white,index:18)
       reflectedFacades.withUnsafeBytes { data in
         enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
       }

@@ -797,14 +797,10 @@ enum QuarterMotionQA {
       full.usage = .renderTarget
       full.storageMode = .private
       guard let target = renderer.device.makeTexture(descriptor: full) else { throw Failure.gpu }
-      var detailTarget: (any MTLTexture)?
       func capture(_ state: QuarterSession, _ name: String, _ viewpoint: QuarterViewpoint?) throws {
-        if phoneSurvey && ["phone-screen", "phone-rain", "phone-night"].contains(name) {
-          if detailTarget == nil {
-            full.storageMode = .shared
-            detailTarget = renderer.device.makeTexture(descriptor: full)
-          }
-          guard let detailTarget else { throw Failure.gpu }
+        if ["phone-screen", "phone-rain", "phone-night", "kavya-face-daylight", "kavya-face-rain"].contains(name) {
+          full.storageMode = .shared
+          guard let detailTarget = renderer.device.makeTexture(descriptor: full) else { throw Failure.gpu }
           try render(state, name, timingTarget: detailTarget, observation: viewpoint)
           return
         }

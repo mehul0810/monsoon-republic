@@ -64,7 +64,8 @@ extension DistrictDecoration {
         "kavya-photo.look", "kavya-photo.greet", "kavya-photo.phone",
         "kavya-photo-body-base.rgba", "kavya-photo-body-normal.rgba",
         "kavya-photo-body-roughness.rgba", "kavya-photo-head-base.rgba",
-        "kavya-photo-head-normal.rgba", "kavya-photo-head-roughness.rgba"
+        "kavya-photo-head-normal.rgba", "kavya-photo-head-roughness.rgba",
+        "kavya-photo-skin-detail.rgba"
     ]
 
     public static func quarterResource(_ name: String, extension ext: String) throws -> URL {

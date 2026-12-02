@@ -626,7 +626,7 @@ float openingVisibility(float3 direction, float4 xy, float2 z) {
 // One representative point on a finite diffuser. Widen the highlight with
 // the emitter's angular size and preserve its integrated energy.
 float3 fixtureBRDF(float3 base, float metal, float rough, float3 n, float3 v,
-                   float3 l, float angularRadius) {
+                   float3 l, float angularRadius, float dielectricF0) {
     float nl = saturate(dot(n,l));
     float3 halfway = l+v;
     halfway *= rsqrt(max(.0001,dot(halfway,halfway)));
@@ -638,7 +638,7 @@ float3 fixtureBRDF(float3 base, float metal, float rough, float3 n, float3 v,
     float distribution = a2/(M_PI_F*d*d);
     float k = (rough+1.)*(rough+1.)*.125;
     float visibility = .25/((nl*(1.-k)+k)*(nv*(1.-k)+k));
-    float3 f0 = mix(float3(.04),base,metal);
+    float3 f0 = mix(float3(dielectricF0),base,metal);
     float3 fresnel = f0+(1.-f0)*pow(1.-saturate(dot(v,halfway)),5.);
     return nl*(base*(1.-metal)+fresnel*distribution*visibility);
 }
@@ -798,6 +798,23 @@ float3 phoneDisplay(float2 uv, float minute, float condition) {
     return background+ink*float3(.78,.87,.78);
 }
 
+// Local wardrobe atlas layout. The head is one skin tile. The body atlas also
+// contains the eyes, teeth and clothing, which retain their own finish.
+bool wardrobeSkin(int kind, float2 uv) {
+    return kind==47 || (kind==46 &&
+        ((uv.x<.75 && uv.y<.375) || (uv.x<.375 && uv.y>=.75)));
+}
+
+// The legacy atlas stores an inverted specular level in G with a different
+// bias for the face and body. Recover the scalar before the BRDF uses it.
+float wardrobeSkinF0(float packed, bool face) {
+    float bias=(face ? .57 : .65)+32./255.;
+    float specularLevel=saturate((bias-packed)/.32)*.745413;
+    constexpr float skinIOR=1.45;
+    constexpr float reflection=(skinIOR-1.)/(skinIOR+1.);
+    return 2.*specularLevel*reflection*reflection;
+}
+
 fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[buffer(1)]],
                              texture2d<float> albedo [[texture(0)]], depth2d<float> shadow [[texture(1)]],
                              texture2d<float> roughMap [[texture(2)]], texture2d<float> complexion [[texture(3)]],
@@ -815,6 +832,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                              texture2d<half> skyLight [[texture(15)]],
                              texture2d<float> castNormal [[texture(16)]],
                              texture2d<float> castRoughness [[texture(17)]],
+                             texture2d<float> skinDetail [[texture(18)]],
                              constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
@@ -824,6 +842,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(kind==43) return half4(half3(phoneDisplay(i.uv,u.phonePose.z,u.phonePose.w)),1.);
     if(kind==28 && distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
+    float dielectricF0=.04;
+    bool skinMaterial=wardrobeSkin(kind,i.uv);
     if(kind==33) {
         constexpr sampler rock(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(4));
         float4 scan=albedo.sample(rock,i.uv);
@@ -951,9 +971,38 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         if(strand.a<.45) discard_fragment();
         base*=strand.rgb;
         rough=.65;
-    } else if(kind==40 || kind==45) {
-        base*=albedo.sample(tile,i.uv).rgb;
-        rough=clamp(castRoughness.sample(tile,i.uv).g,.32,.9);
+    } else if(kind==40 || kind==45 || kind==46 || kind==47) {
+        constexpr sampler materialSampler(coord::normalized,address::repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
+        // Lift only local luminance detail lost to filtering. One coarser mip
+        // supplies the neighbourhood and the footprint fades the gain at distance.
+        float3 pigment;
+        float4 grain=0.;
+        if(skinMaterial) {
+            float3 fine = albedo.sample(materialSampler,i.uv).rgb;
+            float3 broad = albedo.sample(materialSampler,i.uv,bias(2.)).rgb;
+            constexpr float3 luminance=float3(.2126,.7152,.0722);
+            float contrast=dot(fine-broad,luminance)/max(.04,dot(broad,luminance));
+            float footprint=max(length(dfdx(i.uv)),length(dfdy(i.uv)))*albedo.get_width();
+            pigment=fine*(1.+clamp(contrast*.65,-.12,.12)*(1.-smoothstep(2.,6.,footprint)));
+            // A neutral, high-pass skin tile supplies close-up relief without
+            // importing the detail donor’s complexion. Mips average to zero.
+            if(skinDetail.get_width()>1) {
+                float2 grainUV=i.uv*(kind==47 ? 10. : 38.);
+                grain=skinDetail.sample(materialSampler,grainUV)*2.-(256./255.);
+                pigment*=1.+.13*grain.r;
+            }
+            // Reduce the red cast without changing the sampled luminance.
+            pigment=mix(float3(dot(pigment,luminance)),pigment,.85);
+        } else {
+            pigment=albedo.sample(tile,i.uv).rgb;
+        }
+        base*=pigment;
+        float packedRoughness=castRoughness.sample(tile,i.uv).g;
+        rough=clamp(packedRoughness,.32,.9);
+        if(skinMaterial) {
+            dielectricF0=wardrobeSkinF0(packedRoughness,kind==47);
+            rough=clamp(.504587+.07*grain.a,.36,.68);
+        }
         if(kind==45) {
             float wet=saturate(u.castClimate.z);
             base*=mix(1.,.57,wet);
@@ -972,7 +1021,9 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 float3 bitangent=(dy*ux.x-dx*uy.x)*sign(det);
                 if(dot(b,bitangent)<0.) b=-b;
                 float3 detail=castNormal.sample(tile,i.uv).xyz*2.-1.;
-                n=normalize(n*max(.35,detail.z)+.60*(t*detail.x+b*detail.y));
+                detail.xy+=grain.gb*.17;
+                float strength=skinMaterial ? 1.5 : .60;
+                n=normalize(n*max(.35,detail.z)+strength*(t*detail.x+b*detail.y));
             }
         }
     } else if(kind==39) {
@@ -1044,7 +1095,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         return half4(half3(quarterAerialPerspective(glazed,i.world,u)),1);
     }
     float ndl=max(dot(n,sun),0.), ndv=max(dot(n,v),.015),ndh=max(dot(n,h),0.),vdh=max(dot(v,h),0.);
-    float3 f0=mix(float3(.04),base,metal);
+    float3 f0=mix(float3(dielectricF0),base,metal);
     float3 f=f0+(1.-f0)*pow(1.-vdh,5.);
     float a=max(.06,rough*rough), a2=a*a;
     float ggx=a2/(3.14159*pow(1.+(a2-1.)*ndh*ndh,2.));
@@ -1153,7 +1204,16 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         amb *= ambientVisibility(i.position, u.ambientContact, contact);
     }
     float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*shopSun*(1.-.79*u.weather.x)*mix(float3(1.32,1.27,1.13),float3(.91,.48,.25),u.sunlight.w);
-    float3 grazingReflectance=terrain ? max(f0,float3(1.-rough)) : float3(1.);
+    if(skinMaterial) {
+        // Broaden the diffuse terminator on skin but keep specular response and
+        // visibility on the original normal. The squared divisor spreads the
+        // diffuse energy over the wider lobe and lowers its head-on peak.
+        constexpr float wrap=.27;
+        float wrapped=max(0.,(dot(n,sun)+wrap)/((1.+wrap)*(1.+wrap)));
+        float3 sunlight=mix(float3(1.32,1.27,1.13),float3(.91,.48,.25),u.sunlight.w);
+        rgb+=base*.8*(wrapped-ndl)*shade*shopSun*(1.-.79*u.weather.x)*sunlight;
+    }
+    float3 grazingReflectance=(terrain || skinMaterial) ? max(f0,float3(1.-rough)) : float3(1.);
     if(kind==36 || kind==37) {
         // Opaque shell and locks share one response. Infer the strand axis
         // from each mesh's actual UV flow. Bound degenerate projections at
@@ -1234,7 +1294,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float3 l = offset*rsqrt(d2);
         float falloff = 1.-smoothstep(45.,88.,d2);
         float3 warm = float3(1.,.85,.68)*falloff;
-        rgb += warm*(fixtureBRDF(base,metal,rough,n,v,l,.18*rsqrt(d2))*
+        rgb += warm*(fixtureBRDF(base,metal,rough,n,v,l,.18*rsqrt(d2),dielectricF0)*
                      (7.5*smoothstep(-.10,.28,l.y)/(1.+d2)) + base*(1.-metal)*(.19/(1.+.11*d2)));
     }
     if (teaWeight > 0.) {
@@ -1246,7 +1306,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float3 l = d*rsqrt(d2);
         float illuminance = teaWeight * smoothstep(-.08,.40,l.y) * 5.2 / (1.+d2);
         float3 lampColor = float3(1.,.80,.60);
-        rgb += fixtureBRDF(base,metal,rough,n,v,l,.13*rsqrt(d2))*lampColor*illuminance;
+        rgb += fixtureBRDF(base,metal,rough,n,v,l,.13*rsqrt(d2),dielectricF0)*lampColor*illuminance;
         // Broad indirect fill from the lit floor and painted walls. This also
         // keeps the ceiling around the hood visible while its top stays opaque.
         float bounce = .24*teaWeight/(1.+.43*d2);

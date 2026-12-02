@@ -18,6 +18,9 @@ if [[ $# -ge 3 ]]; then
             parts+=("-$region-$channel.rgba")
         done
     done
+    if [[ -e "$local_pack/kavya-photo-skin-detail.rgba" || -L "$local_pack/kavya-photo-skin-detail.rgba" ]]; then
+        parts+=("-skin-detail.rgba")
+    fi
     files=()
     for part in "${parts[@]}"; do
         case "$part" in

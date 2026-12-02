@@ -21,6 +21,13 @@ enum PhotoCastSurvey {
       return QuarterViewpoint(eye: [eye.x, y + 0.04, eye.y],
                               target: [pose.position.x, y, pose.position.y])
     }
+    func faceView(_ pose: Pose) -> QuarterViewpoint {
+      let side = SIMD2(-pose.forward.y, pose.forward.x)
+      let target = pose.position
+      let eye = target + pose.forward * 0.49 + side * 0.13
+      let y = QuarterSession.floor(at: target) + 1.52
+      return QuarterViewpoint(eye: [eye.x, y + 0.015, eye.y], target: [target.x, y, target.y])
+    }
     func tick(_ s: inout QuarterSession, count: Int) {
       for _ in 0..<count { s.advance(StreetSimulation.fixedStep) }
     }
@@ -33,9 +40,11 @@ enum PhotoCastSurvey {
     tick(&kavya, count: 25)
     let dry = kavya
     try sample(dry, "kavya-dry", view(dry.scene.player, height: 0.96))
+    try sample(dry, "kavya-face-daylight", faceView(dry.scene.player))
     kavya.weather.advance(43)
     tick(&kavya, count: 720)
     let wet = kavya
+    try sample(wet, "kavya-face-rain", faceView(wet.scene.player))
     var controlled = wet
     controlled.kavyaClimate = CastClimate(windFrom: wet.kavyaClimate, moistureFrom: dry.kavyaClimate)
     try sample(controlled, "kavya-rain-dry-cloth", view(wet.scene.player, height: 0.96))
