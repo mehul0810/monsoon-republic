@@ -46,6 +46,19 @@ final class BungalowSocialTests: XCTestCase {
     return BungalowSocialSave(url: directory.appendingPathComponent("relationships.json"))
   }
 
+  func testPhotoCastPreviewUsesAnIsolatedRelationshipSaveDirectory() {
+    let support = FileManager.default.temporaryDirectory.appendingPathComponent("monsoon-save-isolation", isDirectory: true)
+    let stable = BungalowSocialSave.playerFile(in: support, photoCastPreview: false)
+    let preview = BungalowSocialSave.playerFile(in: support, photoCastPreview: true)
+
+    XCTAssertEqual(stable.deletingLastPathComponent().lastPathComponent, "Monsoon Republic")
+    XCTAssertEqual(preview.deletingLastPathComponent().lastPathComponent, "Monsoon Republic Photo Cast Preview")
+    XCTAssertNotEqual(stable, preview)
+    XCTAssertTrue(PhotoCastPreview.isEnabled(environment: ["MONSOON_PHOTO_CAST":"1"], bundled: false))
+    XCTAssertFalse(PhotoCastPreview.isEnabled(environment: ["MONSOON_PHOTO_CAST":"0"], bundled: true))
+    XCTAssertTrue(PhotoCastPreview.isEnabled(environment: [:], bundled: true))
+  }
+
   @MainActor
   func testNativeConversationKeyTargetsOnlyTheFocusedNeighbor() throws {
     _ = NSApplication.shared

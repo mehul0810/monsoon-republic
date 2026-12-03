@@ -5,8 +5,12 @@ import MonsoonWorld
 import simd
 
 enum PhotoCastPreview {
-  static let enabled = ProcessInfo.processInfo.environment["MONSOON_PHOTO_CAST"].map { $0 == "1" }
-    ?? (Bundle.main.object(forInfoDictionaryKey:"MonsoonPhotoCast") as? Bool == true)
+  static func isEnabled(environment: [String:String], bundled: Bool) -> Bool {
+    environment["MONSOON_PHOTO_CAST"].map { $0 == "1" } ?? bundled
+  }
+
+  static let enabled = isEnabled(environment: ProcessInfo.processInfo.environment,
+                                 bundled: Bundle.main.object(forInfoDictionaryKey:"MonsoonPhotoCast") as? Bool == true)
 
   private static let teaAwning: Bounds? = {
     guard let mesh = try? DistrictDecoration.roomAwning(),

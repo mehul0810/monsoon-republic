@@ -18,8 +18,14 @@ struct BungalowSocialSave {
   let url: URL
 
   static var playerFile: URL? {
-    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-      .appendingPathComponent("Monsoon Republic", isDirectory: true)
+    guard let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+    else { return nil }
+    return playerFile(in: directory, photoCastPreview: PhotoCastPreview.enabled)
+  }
+
+  static func playerFile(in applicationSupport: URL, photoCastPreview: Bool) -> URL {
+    let appDirectory = photoCastPreview ? "Monsoon Republic Photo Cast Preview" : "Monsoon Republic"
+    return applicationSupport.appendingPathComponent(appDirectory, isDirectory: true)
       .appendingPathComponent("bungalow-relationships.json")
   }
 
