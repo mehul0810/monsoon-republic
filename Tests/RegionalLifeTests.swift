@@ -32,6 +32,7 @@ final class RegionalLifeTests:XCTestCase {
       let mid = person.scheduled(depart + half - 0.65)
       XCTAssertEqual(mid.position, endpoint)
       XCTAssertGreaterThan(mid.pace, 0.40)
+      XCTAssertEqual(mid.turn, 1, accuracy: 0.001)
       var previous = person.scheduled(arrive + 0.02)
       var rotation: Float = 0
       for frame in 1...Int((person.dwell + 0.2) / dt) {
@@ -43,6 +44,22 @@ final class RegionalLifeTests:XCTestCase {
       }
       XCTAssertEqual(rotation, .pi, accuracy: 0.01)
     }
+  }
+
+  func testPhotoCastSurveyMotionUsesBoundedClipInputsWithoutMovingResident() throws {
+    let person = RegionalResident.roster[0]
+    var life = RegionalLife()
+    _ = life.tick(1/60, time: 2, observer: person.start + [0,-4], onFoot: true, blockers: [])
+    let before = try XCTUnwrap(life.local.first(where: { $0.index == 0 })?.pose)
+    XCTAssertTrue(life.setPhotoCastSurveyMotion(index: 0, speed: 2.2, turn: 0, cycle: 0.25))
+    let jog = try XCTUnwrap(life.local.first(where: { $0.index == 0 })?.pose)
+    XCTAssertEqual(jog.position, before.position)
+    XCTAssertEqual(jog.heading, before.heading)
+    XCTAssertEqual(jog.pace, 1)
+    XCTAssertEqual(simd_length(jog.velocity), 2.2, accuracy: 0.001)
+    XCTAssertEqual(jog.cycle, 0.25)
+    XCTAssertFalse(life.setPhotoCastSurveyMotion(index: 0, speed: 4.3, turn: 0, cycle: 0.25))
+    XCTAssertEqual(life.local.first(where: { $0.index == 0 })?.pose.velocity, jog.velocity)
   }
 
   func testWalkCyclesTrackTravelAndGreetingTurnsStayContinuous() {

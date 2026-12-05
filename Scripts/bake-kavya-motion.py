@@ -150,7 +150,7 @@ def body_weights(scene, body, vertices, triangle_budget=3000):
 
 
 def bake(scene, body, vertices, body_count, floor, destination, shop_resident=False, pedestrian=False,
-         accessory_bones=None, body_triangles=None, photo_rig=None, photo_skin=None, photo_center=(0,0), photo_walk_only=False, pose_callback=None, regional_extended=False):
+         accessory_bones=None, body_triangles=None, photo_rig=None, photo_skin=None, photo_center=(0,0), photo_walk_only=False, pose_callback=None, regional_extended=False, photo_regional=False):
     rig = photo_rig if photo_rig is not None else body.parent
     skin = photo_skin if photo_skin is not None else body_weights(
         scene, body, vertices[:body_count], 1150 if pedestrian else 2450 if shop_resident else 3000)
@@ -348,7 +348,7 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
         fast = mode in ('run', 'sprint')
         bend = mode in ('low','creep','squat','tuck')
         amp = {'idle':0,'walk':.55,'run':.74,'sprint':.92,'low':0,'creep':.32,
-               'pour':0,'welcome':0,'squat':0,'tuck':0,'latch':0,'land':0}[mode]
+               'pour':0,'welcome':0,'squat':0,'tuck':0,'latch':0,'land':0,'turn':0}[mode]
         a = math.sin(phase)
         angles = {'lumbar':(.30 if bend else (.13 if fast else .025))+.013*math.cos(phase),
                   'chest':-.07 if bend else .012*math.sin(phase),
@@ -367,6 +367,10 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
                 wrist_swing = sign * math.cos(clock - 1.04)
                 shoulder = {'walk':.30, 'run':.52, 'sprint':.68, 'creep':.23}[mode]
                 elbow = {'walk':-.34, 'run':-.76, 'sprint':-.98, 'creep':-.47}[mode]
+                if photo_regional and mode in ('run', 'sprint'):
+                    # Keep the faster upper-body swing inside the loose fitted shirt.
+                    shoulder *= .62 if mode == 'sprint' else .78
+                    elbow *= .78 if mode == 'sprint' else .88
                 follow = {'walk':.11, 'run':.17, 'sprint':.21, 'creep':.14}[mode]
                 angles['collar'+suffix] = .045 * arm_swing
                 angles['upper_arm'+suffix] = (-.18 if bend else 0) + shoulder * arm_swing
@@ -393,6 +397,14 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
         if mode == 'land':
             angles.update({'lumbar':.20, 'chest':-.04, 'neck':-.11,
                            'upper_arm.L':-.24, 'upper_arm.R':-.24})
+        if mode == 'turn':
+            # Counter-rotate the torso and head through an in-place direction
+            # change while leaving the original feet planted at the root.
+            follow = math.sin(phase)
+            angles['lumbar'] = .035 * follow
+            angles['chest'] = -.035 * follow
+            angles['neck'] = .018 * follow
+            angles['head'] = .12 * follow
         if mode == 'welcome':
             angles.update({'upper_arm.R':-.52,'forearm.R':-.91,'neck':.16,'head':.11})
         if mode == 'pour':
@@ -404,6 +416,11 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
         for i,b in enumerate(bones):
             pivot=bind[i].translation
             local=Matrix.Translation(pivot) @ Matrix.Rotation(angles.get(b.name,0),4,'X') @ Matrix.Translation(-pivot)
+            if mode == 'turn':
+                side_yaw = {'pelvis':.10,'lumbar':.045,'chest':-.18,'neck':-.06,'head':.10,
+                            'upper_arm.L':.025,'upper_arm.R':-.025}.get(b.name,0.) * math.sin(phase)
+                if side_yaw:
+                    local = local @ Matrix.Translation(pivot) @ Matrix.Rotation(side_yaw,4,'Y') @ Matrix.Translation(-pivot)
             # Dev's doorway gait was fitted before the pavement walk's counter-rotation.
             if not shop_resident and mode in ('walk','run','sprint') and b.name in ('pelvis','chest'):
                 counter = -math.cos(phase) if use_gait else a
@@ -470,6 +487,8 @@ def bake(scene, body, vertices, body_count, floor, destination, shop_resident=Fa
         modes=['idle','walk']
     if regional_extended:
         modes=['idle','walk','seat','welcome','run','sprint']
+    if photo_regional:
+        modes=['idle','walk','turn','welcome','run','sprint']
     samples=12
     grip_samples = {}
     contact_frames = array.array('h')

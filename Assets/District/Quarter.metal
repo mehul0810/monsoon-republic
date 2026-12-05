@@ -207,6 +207,10 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
             stride+=(faster-stride)*run;
         }
         pose+=(stride-pose)*u.motion.y;
+        if(u.neighborPosture.x>0.)
+            pose+=(poseSample(poses,id,count,2,u.phase.y)-pose)*clamp(u.neighborPosture.x,0.,1.);
+        if(u.neighborPosture.w>0.)
+            pose+=(poseSample(poses,id,count,3,0)-pose)*clamp(u.neighborPosture.w,0.,1.);
         if(u.interaction.w<1.5) {
             pose+=(poseSample(poses,id,count,2,0)-pose)*u.motion.w;
             pose+=(poseSample(poses,id,count,3,u.phase.x)-pose)*u.motion.z;

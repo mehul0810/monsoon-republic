@@ -28,7 +28,10 @@ raised hems. They share the actor's skin weights.
 
 Kavya uses the game's twelve pose groups, including terrain-aware locomotion,
 crouch and squat, jump and landing, tea-service reach, and driver transitions.
-Idris uses idle and walk on his scheduled harbour route. Kavya's seated grip
+Idris uses idle, walk, in-place turn, greeting, run, and sprint poses. His
+scheduled harbour route blends the turn and greeting back into locomotion.
+The run and sprint clips use a reduced upper-body swing to keep the loose shirt
+within the skirt-edge deformation regression. Kavya's seated grip
 follows the elliptical rim across each palm. Her fingers curl around the rim and
 her thumbs press from the opposite side across twelve steering samples.
 An accepted greeting raises Kavya's right hand. Idris answers with his own

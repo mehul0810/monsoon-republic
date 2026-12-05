@@ -19,7 +19,7 @@ struct RegionalResident {
   // approximately 0.98 times eye height across these seven actor meshes.
   var walkCycleDistance: Float { 0.98 * eyeHeight }
 
-  struct Pose { var position:SIMD2<Float>;var heading,pace,cycle:Float; var velocity = SIMD2<Float>.zero }
+  struct Pose { var position:SIMD2<Float>;var heading,pace,cycle:Float; var turn:Float=0; var velocity = SIMD2<Float>.zero }
   func scheduled(_ seconds: Float) -> Pose {
     let path = end - start
     let distance = simd_length(path)
@@ -56,7 +56,8 @@ struct RegionalResident {
     let step = sin(.pi * turn)
     return Pose(position: outbound ? end : start,
                 heading: heading + (outbound ? 1 : -1) * .pi * eased,
-                pace: 0.46 * step * step, cycle: distance / walkCycleDistance + turn)
+                pace: 0.46 * step * step, cycle: distance / walkCycleDistance + turn,
+                turn: step * step)
   }
 }
 
@@ -69,6 +70,21 @@ struct RegionalLife {
   private(set) var local: [Local] = []
   private(set) var encounters=Array(repeating:Encounter(),count:RegionalResident.roster.count)
   var eligible: Int?
+
+  /// QA-only pose input for capturing the source-derived regional animation tiers.
+  /// This changes one in-memory preview pose and never advances the actor route.
+  @discardableResult mutating func setPhotoCastSurveyMotion(index: Int, speed: Float,
+                                                             turn: Float, cycle: Float) -> Bool {
+    guard speed.isFinite, (0...4.2).contains(speed), turn.isFinite, (0...1).contains(turn),
+          cycle.isFinite, cycle >= 0, let item = local.firstIndex(where: { $0.index == index }) else { return false }
+    var pose = local[item].pose
+    pose.pace = speed > 0 ? 1 : 0
+    pose.velocity = SIMD2(sin(pose.heading), -cos(pose.heading)) * speed
+    pose.turn = turn
+    pose.cycle = cycle
+    local[item].pose = pose
+    return true
+  }
   mutating func tick(_ dt:Float, time:Float, observer:SIMD2<Float>, onFoot:Bool, blockers:[Bounds]) -> String? {
     local.removeAll(keepingCapacity:true)
     eligible=nil

@@ -711,7 +711,7 @@ final class QuarterPlayRenderer {
       let name = "idris-photo"
       let mesh = try DistrictDecoration.authoredMesh(name)
       photoIdris = try WalkingMesh(parts:draws(mesh,photo:name),
-                                 poses:readPoses(name,count:mesh.vertices.count,clips:2),count:mesh.vertices.count)
+                                 poses:readPoses(name,count:mesh.vertices.count,clips:6),count:mesh.vertices.count)
       photoIdrisGreeting = try greetingSkin(name,count:mesh.vertices.count)
     } else {
       photoIdris = nil
@@ -1764,11 +1764,14 @@ final class QuarterPlayRenderer {
         enc.setVertexBuffer(mesh.poses,offset:0,index:2)
         let cycle = experimental == nil ? actor.pose.cycle : actor.pose.cycle * (RegionalResident.roster[actor.index].walkCycleDistance / (1.22 * 0.86))
         var climate = experimental == nil ? V4.zero : s.idrisClimate.uniforms
+        var regionalPosture = V4.zero
         if let greeting = photoIdrisGreeting, experimental != nil {
           enc.setVertexBuffer(greeting,offset:0,index:6)
-          climate.w = s.idrisGreetingWeight
+          climate.w = 0
+          regionalPosture = V4(actor.pose.turn, simd_length(actor.pose.velocity), 1, s.idrisGreetingWeight)
         }
-        draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,cycle),climate:climate)
+        draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,cycle),climate:climate,
+             neighborPosture:regionalPosture)
         enc.setVertexBuffer(bodyLegWeights,offset:0,index:6)
       }
       if !KavyaBungalow.isLayout(layout) {

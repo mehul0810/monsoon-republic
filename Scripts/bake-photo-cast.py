@@ -41,4 +41,5 @@ for actor in ('Kavya','Idris'):
     # Full on-foot repertoire uses the existing grounded solve. The supplied
     # seated pose is a study. Its wheel fit must be evaluated in the car.
     bake(scene, None, positions, len(positions), floor, folder/(base+'.poses'),
-         photo_rig=rig, photo_skin=weights, photo_center=center, photo_walk_only=actor == 'Idris')
+         photo_rig=rig, photo_skin=weights, photo_center=center, photo_walk_only=actor == 'Idris',
+         regional_extended=actor == 'Idris', photo_regional=actor == 'Idris')

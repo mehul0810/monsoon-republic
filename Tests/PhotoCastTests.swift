@@ -14,7 +14,7 @@ final class PhotoCastTests: XCTestCase {
       let file = try Data(contentsOf: DistrictDecoration.quarterResource(actor, extension: "poses"))
       let samples = 12, frameBytes = count * 12
       XCTAssertEqual(file.prefix(4), Data("KVP1".utf8))
-      let clipCount = actor == "kavya-photo" ? 12 : 2
+      let clipCount = actor == "kavya-photo" ? 12 : 6
       guard file.count == 16 + frameBytes * samples * clipCount else {
         XCTFail("Unexpected pose bank size for \(actor)")
         continue
@@ -59,12 +59,13 @@ final class PhotoCastTests: XCTestCase {
       let indices = mesh.indices[shirt.indexRange].map(Int.init)
       let poses = try Data(contentsOf: DistrictDecoration.quarterResource(actor, extension: "poses"))
       let count = mesh.vertices.count
-      let clips = actor == "kavya-photo" ? 12 : 2
+      let clips = actor == "kavya-photo" ? 12 : 6
       guard poses.count == 16 + clips * 12 * count * 12 else {
         XCTFail("Malformed pose bank for \(actor)")
         continue
       }
-      for clip in (clips == 2 ? [1] : [1, 2, 5, 10]) {
+      let checkedClips = actor == "kavya-photo" ? [1, 2, 5, 10] : [1, 2, 3, 4, 5]
+      for clip in checkedClips {
         var maximum: Float = 0
         for frame in 0..<12 {
           let start = 16 + (clip * 12 + frame) * count * 12
@@ -89,6 +90,36 @@ final class PhotoCastTests: XCTestCase {
         XCTAssertLessThan(maximum, 0.065, "\(actor) clip \(clip)")
       }
     }
+  }
+
+  func testIdrisRegionalPoseBankAddsDistinctTurnGreetingRunAndSprintClips() throws {
+    let mesh = try DistrictDecoration.authoredMesh("idris-photo")
+    let data = try Data(contentsOf: DistrictDecoration.quarterResource("idris-photo", extension: "poses"))
+    let count = mesh.vertices.count, samples = 12, clips = 6, stride = count * 12
+    XCTAssertEqual(data.prefix(4), Data("KVP1".utf8))
+    XCTAssertEqual(data.count, 16 + clips * samples * stride)
+
+    func displacement(clip: Int, sample: Int, otherClip: Int = 0, otherSample: Int = 0) -> Float {
+      let first = 16 + (clip * samples + sample) * stride
+      let second = 16 + (otherClip * samples + otherSample) * stride
+      return data.withUnsafeBytes { bytes in
+        (0..<count).reduce(Float.zero) { maximum, vertex in
+          func point(_ start: Int) -> SIMD3<Float> {
+            let x = Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: start + vertex * 12, as: Int16.self))
+            let y = Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: start + vertex * 12 + 2, as: Int16.self))
+            let z = Int16(littleEndian: bytes.loadUnaligned(fromByteOffset: start + vertex * 12 + 4, as: Int16.self))
+            return SIMD3(Float(x),Float(y),Float(z)) * 0.001
+          }
+          return max(maximum, simd_distance(point(first),point(second)))
+        }
+      }
+    }
+    XCTAssertGreaterThan(displacement(clip: 2, sample: 3), 0.025, "In-place turn should counter-rotate the body")
+    XCTAssertGreaterThan(displacement(clip: 3, sample: 0), 0.08, "Welcome pose should raise the greeting arm")
+    XCTAssertGreaterThan(displacement(clip: 4, sample: 3, otherClip: 1, otherSample: 3), 0.035,
+                         "Run pose should differ from walk")
+    XCTAssertGreaterThan(displacement(clip: 5, sample: 3, otherClip: 4, otherSample: 3), 0.025,
+                         "Sprint pose should differ from run")
   }
 
   func testApparentWindTrailsTheMovingActorAndSettlesAtRest() {

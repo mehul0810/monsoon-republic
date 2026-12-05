@@ -103,6 +103,20 @@ enum PhotoCastSurvey {
       view(Pose(position: actor.pose.position, heading: actor.pose.heading), height: 1.02)
     }
     try sample(harbour, "idris-walk-dry", idrisView(idris))
+    let idrisPoses: [(String, Float, Float, Float)] = [
+      ("idris-jog-dry", 2.2, 0, 0.20),
+      ("idris-sprint-dry", 4.2, 0, 0.34),
+      ("idris-turn-dry", 0, 1, 0.25)
+    ]
+    for (name, speed, turn, cycle) in idrisPoses {
+      var candidate = harbour
+      guard candidate.regionalLife.setPhotoCastSurveyMotion(index: 0, speed: speed,
+        turn: turn, cycle: cycle),
+        let actor = candidate.regionalLife.local.first(where: { $0.index == 0 }) else {
+        throw QuarterMotionQA.Failure.route
+      }
+      try sample(candidate, name, idrisView(actor))
+    }
 
     // The player approaches and greets the actual scheduled harbour worker.
     // A fixed viewpoint makes successive frames comparable during the gesture.
