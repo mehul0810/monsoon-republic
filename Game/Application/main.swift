@@ -18,12 +18,13 @@ do {
 }
 let isQuarter: Bool
 switch arguments {
-case .play, .fullWorld, .bungalowFrames, .meetIdris, .presentationReplay, .benchmark, .districtFrames, .regionalSurvey, .spatialComparison, .windowSmoke: isQuarter = true
+case .play, .fullWorld, .varsha250m, .bungalowFrames, .meetIdris, .presentationReplay, .benchmark, .districtFrames, .regionalSurvey, .spatialComparison, .windowSmoke: isQuarter = true
 default: isQuarter = false
 }
 let layout = switch arguments {
 case .windowSmoke: try DistrictLayout.loadQuarterFixture()
 case .play, .bungalowFrames: KavyaBungalow.layout
+case .varsha250m: try DistrictLayout.loadQuarterFixture()
 default: try isQuarter ? DistrictLayout.loadRegion() : DistrictLayout.loadBootstrap()
 }
 let pointLight = DistrictLayout.bootstrapPointLight(in: layout)
@@ -131,7 +132,7 @@ case .windowSmoke(let intervalsURL):
         print("Monsoon Republic window smoke failed: \(error). Use an unlocked Mac desktop session.")
         exit(1)
     }
-case .play, .fullWorld, .meetIdris, .presentationReplay:
+case .play, .fullWorld, .varsha250m, .meetIdris, .presentationReplay:
     let objectiveLayout = try KavyaBungalow.isLayout(layout) ? DistrictLayout.loadBootstrap() : layout
     guard let room = objectiveLayout.interiors[DistrictLayout.bootstrapRoomIndex] else {
         print("The bootstrap district is missing its objective room.")
@@ -144,6 +145,8 @@ case .play, .fullWorld, .meetIdris, .presentationReplay:
         case .play(let intervalsURL):
             QuarterPlayWindow.run(renderer: renderer, layout: layout, room: room, output: intervalsURL)
         case .fullWorld:
+            QuarterPlayWindow.run(renderer: renderer, layout: layout, room: room, output: nil)
+        case .varsha250m:
             QuarterPlayWindow.run(renderer: renderer, layout: layout, room: room, output: nil)
         case .meetIdris:
             let session = try IdrisPlaytestStart.session(layout)
