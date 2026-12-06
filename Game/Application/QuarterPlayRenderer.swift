@@ -30,7 +30,8 @@ struct PlayUniform {
     carLamps = V4.zero, clipPlane = V4(0, 0, 0, 1), roadReflection = V4.zero, ambientContact = V4.zero, bedrock = V4.zero,
     teaMinimum = V4.zero, teaMaximum = V4.zero, roomLight = V4.zero, roomBounds = V4.zero, homeWindow = V4.zero, homeOpening = V4.zero, castClimate = V4.zero,
     shopBounds = V4.zero, shopDoor = V4.zero, shopCanopy = V4.zero, shopHeight = V4.zero,
-    phonePose = V4.zero, skeletal = V4.zero, bungalowLighting = V4(repeating: -1), garmentDynamics = V4.zero, faceOverlay = V4.zero, garmentGrip = V4.zero, neighborMotion = V4.zero, neighborPosture = V4.zero
+    phonePose = V4.zero, skeletal = V4.zero, bungalowLighting = V4(repeating: -1), garmentDynamics = V4.zero, faceOverlay = V4.zero, garmentGrip = V4.zero, neighborMotion = V4.zero, neighborPosture = V4.zero,
+    photoCastPosture = V4.zero
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -1363,7 +1364,7 @@ final class QuarterPlayRenderer {
         phone: V4 = .zero, skeletal: Bool = false, homeBlend: Float? = nil,
         neighborExpression: (value: Float, eyeHeight: Float)? = nil, garmentDynamics: V4 = .zero, garmentGrip: V4 = .zero,
         face: (blend: Float, strength: Float)? = nil, gait: (blend: Float, weight: Float)? = nil,
-        neighborMotion: V4 = .zero, neighborPosture: V4 = .zero
+        neighborMotion: V4 = .zero, neighborPosture: V4 = .zero, photoCastPosture: V4 = .zero
       ) {
         var material = uniforms
         if residentPose {
@@ -1386,6 +1387,7 @@ final class QuarterPlayRenderer {
         material.garmentGrip = garmentGrip
         material.neighborMotion = neighborMotion
         material.neighborPosture = neighborPosture
+        material.photoCastPosture = photoCastPosture
         material.faceOverlay = gait.map { [2,$0.blend,$0.weight,0] }
           ?? face.map { [1,$0.blend,$0.strength,0] } ?? .zero
         material.castClimate = climate
@@ -1764,14 +1766,15 @@ final class QuarterPlayRenderer {
         enc.setVertexBuffer(mesh.poses,offset:0,index:2)
         let cycle = experimental == nil ? actor.pose.cycle : actor.pose.cycle * (RegionalResident.roster[actor.index].walkCycleDistance / (1.22 * 0.86))
         var climate = experimental == nil ? V4.zero : s.idrisClimate.uniforms
-        var regionalPosture = V4.zero
+        var regionalPhotoPosture = V4.zero
         if let greeting = photoIdrisGreeting, experimental != nil {
           enc.setVertexBuffer(greeting,offset:0,index:6)
           climate.w = 0
-          regionalPosture = V4(actor.pose.turn, simd_length(actor.pose.velocity), 1, s.idrisGreetingWeight)
+          regionalPhotoPosture = PhotoCastPosture(turn: actor.pose.turn,
+            speed: simd_length(actor.pose.velocity), greeting: s.idrisGreetingWeight).uniform
         }
         draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,cycle),climate:climate,
-             neighborPosture:regionalPosture)
+             photoCastPosture:regionalPhotoPosture)
         enc.setVertexBuffer(bodyLegWeights,offset:0,index:6)
       }
       if !KavyaBungalow.isLayout(layout) {

@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct SkeletalInfluence { ushort4 joints; float4 weights; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
@@ -48,6 +48,13 @@ float3x2 poseSample(device const PackedPose *poses,uint id,int count,int clip,fl
     p*=.001;
     float3 n=mix(float3(a.norm),float3(b.norm),f)/32767.;
     return float3x2(float2(p.x,n.x),float2(p.y,n.y),float2(p.z,n.z));
+}
+float2 regionalRunSprintBlend(Uniforms u) {
+    bool photoCast = u.photoCastPosture.z > 0.5;
+    bool neighbor = !photoCast && u.neighborPosture.z > 0.5;
+    if (u.interaction.w <= 1.5 || !(photoCast || neighbor)) return float2(0.);
+    float speed = photoCast ? u.photoCastPosture.y : u.neighborPosture.y;
+    return float2(smoothstep(1.15, 2.2, speed), smoothstep(2.2, 4.2, speed));
 }
 float2 yawPlane(float2 p, float angle) {
     float c = cos(angle), s = sin(angle);
@@ -199,18 +206,17 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         int count=int(u.phase.z);
         float3x2 pose=poseSample(poses,id,count,0,u.phase.x);
         float3x2 stride=poseSample(poses,id,count,1,u.phase.y);
-        if(u.interaction.w>1.5 && u.neighborPosture.z>0.5) {
-            float run=smoothstep(1.15,2.2,u.neighborPosture.y);
-            float sprint=smoothstep(2.2,4.2,u.neighborPosture.y);
+        float2 regionalBlend = regionalRunSprintBlend(u);
+        if(regionalBlend.x>0.) {
             float3x2 faster=poseSample(poses,id,count,4,u.phase.y);
-            faster+=(poseSample(poses,id,count,5,u.phase.y)-faster)*sprint;
-            stride+=(faster-stride)*run;
+            faster+=(poseSample(poses,id,count,5,u.phase.y)-faster)*regionalBlend.y;
+            stride+=(faster-stride)*regionalBlend.x;
         }
         pose+=(stride-pose)*u.motion.y;
-        if(u.neighborPosture.x>0.)
-            pose+=(poseSample(poses,id,count,2,u.phase.y)-pose)*clamp(u.neighborPosture.x,0.,1.);
-        if(u.neighborPosture.w>0.)
-            pose+=(poseSample(poses,id,count,3,0)-pose)*clamp(u.neighborPosture.w,0.,1.);
+        if(u.photoCastPosture.x>0.)
+            pose+=(poseSample(poses,id,count,2,u.phase.y)-pose)*clamp(u.photoCastPosture.x,0.,1.);
+        if(u.photoCastPosture.w>0.)
+            pose+=(poseSample(poses,id,count,3,0)-pose)*clamp(u.photoCastPosture.w,0.,1.);
         if(u.interaction.w<1.5) {
             pose+=(poseSample(poses,id,count,2,0)-pose)*u.motion.w;
             pose+=(poseSample(poses,id,count,3,u.phase.x)-pose)*u.motion.z;

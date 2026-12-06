@@ -7,6 +7,54 @@ import XCTest
 import simd
 
 final class QuarterGaitSamplingTests: XCTestCase {
+  func testRegionalRunSprintBlendPreservesNeighborAndPhotoCastSpeedChannels() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
+    let url = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
+    let probe = """
+    kernel void probeRegionalRunSprint(constant Uniforms &uniforms [[buffer(0)]],
+                                       device float2 *output [[buffer(1)]]) {
+        output[0] = regionalRunSprintBlend(uniforms);
+    }
+    """
+    let library = try device.makeLibrary(source: String(contentsOf: url, encoding: .utf8) + "\n" + probe, options: nil)
+    let pipeline = try device.makeComputePipelineState(function: XCTUnwrap(library.makeFunction(name: "probeRegionalRunSprint")))
+    let queue = try XCTUnwrap(device.makeCommandQueue())
+
+    func sample(_ uniforms: PlayUniform) throws -> SIMD2<Float> {
+      var uniforms = uniforms
+      let output = try XCTUnwrap(device.makeBuffer(length: MemoryLayout<SIMD2<Float>>.stride,
+                                                    options: .storageModeShared))
+      let command = try XCTUnwrap(queue.makeCommandBuffer())
+      let encoder = try XCTUnwrap(command.makeComputeCommandEncoder())
+      encoder.setComputePipelineState(pipeline)
+      encoder.setBytes(&uniforms, length: MemoryLayout<PlayUniform>.stride, index: 0)
+      encoder.setBuffer(output, offset: 0, index: 1)
+      encoder.dispatchThreads(MTLSize(width: 1, height: 1, depth: 1),
+                              threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1))
+      encoder.endEncoding()
+      command.commit()
+      command.waitUntilCompleted()
+      XCTAssertEqual(command.status, .completed, "\(String(describing: command.error))")
+      return output.contents().assumingMemoryBound(to: SIMD2<Float>.self).pointee
+    }
+
+    var neighbor = PlayUniform()
+    neighbor.interaction.w = 2
+    neighbor.neighborPosture = [1, 3, 1, 1]
+    let neighborBlend = try sample(neighbor)
+    XCTAssertEqual(neighborBlend.x, 1, accuracy: 0.0001)
+    XCTAssertEqual(neighborBlend.y, 0.352, accuracy: 0.001)
+
+    var photoCast = PlayUniform()
+    photoCast.interaction.w = 2
+    photoCast.neighborPosture = [1, 0, 1, 1]
+    photoCast.photoCastPosture = PhotoCastPosture(turn: 0, speed: 3, greeting: 0).uniform
+    XCTAssertEqual(try sample(photoCast), neighborBlend)
+
+    neighbor.interaction.w = 1
+    XCTAssertEqual(try sample(neighbor), .zero)
+  }
+
   func testLookMovesTheFaceInFourDirectionsAroundTheAnimatedNeck() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
     let url = try DistrictDecoration.quarterResource("Quarter", extension: "metal")

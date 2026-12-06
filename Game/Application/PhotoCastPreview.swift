@@ -9,8 +9,14 @@ enum PhotoCastPreview {
     environment["MONSOON_PHOTO_CAST"].map { $0 == "1" } ?? bundled
   }
 
-  static let enabled = isEnabled(environment: ProcessInfo.processInfo.environment,
-                                 bundled: Bundle.main.object(forInfoDictionaryKey:"MonsoonPhotoCast") as? Bool == true)
+  static func isolatesPlayerSaves(environment: [String:String], bundled: Bool) -> Bool {
+    bundled || environment["MONSOON_PHOTO_CAST"] == "1"
+  }
+
+  private static let processEnvironment = ProcessInfo.processInfo.environment
+  private static let bundled = Bundle.main.object(forInfoDictionaryKey:"MonsoonPhotoCast") as? Bool == true
+  static let enabled = isEnabled(environment: processEnvironment, bundled: bundled)
+  static let isolatesPlayerSaves = isolatesPlayerSaves(environment: processEnvironment, bundled: bundled)
 
   private static let teaAwning: Bounds? = {
     guard let mesh = try? DistrictDecoration.roomAwning(),
@@ -60,4 +66,20 @@ struct CastClimate {
   }
 
   var uniforms: SIMD4<Float> { [wind.x,wind.y,moisture,0] }
+}
+
+/// Private regional clip controls use their own uniform block so household
+/// posture values can never select photo-cast turns or greetings.
+struct PhotoCastPosture {
+  var turn: Float
+  var speed: Float
+  var greeting: Float
+
+  var uniform: SIMD4<Float> {
+    func bounded(_ value: Float, maximum: Float) -> Float {
+      value.isFinite ? min(maximum, max(0, value)) : 0
+    }
+    return [bounded(turn, maximum: 1), bounded(speed, maximum: 4.2), 1,
+            bounded(greeting, maximum: 1)]
+  }
 }

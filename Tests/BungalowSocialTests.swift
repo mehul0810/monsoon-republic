@@ -48,8 +48,8 @@ final class BungalowSocialTests: XCTestCase {
 
   func testPhotoCastPreviewUsesAnIsolatedRelationshipSaveDirectory() {
     let support = FileManager.default.temporaryDirectory.appendingPathComponent("monsoon-save-isolation", isDirectory: true)
-    let stable = BungalowSocialSave.playerFile(in: support, photoCastPreview: false)
-    let preview = BungalowSocialSave.playerFile(in: support, photoCastPreview: true)
+    let stable = BungalowSocialSave.playerFile(in: support, isolatedPreview: false)
+    let preview = BungalowSocialSave.playerFile(in: support, isolatedPreview: true)
 
     XCTAssertEqual(stable.deletingLastPathComponent().lastPathComponent, "Monsoon Republic")
     XCTAssertEqual(preview.deletingLastPathComponent().lastPathComponent, "Monsoon Republic Photo Cast Preview")
@@ -57,6 +57,16 @@ final class BungalowSocialTests: XCTestCase {
     XCTAssertTrue(PhotoCastPreview.isEnabled(environment: ["MONSOON_PHOTO_CAST":"1"], bundled: false))
     XCTAssertFalse(PhotoCastPreview.isEnabled(environment: ["MONSOON_PHOTO_CAST":"0"], bundled: true))
     XCTAssertTrue(PhotoCastPreview.isEnabled(environment: [:], bundled: true))
+    XCTAssertFalse(PhotoCastPreview.isolatesPlayerSaves(environment: [:], bundled: false))
+    XCTAssertTrue(PhotoCastPreview.isolatesPlayerSaves(environment: ["MONSOON_PHOTO_CAST":"1"], bundled: false))
+    XCTAssertTrue(PhotoCastPreview.isolatesPlayerSaves(environment: ["MONSOON_PHOTO_CAST":"0"], bundled: true))
+  }
+
+  func testPhotoCastPostureUsesBoundedDedicatedUniformValues() {
+    XCTAssertEqual(PhotoCastPosture(turn: 0.4, speed: 2.6, greeting: 0.75).uniform,
+                   SIMD4<Float>(0.4, 2.6, 1, 0.75))
+    XCTAssertEqual(PhotoCastPosture(turn: .infinity, speed: -3, greeting: 3).uniform,
+                   SIMD4<Float>(0, 0, 1, 1))
   }
 
   @MainActor
