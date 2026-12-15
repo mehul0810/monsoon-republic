@@ -7,7 +7,12 @@ final class GameArgumentsTests: XCTestCase {
         let route = "--varsha-quarter-250m"
         XCTAssertEqual(try GameArguments.parse([route]), .varsha250m)
         XCTAssertEqual(try GameArguments.parse([route, "--output-dir", "frames"]),
-                       .districtFrames(outputDirectory: "frames", study: .varshaRoute))
+                       .varshaCapture("frames", .ordinary))
+        XCTAssertEqual(try GameArguments.parse([route, "--output-dir", "a", "--save-replay"]), .varshaCapture("a", .save))
+        XCTAssertEqual(try GameArguments.parse([route, "--output-dir", "b", "--resume-replay", "a"]),
+                       .varshaCapture("b", .resume("a")))
+        XCTAssertThrowsError(try GameArguments.parse([route, "--output-dir", "b", "--resume-replay"]))
+        XCTAssertThrowsError(try GameArguments.parse([route, "--output-dir", "b", "--resume-replay", ""]))
         for bad in [[route, "--output-dir"], [route, "--output-dir", ""], [route, "--output-dir", "frames", "extra"]] {
             XCTAssertThrowsError(try GameArguments.parse(bad))
         }

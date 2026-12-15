@@ -8,6 +8,7 @@ enum GameArguments: Equatable {
     case meetIdris
     case fullWorld
     case varsha250m
+    case varshaCapture(String, VarshaCaptureMode)
     case bungalowFrames(outputDirectory: String, fullResolution: Bool = false)
     case presentationReplay(intervalsURL: URL, visitDev: Bool = false)
     case windowSmoke(intervalsURL: URL?)
@@ -20,15 +21,18 @@ enum GameArguments: Equatable {
     case districtFrames(outputDirectory: String, study: DistrictFrameStudy = .district)
     case materialQA(outputDirectory: String)
 
-    static let usage = "Usage: monsoon-republic [--bungalow-frames --output-dir NEW_DIRECTORY | --bungalow-4k --output-dir NEW_DIRECTORY | --full-world | --varsha-quarter-250m [--output-dir NEW_DIRECTORY] | --meet-idris | --record-presentation NEW_FILE | --replay-presentation-4k NEW_FILE [--visit-dev] | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT [--profile-render-passes] | --compare-spatial-4k [--output-dir NEW_DIRECTORY] | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--trace | --coverage] [--output-dir NEW_DIRECTORY] | --regional-survey --output-dir NEW_DIRECTORY [--capture-pass-motion] | --district-frames --output-dir NEW_DIRECTORY | --locomotion-frames --output-dir NEW_DIRECTORY | --hand-motion-frames --output-dir NEW_DIRECTORY | --material-qa --output-dir NEW_DIRECTORY]"
+    static let usage = "Usage: monsoon-republic [--bungalow-frames --output-dir NEW_DIRECTORY | --bungalow-4k --output-dir NEW_DIRECTORY | --full-world | --varsha-quarter-250m [--output-dir NEW_DIRECTORY [--save-replay | --resume-replay SOURCE]] | --meet-idris | --record-presentation NEW_FILE | --replay-presentation-4k NEW_FILE [--visit-dev] | --window-smoke [--record-presentation NEW_FILE] | --smoke [--output-dir NEW_DIRECTORY] | --benchmark-offscreen WIDTH HEIGHT [--profile-render-passes] | --compare-spatial-4k [--output-dir NEW_DIRECTORY] | --doorway-qa [--output-dir NEW_DIRECTORY] | --camera-matrix [--trace | --coverage] [--output-dir NEW_DIRECTORY] | --regional-survey --output-dir NEW_DIRECTORY [--capture-pass-motion] | --district-frames --output-dir NEW_DIRECTORY | --locomotion-frames --output-dir NEW_DIRECTORY | --hand-motion-frames --output-dir NEW_DIRECTORY | --material-qa --output-dir NEW_DIRECTORY]"
 
     static func parse(_ args: [String]) throws -> GameArguments {
         switch args {
         case []: return .play(intervalsURL: nil)
         case ["--full-world"]: return .fullWorld
         case ["--varsha-quarter-250m"]: return .varsha250m
-        case let a where a.count == 3 && a[0] == "--varsha-quarter-250m" && a[1] == "--output-dir" && !a[2].isEmpty:
-            return .districtFrames(outputDirectory: a[2], study: .varshaRoute)
+        case let a where a.count >= 3 && a[0] == "--varsha-quarter-250m" && a[1] == "--output-dir" && !a[2].isEmpty:
+            if a.count == 3 { return .varshaCapture(a[2], .ordinary) }
+            if a.count == 4 && a[3] == "--save-replay" { return .varshaCapture(a[2], .save) }
+            if a.count == 5 && a[3] == "--resume-replay" && !a[4].isEmpty { return .varshaCapture(a[2], .resume(a[4])) }
+            throw ArgumentError.usage
         case let a where a.count == 3 && a[0] == "--bungalow-frames" && a[1] == "--output-dir" && !a[2].isEmpty:
             return .bungalowFrames(outputDirectory:a[2])
         case let a where a.count == 3 && a[0] == "--bungalow-4k" && a[1] == "--output-dir" && !a[2].isEmpty:

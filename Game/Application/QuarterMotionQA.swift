@@ -685,7 +685,7 @@ enum QuarterMotionQA {
   static func run(
     renderer: QuarterPlayRenderer, layout: StreetLayout, width: Int, height: Int,
     export: SmokeFrameExport?, profileRenderPasses: Bool = false, study: DistrictFrameStudy = .district,
-    regionalSurvey: Bool = false, capturePassMotion: Bool = false
+    regionalSurvey: Bool = false, capturePassMotion: Bool = false, replayMode: VarshaCaptureMode = .ordinary
   ) throws {
     let d = MTLTextureDescriptor.texture2DDescriptor(
       pixelFormat: .bgra8Unorm_srgb, width: width, height: height, mipmapped: false)
@@ -764,7 +764,9 @@ enum QuarterMotionQA {
       }
     }
     if study == .varshaRoute {
-      guard export != nil else { throw Failure.image }
+      guard let export else { throw Failure.image }
+      var bookmark = try VarshaCapture(replayMode, export: export)
+      var rendered = 0
       var remaining: Set<String> = [
         "shop-oblique", "threshold", "pour", "chai-ready", "seated", "drive", "exit", "restart"
       ]
@@ -777,10 +779,14 @@ enum QuarterMotionQA {
         }
       }) { state, name in
         guard let name, remaining.remove(name) != nil else { return }
-        try render(state, name)
+        guard let previous else { throw Failure.route }
+        if try bookmark.shouldRender(name, scene: state.scene, stage: previous) {
+          try render(state, name)
+          rendered += 1
+        }
       }
-      guard remaining.isEmpty, stages.isEmpty else { throw Failure.route }
-      print("Varsha 250 m: shop, chai, drive, exit and restart passed at eight checkpoints.")
+      guard remaining.isEmpty, stages.isEmpty, bookmark.pending == nil else { throw Failure.route }
+      print("Varsha 250 m: visited eight checkpoints, rendered \(rendered) views and restarted.")
       return
     }
     if study == .hands {

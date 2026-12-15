@@ -266,6 +266,31 @@ The three bootstrap smoke images exercise a separate renderer. Existing director
 must be refused without overwriting files. Retry in a new directory.
 These checks do not measure window presentation, input latency or frame pacing.
 
+### Resuming a Varsha capture
+
+Append `--save-replay` to the Varsha output command to store bookmarks at
+the finished tea and after leaving the vehicle. The capture folder is
+created exclusively. Resume with a different, new output folder.
+
+```sh
+.build/release/monsoon-republic --varsha-quarter-250m --output-dir original --save-replay
+.build/release/monsoon-republic --varsha-quarter-250m --output-dir continued --resume-replay original
+MR_REPEAT_VARSHA=1 swift test -j 2 --filter VarshaCaptureTests
+```
+
+This is input replay for the fixed capture route. The prefix runs again
+without drawing. Capture resumes at the saved point only if the exact
+player coordinates and objective agree. A damaged newest generation can
+fall back to the older checksum-valid bookmark. A valid checksum with the
+wrong schema or a divergent state fails closed. A bookmark is saved before
+its frame, so a failed export may be retried starting with that frame.
+Only the store generations are transactional. Player saves are untouched.
+
+The default 16 MiB allowance is for the estimated offscreen targets and
+readback. It excludes the rest of the renderer. The repeated test uses a
+5 MiB injected limit to exercise 640 × 360 before returning to 1024 × 576.
+Neither size constitutes display or hardware tier qualification.
+
 ### Reviewing fixture lighting
 
 The renderer and material probes use `QuarterShader.makeLibrary` to compile

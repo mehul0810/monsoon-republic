@@ -18,13 +18,13 @@ do {
 }
 let isQuarter: Bool
 switch arguments {
-case .play, .fullWorld, .varsha250m, .bungalowFrames, .meetIdris, .presentationReplay, .benchmark, .districtFrames, .regionalSurvey, .spatialComparison, .windowSmoke: isQuarter = true
+case .play, .fullWorld, .varsha250m, .varshaCapture, .bungalowFrames, .meetIdris, .presentationReplay, .benchmark, .districtFrames, .regionalSurvey, .spatialComparison, .windowSmoke: isQuarter = true
 default: isQuarter = false
 }
 let layout = switch arguments {
 case .windowSmoke: try DistrictLayout.loadQuarterFixture()
 case .play, .bungalowFrames: KavyaBungalow.layout
-case .varsha250m, .districtFrames(_, .varshaRoute): try DistrictLayout.loadQuarterFixture()
+case .varsha250m, .varshaCapture: try DistrictLayout.loadQuarterFixture()
 default: try isQuarter ? DistrictLayout.loadRegion() : DistrictLayout.loadBootstrap()
 }
 let pointLight = DistrictLayout.bootstrapPointLight(in: layout)
@@ -45,6 +45,20 @@ case .bungalowFrames(let path, let fullResolution):
         try BungalowQA.run(renderer:renderer,export:SmokeFrameExport(path:path),fullResolution:fullResolution)
     } catch {
         FileHandle.standardError.write(Data("Bungalow capture failed: \(error)\n".utf8))
+        exit(1)
+    }
+case .varshaCapture(let path, let mode):
+    do {
+        guard let appearance else { throw QuarterAppearance.Failure.invalidMaterial }
+        let export = try SmokeFrameExport(path: path)
+        try VarshaCaptureHost().run(make: {
+            try QuarterPlayRenderer(layout: layout, art: decoration, appearance: appearance, occluders: cameraOccluders)
+        }) { renderer, width, height in
+            try QuarterMotionQA.run(renderer: renderer, layout: layout, width: width, height: height,
+                                    export: export, study: .varshaRoute, replayMode: mode)
+        }
+    } catch {
+        FileHandle.standardError.write(Data("Varsha replay failed: \(error)\n".utf8))
         exit(1)
     }
 case .regionalSurvey(let path, _), .districtFrames(let path, _):
