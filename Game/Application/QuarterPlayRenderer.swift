@@ -45,6 +45,7 @@ struct PlayUniform {
   var teaTracksA = identity, teaTracksB = identity
   var teaTrackBounds = V4.zero
   var refinement = V4.zero
+  var regionalWindow = V4.zero
   var districtStudy = V4.zero
   var living = V4.zero, trafficA = V4.zero, trafficB = V4.zero
 }
@@ -376,6 +377,7 @@ final class QuarterPlayRenderer {
   private var activeSectors = RegionalGroundWindow<[PlayDraw]>()
   private var sectorAnchor: SIMD2<Int>?
   private var regionalDraws: [PlayDraw] = []
+  private var landmarkCasters: [PlayDraw] = []
   private var ridgeDraws: [PlayDraw] = []
   var regionalBudget: (sectors: Int, bytes: Int, rocks: Int, rockTextureBytes: Int) {
     let rocks = outcrop?.budget
@@ -1013,7 +1015,10 @@ final class QuarterPlayRenderer {
       guard bungalowPhotoPlane != nil else { throw QuarterDrawError.allocation }
     }
     if layout.footprint.contains(PatilWindow.center) { patilBlind = try upload(PatilWindow.blindMesh) }
-    if layout.footprint == RegionalAtlas.bounds { ridgeDraws = try upload(.regionalHorizon()) }
+    if layout.footprint == RegionalAtlas.bounds {
+      ridgeDraws = try upload(RegionalAtlas.rebuilt ? .regionalBackdrop() : .regionalHorizon())
+      landmarkCasters = ridgeDraws.filter { $0.surface.z != Float(QuarterStreetscape.Finish.distantLand.rawValue) }
+    }
   }
 
   /// Capture the game render with no desktop content or HUD included.
@@ -1327,6 +1332,11 @@ final class QuarterPlayRenderer {
     let target = view.target
     let eye = view.eye
     var u = PlayUniform()
+    if RegionalAtlas.rebuilt, let anchor = sectorAnchor {
+      let lo = RegionalAtlas.Sector(anchor.x-2,anchor.y-2).lower
+      let hi = RegionalAtlas.Sector(anchor.x+3,anchor.y+3).lower
+      u.regionalWindow = [lo.x,lo.y,hi.x,hi.y]
+    }
     let windowNearby = !patilBlind.isEmpty && simd_distance_squared(s.scene.controlledPose.position,PatilWindow.center) < 34*34
     let blindDrop = 0.08+(PatilWindow.top-PatilWindow.bottom-0.08)*s.blindPosition
     if windowNearby {
@@ -1622,6 +1632,7 @@ final class QuarterPlayRenderer {
       enc.setVertexBuffer(bodyLegWeights, offset: 0, index: 4)
       enc.setDepthStencilState(depthState)
       if !depthOnly { draw(ridgeDraws, identity, 0) }
+      else if RegionalAtlas.rebuilt { draw(landmarkCasters, identity, 0) }
       draw(regionalDraws, identity, 0)
       for vehicle in parkedVehicles where activeSectors.payload(vehicle.sector) != nil {
         draw(vehicle.body, vehicle.transform, 0)

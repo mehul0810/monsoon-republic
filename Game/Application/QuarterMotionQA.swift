@@ -1034,6 +1034,24 @@ enum QuarterMotionQA {
       full.storageMode = .private
       guard let fullResolution = renderer.device.makeTexture(descriptor: full) else { throw Failure.gpu }
       try RegionalSurvey.overview(export)
+      if environment["MR_REGIONAL_VIEWS"] == "1" {
+        // Diagnostic cameras use the same streaming window as the nearby actor.
+        // Keep their GPU times out of the existing 38-view traversal.
+        let views: [(String,V3,V3)] = [
+          ("fort",[-2190,260,-1280],[-2390,160,-1465]),
+          ("farms",[-268,216,-1330],[-402,60,-1550]),
+          ("mole",[2206,6.6,439],[2244,1.7,529]),
+          ("tidal",[-2020,325,615],[-2080,0,-52]),
+          ("ridge",[1290,1720,-1860],[1650,640,-2690]),
+          ("bay",[932,207,724],[760,0,332])
+        ]
+        for (name,eye,target) in views {
+          var probe = QuarterSession(layout)
+          probe.scene.player.position = [eye.x,eye.z]
+          try render(probe,"region-"+name,recordTiming:false,
+                     observation:QuarterViewpoint(eye:eye,target:target))
+        }
+      }
       let passCapture: ((QuarterSession,Int) throws -> Void)? = capturePassMotion ? { state, frame in
         try render(state, String(format: "pass-motion-%04d", frame), recordTiming: false)
       } : nil

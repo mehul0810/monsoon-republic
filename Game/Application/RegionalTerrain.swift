@@ -106,7 +106,7 @@ extension QuarterStreetscape {
         if RegionalAtlas.bank(center) < 8 {
           func water(_ v: QuarterVertex) -> V3 { [v.p.x,RegionalAtlas.waterLevel([v.p.x,v.p.z]),v.p.z] }
           let port = (1660...2450).contains(center.x) && center.y > 400
-          quad(water(a),water(b),water(c),water(d),port ? .harbourWater : .window,
+          quad(water(a),water(b),water(c),water(d),(port || RegionalAtlas.rebuilt) ? .harbourWater : .window,
                port ? [0.044,0.129,0.122] : [0.075,0.29,0.29])
         }
       }

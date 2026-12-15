@@ -1067,3 +1067,51 @@ Compare both PNG and WAV files across repeats. Keep the same GPU limit.
 
 The current gates cover offscreen SDR replay. Check actual presentation,
 speaker playback and interactive frame pacing separately.
+
+### Benchmarks 32–35 · Coast, valley and high range
+
+Use the exact SwiftPM pin. To explore the 6 × 4 km region with its new
+terrain, run the following from the game root.
+
+```sh
+swift build -j 2 -c release --disable-automatic-resolution
+MR_REGIONAL_RELIEF=1 .build/release/monsoon-republic --full-world
+```
+
+Omit the flag to restore the original atlas. The flag selects one landscape
+for the process. The regional survey uses the same atlas and renderer as play.
+It seeds a harbour start and exercises the existing controller and encounters.
+No save migration or replacement of the separate Varsha fixture is involved.
+
+```sh
+root=$(mktemp -d)
+for variant in control study repeat; do
+  mode=1
+  if [ "$variant" = control ]; then mode=0; fi
+  MR_REGIONAL_RELIEF="$mode" MR_REGIONAL_VIEWS=1 \
+    .build/release/monsoon-republic --regional-survey --output-dir "$root/$variant"
+done
+diff -qr "$root/study" "$root/repeat"
+MR_REGIONAL_RELIEF=1 swift test -j 2 --filter 'Regional|TravelMap|Sagar'
+```
+
+* 32. Inspect the western summit, central depression and Kesar ridges.
+  The game authors signed relief in metres around the five existing stops.
+  The noise and falloff functions come from AEGIS. The reference is an
+  oblique concept painting, so this layout is an interpretation.
+* 33. Compare the two crescent bays and widening tidal channels. Confirm
+  both road crossings, rail approach and level berth still work. The water
+  follows the existing height function. There is no hydrodynamic simulation.
+* 34. Check the world-anchored fields and shore, then traverse a sector edge.
+  The fixed backdrop uses 40 m fans with 10 m sector rims. Keep it within
+  400,000 vertices, with at most 25 detailed ground sectors. The backdrop
+  approximates distant land and water. It omits distant street furniture.
+* 35. Check the fort, three farm clusters, detached mole, lantern and two
+  boats. Allow 100,000 additional landmark vertices. The buildings have
+  exterior collision and no interiors. The boats are static scenery.
+
+The six region-* camera studies are separate from the controller route and
+the regional-survey relief diagram. Require repeatable exports, unchanged
+baseline images with the flag off and a median below 33.33 ms over the
+38 timed 1024 × 576 offscreen views on the development M1 Max. Check display
+cadence and continuous travel separately before making performance claims.

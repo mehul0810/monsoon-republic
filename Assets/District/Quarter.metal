@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds, refinement, districtStudy, living, trafficA, trafficB; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds, refinement, regionalWindow, districtStudy, living, trafficA, trafficB; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct SkeletalInfluence { ushort4 joints; float4 weights; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
@@ -1296,6 +1296,13 @@ float3 quarterAerialPerspective(float3 rgb,float3 world,constant Uniforms &u) {
         float bank=noise2((world.xz+u.eye.xz)*.016-u.living.y*float2(.028,.011));
         extinction+=density*(.00042+u.weather.y*(.002+.004*bank))*(1.-highlands);
     }
+    if(u.regionalWindow.z>u.regionalWindow.x) {
+        // The lowland profile describes street-level air. A long sight line
+        // above the mist traverses much less of the dense boundary layer.
+        float density=aegis::layer_density(float2(u.eye.y,world.y),62.);
+        float clear=.00022+.00084*density;
+        extinction=mix(clear,extinction,u.weather.y*.86);
+    }
     float fog=1.-exp(-length(world-u.eye.xyz)*extinction);
     float3 air=u.lowlandAir.xyz;
     if(u.districtStudy.x>0.) air*=mix(float3(1),float3(.095,.16,.23),smoothstep(.64,1.,u.sunlight.w));
@@ -1492,8 +1499,16 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float exposure=mix(1.,.36,u.sunlight.w)*mix(1.,.80,u.weather.x);
         return half4(half3(quarterAerialPerspective(leaf.rgb*base*exposure,i.world,u)),1.);
     }
-    if(surfaceCutouts && kind==28 && distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
+    bool region=u.regionalWindow.z>u.regionalWindow.x;
+    if(surfaceCutouts && kind==28) {
+        if(region) {
+            if(all(i.world.xz>=u.regionalWindow.xy) && all(i.world.xz<u.regionalWindow.zw)) discard_fragment();
+        } else if(distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
+    }
     if(kind==83) base=albedo.sample(tile,i.uv).rgb*base;
+    // Distant water shares the terrain draw for sector masking. Shade
+    // it through the near water path after clipping the resident window.
+    if(region && kind==28 && i.uv.x<0.) kind=30;
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
     float dielectricF0=.04;
     float eyeOpening=0.;
@@ -1603,6 +1618,15 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float visible=1.-smoothstep(.14,1.2,length(fwidth(p)));
         float s=sin(dot(p,float2(.44,.79))+t*.82);
         float chop=cos(dot(p,float2(2.1,-1.35))+t*1.55+1.2*s)*visible;
+        if(region) {
+            float band=noise2(p*.17+t*.07);
+            float gust=noise2(p*.43-t*.11);
+            s=sin(dot(p,float2(.44,.79))+t*.82+band*6.)*.54
+                +sin(dot(p,float2(-.72,.33))-t*.61+gust*4.)*.35;
+            chop=visible*(gust-.5)*2.4;
+            base=mix(float3(.033,.135,.149),float3(.058,.216,.218),noise2(p*.005))
+                *mix(.69,1.19,band);
+        }
         float nearby=1.-smoothstep(24.,180.,distance(i.world.xz,u.eye.xz));
         n=normalize(float3((.045*s+.03*chop)*nearby,1.,(.079*s-.027*chop)*nearby));
         rough=.21+.09*u.weather.x;
@@ -2147,6 +2171,34 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float vein=1.-smoothstep(.01,.045+fwidth(rib),rib);
         base*=mix(.78,1.14,i.uv.y)+.17*vein;
         rough=mix(.64,.31,u.weather.z);
+    }
+    if(region && (kind==32 || kind==28)) {
+        float2 p=i.world.xz;
+        float2 q=p+float2(13.*sin(p.y*.021),6.*sin(p.x*.023));
+        float2 field=q/float2(65.,43.);
+        float2 edge=(.5-abs(fract(field)-.5))*float2(65.,43.);
+        float footprint=length(fwidth(p));
+        float border=1.-smoothstep(.3,1.5+footprint,min(edge.x,edge.y));
+        float crop=hash2(floor(field));
+        float rows=sin(q.x*4.+q.y*.93)*(1.-smoothstep(.35,1.45,footprint));
+        float farm=smoothstep(-2020.,-1810.,p.y)*(1.-smoothstep(-880.,-630.,p.y))
+            *smoothstep(-1420.,-1130.,p.x)*(1.-smoothstep(980.,1300.,p.x))
+            *smoothstep(.88,.995,n.y)*(1.-smoothstep(4.,20.,footprint));
+        float3 plants=mix(float3(.076,.154,.037),float3(.46,.395,.114),crop);
+        base=mix(base,plants*(1.+rows*.11-border*.29),farm*.79);
+        float2 rockUV=float2(p.x*.036+p.y*.022,i.world.y*.043-p.x*.014);
+        float strata=mix(noise2(rockUV),.5,smoothstep(.45,1.5,length(fwidth(rockUV))));
+        base*=.82+.24*noise2(p*.077)+.12*strata;
+        float alpine=smoothstep(490.,800.,i.world.y);
+        float drift=noise2(p*.018+i.world.y*float2(.008,-.012))+.35*strata;
+        float ledge=smoothstep(.23,.72,n.y+drift*.34);
+        float3 cliff=mix(float3(.069,.065,.058),float3(.26,.24,.22),strata);
+        base=mix(base,mix(cliff,float3(.85,.91,.98),ledge),alpine);
+        float furrow=noise2(q*.19);
+        base*=1.+farm*.26*(furrow-.5);
+        float tide=(1.-smoothstep(-4.,-.6,i.world.y))*smoothstep(40.,350.,p.y);
+        base*=1.-.34*tide;
+        rough=mix(rough,.35,tide);
     }
     float wetRoad=(kind==2 || kind==8) ? u.weather.z : 0.;
     float pool=0.;

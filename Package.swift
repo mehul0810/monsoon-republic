@@ -7,13 +7,13 @@ let package = Package(
     products: [.executable(name: "monsoon-republic", targets: ["MonsoonApplication"])],
     dependencies: [
         .package(url: "https://github.com/mehul0810/aegis-engine.git",
-                 revision: "134770b404668051df078026dd0baadf401cd7c5")
+                 revision: "a2d578c25205f4b1e5aa240d20352763445624ef")
     ],
     targets: [
         .target(name: "MonsoonWorld", dependencies: [
             .product(name: "AegisCore", package: "aegis-engine"),
             .product(name: "AegisAssets", package: "aegis-engine"),
-        ], path: "World", sources: ["DistrictLayout.swift", "KavyaBungalow.swift", "CityPlan.swift", "CityAddresses.swift", "CityInteriors.swift", "RegionalHomes.swift", "RegionalShops.swift", "SagarWorkShelter.swift", "ParkedVehicle.swift", "CityFootways.swift", "RegionalFootways.swift", "RegionalAtlas.swift", "RegionalSites.swift", "KesarOutcrop.swift"], resources: [.copy("Districts")]),
+        ], path: "World", sources: ["DistrictLayout.swift", "KavyaBungalow.swift", "CityPlan.swift", "CityAddresses.swift", "CityInteriors.swift", "RegionalHomes.swift", "RegionalShops.swift", "SagarWorkShelter.swift", "ParkedVehicle.swift", "CityFootways.swift", "RegionalFootways.swift", "RegionalAtlas.swift", "RegionalRelief.swift", "RegionalSites.swift", "KesarOutcrop.swift"], resources: [.copy("Districts")]),
         .target(name: "MonsoonAssets", dependencies: [
             .product(name: "AegisCore", package: "aegis-engine"),
             .product(name: "AegisAssets", package: "aegis-engine"),

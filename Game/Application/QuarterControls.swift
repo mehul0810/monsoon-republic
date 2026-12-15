@@ -799,6 +799,7 @@ struct QuarterSession {
       return false
     }
     if layout.footprint == RegionalAtlas.bounds && !CityPlan.bounds.contains(pose.position,margin:-3) {
+      if RegionalAtlas.rebuilt && RegionalLandmarkPlan.blocked(pose.position,radius:2.36) { return false }
       for x: Float in [-0.90,0.90] { for z: Float in [-2.18,2.18] {
         if !RegionalAtlas.passable(pose.position + side*x + f*z,radius:0.05) { return false }
       }}

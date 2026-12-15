@@ -69,15 +69,16 @@ public enum RegionalAtlas {
     return .greatestFiniteMagnitude
   }
   public static func shoreline(_ x: Float) -> Float {
-    let natural: Float = 540+65*sin(x/670)+41*cos(x/319)
+    let natural: Float = 540+65*sin(x/670)+41*cos(x/319) + (rebuilt ? RegionalRelief.coast(x) : 0)
     let apron: Float = max(0,max(1810-x,x-2360))
     let wharf = max(0,max(berthLip.lower.x-x,x-berthLip.upper.x))
     return min(natural,448+apron*0.85,berthLip.upper.y+0.5+wharf*0.75)
   }
   public static func bank(_ p:Point) -> Float {
-    min(shoreline(p.x)-p.y,
-        channelDistance(p,mainRiver,54),channelDistance(p,eastFork,32),
-        channelDistance(p,westFork,23),channelDistance(p,tidalArm,31))
+    let tide: Float = rebuilt && p.x < -1200 ? RegionalRelief.tidalWidth(p) : 0
+    return min(shoreline(p.x)-p.y,
+        channelDistance(p,mainRiver,54+tide),channelDistance(p,eastFork,32),
+        channelDistance(p,westFork,23),channelDistance(p,tidalArm,31+tide*0.46))
   }
   public static func waterLevel(_ p: Point) -> Float { -4+max(0,-p.y-260)*0.012 }
   private static func mix(_ a: Float,_ b: Float,_ t: Float) -> Float { a+(b-a)*min(1,max(0,t)) }
@@ -94,15 +95,20 @@ public enum RegionalAtlas {
     let north=max(0,(-p.y-840)/2100), east=min(1,max(0,(p.x+1200)/2100))
     let ridge=abs(sin(p.x/249+p.y/401))*0.34+abs(sin(p.y/223-p.x/488))*0.31
       + abs(sin(p.x/127-p.y/185))*0.13
-    let hills=5+max(0,-p.y)*0.027+5*sin(p.x/167)*cos(p.y/230)
+    let originalHills=5+max(0,-p.y)*0.027+5*sin(p.x/167)*cos(p.y/230)
       + north*95 + simd_smoothstep(0,1,(-p.y-1990)/910)*(60+east*1050)*(0.32+ridge)
+    let hills = rebuilt ? RegionalRelief.relief(p,originalHills) : originalHills
     var hillside=hills
     if p.y < -790 && p.y > -2000 && p.x > -650 && p.x < 1200 {
       let step: Float=3.4, row=floor(hills/step), phase=hills/step-row
       hillside=mix(hills,(row+simd_smoothstep(0.76,0.99,phase))*step,
                    min(1,(bank-60)/80))
     }
-    let natural=mix(water,mix(0,hillside,edge/155),bank/90)
+    // Spread the headwater cut across a broad valley instead of carving
+    // the coastal bank profile into a kilometre-high mountain face.
+    let alpine = rebuilt ? simd_smoothstep(2050,2700,-p.y) : 0
+    let bankWeight = mix(min(bank/90,1),simd_smoothstep(0,260,bank),alpine)
+    let natural=mix(water,mix(0,hillside,edge/155),bankWeight)
     let route=carriageway(p)
     // In the river corridor the carriageway is an independent bridge deck.
     let shaped=mix(route.height-0.16,natural,(route.distance-20)/(north>0.1 ? 115 : 50))
@@ -141,6 +147,7 @@ public enum RegionalAtlas {
     if CityPlan.bounds.contains(p) { return true }
     let r=carriageway(p)
     if r.distance<=5.5-radius { return true }
+    if rebuilt && RegionalLandmarkPlan.blocked(p,radius:radius) { return false }
     if bank(p)<radius+1 { return false }
     if let tree=tree(cellX:Int(floor(p.x/32)),cellZ:Int(floor(p.y/32))),
        simd_distance(p,tree.center)<radius+(tree.mangrove ? 1.6 : 0.42) { return false }
