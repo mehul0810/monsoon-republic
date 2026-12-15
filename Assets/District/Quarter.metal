@@ -806,26 +806,6 @@ float openingVisibility(float3 direction, float4 xy, float2 z) {
     return dot(direction * direction, lobes);
 }
 
-// One representative point on a finite diffuser. Widen the highlight with
-// the emitter's angular size and preserve its integrated energy.
-float3 fixtureBRDF(float3 base, float metal, float rough, float3 n, float3 v,
-                   float3 l, float angularRadius, float dielectricF0) {
-    float nl = saturate(dot(n,l));
-    float3 halfway = l+v;
-    halfway *= rsqrt(max(.0001,dot(halfway,halfway)));
-    float nv = max(.015,dot(n,v)), nh = saturate(dot(n,halfway));
-    float alpha = max(.06,rough*rough);
-    float areaAlpha = min(1.,alpha+angularRadius);
-    float a2 = areaAlpha*areaAlpha;
-    float d = 1.+(a2-1.)*nh*nh;
-    float distribution = a2/(M_PI_F*d*d);
-    float k = (rough+1.)*(rough+1.)*.125;
-    float visibility = .25/((nl*(1.-k)+k)*(nv*(1.-k)+k));
-    float3 f0 = mix(float3(dielectricF0),base,metal);
-    float3 fresnel = f0+(1.-f0)*pow(1.-saturate(dot(v,halfway)),5.);
-    return nl*(base*(1.-metal)+fresnel*distribution*visibility);
-}
-
 // Intersect the sightline through a pane with its room in metres. +Z goes
 // inward, +Y up and +X to the right as seen from the pavement.
 float3 apartmentProbeDirection(float2 pane, float3 ray, float3 size) {
@@ -1700,48 +1680,31 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(!inBedroom && u.roomBounds.x < u.roomBounds.z && all(i.world.xz >= u.roomBounds.xy) &&
        all(i.world.xz <= u.roomBounds.zw) && i.world.y >= u.roomLight.w-.03 && i.world.y <= u.roomLight.y+.18) {
         float3 offset = u.roomLight.xyz-i.world;
-        float d2 = max(.003,dot(offset,offset));
-        float3 l = offset*rsqrt(d2);
+        float distanceSquared = dot(offset,offset);
+        float d2 = max(.003,distanceSquared);
+        float3 l = distanceSquared > 1.e-8 ? offset*rsqrt(distanceSquared) : float3(0);
         float falloff = 1.-smoothstep(45.,88.,d2);
         float3 warm = float3(1.,.85,.68)*falloff;
-        rgb += warm*(fixtureBRDF(base,metal,rough,n,v,l,.18*rsqrt(d2),dielectricF0)*
+        rgb += warm*(aegis::diffuser_direct(base,metal,rough,dielectricF0,n,v,l,.18*rsqrt(d2))*M_PI_F*
                      (7.5*smoothstep(-.10,.28,l.y)/(1.+d2)) + base*(1.-metal)*(.19/(1.+.11*d2)));
     }
     if (teaWeight > 0.) {
-        // The pendant spans 1.25 m along the aisle. Its housing shields the
-        // ceiling and the diffuser lights the floor, walls and people beneath it.
-        float zLamp = clamp(i.world.z,6.375,7.625);
-        float3 d = float3(16.25,2.798,zLamp)-i.world;
-        float d2 = max(.0001,dot(d,d));
-        float3 l = d*rsqrt(d2);
-        float illuminance = teaWeight * smoothstep(-.08,.40,l.y) * 5.2 / (1.+d2);
+        // Match the warm pendant and two shelf diffusers in QuarterStreetscape.
+        constexpr float3 down = float3(0,-1,0);
+        float3 arm = float3(16.25,2.798,7.)-i.world;
+        float3 pendant = aegis::strip_direct(base,metal,rough,dielectricF0,n,v,
+                                             arm,float3(0,0,.625),down,.0925);
         float3 lampColor = float3(1.,.80,.60);
-        rgb += fixtureBRDF(base,metal,rough,n,v,l,.13*rsqrt(d2),dielectricF0)*lampColor*illuminance;
-        // Broad indirect fill from the lit floor and painted walls. This also
-        // keeps the ceiling around the hood visible while its top stays opaque.
-        float bounce = .24*teaWeight/(1.+.43*d2);
-        rgb += base*(1.-metal)*lampColor*bounce;
+        float bounce = .24/(1.+.43*dot(arm,arm));
+        rgb += teaWeight*lampColor*(19.*pendant + base*(1.-metal)*bounce);
         if(i.world.x>18.2 && i.world.y<2.16) {
-            // Approximate the two shielded shelf strips by their nearest points.
-            constexpr float2 strips[2]={{2.91,4.49},{5.70,7.66}};
+            constexpr float2 strips[2]={{3.7,.789},{6.68,.979}};
             float mask=smoothstep(18.2,18.9,i.world.x)*(1.-smoothstep(2.09,2.16,i.world.y));
             for(float2 strip : strips) {
-                float z=clamp(i.world.z,strip.x,strip.y);
-                float3 arm=float3(21.51,2.15,z)-i.world;
-                float distanceSquared=max(.0001,dot(arm,arm));
-                float3 l=arm*rsqrt(distanceSquared);
-                float3 sum=l+v;
-                float3 hl=sum*rsqrt(max(.0001,dot(sum,sum)));
-                float lDotN=max(0.,dot(n,l));
-                float lDotH=max(0.,dot(l,hl));
-                float nDotH=max(0.,dot(n,hl));
-                float term=1.+(a2-1.)*nDotH*nDotH;
-                float distribution=a2/(3.14159*term*term);
-                float3 fresnel=f0+(1.-f0)*pow(1.-lDotH,5.);
-                float visibility=1./(4.*(lDotN*(1.-k)+k)*(ndv*(1.-k)+k));
-                float illumination=1.55*teaWeight*mask*lDotN/(1.+2.8*distanceSquared);
-                rgb+=float3(1.,.88,.72)*illumination*
-                    (base*(1.-metal)*.32+fresnel*min(1.8,distribution*visibility));
+                float3 offset=float3(21.51,2.156,strip.x)-i.world;
+                float3 task=aegis::strip_direct(base,metal,rough,dielectricF0,n,v,
+                                                offset,float3(0,0,strip.y),down,.017);
+                rgb+=float3(1.,.88,.72)*(1.95*teaWeight*mask)*task;
             }
         }
     }

@@ -12,7 +12,6 @@ final class PhoneGripRenderingTests: XCTestCase {
   /// screen, using the original right-hand skin weights to select triangles.
   func testRaisedPhoneHasVisibleScreenAndLimitedHandIntersection() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
-    let source = try String(contentsOf:DistrictDecoration.quarterResource("Quarter",extension:"metal"),encoding:.utf8)
     let probe = """
     kernel void phoneProbe(device const Vtx *v [[buffer(0)]],constant Uniforms &u [[buffer(1)]],
       device const PackedPose *poses [[buffer(2)]],constant FootFit &fit [[buffer(3)]],
@@ -22,7 +21,7 @@ final class PhoneGripRenderingTests: XCTestCase {
       out[i]=float4(placed(i,v,u,poses,fit,weights,joints,greeting,phone,(device const SkeletalInfluence *)weights,fit.joints,poses,poses,poses,poses,poses).world,1.);
     }
     """
-    let library = try device.makeLibrary(source:source+"\n"+probe,options:nil)
+    let library = try QuarterShader.makeLibrary(device, extra: probe)
     let pipeline = try device.makeComputePipelineState(function:XCTUnwrap(library.makeFunction(name:"phoneProbe")))
     let queue = try XCTUnwrap(device.makeCommandQueue())
     let mesh = try DistrictDecoration.authoredMesh("kavya-photo")

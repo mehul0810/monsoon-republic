@@ -8,7 +8,6 @@ import simd
 final class KavyaSkeletalRenderingTests: XCTestCase {
   func testVertexPathUsesFourJointPaletteWeights() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires Metal") }
-    let source = try String(contentsOf: DistrictDecoration.quarterResource("Quarter", extension: "metal"), encoding: .utf8)
     let probe = """
     kernel void skeletalProbe(device const Vtx *v [[buffer(0)]], constant Uniforms &u [[buffer(1)]],
       device const PackedPose *poses [[buffer(2)]], constant FootFit &fit [[buffer(3)]],
@@ -19,7 +18,7 @@ final class KavyaSkeletalRenderingTests: XCTestCase {
       out[0] = float4(placed(0,v,u,poses,fit,weights,joints,greeting,phone,skin,palette,poses,poses,poses,poses,poses).world,1);
     }
     """
-    let library = try device.makeLibrary(source: source + "\n" + probe, options: nil)
+    let library = try QuarterShader.makeLibrary(device, extra: probe)
     let pipeline = try device.makeComputePipelineState(function: XCTUnwrap(library.makeFunction(name: "skeletalProbe")))
     let queue = try XCTUnwrap(device.makeCommandQueue())
     let input = [QuarterVertex([1,2,3],[0,1,0],[0,0],[1,1,1])]

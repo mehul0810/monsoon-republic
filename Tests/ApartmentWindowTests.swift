@@ -100,7 +100,6 @@ final class ApartmentWindowTests: XCTestCase {
     let fallback = try ApartmentRoomMaps.load(queue: queue, needed: false)
     XCTAssertEqual(fallback.arrayLength, 1)
     XCTAssertEqual(fallback.width, 1)
-    let url = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
     let probe = """
     kernel void inspectApartment(texturecube_array<float> maps [[texture(0)]],
                                  constant float4 *parameters [[buffer(0)]],
@@ -114,7 +113,7 @@ final class ApartmentWindowTests: XCTestCase {
                               n,view,float3(.2),1.,1.,maps,.003),1.);
     }
     """
-    let library = try device.makeLibrary(source: String(contentsOf: url, encoding: .utf8) + "\n" + probe, options: nil)
+    let library = try QuarterShader.makeLibrary(device, extra: probe)
     let pipe = try device.makeComputePipelineState(function: XCTUnwrap(library.makeFunction(name: "inspectApartment")))
     let samples: [V4] = [[0,0,1,0], [1,0,1,0], [-1,0,1,0], [0,1,1,0], [1,0,0.00001,0], [0,0,1,32769]]
     let input = try XCTUnwrap(device.makeBuffer(bytes: samples, length: samples.count * MemoryLayout<V4>.stride))

@@ -11,7 +11,6 @@ final class TeaDaylightRenderingTests: XCTestCase {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
     let field = try XCTUnwrap(VarshaTeaDaylight.load(layout: DistrictLayout.loadQuarter()))
     let textures = try TeaDaylightTextures(field: field, device: device)
-    let shader = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
     let probe = """
       kernel void readDaylight(texture3d<float> xy [[texture(0)]], texture3d<float> z [[texture(1)]],
                                constant float4 *params [[buffer(0)]], device float2 *out [[buffer(1)]],
@@ -23,8 +22,7 @@ final class TeaDaylightRenderingTests: XCTestCase {
                          teaRoomWeight(p,params[0],params[1]));
       }
       """
-    let library = try device.makeLibrary(
-      source: String(contentsOf: shader, encoding: .utf8) + "\n" + probe, options: nil)
+    let library = try QuarterShader.makeLibrary(device, extra: probe)
     let pipeline = try device.makeComputePipelineState(
       function: XCTUnwrap(library.makeFunction(name: "readDaylight")))
     var params = [textures.minimum, textures.maximum]

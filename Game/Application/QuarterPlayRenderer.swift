@@ -6,6 +6,15 @@ import MonsoonAssets
 import MonsoonWorld
 import simd
 
+/// Both the renderer and GPU probes compile the shipped material source with AEGIS.
+enum QuarterShader {
+  static func makeLibrary(_ device: any MTLDevice, extra: String = "") throws -> any MTLLibrary {
+    let shader = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
+    let source = try String(contentsOf: shader, encoding: .utf8)
+    return try SurfaceShaderLibrary.makeLibrary(device: device, source: source + "\n" + extra)
+  }
+}
+
 private let identity = matrix_identity_float4x4
 private func translate(_ p: V3) -> simd_float4x4 {
   var m = identity
@@ -406,9 +415,7 @@ final class QuarterPlayRenderer {
     teaDaylight = try TeaDaylightTextures(field: VarshaTeaDaylight.load(layout: layout), device: dev)
     teaDaylightSetupMilliseconds = (ProcessInfo.processInfo.systemUptime - daylightStart) * 1000
     resolve = try ToneMapPass(device: dev)
-    let shader = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
-    let library = try dev.makeLibrary(
-      source: String(contentsOf: shader, encoding: .utf8), options: nil)
+    let library = try QuarterShader.makeLibrary(dev)
     guard let skyKernel = library.makeFunction(name:"quarterReflectedSky") else { throw QuarterDrawError.resource }
     reflectedSky = try HDRLightingLookupPass(queue:queue,kernel:skyKernel,width:512,height:128,
                                              maximumTextureBytes:512 * 1024)

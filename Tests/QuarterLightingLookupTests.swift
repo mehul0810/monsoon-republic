@@ -9,7 +9,7 @@ final class QuarterLightingLookupTests: XCTestCase {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
     let queue = try XCTUnwrap(device.makeCommandQueue())
     let command = try XCTUnwrap(queue.makeCommandBuffer())
-    let library = try makeLibrary(device,extra:"""
+    let library = try QuarterShader.makeLibrary(device, extra:"""
       struct LookupDepth { float z [[depth(any)]]; };
       fragment LookupDepth lookupTestDepth(float4 p [[position]]) {
           uint2 xy=uint2(p.xy);
@@ -66,7 +66,7 @@ final class QuarterLightingLookupTests: XCTestCase {
   func testWeatherLookupMatchesTheAnalyticSkyAcrossTheAzimuthSeam() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
     let queue = try XCTUnwrap(device.makeCommandQueue())
-    let library = try makeLibrary(device,extra:"""
+    let library = try QuarterShader.makeLibrary(device, extra:"""
       kernel void lookupTestSky(texture2d<half> sky [[texture(0)]],constant Uniforms &u [[buffer(1)]],
                                 device float *error [[buffer(0)]],uint id [[thread_position_in_grid]]) {
           float a=(float(id%113u)/112.-.5)*skyTau;
@@ -105,11 +105,6 @@ final class QuarterLightingLookupTests: XCTestCase {
       XCTAssertLessThan(try XCTUnwrap(error.max()),0.025)
       XCTAssertLessThan(error.reduce(0,+)/Float(count),0.002)
     }
-  }
-
-  private func makeLibrary(_ device: any MTLDevice, extra: String) throws -> any MTLLibrary {
-    let url = try DistrictDecoration.quarterResource("Quarter",extension:"metal")
-    return try device.makeLibrary(source:String(contentsOf:url,encoding:.utf8)+"\n"+extra,options:nil)
   }
 
   private func values(_ buffer: any MTLBuffer,_ count: Int) -> UnsafeBufferPointer<Float> {

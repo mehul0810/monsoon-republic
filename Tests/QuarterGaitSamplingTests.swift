@@ -9,14 +9,13 @@ import simd
 final class QuarterGaitSamplingTests: XCTestCase {
   func testRegionalRunSprintBlendPreservesNeighborAndPhotoCastSpeedChannels() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
-    let url = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
     let probe = """
     kernel void probeRegionalRunSprint(constant Uniforms &uniforms [[buffer(0)]],
                                        device float2 *output [[buffer(1)]]) {
         output[0] = regionalRunSprintBlend(uniforms);
     }
     """
-    let library = try device.makeLibrary(source: String(contentsOf: url, encoding: .utf8) + "\n" + probe, options: nil)
+    let library = try QuarterShader.makeLibrary(device, extra: probe)
     let pipeline = try device.makeComputePipelineState(function: XCTUnwrap(library.makeFunction(name: "probeRegionalRunSprint")))
     let queue = try XCTUnwrap(device.makeCommandQueue())
 
@@ -57,7 +56,6 @@ final class QuarterGaitSamplingTests: XCTestCase {
 
   func testLookMovesTheFaceInFourDirectionsAroundTheAnimatedNeck() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
-    let url = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
     let probe = """
     kernel void probeBody(constant float4 *params [[buffer(0)]], device float4 *output [[buffer(1)]],
                           uint i [[thread_position_in_grid]]) {
@@ -77,7 +75,7 @@ final class QuarterGaitSamplingTests: XCTestCase {
         }
     }
     """
-    let library = try device.makeLibrary(source: String(contentsOf: url, encoding: .utf8) + "\n" + probe, options: nil)
+    let library = try QuarterShader.makeLibrary(device, extra: probe)
     let pipeline = try device.makeComputePipelineState(function: XCTUnwrap(library.makeFunction(name: "probeBody")))
     let queue = try XCTUnwrap(device.makeCommandQueue())
     let layout = try DistrictLayout.loadRegion()
@@ -288,7 +286,6 @@ final class QuarterGaitSamplingTests: XCTestCase {
 
   func testMetalGaitArcsAgreeWithCPUAndEaseThroughKeyPoses() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
-    let url = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
     let probe = """
     kernel void probeGait(device const PackedPose *poses [[buffer(0)]],
                           device const uint4 *queries [[buffer(1)]],
@@ -298,7 +295,7 @@ final class QuarterGaitSamplingTests: XCTestCase {
         result[i] = float4(v[0].x, v[1].x, v[2].x, 1.);
     }
     """
-    let library = try device.makeLibrary(source: String(contentsOf: url, encoding: .utf8) + "\n" + probe, options: nil)
+    let library = try QuarterShader.makeLibrary(device, extra: probe)
     let pipeline = try device.makeComputePipelineState(function: XCTUnwrap(library.makeFunction(name: "probeGait")))
     let mesh = try DistrictDecoration.authoredMesh("kavya")
     let count = mesh.vertices.count

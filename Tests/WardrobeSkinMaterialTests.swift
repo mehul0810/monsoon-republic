@@ -1,3 +1,4 @@
+@testable import MonsoonApplication
 import Metal
 import MonsoonAssets
 import XCTest
@@ -5,7 +6,6 @@ import XCTest
 final class WardrobeSkinMaterialTests: XCTestCase {
   func testSkinReflectanceAndAtlasCoverage() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires Metal") }
-    let source = try String(contentsOf: DistrictDecoration.quarterResource("Quarter", extension: "metal"), encoding: .utf8)
     let probe = """
     kernel void skinProbe(device float *out [[buffer(0)]]) {
         // Legacy face and arm tiles encode the same half-strength specular sample.
@@ -23,7 +23,7 @@ final class WardrobeSkinMaterialTests: XCTestCase {
         out[11] = wardrobeSkin(45,float2(.20,.18));
     }
     """
-    let library = try device.makeLibrary(source: source + "\n" + probe, options: nil)
+    let library = try QuarterShader.makeLibrary(device, extra: probe)
     let pipeline = try device.makeComputePipelineState(function: XCTUnwrap(library.makeFunction(name: "skinProbe")))
     let buffer = try XCTUnwrap(device.makeBuffer(length: 12 * MemoryLayout<Float>.stride, options: .storageModeShared))
     let queue = try XCTUnwrap(device.makeCommandQueue())

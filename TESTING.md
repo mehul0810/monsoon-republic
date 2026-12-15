@@ -266,6 +266,22 @@ The three bootstrap smoke images exercise a separate renderer. Existing director
 must be refused without overwriting files. Retry in a new directory.
 These checks do not measure window presentation, input latency or frame pacing.
 
+### Reviewing fixture lighting
+
+The renderer and material probes use `QuarterShader.makeLibrary` to compile
+the shipped Quarter shader with AEGIS `SurfaceShaderLibrary`. Keep fixture
+placement, emitter colour, scene masks and art direction here. Keep BRDF
+evaluation, angular broadening and sampling of finite emitters in AEGIS.
+Update the remote dependency revision and lock together before testing.
+
+Use the Varsha command above. Compare the shelf backsplash at the threshold
+and counter, the metal urn and the floor under the pendant. A continuous
+diffuser should not break into bright dots on the tiles. Inspect exterior
+views too, since the shared library uses strict floating-point semantics
+throughout the shader. Run the same candidate twice in fresh directories and
+check all eight images for repeatability. A passing still-image comparison
+cannot establish smooth motion or physical presentation.
+
 ## Varsha Quarter acceptance
 
 Use `--benchmark-offscreen 3840 2160 --profile-render-passes` to identify costly parts of the

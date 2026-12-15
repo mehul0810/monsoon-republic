@@ -67,8 +67,7 @@ final class QuarterTests: XCTestCase {
     func testBakedFacadeMapsHaveFullLinearMipPyramids() throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue()
         else { throw XCTSkip("Metal unavailable") }
-        let shader = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
-        let library = try device.makeLibrary(source: String(contentsOf: shader, encoding: .utf8), options: nil)
+        let library = try QuarterShader.makeLibrary(device)
         let maps = try CityMaterials.bake(device: device, queue: queue, library: library)
         for (finish, size, levels): (QuarterStreetscape.Finish, Int, Int) in
             [(.limeRender,4096,13), (.castConcrete,8192,14), (.firedBrick,16384,15)] {
@@ -83,8 +82,7 @@ final class QuarterTests: XCTestCase {
     func testSelectedMasonryBakesOnlyRequestedFinish() throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue()
         else { throw XCTSkip("Metal unavailable") }
-        let shader = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
-        let library = try device.makeLibrary(source: String(contentsOf: shader, encoding: .utf8), options: nil)
+        let library = try QuarterShader.makeLibrary(device)
         let maps = try CityMaterials.bake(device: device, queue: queue, library: library,
                                           requiredFinishes: [.limeRender])
         XCTAssertEqual(Set(maps.keys), [.limeRender])

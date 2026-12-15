@@ -9,7 +9,6 @@ import simd
 final class SeatedLookRenderingTests: XCTestCase {
   func testPackagedDriverGlanceAndSteeringKeepHandsOnRim() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
-    let shader = try String(contentsOf: DistrictDecoration.quarterResource("Quarter", extension: "metal"), encoding: .utf8)
     // Exercise the actual player vertex placement path, including clip 5, joint
     // weights, model transform and the same joint uniforms as the renderer.
     let probe = """
@@ -22,7 +21,7 @@ final class SeatedLookRenderingTests: XCTestCase {
         out[i] = float4(placed(i,vertices,u,poses,fit,weights,joints,greeting,phone,(device const SkeletalInfluence *)weights,fit.joints,poses,poses,poses,poses,poses).world, 1.);
     }
     """
-    let library = try device.makeLibrary(source: shader + "\n" + probe, options: nil)
+    let library = try QuarterShader.makeLibrary(device, extra: probe)
     let pipeline = try device.makeComputePipelineState(function: XCTUnwrap(library.makeFunction(name: "seatedProbe")))
     let queue = try XCTUnwrap(device.makeCommandQueue())
     let look = try Data(contentsOf: DistrictDecoration.quarterResource("kavya", extension: "look"))
