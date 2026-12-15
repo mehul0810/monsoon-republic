@@ -773,7 +773,48 @@ enum QuarterMotionQA {
       ]
       var stages: ArraySlice<StreetRouteObjective.Stage> = [.visitRoom, .driveToMarker, .complete, .visitRoom]
       var previous: StreetRouteObjective.Stage?
-      try replay(layout: layout, route: .through, eachStep: { _, objective in
+      let studyHands = replayMode == .ordinary && environment["MR_CONTACT_VIEWS"] == "1"
+      let motion = replayMode == .ordinary && environment["MR_PERFORMANCE_REPLAY"] == "1"
+      let response = replayMode == .ordinary && environment["MR_HUMAN_RESPONSE"] == "1"
+      guard !(studyHands || motion || response) || !profileRenderPasses else { throw Failure.route }
+      var motionStep = 0
+      var contact = 0
+      try replay(layout: layout, route: .through, eachStep: { state, objective in
+        // Optional four-second inspection at half the simulation cadence.
+        // Observe without changing input, save state, or the main timing set.
+        if motion && motionStep < 240 && (motionStep > 0 || state.teaReach > 0) {
+          if motionStep.isMultiple(of: 2) {
+            let view = QuarterViewpoint(eye:[20.10,1.53,4.78], target:[19.37,1.42,4.10])
+            try render(state, String(format:"performance-%03d",motionStep/2),
+                       recordTiming:false, observation:view)
+          }
+          motionStep += 1
+        }
+        // Observe the live reach, interrupted withdrawal, late pour and release.
+        // Never alter simulation inputs or include these diagnostics in timings.
+        if studyHands && contact < 4 {
+          let checkpoint: String?
+          switch contact {
+          case 0 where state.teaReach >= 0.7: checkpoint = "reach"
+          case 1 where state.teaFill > 0 && state.teaReach < 0.6: checkpoint = "pause"
+          case 2 where state.teaFill > 0.92 && state.dispensing: checkpoint = "expression"
+          case 3 where state.teaFill == 1 && state.teaReach == 0: checkpoint = "release"
+          default: checkpoint = nil
+          }
+          if let checkpoint {
+            let view: QuarterViewpoint
+            switch checkpoint {
+            case "expression":
+              view = QuarterViewpoint(eye:[19.83,1.675,4.23], target:[19.30,1.619,4.05])
+            case "release":
+              view = QuarterViewpoint(eye:[19.90,1.16,4.99], target:[19.38,1.04,4.30])
+            default:
+              view = QuarterViewpoint(eye:[19.94,1.61,4.82], target:[19.32,1.465,4.05])
+            }
+            try render(state, checkpoint, recordTiming:false, observation:view)
+            contact += 1
+          }
+        }
         if previous != objective.stage {
           guard stages.popFirst() == objective.stage else { throw Failure.route }
           previous = objective.stage
@@ -783,6 +824,30 @@ enum QuarterMotionQA {
         guard let previous else { throw Failure.route }
         if try bookmark.shouldRender(name, scene: state.scene, stage: previous) {
           try render(state, name)
+          if name == "pour", response {
+            // Hold input, camera and pose fixed. These are isolated material
+            // controls, independent of the actor's actual shelter history.
+            let view = QuarterViewpoint(eye:[19.94,1.61,4.82], target:[19.32,1.465,4.05])
+            var probe = state
+            var shower = QuarterWeather()
+            shower.advance(53)
+            var air = CastClimate()
+            for _ in 0..<720 { air.advance(weather:shower,covered:false,dt:1/60) }
+            let dry = CastClimate()
+            guard air.moisture > 0.8 else { throw Failure.route }
+            for (label,climate) in [("dry",dry),("wind",CastClimate(windFrom:air,moistureFrom:dry)),
+                ("damp",CastClimate(windFrom:dry,moistureFrom:air)),("rain",air)] {
+              probe.kavyaClimate = climate
+              try render(probe,"human-"+label,recordTiming:false,observation:view)
+            }
+            for _ in 0..<720 { air.advance(weather:shower,covered:true,dt:1/60) }
+            guard air.moisture < 0.5 else { throw Failure.route }
+            probe.kavyaClimate = air
+            try render(probe,"human-shelter",recordTiming:false,observation:view)
+            probe.daylightSeconds = 330
+            probe.weather = shower
+            try render(probe,"human-dusk",recordTiming:false,observation:view)
+          }
           if name == "pour", replayMode == .ordinary, environment["MR_PORTRAIT_VIEWS"] == "1" {
             try render(state, "head-day", recordTiming:false, observation:QuarterViewpoint(
               eye:[19.83,1.675,4.23], target:[19.30,1.619,4.05]))
@@ -790,6 +855,7 @@ enum QuarterMotionQA {
           rendered += 1
         }
       }
+      guard (!motion || motionStep == 240), (!studyHands || contact == 4) else { throw Failure.route }
       guard remaining.isEmpty, stages.isEmpty, bookmark.pending == nil else { throw Failure.route }
       if TeaStudy.capture && replayMode == .ordinary {
         var sound = TeaSound()

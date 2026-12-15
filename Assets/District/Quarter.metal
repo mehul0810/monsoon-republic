@@ -126,6 +126,7 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
                  device const PackedPose *homeA,device const PackedPose *homeB,
                  device const PackedPose *faceA,device const PackedPose *faceB,device const PackedPose *faceRest) {
     Vtx a=v[id];float3 p=a.p.xyz,n=a.n.xyz;
+    float3x2 held=float3x2(0.);
     if(u.skeletal.y>0.5) {
         p=mix(float3(homeA[id].pos),float3(homeB[id].pos),u.skeletal.z)*.001;
         float3 normal=mix(float3(homeA[id].norm),float3(homeB[id].norm),u.skeletal.z)/32767.;
@@ -254,7 +255,10 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
         } else if(u.posture.y<0) {
             result+=(poseSample(poses,id,count,11,0)-result)*(-u.posture.y);
         }
-        if(u.interaction.x>0) result+=(poseSample(poses,id,count,6,u.phase.x)-result)*u.interaction.x;
+        if(u.interaction.x>0) {
+            held=poseSample(poses,id,count,6,u.phase.x);
+            result+=(held-result)*u.interaction.x;
+        }
         if(u.motion.w>0) result+=(poseSample(poses,id,count,5,joints.steeringCycle)-result)*u.motion.w;
         p=float3(result[0].x,result[1].x,result[2].x);n=float3(result[0].y,result[1].y,result[2].y);
     }
@@ -485,32 +489,164 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
     }
     int finish=int(u.surface.z);
     float teaHand=0;
-    // Close the wardrobe gap at the waist, leaving the shorts and shoes
-    // unchanged. Follow the animated torso rather than a world-space plane.
+    // Fit the shirt to the animated torso above the shorts. The sampled
+    // islands are separated at bind heights 1.122 and 1.134 metres.
     if(u.refinement.y==8. && a.p.y>1.128 && a.p.y<1.255) {
         float hem=1.-smoothstep(1.134,1.255,a.p.y);
-        p.y-=.107*hem;
-        p.xz+=(a.p.xz-float2(0,.019))*float2(.44,.31)*hem;
+        float reach=smoothstep(.1,1.,u.interaction.x);
+        float side=smoothstep(.025,.13,abs(a.p.x));
+        float fold=sin(94.*a.p.y+11.*a.p.x+reach)*hem*(1.-hem);
+        p.y-=(.110+.008*side+.004*reach)*hem;
+        p.xz+=(a.p.xz-float2(0,.019))*(float2(.61,.48)*hem+.085*fold);
+    }
+    // Keep the upper shorts inside the drape, with a small overlap
+    // on the two independently sampled garment islands.
+    if(u.refinement.y==8. && u.refinement.w==1. && a.p.y>1.128) {
+        float loose=(1.-smoothstep(1.14,1.43,a.p.y))*smoothstep(.028,.10,abs(a.p.x));
+        float wet=saturate(u.castClimate.z);
+        float phase=a.p.y*82.+a.p.x*29.+1.5*u.interaction.x;
+        float fold=.0035*sin(phase)*(.65+.35*u.interaction.x);
+        float ripple=.004*dot(u.castClimate.xy,float2(1.,.45))*sin(phase*.22+u.phase.x*18.);
+        p+=n*loose*(fold+ripple)*(1.-.52*wet);
+        // Differentiate the fold in bind space so highlights follow the cloth.
+        float3 grad=float3(29,82,0)*(.0035*cos(phase)*(.65+.35*u.interaction.x));
+        n=normalize(n-(grad-n*dot(grad,n))*loose*(1.-.52*wet));
+        float overlap=1.-smoothstep(1.14,1.22,a.p.y);
+        p.y-=.004*wet*loose+.014*overlap;
+    }
+    if(u.refinement.y==8. && a.p.y<=1.128) {
+        float waist=smoothstep(.991,1.072,a.p.y);
+        p.xz-=float2(.067,.06)*(a.p.xz-float2(0,.019))*waist;
+        p.y+=.012*waist;
+    }
+    if((u.refinement.y==7. || u.refinement.y==8.) && u.refinement.z==1.) {
+        float chest=smoothstep(1.12,1.36,a.p.y)*(1.-smoothstep(1.38,1.50,a.p.y));
+        chest*=1.-smoothstep(.12,.23,abs(a.p.x));
+        float breath=sin(4.9*u.phase.x)*chest;
+        p.y+=.0017*breath;
+        p.z+=.0030*breath*smoothstep(-.03,.11,a.p.z);
+    }
+    // The eye movement leads the head. Sample the same neck motion on
+    // all three attachment landmarks and the original body near the seam.
+    if(((u.refinement.y==9. || u.refinement.y==10.) || (u.refinement.y==7. && u.refinement.z==1.)) && a.p.y>1.43) {
+        float nod=smoothstep(.21,.93,u.interaction.x)*smoothstep(1.43,1.55,a.p.y)
+                  *(1.-smoothstep(.085,.155,abs(a.p.x)));
+        float3 neck=float3(0.,1.54,.012);
+        float2x2 pitch=aegis::weighted_turn(.128,nod);
+        float2x2 turn=aegis::weighted_turn(.078,nod);
+        p.yz=neck.yz+pitch*(p.yz-neck.yz);
+        p.xz=neck.xz+turn*(p.xz-neck.xz);
+        n.yz=pitch*n.yz;
+        n.xz=turn*n.xz;
     }
     // Local wardrobe clip 6 has a longer reach and a different wrist plane.
     if(u.refinement.y==7. && finish==46 && u.interaction.x>0. && a.p.x<-.31) {
         float reach=smoothstep(.42,1.,u.interaction.x);
-        float grip=reach*smoothstep(.461,.534,-a.p.x);
+        float grip=smoothstep(.37,.92,u.interaction.x)*smoothstep(.385,.546,-a.p.x);
+        if(u.refinement.w==1.) {
+            // Start pronation before the final lift, distributing the roll
+            // down the forearm so the thumb does not lead the fingertips.
+            grip=smoothstep(.22,.87,u.interaction.x)*smoothstep(.375,.536,-a.p.x);
+        }
         float lever=.28*u.interaction.x;
         float3 center=float3(19.71-.034*cos(lever)-.14*sin(lever),
                              1.16-.034*sin(lever)+.14*cos(lever),4.25);
         float3 anchor=(transpose(u.model)*float4(center-u.model[3].xyz,0)).xyz;
-        float3 palm=p-float3(-.34,1.387,.449);
-        float3 bend=aegis::arc_wrap(float2(.72*palm.x,palm.z),.036,2.42);
-        float3 target=anchor+float3(-palm.y,.036+bend.x,bend.y);
-        float3 rotated=float3(-n.y,n.x*cos(bend.z)-n.z*sin(bend.z),
-                              n.x*sin(bend.z)+n.z*cos(bend.z));
-        // Translate the forearm progressively before rolling the palm.
-        float3 shift=anchor+float3(0,.036,0)-float3(-.34,1.387,.449);
+        // Follow the idle-to-reach interpolation before applying any roll.
+        float3 pivot=mix(float3(-.290,.885,.118),float3(-.34,1.387,.449),u.interaction.x);
+        if(u.refinement.z==1.) {
+            // Sampled elbow centres for the idle and serving clips. Restore
+            // the arc lost by blending the two forearm offsets linearly.
+            float3 idle=float3(-.230,1.062,0), serving=float3(-.246,1.324,.268);
+            float3 correction=aegis::radial_corrective(float3(-.290,.885,.118)-idle,
+                float3(-.34,1.387,.449)-serving,u.interaction.x,.028);
+            float forearm=smoothstep(.392,.51,-a.p.x);
+            p+=forearm*correction;
+            pivot+=correction;
+            // Restore the sampled hand shape through the middle of the
+            // transition, rotating about the moving palm rather than the root.
+            float blend=smoothstep(.25,.68,u.interaction.x)*(1.-smoothstep(.76,1.,u.interaction.x));
+            float rigid=blend*smoothstep(.37,.47,-a.p.x);
+            if(rigid>0. && u.phase.z>0. && u.skeletal.x<.5 && u.skeletal.y<.5) {
+                float3 offset=float3(held[0].x,held[1].x,held[2].x)-float3(-.34,1.387,.449);
+                float3 direction=float3(held[0].y,held[1].y,held[2].y);
+                float2x2 tip=aegis::weighted_turn(.75,1.-u.interaction.x);
+                offset.yz=tip*offset.yz;
+                direction.yz=tip*direction.yz;
+                p=mix(p,pivot+offset,rigid);
+                float3 adjusted=mix(n,direction,rigid);
+                if(dot(adjusted,adjusted)>1.e-8) n=normalize(adjusted);
+            }
+        }
+        float3 palm=p-pivot;
+        // Roll around the sampled forearm centreline, not around the
+        // distant grip target. Interpolate angles to retain wrist thickness.
+        float2x2 roll=aegis::weighted_turn(M_PI_F*.5,grip);
+        float2 axis=float2(.044,-.012)*(1.-smoothstep(-.125,0.,palm.z));
+        if(u.refinement.w==1.) {
+            float3 elbow=mix(float3(-.230,1.062,0),float3(-.246,1.324,.268),u.interaction.x);
+            float3 bone=pivot-elbow;
+            float t=saturate(dot(palm,-bone)/max(.0001,dot(bone,bone)));
+            float w=4.*u.interaction.x*(1.-u.interaction.x)*(1.-smoothstep(.44,.51,-a.p.x));
+            axis=mix(axis,-bone.xy*t,w);
+        }
+        float2 section=roll*(palm.xy-axis)+axis;
+        float3 shift=anchor+float3(0,.036,0)-pivot;
+        // Approach above the handle and withdraw along the same arc.
+        shift.y+=(u.refinement.w==1. ? .136 : .145)*(1.-smoothstep(.67,1.,u.interaction.x));
+        shift.z-=.018*(1.-smoothstep(.67,1.,u.interaction.x));
         p+=shift*reach*smoothstep(.31,.52,-a.p.x);
-        p=mix(p,target,grip);
-        float3 turned=mix(n,rotated,grip);
-        if(dot(turned,turned)>1.e-8) n=normalize(turned);
+        if(u.refinement.w==1.) {
+            float3 shoulder=float3(-.173,1.405,.018);
+            float3 goal=pivot+shift*reach;
+            float3 elbow=mix(float3(-.230,1.062,0),float3(-.246,1.324,.268),u.interaction.x);
+            float4 joint=aegis::limb_joint(goal-shoulder,float3(-.63,-1.,-.12),float2(.306,.292));
+            // Preserve the authored endpoints and fall back at unreachable
+            // targets. Move only the elbow band, never the grip itself.
+            float band=smoothstep(.31,.37,-a.p.x)*(1.-smoothstep(.37,.545,-a.p.x));
+            float3 adjust=shoulder+joint.xyz-elbow;
+            float fade=smoothstep(.02,.06,length(goal-shoulder))*(1.-smoothstep(.56,.598,length(goal-shoulder)));
+            p+=adjust*min(1.,.018/max(.0001,length(adjust)))*joint.w*band*fade*(4.*reach*(1.-reach));
+        }
+        if(u.refinement.z==1.) {
+            float transition=4.*reach*(1.-reach);
+            float wrist=smoothstep(.408,.466,-a.p.x)*(1.-smoothstep(.49,.535,-a.p.x));
+            // Counter the pinched middle pose without widening the final grip.
+            float2 radial=section-axis;
+            section+=radial*min(.28,.009/max(length(radial),.001))*transition*wrist;
+        }
+        p.xy+=section-palm.xy;
+        n.xy=roll*n.xy;
+        if(u.refinement.w==1.) {
+            // Restore the forearm cross section during the lift. Fade at
+            // both clip endpoints and before the finger groups begin.
+            float3 jointCentre=mix(float3(-.230,1.062,0),float3(-.246,1.324,.268),u.interaction.x);
+            float mask=smoothstep(.31,.37,-a.p.x)*(1.-smoothstep(.409,.489,-a.p.x));
+            float lift=sin(M_PI_F*saturate(u.interaction.x));
+            p+=aegis::section_offset(n,pivot+shift*reach-jointCentre,.009*mask*lift*lift);
+        }
+        // Curl only past the palm. Join continuously to an uncompressed
+        // cross section at the base of the fingers.
+        float curl=smoothstep(.85,1.,u.interaction.x)*smoothstep(.52,.55,-a.p.x);
+        float radius=.036, angle=2.42;
+        if(u.refinement.w==1.) {
+            // Thumb, index, middle, ring and little finger from the
+            // original hand groups. Stagger closure around the same bar.
+            float4 fingers=float4(a.tint.yzw,a.uv.z);
+            float combined=dot(fingers,float4(1));
+            float4 weights=fingers/max(1.,combined);
+            float close=dot(weights,smoothstep(float4(.82,.835,.85,.865),float4(.98,.99,1.,1.),float4(u.interaction.x)));
+            float thumb=a.tint.x*smoothstep(.78,.98,u.interaction.x);
+            curl=mix(curl,close,saturate(combined))*(1.-.85*a.tint.x);
+            radius+=dot(weights,float4(.001,0.,-.001,-.002));
+            angle+=dot(weights,float4(-.10,.06,.10,.14));
+            p.x+=thumb*.011;
+            p.y-=thumb*.009;
+        }
+        float radial=section.y*mix(1.,.72,curl);
+        float3 bend=aegis::arc_wrap(float2(radial,palm.z),radius,angle*curl);
+        p.yz+=float2(bend.x-section.y,bend.y-palm.z);
+        n.yz=aegis::weighted_turn(bend.z,1.)*n.yz;
     }
     // Default cast only. Align the palm to the moving lever in actor space.
     // Bind-height weights keep the wrist continuous through interrupted reaches.
@@ -579,6 +715,7 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
     o.normal=normalize((u.model*float4(n,0)).xyz);
     o.uv=a.uv.xy;
     o.color=float4((finish==23 || finish==24) ? a.p.xyz : (finish>=64 && finish<=68) ? a.tint.xyz : a.tint.xyz*u.color.xyz,1.);
+    if(u.refinement.y==7. && u.refinement.w==1.) o.color.xyz=u.color.xyz;
     if(finish==23) o.color.w=teaHand;
     if(finish==13 && u.refinement.y>0.) o.color.xyz=a.p.xyz;
     if(finish==7) o.color.w=a.tint.w; // Crate boards use a vertex material marker.
@@ -591,7 +728,7 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
                  device const SkeletalInfluence *skin,constant float4x4 *palette,
                  device const PackedPose *homeA,device const PackedPose *homeB,
                  device const PackedPose *faceA,device const PackedPose *faceB,device const PackedPose *faceRest) {
-    if(u.refinement.y==6.) {
+    if(u.refinement.y==6. || (u.refinement.y==9. || u.refinement.y==10.)) {
         // Only the wardrobe landmarks index animation data. The dense local
         // surface follows the resulting rigid frame in every pass.
         uint3 ids=uint3(u.refinement.xzw);
@@ -607,24 +744,116 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         if(dot(frame[0],frame[0])<.5) frame=float3x3(u.model[0].xyz,u.model[1].xyz,u.model[2].xyz);
         VertexOut o;
         float3 local=v[id].p.xyz;
+        // Local face coordinates in metres. Lift the lip corners and
+        // cheeks as the cup fills, easing out with the release.
+        float focus=smoothstep(.05,.85,u.interaction.x);
+        bool rig=(u.refinement.y==9. || u.refinement.y==10.);
+        float3 localN=v[id].n.xyz;
+        float3 eyeRay=0.;
+        if(rig) {
+            float side=sign(local.x);
+            float seconds=u.phase.x*3.4;
+            float aim=smoothstep(.01,.53,u.interaction.x);
+            float smile=focus*smoothstep(.19,.96,u.interaction.y);
+            float4 muscle=v[id].tint;
+            if(u.surface.z==47. || u.surface.z==90.) {
+                float jaw=muscle.w*(.024*smile+.004*(1.+sin(seconds*1.44)));
+                float2x2 hinge=aegis::weighted_turn(jaw,1.);
+                float2 originYZ=float2(1.63385,.00094);
+                local.yz=originYZ+hinge*(local.yz-originYZ);
+                localN.yz=hinge*localN.yz;
+                float expression=smile*(1.+.075*side);
+                if(u.refinement.y==10.) {
+                    // Brow anticipation precedes the head turn. The right
+                    // cheek follows the lip corner a little later.
+                    float anticipate=aim*(1.-focus);
+                    float cheek=smoothstep(.16+.065*side,.94,u.interaction.y)*focus;
+                    local.y+=muscle.z*(.003*anticipate+.001*cheek);
+                    local.x+=side*muscle.y*cheek*.0012;
+                    local.z+=muscle.x*smile*.0013;
+                    localN.y-=.08*muscle.y*cheek;
+                    // Close the lower lip slightly later than the jaw. Keep
+                    // the dental arch rigid and move only the lip corners.
+                    float release=smile*(1.-smile);
+                    local.y+=muscle.x*.003*release;
+                    localN.z+=.055*muscle.x*release;
+                }
+                local.xy+=float2(side*.006,.009)*expression*muscle.x;
+                local.y+=.0028*expression*muscle.y+(.001*smile-.0022*focus)*muscle.z;
+                local.z+=.0013*expression*muscle.y;
+            }
+            if(u.surface.z==88.) {
+                // Each eye rotates about its own bind centre. The small
+                // inward component converges during close fixation.
+                float3 centre=float3(side*.03148,1.66419,.061);
+                float3 delta=local-centre;
+                float lever=.28*u.interaction.x;
+                float3 handle=float3(19.71-.034*cos(lever)-.14*sin(lever),
+                                     1.16-.034*sin(lever)+.14*cos(lever),4.25);
+                float3 target=transpose(frame)*(handle-posed[0])+origin-centre;
+                // Share attention between the work area and handle, with
+                // comfortable angular limits even very near the target.
+                float lateral=clamp(-target.x/max(.22,target.z),-.60,.60);
+                float down=clamp(-target.y/max(.22,length(target.xz)),-.6,.75);
+                float2x2 yaw=aegis::weighted_turn((.33*lateral+.017*side)*aim+.009*sin(seconds*2.3),1.);
+                float2x2 pitch=aegis::weighted_turn(.30*down*aim+.006*sin(seconds*1.7),1.);
+                if(u.refinement.y==10.) {
+                    eyeRay=transpose(frame)*(u.eye.xyz-posed[0])+origin-centre;
+                    eyeRay.yz=transpose(pitch)*eyeRay.yz;
+                    eyeRay.xz=transpose(yaw)*eyeRay.xz;
+                }
+                delta.xz=yaw*delta.xz;
+                delta.yz=pitch*delta.yz;
+                localN.xz=yaw*localN.xz;
+                localN.yz=pitch*localN.yz;
+                local=centre+delta;
+            }
+        } else if(u.surface.z==47.) {
+            float smile=focus*smoothstep(.12,.95,u.interaction.y);
+            float2 cheek=float2(abs(local.x),local.y);
+            float front=smoothstep(.043,.071,local.z);
+            float corner=1.-smoothstep(.003,.024,length(cheek-float2(.021,1.599)));
+            float cheekLift=1.-smoothstep(.006,.032,length(cheek-float2(.038,1.628)));
+            float brow=1.-smoothstep(.004,.018,length(cheek-float2(.027,1.686)));
+            local.y+=front*(smile*(.003*corner+.0015*cheekLift)-.0016*focus*brow);
+            local.x+=sign(local.x)*.0014*corner*front*smile;
+        }
         // Keep the lash line and adjacent lid vertices on the same blink.
         if(u.surface.z==47. || u.surface.z==44.) {
             float2 delta=(float2(abs(local.x),local.y)-float2(.0314,1.66418));
             float aperture=1.-smoothstep(.013,.020,abs(delta.x));
             float lid=aperture*(1.-smoothstep(.006,.016,abs(delta.y)))*smoothstep(.055,.070,local.z);
-            float closing=lid*saturate(u.posture.w);
+            float closing=lid*mix(.08+.10*focus,1.,saturate(u.posture.w));
+            if(rig) {
+                float2 lids=v[id].uv.zw;
+                float follow=clamp(.20+.17*focus+.05*max(lids.x,lids.y),0.,.35);
+                closing=lid*mix(follow,1.,saturate(u.posture.w));
+            }
             local.y-=closing*(delta.y+.0022);
             local.z+=.0038*closing;
         }
         o.world=posed[0]+frame*(local-origin);
+        if(u.refinement.y==10. && u.surface.z==44.) {
+            // Only free lengths behind the skull move. Lash cards stay fixed.
+            float loose=smoothstep(.078,.155,-local.z)*(1.-smoothstep(1.58,1.72,local.y));
+            float wet=saturate(u.castClimate.z);
+            float sway=sin(u.phase.x*13.+local.y*11.)*.012;
+            o.world.xz+=loose*(u.castClimate.xy*(.046-.021*wet)+frame[0].xz*(sway*(1.-.55*wet)));
+            o.world.y-=.008*wet*loose;
+        }
         float4 point=float4(o.world,1);
         o.position=u.vp*point;
         o.light=u.light*point;
         o.clip=dot(u.clipPlane,point);
-        o.normal=normalize(frame*v[id].n.xyz);
+        o.normal=normalize(frame*localN);
         o.uv=v[id].uv.xy;
-        o.color=u.surface.z==88. ? float4(local,1) : float4(1);
-        o.backsplash=0;
+        o.color=u.surface.z==88. ? float4(rig ? v[id].p.xyz : local,1) : float4(1);
+        if(rig && u.surface.z==47.) o.color.w=focus*(v[id].tint.z+v[id].tint.y*u.interaction.y);
+        // The unused flat lighting lane carries the posed eye-space ray.
+        o.backsplash=eyeRay;
+        // Bind coordinates need perspective interpolation, unlike the eye ray.
+        if(u.refinement.y==10. && (u.surface.z==47. || u.surface.z==89.))
+            o.color.xyz=v[id].p.xyz;
         return o;
     }
     // Never index a skin, pose, expression or contact buffer with a derived ID.
@@ -1198,6 +1427,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float studyRoom = u.teaStudy.x > .5 ? teaWeight : 0.;
     float3 sun=u.sunlight.xyz, h=normalize(sun+v);
     float3 base=i.color.xyz;int kind=int(u.surface.z);
+    if(u.refinement.y==10. && kind==47) base=1.;
     if(kind==75) {
         // A thin, irregular damp patch darkens the floor and catches a soft
         // grazing reflection. The shape is fixed in the patch's local UVs.
@@ -1523,25 +1753,81 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float reed=noise2(uv*float2(10.,85.));
         base*=.84+threads+.25*reed;
         rough=.84;
+    } else if(kind==90 && (u.refinement.y==9. || u.refinement.y==10.)) {
+        base=albedo.sample(tile,i.uv).rgb*.53;
+        rough=.34;
+    } else if(kind==88 && (u.refinement.y==9. || u.refinement.y==10.)) {
+        float2 iris=(i.color.xy-float2(sign(i.color.x)*.03148,1.66419))/.00585;
+        float2 eyeUV=i.uv;
+        if(u.refinement.y==10.) {
+            // The atlas has separate sclera and iris islands. Limit parallax
+            // to the iris, with a smooth return to the limbus.
+            float3 localView=i.backsplash*rsqrt(max(1.e-8,dot(i.backsplash,i.backsplash)));
+            float2 offset=aegis::covered_plane_shift(localView,1.376,.0022);
+            offset*=1.-smoothstep(.65,1.,length(iris));
+            float2 dx=dfdx(i.color.xy), dy=dfdy(i.color.xy);
+            float det=dx.x*dy.y-dy.x*dx.y;
+            float2 du=dfdx(i.uv), dv=dfdy(i.uv);
+            if(abs(det)>1.e-12) {
+                float2 shift=((offset.x*dy.y-offset.y*dy.x)*du+(offset.y*dx.x-offset.x*dx.y)*dv)/det;
+                eyeUV+=clamp(shift,-.018,.018);
+                iris+=offset/.00585;
+            }
+        }
+        float width=max(fwidth(iris.x),fwidth(iris.y));
+        float pupil=mix(.32,.46,saturate(.6*u.weather.x+u.sunlight.w));
+        float3 weights=aegis::iris_weights(length(iris),pupil,width);
+        float3 pigment=albedo.sample(tile,eyeUV).rgb;
+        float rim=smoothstep(.001,.005,abs(i.color.y-1.66419));
+        float3 irisTint=mix(float3(1.),float3(1.25,.77,.49),weights.z);
+        base=mix(pigment*irisTint*.58,float3(.003),weights.x)*(1.-.34*weights.y)*(1.-.36*rim);
+        rough=.23;
+        if(u.refinement.y==10.) {
+            float lower=abs(i.color.y-1.6607);
+            float film=(1.-smoothstep(.00025,.0012,lower))*smoothstep(.065,.074,i.color.z);
+            rough=mix(.19,.12,film);
+            base*=1.-.24*smoothstep(1.664,1.669,i.color.y);
+            base+=float3(.025,.021,.018)*film;
+            base*=1.+.28*(1.-weights.x);
+        }
+        dielectricF0=.025;
+        eyeOffset=iris;
+        eyeOpening=.43*smoothstep(.06,.074,i.color.z)*(1.-saturate(u.posture.w));
     } else if(kind==88) {
-        float2 iris=(float2(abs(i.color.x),i.color.y)-float2(.0314,1.66418))/.006;
+        // Both eyes look down toward the lever before contact. Work in
+        // signed head space so horizontal motion stays conjugate.
+        float focus=smoothstep(.02,.6,u.interaction.x);
+        float2 gaze=float2(-.0005,-.0017)*focus;
+        float2 iris=(i.color.xy-float2(sign(i.color.x)*.0314,1.66418)-gaze)/.006;
         float width=max(fwidth(iris.x),fwidth(iris.y));
         float3 weights=aegis::iris_weights(length(iris),.39,width);
         float fibers=noise2(iris*17.);
         base=float3(.48,.40,.34)*(1.-dot(weights,float3(1)))+.005*weights.x
              +float3(.021,.009,.004)*weights.y+float3(.14,.056,.018)*(.65+.6*fibers)*weights.z;
-        eyeOffset=float2(sign(i.color.x)*iris.x,iris.y);
+        eyeOffset=iris;
         eyeOpening=.24*smoothstep(.052,.067,i.color.z)*(1.-saturate(u.posture.w));
         base*=.74;
         rough=.32;
     } else if(kind==89) {
         base=float3(.026,.013,.008);
+        if(u.refinement.y==10.) {
+            float pitch=i.color.x*670.+i.color.z*190.;
+            float layer=sin(pitch)*(1.-smoothstep(.6,3.,fwidth(pitch)));
+            base*=1.28+.33*layer;
+            // Taper ribbon contrast into the skin below the scalp edge.
+            if(all(abs(i.uv-.5)<.00001)) base=mix(base,float3(.18,.087,.05),.52);
+        }
         rough=.72;
     } else if(kind==44) {
         float4 strand=albedo.sample(tile,i.uv);
         if(surfaceCutouts && strand.a<.45) discard_fragment();
         base*=strand.rgb;
         rough=.65;
+        if(u.refinement.y==10.) {
+            float wet=saturate(u.castClimate.z);
+            base*=mix(1.,.65,wet);
+            rough=mix(.54,.32,wet);
+        }
     } else if(kind==40 || kind==45 || kind==46 || kind==47) {
         constexpr sampler materialSampler(coord::normalized,address::repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
         // Lift only local luminance detail lost to filtering. One coarser mip
@@ -1564,6 +1850,20 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             }
             // Reduce the red cast without changing the sampled luminance.
             pigment=mix(float3(dot(pigment,luminance)),pigment,.85);
+            if(u.refinement.y==10.) {
+                // Soften pigment locally. Reduce high-contrast bleeding
+                // at brows, lip boundaries and atlas cutouts.
+                float2 stepUV=float2(1.5/1024.,0);
+                float3 mean=0.;
+                for(int j=0;j<4;j++) {
+                    float2 offset=(j<2 ? stepUV : stepUV.yx)*(j%2==0 ? 1. : -1.);
+                    float3 tap=albedo.sample(materialSampler,i.uv+offset).rgb;
+                    float gate=1.-smoothstep(.035,.135,length(tap-fine));
+                    mean+=mix(fine,tap,gate)*.25;
+                }
+                pigment+=aegis::diffuse_spread(fine,mean,float3(.48,.26,.12))-fine;
+                pigment=max(pigment,0.);
+            }
         } else {
             pigment=albedo.sample(tile,i.uv).rgb;
         }
@@ -1573,11 +1873,23 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         if(skinMaterial) {
             dielectricF0=wardrobeSkinF0(packedRoughness,kind==47);
             rough=clamp(.504587+.07*grain.a,.36,.68);
+            if((u.refinement.y==9. || u.refinement.y==10.)) {
+                float gloss=saturate(packedRoughness);
+                rough=clamp(.58-.23*gloss+.055*grain.a,.32,.62);
+                dielectricF0=.031;
+            }
         }
         if(kind==45) {
             float wet=saturate(u.castClimate.z);
             base*=mix(1.,.57,wet);
             rough=mix(max(.60,rough),.41,wet);
+            if(u.refinement.y==8. && u.refinement.w==1.) {
+                float2 threads=i.uv*float2(780,590);
+                float2 visible=1.-smoothstep(float2(.18),float2(.5),fwidth(threads));
+                float weave=dot(sin(threads*6.2831853),visible)*.014;
+                base*=1.+weave;
+                rough=clamp(rough+.08*weave,.32,.92);
+            }
         }
         float3 dx=dfdx(i.world), dy=dfdy(i.world);
         float2 ux=dfdx(i.uv), uy=dfdy(i.uv);
@@ -1592,6 +1904,12 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 float3 bitangent=(dy*ux.x-dx*uy.x)*sign(det);
                 if(dot(b,bitangent)<0.) b=-b;
                 float3 detail=castNormal.sample(tile,i.uv).xyz*2.-1.;
+                if((u.refinement.y==9. || u.refinement.y==10.)) {
+                    float2 texel=float2(1./1024.,0);
+                    float2 slope=float2(castRoughness.sample(tile,i.uv+texel).r-castRoughness.sample(tile,i.uv-texel).r,
+                                        castRoughness.sample(tile,i.uv+texel.yx).r-castRoughness.sample(tile,i.uv-texel.yx).r);
+                    detail.xy-=clamp(slope,-.25,.25)*(.44+.3*saturate(i.color.w));
+                }
                 detail.xy+=grain.gb*.17;
                 float strength=skinMaterial ? 1.5 : .60;
                 n=normalize(n*max(.35,detail.z)+strength*(t*detail.x+b*detail.y));
@@ -1784,10 +2102,18 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         return half4(half3(quarterAerialPerspective(glazed,i.world,u)),1);
     }
     float ndl=max(dot(n,sun),0.), ndv=max(dot(n,v),.015),ndh=max(dot(n,h),0.),vdh=max(dot(v,h),0.);
+    bool humanFace=u.refinement.y==10. && kind==47;
+    if(humanFace || (u.refinement.y==7. && u.refinement.w==1. && skinMaterial)) {
+        float wet=saturate(u.castClimate.z);
+        rough=mix(rough,max(.22,rough*.64),wet);
+        base*=1.-.075*wet;
+    }
     float3 f0=mix(float3(dielectricF0),base,metal);
     float3 f=f0+(1.-f0)*pow(1.-vdh,5.);
     float a=max(.06,rough*rough), a2=a*a;
     float ggx=a2/(3.14159*pow(1.+(a2-1.)*ndh*ndh,2.));
+    if((u.refinement.y==9. || u.refinement.y==10.) && kind==47)
+        ggx=aegis::layered_ggx(ndh,float2(rough*.73,rough*1.22),.74);
     float k=pow(rough+1.,2.)*.125;
     float vis=1./(4.*(ndl*(1.-k)+k)*(ndv*(1.-k)+k));
     float3 q=i.light.xyz/i.light.w;float2 uv=q.xy*float2(.5,-.5)+.5;
@@ -1985,7 +2311,26 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         constexpr float wrap=.27;
         float wrapped=max(0.,(dot(n,sun)+wrap)/((1.+wrap)*(1.+wrap)));
         float3 sunlight=mix(float3(1.32,1.27,1.13),float3(.91,.48,.25),u.sunlight.w);
-        rgb+=base*.8*(wrapped-ndl)*shade*shopSun*(1.-.79*u.weather.x)*sunlight;
+        float3 response=float3(wrapped);
+        if(u.refinement.y==6. || u.refinement.y==7. || (u.refinement.y==9. || u.refinement.y==10.))
+            response=aegis::diffuse_wrap_rgb(dot(n,sun),float3(.43,.25,.16));
+        rgb+=base*.8*(response-ndl)*shade*shopSun*(1.-.79*u.weather.x)*sunlight;
+    }
+    if(u.refinement.y==10. && kind==44) {
+        float3 t=dfdy(i.world)*dfdx(i.uv.x)-dfdx(i.world)*dfdy(i.uv.x);
+        if(dot(t,t)>1.e-18) {
+            float2 sheen=aegis::fiber_lobes(dot(normalize(t),h),rough);
+            rgb+=float3(.11,.074,.049)*dot(sheen,float2(.8,.2))*ndl*shade*shopSun;
+        }
+    }
+    if(humanFace) {
+        float2 cheek=float2(abs(i.color.x),i.color.y);
+        float front=smoothstep(.042,.072,i.color.z);
+        float warmth=1.-smoothstep(.006,.032,length(cheek-float2(.041,1.633)));
+        float lip=1.-smoothstep(.66,1.1,length((cheek-float2(0,1.600))/float2(.024,.008)));
+        rgb*=1.+front*(float3(.10,-.045,-.04)*warmth+float3(.14,-.09,-.07)*lip);
+        float fuzz=powr(1.-saturate(ndv),4.);
+        rgb+=float3(.048,.036,.028)*fuzz*(amb+ndl*shade*shopSun);
     }
     float3 grazingReflectance=(terrain || skinMaterial) ? max(f0,float3(1.-rough)) : float3(1.);
     if(kind==36 || kind==37) {
@@ -2103,6 +2448,12 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float3 lateral=(u.model*float4(eyeOffset.x,eyeOffset.y,0,0)).xyz;
             float3 cornea=teaDirection(n+.54*(lateral-n*dot(n,lateral)));
             float glint=powr(saturate(dot(cornea,teaDirection(dir+v))),kind==88 ? 360. : 95.);
+            if(u.refinement.y==10.) {
+                // Broad reflected service light over the curved eye surface.
+                float3 ray=reflect(-v,cornea);
+                float coverage=aegis::reflected_disc(dot(ray,dir),.21,.15);
+                rgb+=lampColor*(eyeOpening*coverage*1.85*saturate(dot(cornea,dir)));
+            }
             rgb+=lampColor*(eyeOpening*glint*saturate(dot(cornea,dir))*6.4/(1.+dot(target,target)));
         }
         float bounce = .24/(1.+.43*dot(arm,arm));
@@ -2152,7 +2503,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 float sheen=powr(saturate(dot(r,normalize(arm))),8.);
                 rgb+=float3(.044,.025,.012)*sheen*(1.-mask);
             }
-            if(skinMaterial && u.refinement.y==1.) {
+            if(skinMaterial && (u.refinement.y==1. || (u.refinement.y==9. || u.refinement.y==10.) || (u.refinement.y==7. && u.refinement.z==1.))) {
                 // The broad lit service wall wraps onto the lower face and
                 // hands. Attenuate by solid angle and the kettle occluder.
                 float3 toWall=float3(21.68,1.64,3.72)-i.world;
@@ -2160,9 +2511,18 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 float3 reflected=aegis::patch_return(toWall,n,float3(-1,0,0),
                     1.22,float3(2.7,2.38,2.08),float3(.53,.60,.58),1.-wallMask);
                 rgb+=base*reflected*studyRoom;
+                if(humanFace) {
+                    // Low-frequency wall reflection over the forehead, nose
+                    // and cheekbones. Share the same kettle visibility.
+                    float3 dir=teaDirection(toWall);
+                    float coverage=aegis::reflected_disc(dot(reflect(-v,n),dir),.56,.49);
+                    rgb+=reflected*coverage*(.044+.09*(1.-rough))*studyRoom;
+                }
             }
             if(skinMaterial) {
                 float3 scatter=aegis::thin_wrap(dot(n,normalize(arm)),.9);
+                if(u.refinement.y==6. || u.refinement.y==7. || (u.refinement.y==9. || u.refinement.y==10.))
+                    scatter=aegis::diffuse_wrap_rgb(dot(n,normalize(arm)),float3(.43,.25,.16));
                 rgb+=base*lampColor*(.35*scatter*(1.-mask));
                 float edge=powr(1.-saturate(dot(n,v)),3.);
                 rgb+=base*float3(.13,.052,.031)*edge*saturate(dot(-n,normalize(arm)));

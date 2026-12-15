@@ -834,12 +834,37 @@ final class QuarterPlayRenderer {
          TeaStudy.enabled, layout.footprint != RegionalAtlas.bounds, !KavyaBungalow.isLayout(layout) {
         do {
           let pack = try PortraitAttachment.load(URL(fileURLWithPath:path,isDirectory:true),
-            face:accessories[0], first:player.vertices.count, device:dev, queue:queue)
+            body:player, face:accessories[0], first:player.vertices.count, device:dev, queue:queue)
           let source = chunks.flatMap(\.vertices)
           let detail = pack.parts.flatMap(\.vertices).map {
             SceneMesh.Vertex(position:$0.position*0.01 + V3(0,1.65,0), normal:$0.normal, uv:$0.uv)
           }
+          let performance = !pack.controls.isEmpty
+          let human = !pack.grip.isEmpty
+          var anchors = pack.anchors
+          if performance { anchors.y = human ? 10 : 9 }
           let dense = try vertexBuffer(source + detail)
+          if performance {
+            // This buffer is private to the pending attachment and not yet submitted.
+            let vertices = dense.contents().bindMemory(to:QuarterVertex.self,capacity:source.count+detail.count)
+            for (i,w) in pack.grip.enumerated() {
+              vertices[i].tint = w.lowHalf
+              vertices[i].uv.z = w[4]
+            }
+            var vertex = source.count, index = 0
+            for part in pack.parts {
+              if [1,6,7,8].contains(part.submeshes[0].material.rawValue) {
+                for j in part.vertices.indices {
+                  let w = pack.controls[index]
+                  vertices[vertex+j].tint = w.lowHalf
+                  vertices[vertex+j].uv.z = w[4]
+                  vertices[vertex+j].uv.w = w[5]
+                  index += 1
+                }
+              }
+              vertex += part.vertices.count
+            }
+          }
           // The original body also contains the simplified eye and mouth inserts.
           // Keep the pose table intact and omit only those triangles at close range.
           guard player.submeshes.count == 1, let bodyDraw = avatar.first, bodyDraw.surface.z == 46,
@@ -850,11 +875,11 @@ final class QuarterPlayRenderer {
           guard !kept.isEmpty, let filtered = dev.makeBuffer(bytes:kept,length:kept.count*2) else {
             throw QuarterDrawError.allocation
           }
-          var near = [PlayDraw(refinement:[0,7,0,0],vertices:buffer,indices:filtered,count:kept.count,
+          var near = [PlayDraw(refinement:[0,7,performance ? 1 : 0,human ? 1 : 0],vertices:human ? dense : buffer,indices:filtered,count:kept.count,
             color:bodyDraw.color,surface:bodyDraw.surface,texture:bodyDraw.texture,
             detailNormal:bodyDraw.detailNormal,detailRoughness:bodyDraw.detailRoughness)]
           for var item in avatar where item.surface.z == 45 {
-            item.refinement = [0,8,0,0]
+            item.refinement = [0,8,performance ? 1 : 0,human ? 1 : 0]
             near.append(item)
           }
           var offset = source.count
@@ -865,10 +890,10 @@ final class QuarterPlayRenderer {
               throw QuarterDrawError.allocation
             }
             let slot = part.submeshes[0].material.rawValue
-            let finish: Float = slot == 1 ? 47 : slot == 6 ? 88 : slot == 3 ? 89 : 44
-            near.append(PlayDraw(refinement:pack.anchors,vertices:dense,indices:ib,count:indices.count,
+            let finish: Float = slot == 1 ? 47 : slot == 6 ? 88 : slot == 3 ? 89 : slot == 8 ? 90 : 44
+            near.append(PlayDraw(refinement:anchors,vertices:dense,indices:ib,count:indices.count,
               color:[1,1,1],surface:[0.52,0,finish,1],texture:pack.textures[slot],
-              detailNormal:faceDraw.detailNormal,detailRoughness:faceDraw.detailRoughness))
+              detailNormal:faceDraw.detailNormal,detailRoughness:pack.textures[9] ?? faceDraw.detailRoughness))
             offset += part.vertices.count
           }
           nearActor = near
@@ -1521,7 +1546,7 @@ final class QuarterPlayRenderer {
         for item in items where (item.surface.w < 1) == transparent {
           // Sprays use a cutout texture in the color pass. The opaque tree
           // branches and understory still contribute depth and cast shadows.
-          if depthOnly, (item.refinement.y == 6 && item.surface.z == 44)
+          if depthOnly, ((item.refinement.y == 6 || item.refinement.y == 9 || item.refinement.y == 10) && item.surface.z == 44)
              || item.surface.z == Float(QuarterStreetscape.Finish.treeLeaves.rawValue)
              || item.surface.z == Float(QuarterStreetscape.Finish.gardenSpray.rawValue)
              || item.surface.z == Float(QuarterStreetscape.Finish.gardenUnderstory.rawValue) { continue }

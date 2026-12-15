@@ -871,3 +871,109 @@ mip budget of 128 MiB. Their memory stays resident beyond the four-metre
 draw cutoff. Source and posed landmarks drive one rigid head frame.
 Blink and lever contact are local approximations. This does not establish
 seamless detail switching, independent hair motion or full facial animation.
+
+### Benchmark 07 · portrait movement
+
+Use the Benchmark 06 wardrobe, portrait pack, cameras and temporal flags.
+Add MR_CONTACT_VIEWS=1 for ordinary Varsha exports only, with render-pass
+profiling disabled. The release player must produce four extra untimed
+views. Inspect reach and pause for wrist narrowing, expression for eyelid,
+brow and lip movement, and release for residual curl. Compare all 26 PNGs
+on repeat and after recovery. Check the original 20 fallback frames with
+a malformed pack and with the bundled actor. Disable diagnostic views for
+timing and retain the Benchmark 06 median GPU overhead limit of 25%.
+
+The turn plane, garment heights, iris offsets and expression masks are
+specific to this wardrobe. These are pose correctives and local RGB diffuse
+wrap. They do not solve joint constraints, cloth collision, eye tracking
+or spatial skin scattering. The four-metre LOD boundary still applies.
+
+### Benchmark 08 · Performance portrait
+
+Keep the source and every output private. Use the same verified wardrobe
+and Blender settings as 06. Set MR_PERFORMANCE_EXPORT=1 for two exports to
+different empty destinations. Compare all files byte-for-byte. With the flag
+absent the exporter still produces version 6. Use the same portrait folder
+variable and Varsha release entry point as 07. The expected version 8 load
+reports 13 chunks and 28,951 vertices for this particular source.
+
+Version 8 keeps the 16-part and 49,152-vertex limits. It adds the internal
+mouth to slot 8. The RGB eye and mouth maps use 1024 and 512 square texels.
+The linear 1024 square relief map uses red for height and green for the
+source gloss control. Total logical mip data remains under 128 MiB. The
+binary control file contains SHA-256 of the ordered part JSON bytes followed
+in the hash input by the weight bytes, then those same weight bytes on disk.
+Each vertex in slots 1, 6, 7 and 8 receives six unsigned normalized bytes
+in order of lip corner, upper cheek, brow, jaw, upper lid and lower lid.
+Bind side determines left or right. This integrity check detects accidental
+mixing and does not authenticate a pack. The source rig is reduced to these
+controls, two measured eye pivots and one jaw pivot for this actor.
+
+Use the 07 contact and temporal flags for two exact runs. Change a weight
+byte with the digest unchanged and require wardrobe fallback. Relaunch with
+the valid pack and compare all 26 frames. Repeat with the original version
+6 pack against 07. Check default frames separately. For timing disable all
+extra cameras and use three groups of control, candidate, candidate, control
+with the same wardrobe as 07. The pooled median GPU overhead limit is 25%.
+
+For a separate ordinary export set MR_PERFORMANCE_REPLAY=1. Leave render
+pass profiling off. Inspect performance-000.png through performance-119.png
+at 30 Hz and half speed. The camera follows four seconds of fixed-step
+simulation starting at the first reach. Confirm the interrupted hand returns,
+the second reach turns the gaze first, the expression changes with cup fill
+and the arm withdraws. These frames are excluded from the timing samples.
+The optional effects are specific to this actor and interaction. This does
+not demonstrate a full facial action rig, independent finger constraints,
+general motion matching, speech or spatial subsurface scattering.
+
+### Benchmarks 09 through 18 · Detailed local portrait
+
+Run the Benchmark 08 exporter with MR_HUMAN_EXPORT=1 and the matching
+MONSOON_KAVYA_PACK directory to opt in. Keep the blend file, reduced body,
+output, captures and logs private. Use the existing pack variable and route.
+Version 9 adds one level of bounded point-normal refinement for the face and
+lips, interpolating the six existing weight lanes. The current source fits
+16 parts and 37,130 vertices. Existing limits are unchanged. Rebuild twice,
+compare every byte and reproduce the previous export without the new flag.
+
+The new grip.bin contains a 32-byte SHA-256 digest followed by five unsigned
+normalized bytes per reduced body vertex, in thumb to little finger order.
+Hash the ordered bind positions as little-endian Float32 xyz, then the five
+weight bytes for each vertex in order. The digest checks compatibility and
+is not an authenticity guarantee. Change one byte and verify the wardrobe
+fallback. Restore the correct directory and require all 26 views to match.
+Repeat with the version 8 pack against the prior build.
+
+In a separate ordinary Varsha export use MR_HUMAN_RESPONSE=1 with profiling
+disabled. Inspect human-dry, human-wind, human-damp, human-rain, human-shelter
+and human-dusk at the same pose. These are controlled climate inputs and
+the dusk view changes lighting too. Check each differs from dry, then repeat
+exactly. Use MR_PERFORMANCE_REPLAY=1 separately to inspect all 120 frames.
+Keep diagnostic flags off for the timed series and retain the 25% limit.
+
+The near actor receives local pigment filtering, a recessed iris approximation,
+expression offsets, partial two-link elbow placement, finger-specific curl,
+wind-responsive hair cards, garment folds and wetness. No full rig replacement,
+strand simulation, fabric collision, general grasp solver, spatial irradiance
+diffusion or physical display qualification is implied.
+
+### Benchmark 19 · Local hero reconstruction
+
+Use the same private source and matching body as 09–18. Set
+`MR_HERO_EXPORT=1` for the Blender export. This includes the version 9
+controls and adds a local facial sculpt and short tapered hairline ribbons.
+Keep the generated pack outside source control. Compare two fresh exports
+byte for byte. The reference has 16 parts, 38,210 vertices and 45,440
+triangles. Use the existing portrait launch flags and the new pack.
+
+Compare head-day, head-rain, reach, pause, expression and release against
+18 at the same pose. Inspect the eye reflection, brow, scalp boundary,
+forearm thickness, hand placement and hem. The section adjustment is at
+most 9 mm and fades at either end of the lift. Recheck the full 26 views,
+fallback and recovery, version 8, weather probes and motion sequence.
+Retain the three-group pooled 25% GPU limit relative to wardrobe.
+
+This remains an opt-in approximation. The character retains the source
+maps, dental geometry and sampled clips. The fringe is geometry, without
+strand collision. No actor performance capture, finger contact constraint,
+physical cloth or display qualification is implied.

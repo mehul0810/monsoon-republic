@@ -1,8 +1,41 @@
 import AegisCore
 import XCTest
+import CryptoKit
 @testable import MonsoonApplication
 
 final class PortraitAttachmentTests: XCTestCase {
+  func testControlSidecarRequiresExactGeometryAndActiveChannels() throws {
+    var mesh = SHA256()
+    mesh.update(data:Data([42]))
+    func encode(_ bytes: [UInt8]) -> Data {
+      var h = mesh
+      h.update(data:Data(bytes))
+      return Data(h.finalize()) + Data(bytes)
+    }
+    let data = encode([255,128,1,2,3,4])
+    let decoded = try PortraitAttachment.decodeControls(data,count:1,meshHash:mesh)
+    XCTAssertEqual(decoded.first?[0],1)
+    XCTAssertEqual(decoded.first?[5],4.0/255.0)
+    XCTAssertThrowsError(try PortraitAttachment.decodeControls(data,count:1,meshHash:SHA256()))
+    XCTAssertThrowsError(try PortraitAttachment.decodeControls(data.dropLast(),count:1,meshHash:mesh))
+    XCTAssertThrowsError(try PortraitAttachment.decodeControls(data,count:Int.max,meshHash:mesh))
+    XCTAssertThrowsError(try PortraitAttachment.decodeControls(encode([0,1,2,3,4,5]),count:1,meshHash:mesh))
+  }
+
+  func testGripRejectsReorderedBindAndDamagedWeights() throws {
+    let positions: [V3] = [[0,0,0],[1,0,0]]
+    let bind = Data(repeating:0,count:12) + Data([0,0,128,63]) + Data(repeating:0,count:8)
+    let weights = Data([255,0,0,0,0,0,60,60,60,60])
+    let encoded = Data(SHA256.hash(data:bind+weights)) + weights
+    let grip = try PortraitAttachment.decodeGrip(encoded, positions:positions)
+    XCTAssertEqual(grip[0][0],1)
+    XCTAssertEqual(grip[1][4],Float(60)/255)
+    XCTAssertThrowsError(try PortraitAttachment.decodeGrip(encoded,positions:positions.reversed()))
+    XCTAssertThrowsError(try PortraitAttachment.decodeGrip(encoded.dropLast(),positions:positions))
+    XCTAssertThrowsError(try PortraitAttachment.decodeGrip(encoded,positions:[[.nan,0,0],[1,0,0]]))
+    XCTAssertThrowsError(try PortraitAttachment.decodeGrip(encoded.dropLast()+Data([59]),positions:positions))
+  }
+
   private func fixture(_ slot: UInt16) throws -> SceneMesh {
     let id = SceneMesh.MaterialHandle(rawValue:slot)
     let points: [V3] = [[-0.049,1.65,0.064],[0.049,1.65,0.064],[0,1.73,0.068],
