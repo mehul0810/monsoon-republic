@@ -3,6 +3,16 @@ import Foundation
 import XCTest
 
 final class GameArgumentsTests: XCTestCase {
+    func testVarshaRouteExportIsExplicit() throws {
+        let route = "--varsha-quarter-250m"
+        XCTAssertEqual(try GameArguments.parse([route]), .varsha250m)
+        XCTAssertEqual(try GameArguments.parse([route, "--output-dir", "frames"]),
+                       .districtFrames(outputDirectory: "frames", study: .varshaRoute))
+        for bad in [[route, "--output-dir"], [route, "--output-dir", ""], [route, "--output-dir", "frames", "extra"]] {
+            XCTAssertThrowsError(try GameArguments.parse(bad))
+        }
+    }
+
     func testDefaultsAndMalformedArguments() throws {
         XCTAssertEqual(try GameArguments.parse(["--regional-survey", "--output-dir", "frames"]),
                        .regionalSurvey(outputDirectory: "frames"))

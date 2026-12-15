@@ -24,7 +24,7 @@ default: isQuarter = false
 let layout = switch arguments {
 case .windowSmoke: try DistrictLayout.loadQuarterFixture()
 case .play, .bungalowFrames: KavyaBungalow.layout
-case .varsha250m: try DistrictLayout.loadQuarterFixture()
+case .varsha250m, .districtFrames(_, .varshaRoute): try DistrictLayout.loadQuarterFixture()
 default: try isQuarter ? DistrictLayout.loadRegion() : DistrictLayout.loadBootstrap()
 }
 let pointLight = DistrictLayout.bootstrapPointLight(in: layout)

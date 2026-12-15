@@ -240,6 +240,32 @@ For each lighting or material configuration use its own matching unshadowed refe
 `swift Scripts/compare-shadow-qa.swift --self-test` to check the absent, hard and softened synthetic edges.
 Keep inputs and results private; this check does not measure motion or presentation cadence.
 
+## Varsha pin comparison
+
+Use the same game revision, route code, local asset configuration and machine for both runs.
+Change only the reviewed engine pin, lockfile and required compatibility edits.
+Before changing the pin, run the commands below with fresh output directories.
+Repeat on the candidate using different directories and compare each pair with
+`diff -qr`. Record both revisions, any game changes and the hardware with the results.
+If the renderer intentionally changes, inspect and explain differences before accepting a new reference.
+
+```sh
+swift test -j 2 --force-resolved-versions
+swift build -c release -j 2 --force-resolved-versions
+.build/release/monsoon-republic --smoke --output-dir smoke-before
+.build/release/monsoon-republic --varsha-quarter-250m --output-dir varsha-before
+```
+
+Without an output directory the Varsha command opens the playable neighbourhood.
+With one it runs the same fixture offscreen through the input mapper and quarter renderer.
+The replay enters the shop, pauses and finishes pouring tea, enters the car,
+drives to the marker, exits and restarts. Require the objective sequence
+`visitRoom → driveToMarker → complete → visitRoom` and eight 1024 × 576 images
+named shop-oblique, threshold, pour, chai-ready, seated, drive, exit and restart.
+The three bootstrap smoke images exercise a separate renderer. Existing directories
+must be refused without overwriting files. Retry in a new directory.
+These checks do not measure window presentation, input latency or frame pacing.
+
 ## Varsha Quarter acceptance
 
 Use `--benchmark-offscreen 3840 2160 --profile-render-passes` to identify costly parts of the

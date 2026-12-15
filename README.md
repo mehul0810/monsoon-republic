@@ -8,6 +8,9 @@ On Apple Silicon with macOS 14+ and Xcode/Swift 6:
     swift run -c release monsoon-republic
     swift run -c release monsoon-republic --smoke
     swift run -c release monsoon-republic --full-world
+    swift run -c release monsoon-republic --varsha-quarter-250m
+
+Use the [Varsha pin comparison](TESTING.md#varsha-pin-comparison) when updating AEGIS.
 
 The engine dependency is pinned to an exact remote revision in Package.swift; no adjacent checkout is necessary. Keep source checkouts adjacent when working on both, and update the checked-in revision and lockfile only after testing the candidate engine. GitHub-hosted CI is not enabled on this private game repository; verify changes locally before pushing.
 

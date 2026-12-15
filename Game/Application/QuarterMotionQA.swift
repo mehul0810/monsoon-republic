@@ -763,6 +763,26 @@ enum QuarterMotionQA {
         try export.write(p, width: width, height: height, name: name + ".png")
       }
     }
+    if study == .varshaRoute {
+      guard export != nil else { throw Failure.image }
+      var remaining: Set<String> = [
+        "shop-oblique", "threshold", "pour", "chai-ready", "seated", "drive", "exit", "restart"
+      ]
+      var stages: ArraySlice<StreetRouteObjective.Stage> = [.visitRoom, .driveToMarker, .complete, .visitRoom]
+      var previous: StreetRouteObjective.Stage?
+      try replay(layout: layout, route: .through, eachStep: { _, objective in
+        if previous != objective.stage {
+          guard stages.popFirst() == objective.stage else { throw Failure.route }
+          previous = objective.stage
+        }
+      }) { state, name in
+        guard let name, remaining.remove(name) != nil else { return }
+        try render(state, name)
+      }
+      guard remaining.isEmpty, stages.isEmpty else { throw Failure.route }
+      print("Varsha 250 m: shop, chai, drive, exit and restart passed at eight checkpoints.")
+      return
+    }
     if study == .hands {
       try handMotion(layout: layout) { state, pace, tick in
         guard tick.isMultiple(of: 2) else { return }
