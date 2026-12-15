@@ -695,3 +695,40 @@ including entrances and furniture clearance.
 Run `swift test --force-resolved-versions -j 2 --filter 'QuarterAtmosphereTests|QuarterReflectionTests|QuarterWeatherTests|RegionalGroundWindowTests'` on Metal. The tests compare the authored shower against its original curves, sample atmospheric transmission, compare the AEGIS strip integration against a dense spatial sum using the same BRDF, and check the linear scene to sRGB resolve. The phone and renderer share the sampled weather. The lowland haze changes with rain while the highlands retain the authored cloud response.
 
 Use `--varsha-quarter-250m --output-dir NEW_DIRECTORY` for the eight fixed views and `--regional-survey --output-dir ANOTHER_NEW_DIRECTORY` for streamed ground. The quarter fixture alone never crosses the regional grid. Each active ground window reserves up to 25 sectors at 8 MiB each for vertex data. Staging can temporarily retain both windows. The test checks every authored sector and exercises rollback and retry. Rocks, textures, CPU scratch, in-flight GPU resources and navigation are separate.
+
+### Tea-shop realism benchmark
+
+Use the existing quarter fixture with the pinned engine. Start from a clean
+build, disable any local wardrobe override and use new output directories.
+Do not import a player profile. The standard route and its two replay
+bookmarks remain available without these environment switches.
+
+```sh
+swift build -c release -j 2 --force-resolved-versions
+MR_TEA_BENCHMARK=1 MR_TEA_REALISM=0 .build/release/monsoon-republic --varsha-quarter-250m --output-dir control
+MR_TEA_BENCHMARK=1 MR_TEA_REALISM=1 .build/release/monsoon-republic --varsha-quarter-250m --output-dir candidate
+MR_TEA_REALISM=1 swift test -j 2 --force-resolved-versions --filter TeaStudyTests
+```
+
+For an interactive session use `MR_TEA_REALISM=1 .build/release/monsoon-republic --varsha-quarter-250m`.
+The realism switch enables the visual study, contact marks, resident attention
+and extra service details. The benchmark switch alone enables the additional
+replay in ordinary export mode. Do not set it for the default eight-frame tests.
+Each benchmark export includes eight standard frames and five storm views,
+including a close-up. The second traversal starts 53 s into the weather cycle.
+It also generates a short 24 kHz stereo WAV of the rain and dispensing
+response from simulation ticks. This offline mix does not open a sound device.
+
+Repeat the candidate into another directory. From the matching AEGIS checkout
+pass the two output paths and all requested names to the comparison tool.
+
+```sh
+swift Scripts/compare-route-png.swift 1024 576 FIRST SECOND shop-oblique.png threshold.png pour.png chai-ready.png seated.png drive.png exit.png restart.png storm-shop-oblique.png storm-threshold.png storm-counter-study.png storm-chai-ready.png detail.png
+```
+
+Review camera-matched control and candidate pairs separately. Inspect the
+tap, finger contact, floor marks and shadow boundaries. The study uses authored
+gameplay poses, proxy shadows, approximate bounced light and a short steam
+plume. Pixel equality is a repeatability check only. Timings are serial
+offscreen samples and exclude presentation. Keep the exact dependency,
+device, settings and output size with any saved results.

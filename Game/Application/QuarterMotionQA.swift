@@ -10,7 +10,7 @@ enum QuarterMotionQA {
   enum Failure: Error { case route, image, gpu }
   enum Route { case through, captureStudies, doorwayGreeting }
   static func replay(
-    layout: StreetLayout, route: Route = .captureStudies,
+    layout: StreetLayout, route: Route = .captureStudies, storm: Bool = false,
     eachStep: ((QuarterSession, StreetRouteObjective) throws -> Void)? = nil,
     glanceSample: ((QuarterSession, Int, QuarterViewpoint) throws -> Void)? = nil,
     driverSample: ((QuarterSession, Int, QuarterViewpoint) throws -> Void)? = nil,
@@ -19,6 +19,7 @@ enum QuarterMotionQA {
   ) throws {
     let captureStudies = route == .captureStudies
     var s = QuarterSession(layout)
+    if storm { s.weather.advance(53) }
     guard let room = layout.interiors[4] else { throw Failure.route }
     var objective = StreetRouteObjective(room: room, marker: layout.goal)
     var frame = 0
@@ -786,6 +787,25 @@ enum QuarterMotionQA {
         }
       }
       guard remaining.isEmpty, stages.isEmpty, bookmark.pending == nil else { throw Failure.route }
+      if TeaStudy.capture && replayMode == .ordinary {
+        var sound = TeaSound()
+        var maxMarks = 0
+        var views: Set<String> = ["shop-oblique","threshold","counter-study","chai-ready"]
+        try replay(layout: layout, route: .through, storm: true, eachStep: { state, _ in
+          if state.time < 40 && state.restartCount == 0 { try sound.append(state) }
+          maxMarks = max(maxMarks,state.teaStudy.trail.marks.count)
+        }) { state, name in
+          guard let name, views.remove(name) != nil else { return }
+          try render(state, "storm-"+name)
+          if name == "counter-study" {
+            try render(state, "detail", observation: QuarterViewpoint(
+              eye: [19.16,1.32,4.79], target: [19.78,1.177,4.25]))
+          }
+        }
+        guard views.isEmpty, !sound.pcm.isEmpty else { throw Failure.route }
+        try sound.wave().write(to: export.directory.appendingPathComponent("rain.wav"), options: .withoutOverwriting)
+        print("Tea study: 5 extra views, enabled",TeaStudy.enabled,"GPU ms",timings,"peak marks",maxMarks,"audio bytes",sound.pcm.count)
+      }
       print("Varsha 250 m: visited eight checkpoints, rendered \(rendered) views and restarted.")
       return
     }

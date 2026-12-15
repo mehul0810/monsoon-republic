@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct SkeletalInfluence { ushort4 joints; float4 weights; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
@@ -455,7 +455,24 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
         p.y+=u.skeletal.w*.035*mask*(corners-.35);
         p.x*=1.+u.skeletal.w*.055*mask;
     }
+    // Rotate all head-bound parts about the same neck, including the hair.
+    if(u.teaStudy.z!=0. && u.interaction.w==1.) {
+        float angle=u.teaStudy.z*smoothstep(1.39,1.58,a.p.y);
+        float2x2 turn=float2x2(float2(cos(angle),sin(angle)),float2(-sin(angle),cos(angle)));
+        p.xz=turn*p.xz;
+        n.xz=turn*n.xz;
+    }
     int finish=int(u.surface.z);
+    // Close the authored player's fingers as the lever turns. Evaluate in
+    // the pour pose, before the actor model moves into the service stance.
+    if(u.teaStudy.x>0. && finish==23 && u.interaction.x>0. && u.interaction.w==0. && a.p.x<-.13) {
+        float curl=smoothstep(.62,1.,u.interaction.x)*smoothstep(.298,.374,p.z);
+        float angle=-1.28*curl;
+        float2x2 joint=float2x2(float2(cos(angle),-sin(angle)),float2(sin(angle),cos(angle)));
+        float2 pivot=float2(1.294,.333);
+        p.yz=pivot+joint*(p.yz-pivot);
+        n.yz=joint*n.yz;
+    }
     if(finish==17) {
         float fill=u.interaction.y;
         p.y=1.018+(p.y-1.018)*fill;
@@ -471,6 +488,13 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
     }
     VertexOut o;
     o.world=(u.model*float4(p,1)).xyz;
+    if(u.teaStudy.x>.5 && finish==37) {
+        // The lower, raised locks travel with the head. Only the free ends
+        // lag behind the actor in world space. Damp hair moves less.
+        float loose=1.-smoothstep(1.31,1.52,a.p.y);
+        o.world.xz+=u.castClimate.xy*loose*(.016-.010*saturate(u.castClimate.z))
+                    *(.81+.19*sin(u.weather.w*2.3+a.p.y*13.));
+    }
     if(finish==38 || finish==44) {
         // The groom is bound to the head. Only authored free lengths respond,
         // in world wind direction, so the roots stay on the moving scalp.
@@ -1382,6 +1406,11 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rough=mix(max(.6,rough),.41,wet);
     } else if(kind==13) {
         base*=albedo.sample(tile,i.uv*14.).rgb;
+        if(u.teaStudy.x>.5) {
+            float absorbed=saturate(u.castClimate.z);
+            base*=mix(1.,.65,absorbed);
+            rough=mix(rough,.49,absorbed);
+        }
     } else if(kind==23 || kind==24) {
         float3 bind=i.color.xyz;
         base=u.color.rgb*albedo.sample(tile,i.uv).rgb;
@@ -1391,6 +1420,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         if(kind==23) {
             float mask=smoothstep(1.422,1.449,bind.y)*smoothstep(-.044,-.004,bind.z);
             base*=mix(float3(1.),2.*pigment.rgb,mask);
+            if(u.teaStudy.x>.5 && mask>.5) skinMaterial=true;
             rough=mix(rough,pigment.a,mask);
         } else {
             // An upper/lower lid mask follows the original eye surfaces in head space.
@@ -1411,6 +1441,54 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         }
     } else if(kind==0 || kind==36 || kind==37) {
         base*=albedo.sample(tile,i.uv).rgb;
+    }
+    // Detail is restricted to the service room. Widths are in metres.
+    // Compute the projected footprint before material/room divergence.
+    float3 surfaceWidth=fwidth(i.world);
+    float studyRoom = u.teaStudy.x > .5 ? teaRoomWeight(i.world,u.teaMinimum,u.teaMaximum) : 0.;
+    float transferred = 0.;
+    if(studyRoom>0.) {
+        if(kind==11 && geometricNormal.y>.9) {
+            float2 p=i.world.xz;
+            float3 relief=aegis::tile_relief(p,.305,surfaceWidth.xz,.0018,.006);
+            float2 cell=floor(p/.305);
+            float fleck=noise2(p*14.);
+            float2 pattern=abs(fract(p/.305)-.5);
+            float rosette=pattern.x+pattern.y;
+            float aa=min(.11,max(surfaceWidth.x,surfaceWidth.z)/.305);
+            float accent=(1.-smoothstep(.023-aa,.037+aa,abs(rosette-.34)))*
+                         (1.-smoothstep(.04,.11,aa))*
+                         step(.5,fmod(cell.x+cell.y,2.))*(1.-smoothstep(.4,.85,abs(p.y-1.55)));
+            float border=1.-smoothstep(.015,.034,abs(min(abs(p.y-1.45),abs(p.y-9.55))-.07));
+            float3 clay=mix(float3(.39,.235,.14),float3(.23,.105,.061),.19+.7*hash2(cell));
+            clay=mix(clay,float3(.125,.214,.19),max(.45*accent,border));
+            base=mix(float3(.104,.092,.078),clay*(.82+.29*fleck),relief.x);
+            n=normalize(n+float3(relief.y,0,relief.z));
+            rough=mix(.86,.34+.21*fleck,relief.x);
+            for(uint j=0;j<min(uint(u.teaStudy.w),8u);++j) {
+                float4 imprint=j<4 ? u.teaTracksA[j] : u.teaTracksB[j-4];
+                float2 offset=p-imprint.xy;
+                float2 axis=float2(sin(imprint.z),-cos(imprint.z));
+                float2 sole=float2(dot(offset,float2(-axis.y,axis.x)),dot(offset,axis));
+                float front=length((sole-float2(0,.060))/float2(.046,.073));
+                float heel=length((sole+float2(0,.048))/float2(.035,.042));
+                transferred=max(transferred,imprint.w*(1.-smoothstep(.72,1.08,min(front,heel))));
+            }
+            base*=1.-.41*transferred;
+            rough=mix(rough,.145,transferred);
+        } else if(kind==9) {
+            float2 uv=float2(abs(n.x)>.7 ? i.world.z : i.world.x,i.world.y-.09);
+            float3 relief=aegis::tile_relief(uv,float2(.30,.24),abs(n.x)>.7 ? surfaceWidth.zy : surfaceWidth.xy,.002,.005);
+            float mottling=noise2(uv*12.);
+            base*=mix(.58,.85+.19*hash2(floor(uv/float2(.30,.24)))+.11*mottling,relief.x);
+            n=normalize(n+(abs(n.x)>.7 ? float3(0,relief.z,relief.y) : float3(relief.y,relief.z,0)));
+            rough=mix(.79,.18+.14*mottling,relief.x);
+        } else if(kind==1) {
+            float2 wall=float2(abs(n.x)>.7 ? i.world.z : i.world.x,i.world.y);
+            float patina=noise2(wall*3.)*.68+noise2(wall*18.)*.32;
+            base*=.76+.34*patina;
+            base*=1.-.19*(1.-smoothstep(1.05,1.42,wall.y+.12*patina));
+        }
     }
     float wetRoad=(kind==2 || kind==8) ? u.weather.z : 0.;
     float pool=0.;
@@ -1479,6 +1557,20 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         // A low, warm fill represents unresolved diffuse interreflection.
         // The directional component comes from the actual exterior apertures.
         float3 fill = float3(.135,.115,.091)*mix(1.,.60,u.sunlight.w);
+        if(studyRoom>0.) {
+            // Approximate diffuse return from the floor and glazed service wall.
+            float3 floorLight=aegis::patch_return(float3(16.,.04,6.)-i.world,n,float3(0,1,0),
+                 3.4,daylight,float3(.36,.20,.115),.42+.58*xy.y);
+            float3 rearLight=aegis::patch_return(float3(21.71,1.42,5.4)-i.world,n,float3(-1,0,0),
+                 2.2,float3(.67,.54,.37),float3(.44,.55,.49),.85);
+            fill=fill*.88+floorLight+rearLight;
+            // Secondary return from the warm service lights onto the counter.
+            fill+=aegis::patch_return(float3(19.95,2.5,4.6)-i.world,n,float3(0,-1,0),
+                                     1.65,float3(1.28,.94,.65),float3(.42,.36,.28),.85);
+            float edges=min(min(i.world.z-lo.z,hi.z-i.world.z),min(hi.x-i.world.x,i.world.y-lo.y));
+            float wallDistance=abs(n.y)>.7 ? min(min(i.world.z-lo.z,hi.z-i.world.z),hi.x-i.world.x) : edges;
+            fill*=mix(.63,1.,smoothstep(.0,.32,wallDistance));
+        }
         amb = mix(amb,fill+(visible+.09*xy.y)*daylight,teaWeight);
         float reflectedVisibility = openingVisibility(r,xy,z);
         if (rough < .57 && r.x < -.08) {
@@ -1495,6 +1587,20 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             reflectedVisibility = mix(reflectedVisibility,opening,gloss);
         }
         env = mix(env,fill+max(env,daylight*.85)*reflectedVisibility,teaWeight);
+        if(studyRoom>0. && metal>.5 && i.world.x>18. && i.world.y>1.) {
+            // Trace the reflection into the lit shelf plane and the daylight openings.
+            float horizon=smoothstep(-.24,.28,r.y);
+            float3 room=mix(float3(.086,.049,.033),float3(.39,.265,.16),horizon);
+            room+=float3(.78,.84,.92)*reflectedVisibility*2.6;
+            float spread=.036+.29*rough*rough;
+            if(r.x>.05) {
+                float2 shelf=i.world.yz+r.yz*((21.5-i.world.x)/r.x);
+                float band=abs(shelf.x-2.156);
+                float end=max(0.,min(abs(shelf.y-3.7)-.789,abs(shelf.y-6.68)-.979));
+                room+=float3(4.1,3.6,2.5)*exp(-(band*band+end*end)/(spread*spread));
+            }
+            env=mix(env,room,.70);
+        }
     }
     if(u.homeWindow.w>0. && i.world.z<u.homeWindow.z && i.world.z>u.homeOpening.z &&
        abs(i.world.x-u.homeOpening.w)<3.83 && i.world.y>=.039 && i.world.y<3.06) {
@@ -1696,7 +1802,48 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                                              arm,float3(0,0,.625),down,.0925);
         float3 lampColor = float3(1.,.80,.60);
         float bounce = .24/(1.+.43*dot(arm,arm));
-        rgb += teaWeight*lampColor*(19.*pendant + base*(1.-metal)*bounce);
+        if(studyRoom>0.) {
+            float3 blocker=float3(19.99,1.25,4.25)-i.world;
+            float mask=length(blocker)>.215 ? aegis::sphere_shadow(arm,.38,blocker,.19) : 0.;
+            if(kind==11) {
+                float3 body=float3(u.teaPeople.x,.88,u.teaPeople.y)-i.world;
+                float3 host=float3(u.teaPeople.z,.88,u.teaPeople.w)-i.world;
+                mask=max(mask,aegis::sphere_shadow(arm,.43,body,.26));
+                float nearFoot=length(body.xz);
+                if(u.teaStudy.x>1.5) {
+                    mask=max(mask,aegis::sphere_shadow(arm,.43,host,.25));
+                    nearFoot=min(nearFoot,length(host.xz));
+                }
+                rgb*=1.-.35*(1.-smoothstep(.02,.36,nearFoot));
+            }
+            // Shadow the stone top at the foot of the urn and each tumbler.
+            if(abs(i.world.y-1.005)<.003 && n.y>.9) {
+                float footprint=length(i.world.xz-float2(19.99,4.25));
+                float cup=length(i.world.xz-float2(19.676,4.25));
+                rgb*=mix(.28,1.,smoothstep(.169,.254,footprint))*mix(.41,1.,smoothstep(.06,.09,cup));
+            }
+            if(i.world.x>19.52 && i.world.x<20.50 && i.world.y>1. && metal>.5) {
+                // A finite daylight source across the room leave broad highlights on brushed metal.
+                float3 tall=float3(13.,2.,6.6)-i.world;
+                float3 accent=aegis::strip_direct(base,metal,rough,dielectricF0,n,v,
+                                                  tall,float3(0,1.05,0),float3(1,0,0),.29);
+                rgb+=float3(.82,.93,1.)*accent*38.*(1.-.5*u.weather.x);
+            }
+            pendant*=1.-mask;
+            bounce*=1.-.45*mask;
+            // The pendant is an authored warm emitter. Keep the housing silhouette in glossy floors.
+            if(kind==11 && r.y>.03) {
+                float2 hit=i.world.xz+r.xz*(2.798-i.world.y)/r.y;
+                float2 gap=max(abs(hit-float2(16.25,7.))-float2(.0925,.625),0.);
+                float blur=.08+rough*rough*1.8;
+                rgb+=lampColor*exp(-dot(gap,gap)/(blur*blur))*(.07+.30*transferred);
+            }
+            if(skinMaterial) {
+                float edge=powr(1.-saturate(dot(n,v)),3.);
+                rgb+=base*float3(.13,.052,.031)*edge*saturate(dot(-n,normalize(arm)));
+            }
+        }
+        rgb += teaWeight*lampColor*((studyRoom>0. ? 24. : 19.)*pendant + base*(1.-metal)*bounce);
         if(i.world.x>18.2 && i.world.y<2.16) {
             constexpr float2 strips[2]={{3.7,.789},{6.68,.979}};
             float mask=smoothstep(18.2,18.9,i.world.x)*(1.-smoothstep(2.09,2.16,i.world.y));
@@ -1741,9 +1888,41 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(kind==21) rgb+=float3(1.0,.79,.51)*u.sunlight.w;
     if(kind==22 && dot(u.carLamps.zw,u.carLamps.zw)>.9) rgb+=float3(1.6,1.45,1.19)*u.sunlight.w;
     if(kind==16) {rgb=mix(float3(.48,.55,.51),env,.55);alpha=.19+.49*pow(1.-ndv,3.);}
+    if(studyRoom>0. && kind==16) {
+        float3 behind=mix(float3(.42,.34,.23),float3(.28,.087,.022),
+                          step(i.world.y,1.018+u.interaction.y*.076));
+        rgb=aegis::sheet_radiance(env,behind,float3(11.,3.,8.),.0035,ndv,1.51);
+        float lip=smoothstep(1.098,1.103,i.world.y);
+        float highlight=powr(saturate(dot(r,normalize(float3(-.35,.48,.8)))),48.);
+        rgb+=float3(1.,.91,.76)*(.48*lip+1.65*highlight);
+        alpha=.18+.54*powr(1.-saturate(ndv),4.)+.19*lip;
+    }
     if(kind==12) rgb+=base*1.65;
     if(kind==14 && u.color.w>.5) rgb+=float3(1.68,.035,.013);
     if(kind==15 && u.color.w>.5) rgb+=float3(1.22,1.17,.97);
+    if(u.teaStudy.y>.001 && alpha>.99 && u.eye.x>14. && u.eye.x<21.) {
+        // One soft plume above the liquid. Only integrate up to the opaque surface.
+        float3 origin=float3(19.676,1.018+.076*u.interaction.y,4.25);
+        float3 ray=-v;
+        float t=dot(origin+float3(0,.13,0)-u.eye.xyz,ray);
+        float3 local=u.eye.xyz+ray*t-origin;
+        if(t>0. && length(local)<.24) {
+            float end=length(i.world-u.eye.xyz);
+            float density=0.;
+            for(int j=0;j<10;++j) {
+                float stepT=t+(float(j)-4.5)*.035;
+                float3 q=u.eye.xyz+ray*stepT-origin;
+                if(stepT<=0. || stepT>end || q.y<=0. || q.y>.32) continue;
+                float time=u.phase.x*3.4;
+                float drift=q.y*(.19+.13*sin(time*3.-q.y*21.));
+                float radius=.021+.16*q.y;
+                float2 gap=q.xz-float2(drift,.012*sin(3.1*time-q.y*30.));
+                float noise=noise2(float2(q.z*52.,q.y*31.-time*3.));
+                density+=exp(-dot(gap,gap)/(radius*radius))*noise*(1.-q.y/.32);
+            }
+            rgb=mix(rgb,float3(.86,.79,.67),1.-exp(-.19*density*u.teaStudy.y));
+        }
+    }
     return half4(half3(quarterAerialPerspective(rgb,i.world,u)),half(alpha));
 }
 

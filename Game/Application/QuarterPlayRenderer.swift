@@ -41,6 +41,8 @@ struct PlayUniform {
     shopBounds = V4.zero, shopDoor = V4.zero, shopCanopy = V4.zero, shopHeight = V4.zero,
     phonePose = V4.zero, skeletal = V4.zero, bungalowLighting = V4(repeating: -1), garmentDynamics = V4.zero, faceOverlay = V4.zero, garmentGrip = V4.zero, neighborMotion = V4.zero, neighborPosture = V4.zero,
     photoCastPosture = V4.zero, lowlandAir = V4.zero
+  var teaStudy = V4.zero, teaPeople = V4.zero
+  var teaTracksA = identity, teaTracksB = identity
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -1208,6 +1210,10 @@ final class QuarterPlayRenderer {
     }
     let blindModel = translate([PatilWindow.center.x,PatilWindow.top,PatilWindow.fixture.y-0.047])
       * simd_float4x4(diagonal:[1,blindDrop,1,1])
+    if TeaStudy.enabled && !KavyaBungalow.isLayout(layout) {
+      s.teaStudy.apply(to: &u, player: s.scene.player.position, resident: s.dev.position,
+                       staffPresent: s.devAtWork)
+    }
     u.teaMinimum = teaDaylight.minimum
     u.teaMaximum = teaDaylight.maximum
     if KavyaBungalow.isLayout(layout) {
@@ -1384,6 +1390,7 @@ final class QuarterPlayRenderer {
           material.interaction = [0, 0, 0, 1]
           material.motion = [0, s.dev.stride, s.dev.gesture, s.dev.seated]
           material.phase.y = s.dev.cycle
+          material.teaStudy.z = s.teaStudy.attention.value.x
         }
         if let scheduledDev {
           material.interaction = [0, 0, 0, 1]
@@ -1697,7 +1704,7 @@ final class QuarterPlayRenderer {
         enc.setVertexBuffer(bodyLegWeights,offset:0,index:7)
         enc.setVertexBuffer(outfitPoses, offset: 0, index: 2)
         enc.setVertexBuffer(outfitLegWeights, offset: 0, index: 4)
-        draw(outfit, modelPlayer, outfitCount)
+        draw(outfit, modelPlayer, outfitCount, climate: playerClimate)
       }
       if activeFit.enabled.x > 0 {
         enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)

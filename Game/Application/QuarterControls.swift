@@ -298,6 +298,7 @@ struct QuarterSession {
     return t * t * (3 - 2 * t)
   }
   var weather = QuarterWeather()
+  private(set) var teaStudy = TeaStudy()
   var time: Float = 0
   var transfer: DriverTransfer?
   var wheelAngle: Float = 0
@@ -694,7 +695,15 @@ struct QuarterSession {
 
   mutating func advance(_ elapsed: Double) {
     let steps = clock.advance(elapsedSeconds: elapsed).fixedSteps
-    for _ in 0..<steps { tick(Float(StreetSimulation.fixedStep)) }
+    for _ in 0..<steps {
+      let dt = Float(StreetSimulation.fixedStep)
+      tick(dt)
+      if TeaStudy.enabled && !KavyaBungalow.isLayout(layout) {
+        teaStudy.advance(dt, weather: weather, left: leftPlant, right: rightPlant,
+                         player: scene.player.position, resident: dev, dispensing: dispensing,
+                         present: devAtWork && !scene.driving)
+      }
+    }
   }
   mutating func focusLost() {
     input.loseFocus()
@@ -1918,7 +1927,7 @@ struct QuarterSession {
     blindPosition += min(dt*1.55,max(-dt*1.55,(blindDown ? 1 : 0) - blindPosition))
     daylightSeconds = (daylightSeconds + dt).truncatingRemainder(dividingBy: 720)
     weather.advance(dt)
-    if PhotoCastPreview.enabled {
+    if PhotoCastPreview.enabled || (TeaStudy.enabled && !KavyaBungalow.isLayout(layout)) {
       let p = scene.controlledPose.position
       kavyaClimate.advance(weather: weather, covered: scene.driving || PhotoCastPreview.sheltered(p, layout: layout),
                            dt: dt, velocity: scene.driving || transfer != nil ? .zero : lastWalkVelocity)
