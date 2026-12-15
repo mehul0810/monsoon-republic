@@ -776,7 +776,8 @@ enum QuarterMotionQA {
       let studyHands = replayMode == .ordinary && environment["MR_CONTACT_VIEWS"] == "1"
       let motion = replayMode == .ordinary && environment["MR_PERFORMANCE_REPLAY"] == "1"
       let response = replayMode == .ordinary && environment["MR_HUMAN_RESPONSE"] == "1"
-      guard !(studyHands || motion || response) || !profileRenderPasses else { throw Failure.route }
+      let districtViews = replayMode == .ordinary && environment["MR_DISTRICT_VIEWS"] == "1"
+      guard !(studyHands || motion || response || districtViews) || !profileRenderPasses else { throw Failure.route }
       var motionStep = 0
       var contact = 0
       try replay(layout: layout, route: .through, eachStep: { state, objective in
@@ -824,6 +825,20 @@ enum QuarterMotionQA {
         guard let previous else { throw Failure.route }
         if try bookmark.shouldRender(name, scene: state.scene, stage: previous) {
           try render(state, name)
+          if districtViews,
+             name == "drive" || name == "shop-oblique" || name == "threshold" {
+            for condition in DistrictStudy.conditions {
+              var probe = state
+              probe.daylightSeconds = condition.clock
+              probe.weather = QuarterWeather()
+              probe.weather.advance(condition.shower)
+              try render(probe, name+"-"+condition.name, recordTiming:false)
+              if name == "shop-oblique" {
+                let street = QuarterViewpoint(eye:[6.92,1.10,10.8],target:[8.15,0.36,5.5])
+                try render(probe,"gutter-"+condition.name,recordTiming:false,observation:street)
+              }
+            }
+          }
           if name == "pour", response {
             // Hold input, camera and pose fixed. These are isolated material
             // controls, independent of the actor's actual shelter history.

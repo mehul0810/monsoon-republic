@@ -45,6 +45,7 @@ struct PlayUniform {
   var teaTracksA = identity, teaTracksB = identity
   var teaTrackBounds = V4.zero
   var refinement = V4.zero
+  var districtStudy = V4.zero
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -917,6 +918,7 @@ final class QuarterPlayRenderer {
       body = []; steeringWheel = []; door = []; wheels = []
     } else {
       body = try draws(DistrictDecoration.authoredMesh("quarter-hatch"), car: true)
+      if DistrictStudy.enabled { body += try draws(QuarterHatchDetail.mesh(), car: true) }
       steeringWheel = try draws(DistrictDecoration.authoredMesh("quarter-steering"), car: true)
       door = try draws(DistrictDecoration.authoredMesh("quarter-door"), car: true)
       wheels = try draws(DistrictDecoration.authoredMesh("quarter-wheel"))
@@ -944,8 +946,9 @@ final class QuarterPlayRenderer {
                             counterMaps: stone.map { ($0, slabNormal) })
       district += try draws(DistrictDecoration.authoredMesh("tea-urn"))
     }
-    let kit = try bungalowKit ?? QuarterStreetscape(
+    var kit = try bungalowKit ?? QuarterStreetscape(
       layout.footprint == RegionalAtlas.bounds ? DistrictLayout.loadQuarter() : layout)
+    if DistrictStudy.enabled { kit.districtDrainage() }
     reflectedFacades = kit.reflectedFacades
     apartmentRooms = try ApartmentRoomMaps.load(queue: queue, needed: kit.batches[.apartmentWindow] != nil)
     district += try upload(kit)
@@ -1396,6 +1399,9 @@ final class QuarterPlayRenderer {
     let car = s.scene.car
     let f = s.scene.driving ? car.forward : SIMD2<Float>.zero
     u.carLamps = [car.position.x, car.position.y, f.x, f.y]
+    if DistrictStudy.enabled {
+      u.districtStudy = [1, car.forward.x, car.forward.y, s.scene.driving ? min(1,max(0,s.scene.speed)/8) : 0]
+    }
     let flatCar = translate([car.position.x, 0, car.position.y]) * rotate(-car.heading, [0, 1, 0])
     func contact(_ x: Float, _ z: Float) -> Float {
       let point = flatCar * V4(x, 0, z, 1)
@@ -1409,9 +1415,10 @@ final class QuarterPlayRenderer {
     let roll = atan2(rightFront + rightRear - leftFront - leftRear, 3.172)
     let incline = atan2(leftFront + rightFront - leftRear - rightRear, 5.04)
     let attitude = rotate(roll, [0, 0, 1]) * rotate(incline, [1, 0, 0])
-    let modelCar =
-      flatCar * translate([0, rise, 0]) * attitude * rotate(s.rollLoad, [0, 0, 1])
-      * rotate(s.pitchLoad, [1, 0, 0])
+    let chassis = flatCar * translate([0, rise, 0]) * attitude
+    let modelCar = DistrictStudy.enabled
+      ? chassis * QuarterHatchDetail.loadTransform(roll: s.rollLoad, pitch: s.pitchLoad, enabled: true)
+      : chassis * rotate(s.rollLoad, [0, 0, 1]) * rotate(s.pitchLoad, [1, 0, 0])
     var seatBlend: Float = s.scene.driving ? 1 : 0
     let driverAnchor = DriverEntry.seat
     let playerFloor = QuarterSession.floor(at: s.scene.player.position, layout: layout)

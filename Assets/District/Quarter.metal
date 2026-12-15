@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds, refinement; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds, refinement, districtStudy; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct SkeletalInfluence { ushort4 joints; float4 weights; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
@@ -991,6 +991,21 @@ vertex RainVertex quarterRain(uint id [[vertex_id]],uint drop [[instance_id]],
     p+=float3(-.026,.165,.008)*c.y;
     float distance=length(xz-u.eye.xz);
     float a=.32*smoothstep(1.15,2.65,distance)*(1.-smoothstep(6.,10.3,distance))*smoothstep(.34,.58,height);
+    // Reuse a bounded subset of the rain pass for wet rear tyre spray.
+    // The two jets follow the car and fall back under gravity.
+    if(u.districtStudy.w>.04 && drop%10==0 && abs(u.carLamps.x)<6.5) {
+        float speed=u.districtStudy.w;
+        float age=fract(seed.x+u.weather.w*2.6);
+        float t=age*.38;
+        float2 f=u.districtStudy.yz, side=float2(-f.y,f.x);
+        float lateral=(drop%20==0 ? 1. : -1.)*(.793+t*(.2+.08*seed.y));
+        xz=u.carLamps.xy+side*lateral-f*(1.46+t*speed*(3.+seed.x*.19));
+        float y=.08+(.9+seed.y*.066)*t-4.905*t*t;
+        p=float3(xz.x,y,xz.y);
+        p.xz+=side*c.x*.011;
+        p.y+=c.y*.022;
+        a=.28*speed*u.weather.z*(1.-age)*smoothstep(.045,.09,y);
+    }
     for(int i=0;i<int(u.phase.w);i++){
         float4 b=shelters[i].bounds;
         float t=clamp((xz.x-b.x)/max(b.z-b.x,0.001),0.,1.);
@@ -1006,6 +1021,7 @@ fragment half4 quarterAir(float4 p [[position]],constant Uniforms &u [[buffer(1)
     float4 far=u.inverseVP*float4(ndc,1,1);
     float3 ray=normalize(far.xyz/far.w-u.eye.xyz);
     float3 sky=weatherSky(ray,u.weather,u.sunlight.w);
+    if(u.districtStudy.x>0.) sky*=mix(float3(1),float3(.071,.14,.25),smoothstep(.64,1.,u.sunlight.w));
     if (u.bungalowLighting.x>=0. && ray.y<.49 && ray.y>-.18) {
         // Project the panorama at the far tree line so it has slight parallax
         // across the plot and remains aligned in the pool reflection pass.
@@ -1273,6 +1289,7 @@ float3 quarterAerialPerspective(float3 rgb,float3 world,constant Uniforms &u) {
     float extinction=mix(u.lowlandAir.w,mix(.00063,.00145,u.weather.x),highlands);
     float fog=1.-exp(-length(world-u.eye.xyz)*extinction);
     float3 air=u.lowlandAir.xyz;
+    if(u.districtStudy.x>0.) air*=mix(float3(1),float3(.095,.16,.23),smoothstep(.64,1.,u.sunlight.w));
     air=mix(air,float3(.295,.34,.367)*(1.-.64*u.sunlight.w),highlands*u.weather.x*.90);
     return mix(rgb,air,fog);
 }
@@ -2070,14 +2087,81 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             base*=1.-.19*(1.-smoothstep(1.05,1.42,wall.y+.12*patina));
         }
     }
+    bool district=u.districtStudy.x>0.;
+    bool carriageway=kind==2 || kind==8;
+    float2 roadPoint=i.world.xz;
+    float span=max(surfaceWidth.x,surfaceWidth.z);
+    float verge=abs(roadPoint.x);
+    float gutter=smoothstep(6.3,7.4,verge);
+    float2 impact=0.;
+    if(district && carriageway) {
+        // The aggregate scan supplies colour, roughness and normals. Keep
+        // repairs, wheel wear and paint loss locked to the same world space.
+        float grain=noise2(roadPoint*12.3);
+        float repair=noise2(roadPoint*float2(.49,.23));
+        float fissure=abs(verge-2.45-.46*noise2(roadPoint.yy*.47)
+                          -.105*noise2(roadPoint*4.1)-.032*grain);
+        float edge=min(fissure,abs(repair-.51)*5.);
+        float line=1.-smoothstep(.003,.012+span*.22,edge);
+        float resolved=1.-smoothstep(.025,.14,span);
+        float lane=abs(abs(verge-3.65)-.79);
+        float polish=1.-smoothstep(.09,.42,lane+.09*grain);
+        float joint=resolved*line*smoothstep(.28,.62,noise2(roadPoint*.76));
+        float patch=smoothstep(.51,.57,repair);
+        base*=mix(.97,.71,patch)*(1.-.18*polish)*(1.-.65*joint);
+        rough=clamp(rough+.09*patch-.12*polish,.23,.96);
+        if(kind==8) {
+            float loss=smoothstep(.53,.87,grain+.13*polish+.22*joint)*resolved;
+            base=mix(base,float3(.074,.081,.083),loss*.71);
+        }
+    }
+    if(district && kind==3 && verge>7.53 && verge<9.47 && i.world.y<.39 && geometricNormal.y>.45) {
+        float2 path=float2(verge-7.76,roadPoint.y);
+        float3 slab=aegis::tile_relief(path,float2(.74,.84),surfaceWidth.xz,.009,.017);
+        float tint=hash2(floor(path/float2(.74,.84)));
+        float damp=u.weather.z*(.55+.45*noise2(path*1.7));
+        base*=mix(.35,.69+.31*tint,slab.x)*(1.-.43*damp);
+        rough=mix(.85,.31,damp);
+        n=normalize(n+float3(sign(roadPoint.x)*slab.y,0,slab.z));
+    }
+    if(district && (kind==1 || (kind>=25 && kind<=27)) && abs(geometricNormal.y)<.2) {
+        float2 wall=float2(abs(geometricNormal.x)>.7 ? i.world.z : i.world.x,i.world.y);
+        float streak=noise2(wall*float2(4.3,.43));
+        float tide=1.-smoothstep(.28,1.36,wall.y-.35*streak);
+        float rain=saturate(.54*u.weather.z+.28*tide);
+        base*=mix(float3(1.),float3(.51,.54,.42),tide*(.41+.52*streak));
+        base*=1.-rain*(.13+.37*smoothstep(.52,.84,streak));
+        rough=mix(rough,.45,rain);
+    }
     float wetRoad=(kind==2 || kind==8) ? u.weather.z : 0.;
     float pool=0.;
     if(wetRoad>0.) {
         float wear=noise2(i.world.xz*float2(.85,.36))*.7+.3*noise2(i.world.xz*2.2);
         pool=smoothstep(.50,.76,wear+.10*smoothstep(4.7,7.5,abs(i.world.x)));
+        if(district) {
+            // Same 16 metre spacing as the grate mesh. Sheet water drains
+            // locally while tyre depressions and patched asphalt retain it.
+            float dz=abs(fract((roadPoint.y+116.)/16.+.5)-.5)*16.;
+            float drain=1.-smoothstep(.18,1.05,length(float2(verge-7.26,dz)));
+            drain*=1.-smoothstep(116.4,117.2,abs(roadPoint.y));
+            float rut=1.-smoothstep(.08,.32,abs(abs(verge-3.65)-.79));
+            float basin=.7*wear+.3*noise2(roadPoint*float2(1.2,.33)+3.21);
+            float elevation=max(0.,1.108-basin-.24*gutter-.12*rut+.6*drain);
+            pool=aegis::film_coverage(.55*wetRoad,elevation,.055+span*.27);
+            float2 cell=floor(roadPoint*2.);
+            float seed=hash2(cell);
+            float2 offset=(fract(roadPoint*2.)-.5)*.5-.078*(float2(seed,hash2(cell+17.))-.5);
+            float age=fract(u.weather.w*2.4+seed);
+            impact=aegis::drop_slope(offset,age,span)*u.weather.y*pool;
+            rough=mix(rough,.11,pool);
+        }
         base*=1.-(.19+.20*pool)*wetRoad;
         rough=mix(rough,.16+.16*noise2(i.world.xz*.58),wetRoad);
         if(kind==2) n=normalize(mix(n,geometricNormal,wetRoad*(.25+.72*pool)));
+    }
+    if(district && carriageway) {
+        n=normalize(n+float3(impact.x,0,impact.y));
+        rough=mix(rough,.095,pool*wetRoad);
     }
     // Ground is an opaque upper surface. At a grazing angle a bump can face
     // away from the camera without exposing the underside of the hillside.
@@ -2086,6 +2170,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float3 r=reflect(-v,n);
     float3 env=float3(.115,.13,.111);
     if (r.y>-.05) env=mix(env,reflectedSky(skyLight,r),smoothstep(-.05,.33,r.y));
+    float night=district ? smoothstep(.64,1.,u.sunlight.w) : 0.;
+    env*=mix(float3(1),float3(.071,.14,.25),night);
     if(kind==4 || kind==10 || alpha<.9) {
         float skyline=.07+.16*noise2(float2(atan2(r.z,r.x)*15.,2));
         env*=mix(.27,1.,smoothstep(skyline-.01,skyline+.025,r.y));
@@ -2124,6 +2210,24 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     }
     float3 amb=mix(float3(.23,.214,.18),float3(.51,.56,.58),n.y*.5+.5);
     amb*=mix(float3(1.),float3(.43,.47,.57),u.sunlight.w);
+    if(district) {
+        amb*=mix(float3(1),float3(.21,.32,.48),night);
+        // Cosine-weighted street canyon and a local diffuse return from
+        // sunlit pavement. Indoor surfaces retain their opening probes.
+        if(carriageway || (kind==3 && i.world.y<.39)) {
+            float visible=aegis::edge_sky(abs(9.48-verge),8.4)
+                         +aegis::edge_sky(9.48+verge,8.4)-1.;
+            float2 f=u.districtStudy.yz;
+            float2 rel=roadPoint-u.carLamps.xy;
+            float2 local=float2(dot(rel,float2(-f.y,f.x)),dot(rel,f));
+            float contact=1.-smoothstep(.72,1.18,length(local/float2(1.24,2.65)));
+            amb*=mix(1.,visible,.68)*(1.-.76*contact);
+        } else if(abs(n.y)<.9 && verge>9.4 && verge<10.6 && n.x*roadPoint.x<0.) {
+            float3 delta=float3(-sign(roadPoint.x)*1.8,.036-i.world.y,0);
+            amb+=aegis::patch_return(delta,n,float3(0,1,0),2.8,float3(1.1,1.03,.93),
+                  float3(.32,.29,.24),(1.-.58*u.weather.z)*(1.-u.sunlight.w));
+        }
+    }
     bool homeOutside=u.bungalowLighting.x>=0. &&
         (abs(i.world.x-50.)>9. || abs(i.world.z)>8. || i.world.y>3.38);
     if(homeOutside) {
@@ -2304,6 +2408,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         amb *= ambientVisibility(i.position, u.ambientContact, contact);
     }
     float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*shopSun*(1.-.79*u.weather.x)*mix(float3(1.32,1.27,1.13),float3(.91,.48,.25),u.sunlight.w);
+    if(night>0. && teaWeight==0.) rgb*=1.-.68*night;
     if(skinMaterial) {
         // Broaden the diffuse terminator on skin but keep specular response and
         // visibility on the original normal. The squared divisor spreads the
@@ -2383,6 +2488,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float weight=detail*smoothstep(.025,.22,pool)*smoothstep(0.,.028,min(edge.x,edge.y));
             float2 ripple=sin(i.world.xz*float2(18.,21.)+u.weather.w*float2(12.,-9.));
             reflectedUV+=ripple*(.00065*u.weather.y);
+            if(district) reflectedUV+=impact*.16;
             float2 texel=1./float2(road.get_width(),road.get_height());
             float2 spread=texel*mix(2.6,.85,pool);
             float2 offset=spread*float2(.8,.60);
@@ -2392,9 +2498,32 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             film=mix(film,mirror,weight);
             sheen+=.36*weight*wetRoad*pool*grazing;
         }
-        rgb=mix(rgb,film,sheen);
+        if(district) {
+            float fresnel=.02+.98*pow(1.-saturate(ndv),5.);
+            sheen=mix(sheen,min(.88,.12+.84*fresnel),pool*wetRoad);
+            float2 f=u.districtStudy.yz;
+            float2 rel=roadPoint-u.carLamps.xy;
+            float run=-dot(rel,f)-1.94;
+            float across=abs(dot(rel,float2(-f.y,f.x)));
+            float lamp=smoothstep(0.,.4,run)*(1.-smoothstep(.4,3.9,run))
+                       *(1.-smoothstep(.06,.28,abs(across-.67+impact.x)));
+            film+=float3(.84,.042,.009)*lamp*u.sunlight.w*wetRoad;
+            float trail=smoothstep(0.,.45,run)*(1.-smoothstep(.5,4.,run))
+                        *(1.-smoothstep(.05,.19,abs(across-.793)));
+            sheen*=1.-.44*trail*u.districtStudy.w;
+        }
+        rgb=mix(rgb,film,saturate(sheen));
     }
-    if(kind==4) rgb=mix(rgb,env,.49);
+    if(kind==4) {
+        rgb=mix(rgb,env,.49);
+        if(night>0.) {
+            // Alternate occupied floors using the actual storey height.
+            float floorIndex=floor(i.world.y/2.96);
+            float occupied=step(.38,hash2(float2(sign(i.world.x),floorIndex+3.)));
+            float blind=.66+.24*sin(19.*i.world.y)*(1.-smoothstep(.04,.18,surfaceWidth.y));
+            rgb+=night*occupied*blind*float3(1.32,.74,.31);
+        }
+    }
     if(kind==30) rgb=mix(rgb,env,.24+.43*pow(1.-ndv,3.));
     if(kind==29) {
         // Three hooded fixtures along the warehouse wall. Only the outward apron
@@ -2413,6 +2542,14 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(kind==10) {
         float coat=.042+.958*pow(1.-ndv,5.);
         rgb=rgb*(1.-coat)+env*coat;
+        if(district) {
+            float fleck=hash2(floor(i.uv*390.))-.5;
+            float detail=1.-smoothstep(.25,1.,length(fwidth(i.uv))*390.);
+            float facing=pow(1.-saturate(ndv),2.);
+            rgb*=float3(.94,1.09,1.12)*(1.+.32*facing+.09*fleck*detail);
+            float3 highlight=aegis::clearcoat_over_direct(float3(0),n,v,sun,float2(.81,.22));
+            rgb+=min(highlight,float3(2.))*shade*(1.-.83*u.weather.x)*(1.-u.sunlight.w);
+        }
     }
     if(alpha<.9 && kind!=56) {
         float grazing=pow(1.-ndv,4.);
@@ -2557,7 +2694,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         for(int j=0;j<9;j++) if(abs(lampZ[j]-i.world.z)<abs(dz)) dz=lampZ[j]-i.world.z;
         float3 d=float3((i.world.x>=0.?8.11:-8.11)-i.world.x,4.59-i.world.y,dz);
         float down=smoothstep(.0,.6,normalize(d).y);
-        rgb+=base*float3(1.0,.74,.44)*down*max(0.,dot(n,normalize(d)))*u.sunlight.w*7.5/(1.+dot(d,d));
+        rgb+=base*float3(1.0,.74,.44)*down*max(0.,dot(n,normalize(d)))*u.sunlight.w*(7.5+night*24.)/(1.+dot(d,d));
         float2 f=u.carLamps.zw;
         if(dot(f,f)>.9 && i.world.y<1.45) {
             float2 side=float2(-f.y,f.x);
@@ -2588,6 +2725,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         alpha=.18+.54*powr(1.-saturate(ndv),4.)+.19*lip;
     }
     if(kind==12) rgb+=base*1.65;
+    if(district && kind==14) rgb+=float3(1.04,.032,.006)*max(.38*u.weather.y,u.sunlight.w);
     if(kind==14 && u.color.w>.5) rgb+=float3(1.68,.035,.013);
     if(kind==15 && u.color.w>.5) rgb+=float3(1.22,1.17,.97);
     if(u.teaStudy.y>.001 && alpha>.99 && u.eye.x>14. && u.eye.x<21.) {

@@ -474,6 +474,7 @@ struct QuarterStreetscape {
         box([c.x, h + 1.51, c.y - 1.5], [2.2, 0.095, 1.84], .metal, iron)
       }
     }
+    if DistrictStudy.enabled { districtFacades(layout) }
     parkedVehicles()
     for z in [-94, -63, -35, -19, -3, 12, 33, 79, 111] {
       for side: Float in [-1, 1] {

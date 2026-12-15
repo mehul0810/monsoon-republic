@@ -977,3 +977,52 @@ This remains an opt-in approximation. The character retains the source
 maps, dental geometry and sampled clips. The fringe is geometry, without
 strand collision. No actor performance capture, finger contact constraint,
 physical cloth or display qualification is implied.
+
+### Benchmarks 20–25 · Varsha avenue and tea frontage
+
+Use the tracked AEGIS pin. From the game root, run the opt-in playable
+district with the normal controls and an existing release build.
+
+```sh
+MR_TEA_REALISM=1 MR_DISTRICT_REALISM=1 .build/release/monsoon-republic --varsha-quarter-250m
+```
+
+For paired 1024 × 576 offscreen views, use fresh output directories.
+The view flag is independent of the district toggle. Leave pass profiling
+off during diagnostic capture. Full-world mode does not enable this kit.
+
+```sh
+root=$(mktemp -d)
+index=0
+for mode in 0 1 1; do
+  index=$((${index:-0}+1))
+  MR_TEA_REALISM=1 MR_TEA_BENCHMARK=1 MR_DISTRICT_VIEWS=1 MR_DISTRICT_REALISM="$mode" \
+    .build/release/monsoon-republic --varsha-quarter-250m --output-dir "$root/run-$index"
+done
+diff -qr "$root/run-2" "$root/run-3"
+```
+
+Expect 13 ordinary and tea checkpoints and 20 additional views. Compare
+drive, shop-oblique, threshold and gutter at day, cloud, storm, sunset and
+night. These are fixed samples of the existing clock and shower. The route
+still uses the original controls, objectives, collisions and saves.
+
+* 20. Check five signed frontages, utility lines and the tea menu. Keep
+  the added frontage below 30,000 vertices. Architecture is visual only.
+* 21. Inspect slab joints, marking loss and 30 gutter grates. The 15,120
+  grate vertices stay below marking height. The road collision is unchanged.
+* 22. Check local sky attenuation, chassis contact shade, wall return and
+  dusk lighting. These are approximations rather than full-scene GI.
+* 23. The existing asphalt scan stays in use. Look for stable repair bands,
+  tinted plaster and damp surfaces. No new scan acquisition is required.
+* 24. Compare storm rings with wet pavement after rainfall and the dry
+  baseline. Tyre spray reuses rain instances during forward travel.
+  Water coverage follows weather and local elevation without fluid transport.
+* 25. Inspect rear trim, high brake light, clearcoat and wheel alignment.
+  Suspension is a bounded visual response to load. Vehicle physics is unchanged.
+
+For GPU comparisons omit MR_DISTRICT_VIEWS and alternate the district flag
+0, 1, 1, 0 across three groups using the same release executable. Keep all
+13 timings per process. Require pooled study median at most 1.25 times the
+control, exact repeat images and a fresh-process replay from a disposable
+bookmark. Render timings do not measure physical presentation.
