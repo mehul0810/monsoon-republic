@@ -1153,3 +1153,85 @@ control mode, at most 25 resident sectors and 8 MiB per ground batch across
 600 sectors. Keep the existing 38-view median below 33.33 ms on M1 Max.
 Record tail latency separately. Fixed offscreen views cannot establish
 continuous playback, physical presentation or photorealistic fidelity.
+
+## Coastal market studies 51–55
+
+These five studies cover one block south of the coastal towers. Enable all
+three flags at launch. The regional detail route stays unchanged when the
+market switch is absent. Use the same release binary for each survey.
+
+```sh
+swift build -c release -j 2 --disable-automatic-resolution
+export MR_REGIONAL_RELIEF=1 MR_REGIONAL_DETAIL=1
+MR_COAST_MARKET=1 .build/release/monsoon-republic --full-world
+MR_COAST_MARKET=1 swift test -j 2 --filter 'Regional|TravelMap|Sagar|Kesar|PassMotionCapture'
+survey=$(mktemp -d)
+for run in control study repeat; do
+  on=1
+  if [ "$run" = control ]; then on=0; fi
+  MR_COAST_MARKET="$on" MR_REGIONAL_VIEWS=1 .build/release/monsoon-republic \
+    --regional-survey --output-dir "$survey/$run"
+done
+diff -qr "$survey/study" "$survey/repeat"
+unset MR_REGIONAL_RELIEF MR_REGIONAL_DETAIL
+```
+
+* 51. Walk east and west from (1140, 283) to (1228, 283). Check eight
+  exterior retail bays and clear gaps. The displays have no playable rooms.
+* 52. Compare the arcade camera for awnings, raised signs, door hardware,
+  shutters and roof heights. Check the promenade camera at eye level.
+* 53. Compare the market and monsoon views for wet paving, glass reflection,
+  contact darkening, drainage and warm display shelves. Shelf depth uses
+  view-dependent shading. It does not simulate an interior.
+* 54. Keep the palm blades attached at their stems, with normalized wind
+  weights. Check all leaves for finite upward normals.
+* 55. Check the planted bench footprints against player collision. The
+  furniture is scenery. The seats have no interaction.
+
+The three additional camera studies bring the export to 80 frames. Require
+the prior 77 control frames unchanged, exact repeats and differences at all
+three market cameras. Retain the 25-sector, 8 MiB per sector and 38-view
+median gates above. The timed traversal excludes the three fixed cameras.
+
+## Detailed coastal block 56–65
+
+Run the native release against the exact resolved engine. This is an opt-in
+study of the south side of the coastal towers around (1161, 283). Use a
+fresh process for each mode. The default world is unchanged.
+
+```sh
+swift build -j 2 -c release --disable-automatic-resolution
+export MR_REGIONAL_RELIEF=1 MR_REGIONAL_DETAIL=1 MR_COAST_MARKET=1
+MR_MARKET_DETAIL=1 .build/release/monsoon-republic --full-world
+MR_MARKET_DETAIL=1 swift test -j 2 --filter 'Regional|TravelMap|Sagar|Kesar|PassMotionCapture'
+survey=$(mktemp -d)
+for run in control study repeat; do
+  on=1
+  if [ "$run" = control ]; then on=0; fi
+  MR_MARKET_DETAIL="$on" MR_MARKET_WALK=1 MR_REGIONAL_VIEWS=1 \
+    .build/release/monsoon-republic --regional-survey --output-dir "$survey/$run"
+done
+diff -qr "$survey/study" "$survey/repeat"
+unset MR_REGIONAL_RELIEF MR_REGIONAL_DETAIL MR_COAST_MARKET
+```
+
+| Study | Check at walking height |
+| --- | --- |
+| 56 | Reuse the existing 1024² road colour, roughness and normal maps. Inspect oblique paving and the service road. |
+| 57 | Inspect the roofline, projecting fixtures and clearance under the balconies. |
+| 58 | Check plant roots and leaf wind response within each bench footprint. |
+| 59 | Look for contact darkening and warm fill at shop and planter bases. The renderer uses local diffuse proxies. |
+| 60 | Check four background walkers and a yielding service car. Test tire contact and recovery when the player steps away. |
+| 61 | Compare sheltered ground, the drain and puddle highlights in the rain. Coverage and reflections are analytic approximations. |
+| 62 | Inspect trade signs, displays and individual shop details. The shops remain exterior sets. |
+| 63 | Check painted edges, wear and the service loop. The road is shaded onto the existing terrain at the collision grade. |
+| 64 | Compare daylight and rainy dusk for warm spill, weather-dependent exposure and highlight compression. |
+| 65 | Walk the 88 m lane both ways in the controller regression. Compare four frames from a separate 60-tick moving camera run. |
+
+The release survey includes 86 PNGs with both diagnostic flags enabled.
+Compare the 80 prior exports with the control, and compare all enabled
+exports across two runs. Report the 60 GPU samples separately from the
+existing 38 views. Retain the 33.33 ms regional median gate, 25 resident
+sectors and 8 MiB per detailed ground sector. These captures wait for each
+command buffer and measure offscreen work. They do not measure display
+cadence. A single market block cannot establish city-wide fidelity or cost.

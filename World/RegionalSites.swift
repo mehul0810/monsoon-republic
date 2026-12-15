@@ -76,7 +76,8 @@ extension RegionalAtlas {
       if orchard || hillside || coastal || mangrove {
         let distance = bank(p)
         let tidal = mangrove && (-7...44).contains(distance)
-        guard bounds.contains(p,margin:-8), tidal || distance > 10,
+        if CoastMarket.detailed && (1126...1242).contains(p.x) && (286...307).contains(p.y) { return nil }
+        guard !CoastMarket.blocked(p,radius:5), bounds.contains(p,margin:-8), tidal || distance > 10,
               carriageway(p).distance > 24, !RegionalLandmarkPlan.blocked(p,radius:8),
               !sites.contains(where: { $0.bounds.contains(p,margin:12) }) else { return nil }
         let patch = groveField.sample(p) ?? 0

@@ -1474,6 +1474,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                              texture2d<float> castRoughness [[texture(17)]],
                              texture2d<float> skinDetail [[texture(18)]],
                              texture2d<float> bedroomDetail [[texture(19)]],
+                             texture2d<float> paving [[texture(20)]],
                              constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
@@ -1523,6 +1524,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     }
     bool region=u.regionalWindow.z>u.regionalWindow.x;
     bool enhanced=u.living.w>0.;
+    bool market=u.living.w>2. && abs(i.world.x-1184.)<58. && abs(i.world.z-288.)<21.;
+    float standing=0.;
     float whitewater=0.;
     if(surfaceCutouts && kind==28) {
         if(region) {
@@ -2204,6 +2207,13 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         base*=1.-rain*(.13+.37*smoothstep(.52,.84,streak));
         rough=mix(rough,.45,rain);
     }
+    if(u.living.w>1. && kind==25 && abs(i.world.x-1183.5)<45. && abs(i.world.z-275.)<4.2) {
+        float2 stucco=float2(i.world.x+i.world.z,i.world.y);
+        float streak=noise2(stucco*float2(3.7,.37));
+        float aggregate=noise2(stucco*34.)-.5;
+        base*=.69+.39*streak+.28*aggregate*(1.-smoothstep(.01,.07,length(fwidth(stucco))));
+        rough=mix(.86,.53,streak*u.weather.z);
+    }
     if(kind==91) {
         float rib=abs(i.uv.x-.5);
         float vein=1.-smoothstep(.01,.045+fwidth(rib),rib);
@@ -2262,6 +2272,60 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 base=mix(base,slab,apron);
                 rough=mix(rough,.78-.56*wet,apron);
             }
+        }
+        if(u.living.w>1. && abs(p.x-1183.5)<48. && abs(p.y-280.)<14.) {
+            // Contact falloff around the eight masonry plinths and planted seats.
+            float local=p.x-clamp(round((p.x-1145.)/11.),0.,7.)*11.-1145.;
+            float2 wall=max(abs(float2(local,p.y-275.))-float2(4.95,4.),0.);
+            float2 seat=max(abs(float2(local,p.y-287.))-float2(2.1,.86),0.);
+            float gap=min(length(wall),length(seat));
+            float contact=1.-smoothstep(0.,.95,gap);
+            float awning=1.-smoothstep(.5,2.8,length(wall));
+            float drain=abs(p.y-285.);
+            float grate=(1.-smoothstep(.082,.13+footprint,drain))
+                *(1.-smoothstep(.05,.25,footprint))*(1.-smoothstep(42.,46.,abs(p.x-1183.5)));
+            base*=1.-.53*contact-.16*awning;
+            base=mix(base,float3(.047,.042,.033)*(.8+.56*sin(p.x*57.)),grate);
+            rough=mix(rough,.39,grate);
+        }
+        if(market) {
+            // Use the same 1k linear roughness and tangent normals as the road kit.
+            constexpr sampler stone(coord::normalized,address::repeat,filter::linear,mip_filter::linear,max_anisotropy(4));
+            float2 st=p*.26;
+            float4 grain=paving.sample(stone,st);
+            float3 relief=asphaltNormal.sample(stone,st).xyz*2.-1.;
+            float shoulder=abs(p.y-297.);
+            float ends=abs(p.x-1184.);
+            float lane=1.-smoothstep(.0,.12+footprint,max(shoulder-6.94,ends-54.));
+            float margin=1.-smoothstep(52.,58.,ends);
+            float sidewalk=margin*smoothstep(270.,277.,p.y)*(1.-smoothstep(305.,309.,p.y));
+            float aa=.022+min(footprint,.4);
+            float track=abs(abs(shoulder-3.4)-.79);
+            float wear=1.-smoothstep(.05,.45+aa,track);
+            float stripe=1.-smoothstep(.063,.063+aa,abs(shoulder-6.36));
+            stripe+= (1.-smoothstep(.054,.054+aa,shoulder))*step(.48,fract(p.x/5.));
+            stripe*=smoothstep(0.,.55,grain.a)*(1.-smoothstep(.08,.35,footprint));
+            float3 tar=grain.rgb*(.49+.16*furrow-.13*wear);
+            tar=mix(tar,float3(.8,.68,.38),stripe*.85);
+            float kerb=1.-smoothstep(.13,.13+aa,abs(shoulder-6.86));
+            float paint=step(.5,fract(p.x*.62));
+            tar=mix(tar,mix(float3(.033),float3(.67,.51,.21),paint),kerb);
+            float3 walk=base*clamp(.49+grain.rgb*2.3,.5,1.57);
+            base=mix(base,mix(walk,tar,lane),sidewalk);
+            float gutter=abs(p.y-285.);
+            float drain=1.-smoothstep(.09,.76,gutter);
+            float canopy=1.-smoothstep(279.9,281.7,p.y);
+            // Local low spots collect water before the surrounding aggregate.
+            float depression=.31+.51*noise2(p*.77)+.24*furrow-.09*lane*wear;
+            depression+=.19*noise2(p*2.3)+.12*noise2(p*.19);
+            float2 film=aegis::rain_fill(.79*u.weather.z*sidewalk,depression,max(drain,canopy),.055+footprint*.3);
+            standing=film.y;
+            base*=1.-.37*film.x;
+            rough=mix(rough,clamp(grain.a,.32,.94),sidewalk);
+            rough=mix(rough,.09,standing);
+            float2 ripple=aegis::wave_gradient(p,float2(7.,-16.),u.living.y*5.,.0006,footprint);
+            float2 xy=mix(relief.xy*float2(.48,-.48),ripple,standing)*sidewalk;
+            n=normalize(n+float3(xy.x,0,xy.y));
         }
         base*=1.-.34*tide;
         rough=mix(rough,.35,tide);
@@ -2349,6 +2413,15 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float3 returnLight=float3(.31,.245,.165)*(.39+.37*shade)*(1.-.48*u.weather.z);
         amb=aegis::hemisphere_diffuse(n.y,visibility,float3(.39,.49,.63),returnLight);
         amb*=1.-.19*shadowCloud;
+    }
+    if(market && terrain) {
+        float2 p=i.world.xz;
+        float dx=1145.+11.*clamp(round((p.x-1145.)/11.),0.,7.)-p.x;
+        float4 shop=aegis::diffuse_blocker(n,float3(dx,3.4,276.-p.y),4.5,float3(.17,.096,.049));
+        float4 seat=aegis::diffuse_blocker(n,float3(dx-clamp(dx,-1.7,1.7),.45,287.-p.y),.92,float3(.057,.072,.037));
+        amb=(amb*shop.w+shop.xyz)*seat.w+seat.xyz;
+        float spill=exp(-abs(p.y-279.)*.69)*(1.-smoothstep(3.7,5.4,abs(dx)));
+        amb+=float3(1.,.57,.23)*spill*(.16+.74*u.sunlight.w);
     }
     amb*=mix(float3(1.),float3(.43,.47,.57),u.sunlight.w);
     if(district) {
@@ -2661,8 +2734,29 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rgb=mix(rgb,film,saturate(sheen));
     }
     if(kind==4) {
-        rgb=mix(rgb,env,.49);
-        if(night>0.) {
+        bool marketPane=u.living.w>1. && geometricNormal.z>.99 && abs(i.world.z-278.89)<.012 && abs(i.world.x-1183.5)<44.;
+        if(marketPane) {
+            // A recessed display. The central door opens visually onto a dark aisle.
+            float2 shelf=i.uv-.32*v.xy/max(.12,v.z);
+            float bay=round((i.world.x-1145.)/11.);
+            float2 cell=shelf*float2(3.8+fmod(bay,3.),2.35);
+            float2 st=fract(cell);
+            float seed=hash2(floor(cell)+bay*17.);
+            float stock=step(.07,st.x)*step(st.x,.92)*step(.1,st.y)*step(st.y,.42+.51*seed);
+            float3 label=mix(float3(.11,.24,.19),float3(.75,.26,.068),seed);
+            label=mix(label,float3(.92,.76,.53),step(.29,st.y)*step(st.y,.36));
+            float3 rack=mix(float3(.07,.035,.017),label,stock);
+            rack=mix(rack,float3(.32,.17,.074),1.-step(.09,st.y));
+            float side=abs(shelf.x);
+            float display=step(1.52,side)*step(side,4.68)*step(.57,shelf.y)*step(shelf.y,2.12);
+            display*=1.-smoothstep(.32,1.25,length(fwidth(cell)));
+            float3 room=mix(float3(.055,.035,.021),rack,display);
+            float lamp=1.-smoothstep(.022,.062,abs(shelf.y-2.37));
+            room+=float3(1.,.75,.41)*lamp*step(side,4.4);
+            float fresnel=.18+.65*powr(saturate(1.-ndv),4.);
+            rgb=mix(room*(.74+.35*u.sunlight.w),env,fresnel);
+        } else rgb=mix(rgb,env,.49);
+        if(!marketPane && night>0.) {
             // Alternate occupied floors using the actual storey height.
             float floorIndex=floor(i.world.y/2.96);
             float occupied=step(.38,hash2(float2(sign(i.world.x),floorIndex+3.)));
@@ -2911,6 +3005,24 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             }
             rgb=mix(rgb,float3(.86,.79,.67),1.-exp(-.19*density*u.teaStudy.y));
         }
+    }
+    if(standing>0.) {
+        float3 mirror=regionalSky(i.world,r,u);
+        // Project a warm fascia reflection only along rays that reach the shop row.
+        float t=(279.-i.world.z)/min(r.z,-.001);
+        float2 hit=i.world.xy+t*r.xy;
+        float local=hit.x-1145.-11.*clamp(round((hit.x-1145.)/11.),0.,7.);
+        if(r.z<-.001 && t>0. && abs(local)<4.9 && t*r.y<7.) {
+            float lit=1.-smoothstep(.03,.23,abs(t*r.y-2.86));
+            mirror=float3(.06,.053,.045)+float3(1.,.72,.38)*lit;
+        }
+        rgb=mix(rgb,mirror,standing*(.11+.72*powr(saturate(1.-ndv),4.)));
+    }
+    if(u.living.w>2.) {
+        float nearMarket=1.-smoothstep(56.,111.,distance(u.eye.xz,float2(1184.,286.)));
+        float adapted=exp2(mix(-.16,.36,u.weather.x)*nearMarket);
+        rgb*=adapted;
+        rgb/=1.+nearMarket*.32*max(rgb-.65,0.);
     }
     return half4(half3(quarterAerialPerspective(rgb,i.world,u)),half(alpha));
 }

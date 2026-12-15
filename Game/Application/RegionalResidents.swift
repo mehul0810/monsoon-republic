@@ -21,6 +21,12 @@ struct RegionalResident {
 
   struct Pose { var position:SIMD2<Float>;var heading,pace,cycle:Float; var turn:Float=0; var velocity = SIMD2<Float>.zero }
   func scheduled(_ seconds: Float) -> Pose {
+    Self.walk(seconds, start:start, end:end, speed:speed, dwell:dwell, phase:phase,
+              walkCycleDistance:walkCycleDistance)
+  }
+
+  static func walk(_ seconds: Float, start: SIMD2<Float>, end: SIMD2<Float>, speed: Float,
+                   dwell: Float, phase: Float, walkCycleDistance: Float) -> Pose {
     let path = end - start
     let distance = simd_length(path)
     let duration = distance / speed
@@ -62,6 +68,7 @@ struct RegionalResident {
 }
 
 struct RegionalLife {
+  var market = MarketLife()
   struct Encounter {
     var delay:Float=0, pause:Float=0, cooldown:Float=0, crowded:Float=0
     var facing: Float?

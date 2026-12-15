@@ -1336,7 +1336,10 @@ final class QuarterPlayRenderer {
       let lo = RegionalAtlas.Sector(anchor.x-2,anchor.y-2).lower
       let hi = RegionalAtlas.Sector(anchor.x+3,anchor.y+3).lower
       u.regionalWindow = [lo.x,lo.y,hi.x,hi.y]
-      if RegionalAtlas.enhanced { u.living.w = 1; u.living.y = s.time }
+      if RegionalAtlas.enhanced {
+        u.living.w = RegionalAtlas.CoastMarket.detailed ? 3 : (RegionalAtlas.CoastMarket.enabled ? 2 : 1)
+        u.living.y = s.time
+      }
     }
     let windowNearby = !patilBlind.isEmpty && simd_distance_squared(s.scene.controlledPose.position,PatilWindow.center) < 34*34
     let blindDrop = 0.08+(PatilWindow.top-PatilWindow.bottom-0.08)*s.blindPosition
@@ -1640,6 +1643,20 @@ final class QuarterPlayRenderer {
         for transform in vehicle.wheelTransforms { draw(vehicle.wheel, transform, 0) }
       }
       func drawAvenue(_ transparent: Bool) {
+        if let car = s.regionalLife.market.car {
+          let model = car.transform
+          let tint = V3(0.45,0.68,0.76)
+          draw(body,model,0,transparent:transparent,tint:tint,trafficBrake:car.braking)
+          draw(door,model,0,transparent:transparent,tint:tint,trafficBrake:car.braking)
+          if !transparent {
+            for z: Float in [-1.26,1.26] {
+              for side: Float in [-1,1] {
+                let wheel = model * translate([side*0.793,QuarterSession.tire,z]) * rotate(-car.wheel,[1,0,0])
+                draw(wheels,wheel,0)
+              }
+            }
+          }
+        }
         guard LivingStudy.enabled else { return }
         for (i,car) in s.avenue.cars.enumerated()
           where s.avenue.visible(car,from:s.scene.controlledPose.position) {
@@ -1978,6 +1995,13 @@ final class QuarterPlayRenderer {
           enc.setVertexBuffer(bodyLegWeights,offset:0,index:6)
         }
       }
+      for actor in s.regionalLife.market.walkers where regionalPeople.indices.contains(actor.index) {
+        let p = actor.pose.position
+        let mesh = regionalPeople[actor.index]
+        let model = translate([p.x,QuarterSession.floor(at:p),p.y])*rotate(.pi-actor.pose.heading,[0,1,0])
+        enc.setVertexBuffer(mesh.poses,offset:0,index:2)
+        draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,actor.pose.cycle))
+      }
       for actor in s.regionalLife.local {
         let p=actor.pose.position
         let experimental = actor.index == 0 ? photoIdris : nil
@@ -2151,6 +2175,7 @@ final class QuarterPlayRenderer {
       enc.setFragmentTexture(white,index:17)
       enc.setFragmentTexture(skinDetail ?? white,index:18)
       enc.setFragmentTexture(bedroomDetail,index:19)
+      enc.setFragmentTexture(cityMaterials[.asphalt] ?? white,index:20)
       reflectedFacades.withUnsafeBytes { data in
         enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
       }

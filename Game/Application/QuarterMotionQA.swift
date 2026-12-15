@@ -1037,6 +1037,7 @@ enum QuarterMotionQA {
       if environment["MR_REGIONAL_VIEWS"] == "1" {
         // Diagnostic cameras use the same streaming window as the nearby actor.
         // Keep their GPU times out of the existing 38-view traversal.
+        let lane = RegionalAtlas.surface([1161,283])
         let tower = RegionalAtlas.ground([1184,210])
         let shed = RegionalAtlas.ground([1881,403.9])
         let station = RegionalAtlas.ground([720,-1264])
@@ -1048,6 +1049,11 @@ enum QuarterMotionQA {
           ("tidal",[-2020,325,615],[-2080,0,-52]),
           ("ridge",[1290,1720,-1860],[1650,640,-2690]),
           ("bay",[932,207,724],[760,0,332]),
+          ("service",[1162,lane+1.72,293.6],[1183,lane+1.6,290]),
+          ("shopfront",[1173,lane+1.56,283],[1167,lane+1.68,279]),
+          ("market",[1161,lane+1.65,283],[1176,lane+2,277]),
+          ("monsoon",[1161,lane+1.65,283],[1176,lane+2,277]),
+          ("arcade",[1170,lane+3,295],[1170,lane+3,277]),
           ("towers",[1218,tower+18,306],[1184,tower+14,210]),
           ("port",[1872,shed+6,355],[1881,shed+4,403.9]),
           ("station",[734,station+4,-1229],[720,station+4,-1264]),
@@ -1058,13 +1064,47 @@ enum QuarterMotionQA {
         for (name,eye,target) in views {
           var probe = QuarterSession(layout)
           probe.scene.player.position = [eye.x,eye.z]
-          if name == "dusk" {
+          // Keep the close oblique lens clear of the player shoulder.
+          if name == "shopfront" { probe.scene.player.position.x += 2 }
+          if name == "dusk" || name == "monsoon" {
             probe.weather.advance(60)
             probe.daylightSeconds = 360
+          }
+          if RegionalAtlas.CoastMarket.detailed && ["market","arcade","monsoon","shopfront","service"].contains(name) {
+            probe.regionalLife.market.step(Float(StreetSimulation.fixedStep), scene:probe.scene)
           }
           try render(probe,"region-"+name,recordTiming:false,
                      observation:QuarterViewpoint(eye:eye,target:target))
         }
+      }
+      if environment["MR_MARKET_WALK"] == "1" {
+        // Measure controller-driven movement separately from the regional samples.
+        var walk = QuarterSession(layout)
+        walk.scene.player.position = [1157,283]
+        walk.look(dx:(Float.pi/2-walk.yaw)/0.0028,dy:0)
+        walk.input.key(13,pressed:true)
+        let first = timings.count
+        for frame in 0..<60 {
+          walk.advance(StreetSimulation.fixedStep)
+          let p = walk.scene.player.position
+          let eye = V3(p.x,RegionalAtlas.surface(p)+1.65,p.y)
+          let name = frame % 20 == 0 || frame == 59 ? "walk-\(frame)" : nil
+          try render(walk,name,timingOnly:name == nil,
+                     observation:QuarterViewpoint(eye:eye,target:eye+[14,0.35,-3]))
+        }
+        walk.input.key(13,pressed:false)
+        let samples = Array(timings[first...])
+        timings.removeSubrange(first...)
+        let distance = walk.scene.player.position.x-1157
+        guard distance > 0.4, samples.count == 60,
+              let gpu = FrameStatistics(milliseconds:samples,budget:1000/30) else { throw Failure.route }
+        if RegionalAtlas.CoastMarket.detailed {
+          guard walk.regionalLife.market.walkers.count == 4, walk.regionalLife.market.car != nil else {
+            throw Failure.route
+          }
+        }
+        print(String(format:"Market walk %.3f metres · 60 GPU samples · p50 %.3f p95 %.3f max %.3f ms",
+                     distance,gpu.medianMilliseconds,gpu.p95Milliseconds,gpu.maxMilliseconds))
       }
       let passCapture: ((QuarterSession,Int) throws -> Void)? = capturePassMotion ? { state, frame in
         try render(state, String(format: "pass-motion-%04d", frame), recordTiming: false)

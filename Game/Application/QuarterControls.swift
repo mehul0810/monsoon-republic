@@ -779,6 +779,7 @@ struct QuarterSession {
       !Self.benchLegs.contains(where: { $0.contains(p, margin: radius) }),
       !(height > Self.shelfHeight && Self.shelf.contains(p, margin: radius))
     else { return false }
+    if regionalLife.market.blocked(p, half:SIMD2(repeating:radius)) { return false }
     if LivingStudy.enabled && (avenue.blocked(p,half:SIMD2(repeating:radius))
         || DistrictPlanting.blocked(p,half:SIMD2(repeating:radius))) { return false }
     if car {
@@ -792,6 +793,7 @@ struct QuarterSession {
     let f = pose.forward
     let side = SIMD2(-f.y, f.x)
     let half = abs(f) * 2.18 + abs(side) * 0.90
+    if regionalLife.market.blocked(pose.position, half:half) { return false }
     if LivingStudy.enabled && (avenue.blocked(pose.position,half:half)
         || DistrictPlanting.blocked(pose.position,half:half)) { return false }
     if layout.footprint == RegionalAtlas.bounds
@@ -1950,6 +1952,7 @@ struct QuarterSession {
     }
     time += dt
     if layout.footprint == RegionalAtlas.bounds {
+      regionalLife.market.step(dt, scene:scene)
       let line=regionalLife.tick(dt,time:time,observer:scene.controlledPose.position,
         onFoot:!scene.driving && transfer==nil,blockers:layout.pedestrianObstacles)
       if let line { message(line,spoken:true) }

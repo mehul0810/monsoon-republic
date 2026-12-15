@@ -151,6 +151,7 @@ public enum RegionalAtlas {
     if CityPlan.bounds.contains(p) { return true }
     let r=carriageway(p)
     if r.distance<=5.5-radius { return true }
+    if CoastMarket.blocked(p,radius:radius) { return false }
     if rebuilt && RegionalLandmarkPlan.blocked(p,radius:radius) { return false }
     if bank(p)<radius+1 { return false }
     if let tree=tree(cellX:Int(floor(p.x/32)),cellZ:Int(floor(p.y/32))),

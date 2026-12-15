@@ -44,7 +44,7 @@ public enum DistrictLayout {
         let furniture = RegionalHomes.homes.flatMap(\.furniture)
         let parkedVehicles = try ParkedVehicle.allCases.map { try $0.load().footprint }
         return StreetLayout(footprint: RegionalAtlas.bounds,
-                            buildings: city.buildings + RegionalAtlas.sites.map(\.bounds) + [RegionalAtlas.berthLip] + furniture + SagarWorkShelter.obstacles + parkedVehicles,
+                            buildings: city.buildings + RegionalAtlas.sites.map(\.bounds) + [RegionalAtlas.berthLip] + furniture + SagarWorkShelter.obstacles + parkedVehicles + RegionalAtlas.CoastMarket.obstacles,
                             playerStart: city.playerStart, carStart: city.carStart, goal: city.goal, interiors: interiors)
     }
 
