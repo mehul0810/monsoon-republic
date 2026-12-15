@@ -33,7 +33,7 @@ extension QuarterStreetscape {
           func sea(_ i: Int,_ j: Int) -> QuarterVertex {
             let p = grid[i,j].p
             return QuarterVertex([p.x,RegionalAtlas.waterLevel([p.x,p.z]),p.z],
-              [0,1,0],[-1,0],[0.039,0.162,0.176])
+              [0,1,0],[-1,RegionalAtlas.enhanced ? RegionalAtlas.waterLevel([p.x,p.z])-p.y : 0],[0.039,0.162,0.176])
           }
           let a = sea(x,z), b = sea(x,z+4), c = sea(x+4,z+4), d = sea(x+4,z)
           land += [a,b,c,a,c,d]

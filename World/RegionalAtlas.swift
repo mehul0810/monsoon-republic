@@ -80,7 +80,11 @@ public enum RegionalAtlas {
         channelDistance(p,mainRiver,54+tide),channelDistance(p,eastFork,32),
         channelDistance(p,westFork,23),channelDistance(p,tidalArm,31+tide*0.46))
   }
-  public static func waterLevel(_ p: Point) -> Float { -4+max(0,-p.y-260)*0.012 }
+  public static func waterLevel(_ p: Point) -> Float {
+    // Align the rapid with both the 10 m near cells and the 40 m backdrop.
+    let rapid: Float = enhanced ? 12*min(1,max(0,(-p.y-2240)/40)) : 0
+    return -4+max(0,-p.y-260)*0.012+rapid
+  }
   private static func mix(_ a: Float,_ b: Float,_ t: Float) -> Float { a+(b-a)*min(1,max(0,t)) }
   // The poured berth deck is cut into the existing coast. Its offshore face sits
   // on a 10 m terrain edge, so the rendered mesh and walking surface agree.

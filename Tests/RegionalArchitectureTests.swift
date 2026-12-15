@@ -1,0 +1,54 @@
+import MonsoonWorld
+import simd
+import XCTest
+@testable import MonsoonApplication
+
+final class RegionalArchitectureTests: XCTestCase {
+  func testRegionFittingsRemainWithinFacadeAndSectorBudgets() throws {
+    var bySector = [RegionalAtlas.Sector:Int]()
+    var towers = 0, sheds = 0, stations = 0
+    for site in RegionalAtlas.sites {
+      var kit = QuarterStreetscape()
+      kit.regionalArchitecture(site)
+      let count = kit.batches.values.reduce(0) { $0+$1.count }
+      switch site.kind {
+      case .tower:
+        towers += 1
+        XCTAssertGreaterThan(count,4_000)
+        XCTAssertNotNil(kit.batches[.castConcrete])
+      case .warehouse:
+        sheds += 1
+        XCTAssertGreaterThan(count,6_000)
+        XCTAssertNotNil(kit.batches[.painted])
+      case .station:
+        stations += 1
+        XCTAssertEqual(kit.batches[.lampDiffuser]?.count,11*36)
+      default:
+        XCTAssertEqual(count,0)
+        continue
+      }
+      XCTAssertNotNil(kit.batches[.window])
+      XCTAssertLessThanOrEqual(count,12_000)
+      let index = (site.center-RegionalAtlas.bounds.lower)/RegionalAtlas.sectorSize
+      bySector[RegionalAtlas.Sector(Int(index.x),Int(index.y)),default:0] += count
+      let grade = RegionalAtlas.ground(site.center)
+      let half = (site.bounds.upper-site.bounds.lower)/2
+      for batch in kit.batches.values {
+        XCTAssertTrue(batch.count.isMultiple(of:3))
+        for v in batch {
+          let delta = abs(SIMD2(v.p.x,v.p.z)-site.center)-half
+          let y = v.p.y-grade
+          XCTAssertTrue(y.isFinite && y >= -0.01 && y <= site.height+8.1)
+          XCTAssertEqual(simd_length(SIMD3(v.n.x,v.n.y,v.n.z)),1,accuracy:0.001)
+          // Projecting canopies must keep the walkable approach clear.
+          XCTAssertLessThanOrEqual(delta.x,y < 2.4 ? 0.25 : 1)
+          XCTAssertLessThanOrEqual(delta.y,y < 2.4 ? 0.25 : 4.5)
+        }
+      }
+    }
+    XCTAssertEqual(towers,8)
+    XCTAssertEqual(sheds,8)
+    XCTAssertEqual(stations,1)
+    XCTAssertLessThanOrEqual(try XCTUnwrap(bySector.values.max()),52_000)
+  }
+}

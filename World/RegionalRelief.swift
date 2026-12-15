@@ -4,6 +4,7 @@ import simd
 
 extension RegionalAtlas {
   /// Opt in at process launch so the map, collision and rendering share one surface.
+  public static let enhanced = rebuilt && ProcessInfo.processInfo.environment["MR_REGIONAL_DETAIL"] == "1"
   public static let rebuilt = ProcessInfo.processInfo.environment["MR_REGIONAL_RELIEF"] == "1"
 }
 
@@ -37,7 +38,15 @@ enum RegionalRelief {
     let weight = min(influence([-2180,-1180],[120,95]),
                      influence([700,-1270],[190,100]),
                      influence([1550,-1820],[85,80]))
-    return original + weight*(offset+rough)
+    var cut: Float = 0
+    if RegionalAtlas.enhanced && alpine > 0 {
+      // A warped drainage mask, strongest below the crest. Leave the
+      // settled grades and the final road shoulder blend intact.
+      let warped = Point(p.x + 82*variation,p.y*0.46)
+      let channel = abs(shore.sample(warped) ?? 0)
+      cut = alpine*(1-simd_smoothstep(0.015,0.27,channel))*min(105,original*0.16)
+    }
+    return original + weight*(offset+rough-cut)
   }
 
   static func coast(_ x: Float) -> Float {

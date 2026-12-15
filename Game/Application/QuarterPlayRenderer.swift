@@ -1336,6 +1336,7 @@ final class QuarterPlayRenderer {
       let lo = RegionalAtlas.Sector(anchor.x-2,anchor.y-2).lower
       let hi = RegionalAtlas.Sector(anchor.x+3,anchor.y+3).lower
       u.regionalWindow = [lo.x,lo.y,hi.x,hi.y]
+      if RegionalAtlas.enhanced { u.living.w = 1; u.living.y = s.time }
     }
     let windowNearby = !patilBlind.isEmpty && simd_distance_squared(s.scene.controlledPose.position,PatilWindow.center) < 34*34
     let blindDrop = 0.08+(PatilWindow.top-PatilWindow.bottom-0.08)*s.blindPosition

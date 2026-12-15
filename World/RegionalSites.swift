@@ -60,6 +60,8 @@ extension RegionalAtlas {
     public let seed: UInt32
     public let mangrove: Bool
   }
+  private static let groveField = TerrainRelief(seed: 0x774b, wavelength: 135, octaves: 3)!
+
   /// Each 32 m cell owns at most one rooted tree. Collision and sector meshes use
   /// the same deterministic candidates, including cells across sector boundaries.
   public static func tree(cellX:Int,cellZ:Int) -> Grove? {
@@ -67,6 +69,22 @@ extension RegionalAtlas {
     let seed=(h ^ (h>>14)) &* 0xc2b2ae3d
     let p=Point(Float(cellX*32+5+Int(seed&15)),Float(cellZ*32+6+Int((seed>>12)&15)))
     let mangrove = p.x < -1250 && p.y > -450
+    if enhanced {
+      let orchard = (-725 ... -175).contains(p.x) && (-1790 ... -1390).contains(p.y)
+      let hillside = (-2780 ... -1890).contains(p.x) && (-1890 ... -1270).contains(p.y)
+      let coastal = p.x < 1520 && p.y > 260
+      if orchard || hillside || coastal || mangrove {
+        let distance = bank(p)
+        let tidal = mangrove && (-7...44).contains(distance)
+        guard bounds.contains(p,margin:-8), tidal || distance > 10,
+              carriageway(p).distance > 24, !RegionalLandmarkPlan.blocked(p,radius:8),
+              !sites.contains(where: { $0.bounds.contains(p,margin:12) }) else { return nil }
+        let patch = groveField.sample(p) ?? 0
+        // Leave open meadows between denser windbreaks and shoreline groves.
+        if !tidal && patch < -0.22 && seed%5 != 0 { return nil }
+        return Grove(center:p,seed:seed,mangrove:tidal)
+      }
+    }
     guard mangrove || (p.y < -1450 && p.x > 200 && seed%4==0) else { return nil }
     let bank=bank(p)
     guard mangrove ? (-7...34).contains(bank) : (bank>18 && ground(p)<500),

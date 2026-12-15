@@ -10,6 +10,7 @@ extension QuarterStreetscape {
       p.x>=origin.x && p.x<origin.x+size && p.y>=origin.y && p.y<origin.y+size
     }
     appendTerrain(sector)
+    if RegionalAtlas.enhanced { regionalRoadDetail(sector) }
     appendFootways(sector)
     if owns([767,RegionalAtlas.sangamRailZ]) { appendSangamCrossing() }
     let road=RegionalAtlas.road
@@ -48,6 +49,7 @@ extension QuarterStreetscape {
         } else {
           quad(point(lo,-5.5,0.061), point(lo,5.5,0.061),point(hi,5.5,0.061),point(hi,-5.5,0.061),.asphalt,[0.105,0.104,0.094])
           quad(point(lo,-0.065,0.069),point(lo,0.065,0.069),point(mid,0.065,0.069),point(mid,-0.065,0.069),.marking,[0.72,0.64,0.46])
+          if RegionalAtlas.enhanced { laneEdgeDetail(lo:lo,hi:hi,bridge:RegionalAtlas.bank(center)<44,point:point) }
         }
         if RegionalAtlas.bank(center)>=44 {
           for sign:Float in [-1,1] {
@@ -187,7 +189,51 @@ extension QuarterStreetscape {
     }
     let bark=V3(0.25,0.21,0.16)
     taper(root,fork,0.28,0.20,.wood,bark)
-    if g.mangrove {
+    if RegionalAtlas.enhanced && (g.center.y > 260 || g.center.x < 0) {
+      let up = V3(0,1,0)
+      let spin = Float(g.seed%523)*0.012
+      func radial(_ a: Float) -> V3 { [cos(a),0,sin(a)] }
+      if g.mangrove {
+        for j in 0..<4 {
+          let r = radial(spin+Float(j)*1.57)
+          let p = g.center + SIMD2(r.x,r.z)*1.39
+          taper([p.x,RegionalAtlas.meshGround(p)-0.22,p.y],fork,0.094,0.15,.wood,bark)
+        }
+      }
+      // Six staggered, overlapping crowns. The outer rim breaks up the
+      // silhouette with drooping sprays, while the inner canopy stays anchored.
+      let pigment = V3(0.043,0.124,0.028) + V3(0.007,0.014,0.002)*Float(g.seed%6)
+      for j in 0..<6 {
+        let azimuth = spin + Float(j)*2.39996
+        let span: Float = j == 5 ? 0.04 : 0.36 + 0.068*cos(azimuth*3)
+        let tip = fork + height*(radial(azimuth)*span + up*(0.34+0.055*Float(j)))
+        taper(fork,tip,0.14,0.055,.wood,bark)
+        let radius = height * (0.254+0.034*sin(azimuth))
+        let crown = tip + up*(radius*0.43)
+        let hue = pigment * (0.82+0.075*Float(j))
+        func point(_ dir: V3, _ lift: Float, _ scale: Float, _ mobility: Float) -> QuarterVertex {
+          let p = crown + radius*(dir*scale + up*lift)
+          let n = simd_normalize(dir*scale + up*(lift+0.21))
+          return QuarterVertex(p,n,[0.5,mobility],hue*(0.82+0.46*lift))
+        }
+        let peak = point(.zero,0.88,0,0)
+        let low = point(.zero,-0.69,0,0)
+        for k in 0..<8 {
+          func sector(_ i: Int) -> (top:QuarterVertex,edge:QuarterVertex) {
+            let a = azimuth+Float(i%8)*(.pi/4)
+            let r = radial(a)
+            return (point(r,0.54+0.1*sin(a*3),0.76,0.25),
+                    point(r,-0.09+0.16*cos(a*5),1+0.13*sin(a*3),0.53))
+          }
+          let a = sector(k), b = sector(k+1)
+          let spray = point(radial(azimuth+(Float(k)+0.5)*(.pi/4)),-0.39,1.22,1)
+          batches[.districtLeaf,default:[]] += [
+            peak,b.top,a.top, a.top,b.top,b.edge, a.top,b.edge,a.edge,
+            low,a.edge,b.edge, a.edge,b.edge,spray
+          ]
+        }
+      }
+    } else if g.mangrove {
       for i in 0..<7 {
         let t=Float(i)*2*Float.pi/7+Float(g.seed%7)
         let radial=V3(cos(t),0,sin(t))
@@ -207,6 +253,7 @@ extension QuarterStreetscape {
   private mutating func regionalSite(_ site: RegionalAtlas.Site) {
     let p=site.center, size=site.bounds.upper-site.bounds.lower, h=site.height
     let y=RegionalAtlas.ground(p), stone=V3(0.54,0.396,0.28), teal=V3(0.13,0.255,0.225)
+    if RegionalAtlas.enhanced { regionalArchitecture(site) }
     let bottom=min(y-1,RegionalAtlas.ground(site.bounds.lower)-1,RegionalAtlas.ground(site.bounds.upper)-1)
     func block(_ dx:Float,_ level:Float,_ dz:Float,_ w:Float,_ height:Float,_ d:Float,_ f:Finish,_ rgb:V3) {
       box([p.x+dx,y+level,p.y+dz],[w,height,d],f,rgb)

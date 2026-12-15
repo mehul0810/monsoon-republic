@@ -28,7 +28,18 @@ struct RegionalTerrainGrid {
         let p = origin + SIMD2(Float(x), Float(z)) * step
         let height = heights[i]
         let material = Self.material(at: p, height: height, normal: n)
-        result.append(QuarterVertex([p.x,height-underlay,p.y], n, material.coverage, material.color))
+        var vertex = QuarterVertex([p.x,height-underlay,p.y], n, material.coverage, material.color)
+        if RegionalAtlas.enhanced {
+          // Four cardinal horizon samples from the same halo as the normal.
+          func visible(_ neighbor: Float) -> Float {
+            let rise = max(0,neighbor-height)
+            return step / sqrt(step*step+rise*rise)
+          }
+          let eastWest = visible(heights[i-1])+visible(heights[i+1])
+          let northSouth = visible(heights[i-pitch])+visible(heights[i+pitch])
+          vertex.tint.w = 0.25*(eastWest+northSouth)
+        }
+        result.append(vertex)
       }
     }
     vertices = result
@@ -106,8 +117,16 @@ extension QuarterStreetscape {
         if RegionalAtlas.bank(center) < 8 {
           func water(_ v: QuarterVertex) -> V3 { [v.p.x,RegionalAtlas.waterLevel([v.p.x,v.p.z]),v.p.z] }
           let port = (1660...2450).contains(center.x) && center.y > 400
-          quad(water(a),water(b),water(c),water(d),(port || RegionalAtlas.rebuilt) ? .harbourWater : .window,
-               port ? [0.044,0.129,0.122] : [0.075,0.29,0.29])
+          if RegionalAtlas.enhanced {
+            for v in [a,b,c,a,c,d] {
+              let q = water(v)
+              let depth = q.y-v.p.y
+              batches[.harbourWater,default:[]].append(QuarterVertex(q,[0,1,0],[0,depth],[0.044,0.129,0.122]))
+            }
+          } else {
+            quad(water(a),water(b),water(c),water(d),(port || RegionalAtlas.rebuilt) ? .harbourWater : .window,
+                 port ? [0.044,0.129,0.122] : [0.075,0.29,0.29])
+          }
         }
       }
     }

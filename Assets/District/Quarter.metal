@@ -685,7 +685,7 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
     }
     VertexOut o;
     o.backsplash=0;
-    if(finish==91 && u.living.x>0.) {
+    if(finish==91 && (u.living.x>0. || u.living.w>0.)) {
         float phase=u.living.y*2.4+dot(p.xz,float2(.49,.3));
         p.xz+=aegis::wind_offset(float2(.07,.028)*(1.+u.weather.y),a.uv.y,phase);
     }
@@ -720,6 +720,7 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
     o.uv=a.uv.xy;
     o.color=float4((finish==23 || finish==24) ? a.p.xyz : (finish>=64 && finish<=68) ? a.tint.xyz : a.tint.xyz*u.color.xyz,1.);
     if(u.refinement.y==7. && u.refinement.w==1.) o.color.xyz=u.color.xyz;
+    if(u.living.w>0. && (finish==28 || finish==32)) o.color.w=a.tint.w;
     if(finish==23) o.color.w=teaHand;
     if(finish==13 && u.refinement.y>0.) o.color.xyz=a.p.xyz;
     if(finish==7) o.color.w=a.tint.w; // Crate boards use a vertex material marker.
@@ -1019,12 +1020,31 @@ vertex RainVertex quarterRain(uint id [[vertex_id]],uint drop [[instance_id]],
     RainVertex o;o.position=u.vp*float4(p,1);o.alpha=a;return o;
 }
 fragment half4 rainDrop(RainVertex in [[stage_in]]) {return half4(.59,.69,.73,in.alpha);}
+// Project the cloud sheet from both the eye and the ground receiver.
+float regionalCloud(float3 origin, float3 ray, float clock) {
+    float2 hit=origin.xz+ray.xz*max(0.,2400.-origin.y)/max(.08,ray.y);
+    float2 uv=hit*.00093+float2(.012,.004)*clock;
+    return smoothstep(.38,.74,.68*noise2(uv)+.32*noise2(uv*2.1+19.));
+}
+float3 regionalSky(float3 origin, float3 ray, constant Uniforms &u) {
+    if(u.living.w<=0.) return weatherSky(ray,u.weather,u.sunlight.w);
+    float blend=max(u.weather.x,u.sunlight.w);
+    if(blend>=1.) return weatherSky(ray,u.weather,u.sunlight.w);
+    {
+        float c=regionalCloud(origin,ray,u.living.y)*smoothstep(.01,.19,ray.y);
+        float facing=powr(saturate(dot(ray,u.sunlight.xyz)),8.);
+        float3 air=mix(float3(.17,.37,.66),float3(.64,.75,.82),powr(1.-saturate(ray.y),3.));
+        float3 day=mix(air,float3(.83,.86,.89)+facing*.38,c)+facing*.18;
+        if(blend<=0.) return day;
+        return mix(day,weatherSky(ray,u.weather,u.sunlight.w),blend);
+    }
+}
 fragment half4 quarterAir(float4 p [[position]],constant Uniforms &u [[buffer(1)]],
                           texture2d<half> horizon [[texture(0)]]) {
     float2 ndc=p.xy/u.phase.zw*2.-1.; ndc.y=-ndc.y;
     float4 far=u.inverseVP*float4(ndc,1,1);
     float3 ray=normalize(far.xyz/far.w-u.eye.xyz);
-    float3 sky=weatherSky(ray,u.weather,u.sunlight.w);
+    float3 sky=regionalSky(u.eye.xyz,ray,u);
     if(u.districtStudy.x>0.) sky*=mix(float3(1),float3(.071,.14,.25),smoothstep(.64,1.,u.sunlight.w));
     if (u.bungalowLighting.x>=0. && ray.y<.49 && ray.y>-.18) {
         // Project the panorama at the far tree line so it has slight parallax
@@ -1303,10 +1323,12 @@ float3 quarterAerialPerspective(float3 rgb,float3 world,constant Uniforms &u) {
         float clear=.00022+.00084*density;
         extinction=mix(clear,extinction,u.weather.y*.86);
     }
+    if(u.living.w>0.) extinction*=mix(.58,1.,u.weather.x);
     float fog=1.-exp(-length(world-u.eye.xyz)*extinction);
     float3 air=u.lowlandAir.xyz;
     if(u.districtStudy.x>0.) air*=mix(float3(1),float3(.095,.16,.23),smoothstep(.64,1.,u.sunlight.w));
     air=mix(air,float3(.295,.34,.367)*(1.-.64*u.sunlight.w),highlands*u.weather.x*.90);
+    if(u.living.w>0.) air*=mix(float3(.8,.95,1.12),float3(1),u.weather.x);
     return mix(rgb,air,fog);
 }
 
@@ -1500,6 +1522,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         return half4(half3(quarterAerialPerspective(leaf.rgb*base*exposure,i.world,u)),1.);
     }
     bool region=u.regionalWindow.z>u.regionalWindow.x;
+    bool enhanced=u.living.w>0.;
+    float whitewater=0.;
     if(surfaceCutouts && kind==28) {
         if(region) {
             if(all(i.world.xz>=u.regionalWindow.xy) && all(i.world.xz<u.regionalWindow.zw)) discard_fragment();
@@ -1629,6 +1653,20 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         }
         float nearby=1.-smoothstep(24.,180.,distance(i.world.xz,u.eye.xz));
         n=normalize(float3((.045*s+.03*chop)*nearby,1.,(.079*s-.027*chop)*nearby));
+        if(enhanced) {
+            float river=1.-smoothstep(100.,490.,p.y);
+            float2 flow=p-float2(.09,river*1.7)*u.living.y;
+            float pixel=length(fwidth(p));
+            float2 slope=aegis::wave_gradient(flow,float2(.55,.82),-u.living.y*.96,.086,pixel)
+                +aegis::wave_gradient(flow,float2(-1.9,1.04),-u.living.y*1.73,.035,pixel)
+                +aegis::wave_gradient(flow,float2(4.9,2.84),-u.living.y*2.9,.012,pixel);
+            float foam=noise2(flow*.49)+.5*noise2(flow*1.45);
+            float cascade=smoothstep(-2286.,-2279.,p.y)*(1.-smoothstep(-2240.,-2220.,p.y));
+            float shallows=1.-smoothstep(.12,2.8,max(0.,i.uv.y));
+            whitewater=saturate(shallows*.72+cascade)*smoothstep(.34,1.26,foam);
+            n=normalize(n+float3(-slope.x,0.,-slope.y+cascade*.29));
+            base*=mix(float3(.53,.79,.92),float3(.87,1.36,1.16),shallows);
+        }
         rough=.21+.09*u.weather.x;
     } else if(kind==1) {
         if(u.bungalowLighting.x>=0. && i.world.x>=41.19 && i.world.x<=58.81 && abs(i.world.z)<=7.81) {
@@ -2197,6 +2235,34 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float furrow=noise2(q*.19);
         base*=1.+farm*.26*(furrow-.5);
         float tide=(1.-smoothstep(-4.,-.6,i.world.y))*smoothstep(40.,350.,p.y);
+        if(enhanced) {
+            float2 mineral=rockUV*float2(3.,5.);
+            float fleck=noise2(mineral)+.38*noise2(mineral*3.1);
+            float granite=smoothstep(.14,.69,1.-n.y)*(1.-smoothstep(.37,.81,n.y)*alpine);
+            float fissure=1.-smoothstep(.0,.13+length(fwidth(mineral)),abs(fleck-.54));
+            base=mix(base,float3(.225,.189,.156)*(.62+.64*fleck-.3*fissure),granite*.78);
+            float vegetation=smoothstep(.76,.99,n.y)*(1.-alpine)*(1.-tide);
+            base*=mix(float3(1),mix(float3(.45,.69,.33),float3(1.1,1.13,.81),
+                smoothstep(.19,.84,noise2(p*.028))),vegetation);
+
+            // World-space precast aprons at the depot, station and coastal blocks.
+            float2 port=abs(p-float2(1905.,377.))-float2(194.,43.);
+            float2 rail=abs(p-float2(720.,-1250.))-float2(45.,24.);
+            float2 city=abs(p-float2(1213.,231.))-float2(232.,57.);
+            float edgeDist=min(max(port.x,port.y),min(max(rail.x,rail.y),max(city.x,city.y)));
+            float apron=1.-smoothstep(-.45,.45+footprint,edgeDist+.45*furrow);
+            if(apron>0.) {
+                float2 tile=p/float2(3.,4.);
+                float2 seam=(.5-abs(fract(tile)-.5))*float2(3.,4.);
+                float joint=1.-smoothstep(.009,.021+footprint,min(seam.x,seam.y));
+                float detail=1.-smoothstep(.08,.85,footprint);
+                float wear=detail*(hash2(floor(tile))*.16-.38*joint+.28*(noise2(p*6.)-.5));
+                float wet=u.weather.z*smoothstep(.19,.8,furrow);
+                float3 slab=float3(.28,.264,.23)*(.69+.35*furrow+wear)*(1.-.52*wet);
+                base=mix(base,slab,apron);
+                rough=mix(rough,.78-.56*wet,apron);
+            }
+        }
         base*=1.-.34*tide;
         rough=mix(rough,.35,tide);
     }
@@ -2276,6 +2342,14 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         shade=quarterShadowVisibility(shadow,uv,q.z-bias);
     }
     float3 amb=mix(float3(.23,.214,.18),float3(.51,.56,.58),n.y*.5+.5);
+    if(enhanced) {
+        float shadowCloud=regionalCloud(i.world,sun,u.living.y);
+        shade*=1.-shadowCloud*.46;
+        float visibility=terrain ? saturate(i.color.w) : 1.;
+        float3 returnLight=float3(.31,.245,.165)*(.39+.37*shade)*(1.-.48*u.weather.z);
+        amb=aegis::hemisphere_diffuse(n.y,visibility,float3(.39,.49,.63),returnLight);
+        amb*=1.-.19*shadowCloud;
+    }
     amb*=mix(float3(1.),float3(.43,.47,.57),u.sunlight.w);
     if(district) {
         amb*=mix(float3(1),float3(.21,.32,.48),night);
@@ -2596,7 +2670,17 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             rgb+=night*occupied*blind*float3(1.32,.74,.31);
         }
     }
-    if(kind==30) rgb=mix(rgb,env,.24+.43*pow(1.-ndv,3.));
+    if(enhanced && kind==30) {
+        float3 reflected=regionalSky(i.world,r,u);
+        float fresnel=.035+.83*powr(saturate(1.-ndv),5.);
+        rgb=mix(rgb,reflected,fresnel);
+        rgb=mix(rgb,float3(.79,.86,.84)*(.32+.68*shade)*(1.-.82*u.sunlight.w),whitewater);
+    } else if(kind==30) rgb=mix(rgb,env,.24+.43*pow(1.-ndv,3.));
+    if(enhanced && (kind==30 || kind==2 || kind==3)) {
+        float wet=kind==30 ? 1.-whitewater : u.weather.z;
+        float glitter=powr(saturate(dot(r,sun)),mix(90.,310.,wet));
+        rgb+=float3(1.,.91,.73)*glitter*shade*wet*(1.-u.weather.x)*(1.-u.sunlight.w);
+    }
     if(kind==29) {
         // Three hooded fixtures along the warehouse wall. Only the outward apron
         // catches their light. UV.y is in bay spacings, with the middle bay at zero.

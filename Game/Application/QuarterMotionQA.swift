@@ -1037,17 +1037,31 @@ enum QuarterMotionQA {
       if environment["MR_REGIONAL_VIEWS"] == "1" {
         // Diagnostic cameras use the same streaming window as the nearby actor.
         // Keep their GPU times out of the existing 38-view traversal.
+        let tower = RegionalAtlas.ground([1184,210])
+        let shed = RegionalAtlas.ground([1881,403.9])
+        let station = RegionalAtlas.ground([720,-1264])
+        let road = RegionalAtlas.carriageway([1990,324]).height
         let views: [(String,V3,V3)] = [
           ("fort",[-2190,260,-1280],[-2390,160,-1465]),
           ("farms",[-268,216,-1330],[-402,60,-1550]),
           ("mole",[2206,6.6,439],[2244,1.7,529]),
           ("tidal",[-2020,325,615],[-2080,0,-52]),
           ("ridge",[1290,1720,-1860],[1650,640,-2690]),
-          ("bay",[932,207,724],[760,0,332])
+          ("bay",[932,207,724],[760,0,332]),
+          ("towers",[1218,tower+18,306],[1184,tower+14,210]),
+          ("port",[1872,shed+6,355],[1881,shed+4,403.9]),
+          ("station",[734,station+4,-1229],[720,station+4,-1264]),
+          ("rapids",[-266,50,-2195],[-282,28,-2260]),
+          ("road",[1990,road+3.5,324],[1950,road+0.8,313.84]),
+          ("dusk",[1872,shed+6,355],[1881,shed+4,403.9])
         ]
         for (name,eye,target) in views {
           var probe = QuarterSession(layout)
           probe.scene.player.position = [eye.x,eye.z]
+          if name == "dusk" {
+            probe.weather.advance(60)
+            probe.daylightSeconds = 360
+          }
           try render(probe,"region-"+name,recordTiming:false,
                      observation:QuarterViewpoint(eye:eye,target:target))
         }

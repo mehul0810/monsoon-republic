@@ -1115,3 +1115,41 @@ the regional-survey relief diagram. Require repeatable exports, unchanged
 baseline images with the flag off and a median below 33.33 ms over the
 38 timed 1024 × 576 offscreen views on the development M1 Max. Check display
 cadence and continuous travel separately before making performance claims.
+
+## Regional detail studies 36–50
+
+Keep the 6 × 4 km layout. Launch with both switches for the detailed study.
+The relief switch alone retains the 32–35 scene. Restart between modes.
+
+```sh
+swift build -c release -j 2 --disable-automatic-resolution
+MR_REGIONAL_RELIEF=1 MR_REGIONAL_DETAIL=1 .build/release/monsoon-republic --full-world
+MR_REGIONAL_RELIEF=1 MR_REGIONAL_DETAIL=1 swift test -j 2 --filter 'Regional|TravelMap|Sagar|Kesar|PassMotionCapture'
+survey=$(mktemp -d)
+for run in control study repeat; do
+  detail=1
+  if [ "$run" = control ]; then detail=0; fi
+  MR_REGIONAL_RELIEF=1 MR_REGIONAL_DETAIL="$detail" MR_REGIONAL_VIEWS=1 \
+    .build/release/monsoon-republic --regional-survey --output-dir "$survey/$run"
+done
+diff -qr "$survey/study" "$survey/repeat"
+```
+
+* 36–39. Inspect gullies on the ridge, groves at the fort and farms, river
+  foam over a 12 m drop in 40 m, shoreline foam, rock and crop variation.
+  Water uses animated gradients and depth masks. The rapid changes the
+  regional water height upstream. There is no fluid or erosion simulation.
+* 40–45. Compare haze across the valley, warm ground fill, four-neighbour
+  terrain sky visibility, projected cloud shadows, reflected sky and wet
+  highlights. These approximate lighting and reflect the sky only.
+* 46–50. Check shaded tower windows, loading doors, station canopy, road
+  stripes, station emblems and floodlight housings. Compare port and dusk
+  from the same camera. Fittings are exterior scenery and use existing
+  materials. Lamp emission does not add local shadow-casting lights.
+
+Six extra cameras bring the export to 77 PNGs including 12 regional views.
+Require identical repeated images, all 71 previous frames unchanged in
+control mode, at most 25 resident sectors and 8 MiB per ground batch across
+600 sectors. Keep the existing 38-view median below 33.33 ms on M1 Max.
+Record tail latency separately. Fixed offscreen views cannot establish
+continuous playback, physical presentation or photorealistic fidelity.
