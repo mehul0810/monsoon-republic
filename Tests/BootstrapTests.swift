@@ -43,6 +43,37 @@ final class BootstrapTests: XCTestCase {
         move(&blocked, 235, Controls(throttle: 1))
         XCTAssertEqual(blocked.snapshot.player.position.x, room.bounds.lower.x - 0.35, accuracy: 0.06)
     }
+    func testVarshaObjectiveBranchesAndMarkerBoundary() throws {
+        let layout = try DistrictLayout.loadQuarterFixture()
+        let room = try XCTUnwrap(layout.interiors[DistrictLayout.bootstrapRoomIndex])
+        var scene = StreetSimulation(layout: layout).snapshot
+        var objective = StreetRouteObjective(room: room, marker: layout.goal)
+        scene.player.position = (room.bounds.lower + room.bounds.upper) * 0.5
+        scene.car.position = layout.goal
+        scene.driving = true
+        objective.advance(scene)
+        XCTAssertEqual(objective.stage, .visitRoom)
+
+        scene.driving = false
+        objective.advance(scene)
+        objective.advance(scene)
+        XCTAssertEqual(objective.stage, .driveToMarker)
+        var branch = objective
+        scene.driving = true
+        scene.car.position = layout.goal + SIMD2<Float>(3, 0)
+        branch.advance(scene)
+        XCTAssertEqual(branch.stage, .driveToMarker)
+        scene.car.position = layout.goal + SIMD2<Float>(2.99, 0)
+        branch.advance(scene)
+        branch.advance(scene)
+        XCTAssertEqual(branch.stage, .complete)
+        XCTAssertEqual(objective.stage, .driveToMarker)
+        branch.reset()
+        XCTAssertEqual(branch.stage, .visitRoom)
+        XCTAssertEqual(branch.instruction, "Cross east and walk through the open doorway")
+        XCTAssertEqual(objective.stage, .driveToMarker)
+    }
+
     func testMonsoonObjectiveRespectsOrderAndCanReplay() throws {
         let layout = try DistrictLayout.loadBootstrap()
         let room = try XCTUnwrap(layout.interiors[DistrictLayout.bootstrapRoomIndex])

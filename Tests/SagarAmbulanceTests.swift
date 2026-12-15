@@ -141,10 +141,12 @@ final class SagarAmbulanceTests: XCTestCase {
       pass.colorAttachments[0].storeAction = .store
       pass.depthAttachment.texture=depth; pass.depthAttachment.loadAction = .clear
       pass.depthAttachment.clearDepth=1; pass.depthAttachment.storeAction = .dontCare
-      let cmd = try XCTUnwrap(renderer.queue.makeCommandBuffer())
-      let stats = try renderer.encode(snapshot:snapshot,viewIdentifier:id(1),layerMask:.max,pass:pass,command:cmd)
-      cmd.commit();cmd.waitUntilCompleted()
-      XCTAssertEqual(cmd.status,.completed,cmd.error?.localizedDescription ?? "")
+      let frame = try renderer.beginFrame()
+      defer { frame.abandon() }
+      let stats = try renderer.encode(snapshot:snapshot,viewIdentifier:id(1),layerMask:.max,pass:pass,frame:frame)
+      try frame.submit()
+      try frame.waitUntilCompleted()
+      XCTAssertEqual(frame.status,.completed,frame.error?.localizedDescription ?? "")
       XCTAssertEqual(stats.submittedInstances,instances.count)
       var pixels=[UInt32](repeating:0,count:width*height)
       pixels.withUnsafeMutableBytes {
