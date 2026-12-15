@@ -40,7 +40,7 @@ struct PlayUniform {
     teaMinimum = V4.zero, teaMaximum = V4.zero, roomLight = V4.zero, roomBounds = V4.zero, homeWindow = V4.zero, homeOpening = V4.zero, castClimate = V4.zero,
     shopBounds = V4.zero, shopDoor = V4.zero, shopCanopy = V4.zero, shopHeight = V4.zero,
     phonePose = V4.zero, skeletal = V4.zero, bungalowLighting = V4(repeating: -1), garmentDynamics = V4.zero, faceOverlay = V4.zero, garmentGrip = V4.zero, neighborMotion = V4.zero, neighborPosture = V4.zero,
-    photoCastPosture = V4.zero
+    photoCastPosture = V4.zero, lowlandAir = V4.zero
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -208,7 +208,7 @@ struct QuarterViewpoint {
   }
 }
 
-enum QuarterDrawError: Error { case unavailable, resource, invalidPose, command, allocation }
+enum QuarterDrawError: Error { case unavailable, resource, invalidPose, invalidAtmosphere, command, allocation }
 
 /// Varsha's play pass shares the actor pose, opaque shadows and world depth before AEGIS's HDR resolve.
 final class QuarterPlayRenderer {
@@ -361,7 +361,7 @@ final class QuarterPlayRenderer {
   private var patilBlind: [PlayDraw] = []
   private var nearbyFurnishings: [PlayDraw] = []
   private var furnishingCell: SIMD2<Int>?
-  private var activeSectors: [RegionalAtlas.Sector: [PlayDraw]] = [:]
+  private var activeSectors = RegionalGroundWindow<[PlayDraw]>()
   private var sectorAnchor: SIMD2<Int>?
   private var regionalDraws: [PlayDraw] = []
   private var ridgeDraws: [PlayDraw] = []
@@ -978,12 +978,16 @@ final class QuarterPlayRenderer {
     outcrop?.collectUnusedPrefetch()
     guard anchor != sectorAnchor else { return }
     let order = RegionalAtlas.nearby(p), wanted = Set(order)
-    try outcrop?.prepare(anchor: anchor, active: wanted)
-    activeSectors = activeSectors.filter { wanted.contains($0.key) }
-    for sector in order where activeSectors[sector] == nil {
-      activeSectors[sector] = try upload(QuarterStreetscape(region: sector))
+    let staged = try activeSectors.loading(order) { sector in
+      let kit = QuarterStreetscape(region: sector)
+      let vertices = kit.batches.values.reduce(0) { $0 + $1.count }
+      guard vertices <= RegionalGroundWindow<[PlayDraw]>.sectorBytes / MemoryLayout<QuarterVertex>.stride
+      else { throw QuarterDrawError.allocation }
+      return try upload(kit)
     }
-    regionalDraws = order.flatMap { activeSectors[$0] ?? [] }
+    try outcrop?.prepare(anchor: anchor, active: wanted)
+    activeSectors = staged
+    regionalDraws = order.flatMap { staged.payload($0) ?? [] }
     sectorAnchor = anchor
   }
 
@@ -1247,7 +1251,9 @@ final class QuarterPlayRenderer {
     }
     let cover = s.weather.cover
     let rain = s.weather.rain
-    let wetness = s.weather.wetness
+    guard let climate = s.weather.atmosphere(dusk: s.dusk) else { throw QuarterDrawError.invalidAtmosphere }
+    u.lowlandAir = V4(climate.linearHazeColor, climate.extinctionPerMeter)
+    let wetness = climate.wetness
     u.weather = [cover, rain, wetness, s.weather.seconds]
     let lightTarget = V3(round(target.x * 16) / 16, QuarterSession.floor(at:[target.x,target.z])+2, round(target.z * 16) / 16)
     let sun = simd_normalize(
@@ -1441,7 +1447,7 @@ final class QuarterPlayRenderer {
       enc.setDepthStencilState(depthState)
       if !depthOnly { draw(ridgeDraws, identity, 0) }
       draw(regionalDraws, identity, 0)
-      for vehicle in parkedVehicles where activeSectors[vehicle.sector] != nil {
+      for vehicle in parkedVehicles where activeSectors.payload(vehicle.sector) != nil {
         draw(vehicle.body, vehicle.transform, 0)
         for transform in vehicle.wheelTransforms { draw(vehicle.wheel, transform, 0) }
       }

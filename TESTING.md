@@ -689,3 +689,9 @@ The replay enters North produce market with ordinary movement, greets Ashwin,
 waits through his departure, and checks the same identity at the Patil home.
 The automated route checks also sample a complete day for all eleven outings,
 including entrances and furniture clearance.
+
+### Regional ground and lowland weather
+
+Run `swift test --force-resolved-versions -j 2 --filter 'QuarterAtmosphereTests|QuarterReflectionTests|QuarterWeatherTests|RegionalGroundWindowTests'` on Metal. The tests compare the authored shower against its original curves, sample atmospheric transmission, compare the AEGIS strip integration against a dense spatial sum using the same BRDF, and check the linear scene to sRGB resolve. The phone and renderer share the sampled weather. The lowland haze changes with rain while the highlands retain the authored cloud response.
+
+Use `--varsha-quarter-250m --output-dir NEW_DIRECTORY` for the eight fixed views and `--regional-survey --output-dir ANOTHER_NEW_DIRECTORY` for streamed ground. The quarter fixture alone never crosses the regional grid. Each active ground window reserves up to 25 sectors at 8 MiB each for vertex data. Staging can temporarily retain both windows. The test checks every authored sector and exercises rollback and retry. Rocks, textures, CPU scratch, in-flight GPU resources and navigation are separate.

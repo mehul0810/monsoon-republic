@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct SkeletalInfluence { ushort4 joints; float4 weights; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
@@ -880,9 +880,9 @@ float3 apartmentLight(float2 pane, float4 room, float3 normal, float3 view,
 float3 quarterAerialPerspective(float3 rgb,float3 world,constant Uniforms &u) {
     // A tree, a streamed slope and the coarse ridge behind it share the same air.
     float highlands=smoothstep(760.,1500.,-u.eye.z);
-    float extinction=mix(.0033,mix(.00063,.00145,u.weather.x),highlands);
+    float extinction=mix(u.lowlandAir.w,mix(.00063,.00145,u.weather.x),highlands);
     float fog=1.-exp(-length(world-u.eye.xyz)*extinction);
-    float3 air=mix(float3(.53,.59,.60),float3(.24,.21,.23),u.sunlight.w);
+    float3 air=u.lowlandAir.xyz;
     air=mix(air,float3(.295,.34,.367)*(1.-.64*u.sunlight.w),highlands*u.weather.x*.90);
     return mix(rgb,air,fog);
 }
