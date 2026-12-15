@@ -262,6 +262,8 @@ struct QuarterStreetscape {
         teaInterior(room)
         if TeaStudy.enabled {
           teaFixtures()
+          teaServiceProps()
+          teaArchitecture(room)
           serviceTransom(back: room.bounds.upper.x - StreetInterior.wallThickness)
         }
         // The tea shop's warm light hangs above the centre aisle.

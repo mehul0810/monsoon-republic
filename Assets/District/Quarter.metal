@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds, refinement; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct SkeletalInfluence { ushort4 joints; float4 weights; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
@@ -119,7 +119,7 @@ float teaHandWeight(float3 bind, float3 posed) {
     return (1.-smoothstep(.82,.97,bind.y))*smoothstep(1.02,1.16,posed.y);
 }
 
-VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const PackedPose *poses,
+VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device const PackedPose *poses,
                  constant FootFit &fit,device const uchar *legWeights,constant PlayerJointUniform &joints,
                  device const float4 *greeting,device const float4 *phoneSkin,
                  device const SkeletalInfluence *skin,constant float4x4 *palette,
@@ -539,9 +539,36 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
     o.uv=a.uv.xy;
     o.color=float4((finish==23 || finish==24) ? a.p.xyz : (finish>=64 && finish<=68) ? a.tint.xyz : a.tint.xyz*u.color.xyz,1.);
     if(finish==23) o.color.w=teaHand;
+    if(finish==13 && u.refinement.y>0.) o.color.xyz=a.p.xyz;
     if(finish==7) o.color.w=a.tint.w; // Crate boards use a vertex material marker.
     if(finish==34) o.color=a.tint; // Room dimensions and the bay's stable style.
     return o;
+}
+VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const PackedPose *poses,
+                 constant FootFit &fit,device const uchar *legWeights,constant PlayerJointUniform &joints,
+                 device const float4 *greeting,device const float4 *phoneSkin,
+                 device const SkeletalInfluence *skin,constant float4x4 *palette,
+                 device const PackedPose *homeA,device const PackedPose *homeB,
+                 device const PackedPose *faceA,device const PackedPose *faceB,device const PackedPose *faceRest) {
+    // Never index a skin, pose, expression or contact buffer with a derived ID.
+    bool split=u.refinement.x>0. && id>=uint(u.refinement.x);
+    float3 link=split ? v[id].p.xyz : float3(0.);
+    uint index=split ? uint(link.x) : id;
+    VertexOut a=originalVertex(index,v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette,homeA,homeB,faceA,faceB,faceRest);
+    if(!split) return a;
+    VertexOut b=originalVertex(uint(link.y),v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette,homeA,homeB,faceA,faceB,faceRest);
+    float3 edge=b.world-a.world;
+    float limit=u.refinement.y==2. || u.refinement.y==4. ? .004 : .0025;
+    a.world=(a.world+b.world)*.5+aegis::edge_bulge(edge,a.normal,b.normal,link.z*limit);
+    float3 normal=a.normal+b.normal;
+    if(dot(normal,normal)>1e-8) a.normal=normalize(normal);
+    a.color=(a.color+b.color)*.5;
+    a.uv=(a.uv+b.uv)*.5;
+    float4 point=float4(a.world,1);
+    a.position=u.vp*point;
+    a.clip=dot(u.clipPlane,point);
+    a.light=u.light*point;
+    return a;
 }
 vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
                                constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]],
@@ -1035,6 +1062,34 @@ float wardrobeSkinF0(float packed, bool face) {
     return 2.*specularLevel*reflection*reflection;
 }
 
+// A resist-printed cotton repeat anchored to the unposed garment. Offset
+// alternate rows and fade the fine brass-colored overprint with distance.
+float3 teaCotton(float3 bind, float slot) {
+    float2 cloth=float2(bind.x+.71*bind.z,bind.y);
+    float2 uv=cloth/float2(.058,.069);
+    float aa=clamp(max(fwidth(uv.x),fwidth(uv.y)),.012,.45);
+    uv.x+=.5*fmod(floor(uv.y),2.);
+    float2 p=fract(uv)-.5;
+    float2 leaf=float2(abs(p.x),p.y);
+    float2 side=(leaf-float2(.096,-.04));
+    float2 petal=float2(side.x+side.y*.68,side.y-side.x*.68);
+    float blossom=min(length(petal*float2(1.,.45)),length((p-float2(0,.124))*float2(1.,.55)));
+    float ink=1.-smoothstep(.058-.5*aa,.058+.5*aa,blossom);
+    float stem=1.-smoothstep(.011,.011+aa,max(abs(p.x),abs(p.y+.11)-.14));
+    float seed=1.-smoothstep(.035,.035+aa,length(p+float2(0,.245)));
+    float fade=1.-smoothstep(.12,.42,aa);
+    float3 indigo=float3(.021,.131,.156);
+    float3 dye=mix(indigo,float3(.61,.32,.116),fade*(.84*max(ink,stem)));
+    dye=mix(dye,float3(.91,.73,.38),seed*fade);
+    float hem=.816+.152*smoothstep(.132,.175,abs(bind.x))+.016*pow(abs(bind.x)/.23,2.);
+    float trim=slot==1. ? 1. : 1.-smoothstep(.022,.030,abs(bind.y-hem));
+    float y=bind.y-hem;
+    float piping=1.-smoothstep(.0015,.0015+max(fwidth(y),.0001),min(abs(y-.005),abs(y-.018)));
+    return mix(dye,mix(float3(.25,.048,.022),float3(.84,.54,.18),piping),trim);
+}
+
+// Removing all discard sites lets opaque tiles resolve visibility before lighting.
+constant bool surfaceCutouts [[function_constant(0)]];
 fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[buffer(1)]],
                              texture2d<float> albedo [[texture(0)]], depth2d<float> shadow [[texture(1)]],
                              texture2d<float> roughMap [[texture(2)]], texture2d<float> complexion [[texture(3)]],
@@ -1094,13 +1149,13 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                   && i.world.z>=.095 && i.world.z<=7.81 && i.world.y<=3.01;
     if(kind==58 || kind==62 || kind==82) {
         float4 leaf=albedo.sample(tile,i.uv);
-        if(leaf.a<.43) discard_fragment();
+        if(surfaceCutouts && leaf.a<.43) discard_fragment();
         // Leaf sprays sit outside the bedroom. An overcast sky illuminates
         // both sides of a thin leaf while the underside stays slightly cooler.
         float exposure=mix(1.,.36,u.sunlight.w)*mix(1.,.80,u.weather.x);
         return half4(half3(quarterAerialPerspective(leaf.rgb*base*exposure,i.world,u)),1.);
     }
-    if(kind==28 && distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
+    if(surfaceCutouts && kind==28 && distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
     if(kind==83) base=albedo.sample(tile,i.uv).rgb*base;
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
     float dielectricF0=.04;
@@ -1387,7 +1442,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rough=.84;
     } else if(kind==44) {
         float4 strand=albedo.sample(tile,i.uv);
-        if(strand.a<.45) discard_fragment();
+        if(surfaceCutouts && strand.a<.45) discard_fragment();
         base*=strand.rgb;
         rough=.65;
     } else if(kind==40 || kind==45 || kind==46 || kind==47) {
@@ -1451,6 +1506,17 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         base*=mix(1.,.57,wet)*(.93+roughCloth);
         rough=mix(max(.6,rough),.41,wet);
     } else if(kind==13) {
+        if(u.refinement.y>0.) {
+            float3 bind=i.color.xyz;
+            base=u.color.rgb;
+            if(u.refinement.y==2. && u.refinement.z<2.) {
+                base=teaCotton(bind,u.refinement.z);
+                float folds=sin(bind.y*126.+8.*sin(19.*bind.x)+16.*bind.z);
+                float gathered=smoothstep(.75,.95,bind.y)*(1.-smoothstep(1.06,1.30,bind.y));
+                base*=1.+.14*gathered*folds;
+                n=normalize(n+float3(0,.16*gathered*folds,0));
+            }
+        }
         base*=albedo.sample(tile,i.uv*14.).rgb;
         if(u.teaStudy.x>.5) {
             float absorbed=saturate(u.castClimate.z);
@@ -1476,6 +1542,15 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 float fingertips=hands*(1.-smoothstep(.70,.78,bind.y));
                 base*=mix(float3(1),float3(1.15,.85,.77),fingertips);
                 rough=mix(rough,.49,hands);
+                // Warm knuckles and narrow creases, held in rest coordinates.
+                float crease=abs(bind.y-.789+.012*sin(48.*bind.z));
+                float lines=1.-smoothstep(.0004,.0018+fwidth(bind.y),crease);
+                base*=1.-hands*.25*lines;
+                float3 rest=bind*380.;
+                float pores=noise2(rest.xy+rest.z*.47)-.5;
+                float visible=1.-smoothstep(.6,1.6,length(fwidth(rest)));
+                base*=1.+.12*pores*visible;
+                rough=clamp(rough+.11*pores*visible,.28,.9);
             }
             rough=mix(rough,pigment.a,mask);
         } else {

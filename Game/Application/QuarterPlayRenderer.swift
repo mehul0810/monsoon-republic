@@ -44,6 +44,7 @@ struct PlayUniform {
   var teaStudy = V4.zero, teaPeople = V4.zero
   var teaTracksA = identity, teaTracksB = identity
   var teaTrackBounds = V4.zero
+  var refinement = V4.zero
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -92,6 +93,7 @@ struct PlayerJointUniform {
   }
 }
 private struct PlayDraw {
+  var refinement = V4.zero
   let vertices: any MTLBuffer
   var indices: (any MTLBuffer)?
   var offset = 0
@@ -222,6 +224,8 @@ final class QuarterPlayRenderer {
   let device: any MTLDevice
   let queue: any MTLCommandQueue
   let masonryBudget: (textures: Int, logicalBytes: Int)
+  var usesSolidShading: Bool { solidShading != nil }
+  private let solidShading: (any MTLRenderPipelineState)?
   private let shading: any MTLRenderPipelineState
   private let showers: any MTLRenderPipelineState
   private struct RainShelter {
@@ -425,14 +429,21 @@ final class QuarterPlayRenderer {
     guard let skyKernel = library.makeFunction(name:"quarterReflectedSky") else { throw QuarterDrawError.resource }
     reflectedSky = try HDRLightingLookupPass(queue:queue,kernel:skyKernel,width:512,height:128,
                                              maximumTextureBytes:512 * 1024)
-    func pipeline(_ vertex: String, _ fragment: String?, blend: Bool = false) throws
+    func pipeline(_ vertex: String, _ fragment: String?, blend: Bool = false, solid: Bool = false) throws
       -> any MTLRenderPipelineState
     {
       let d = MTLRenderPipelineDescriptor()
       d.vertexFunction = library.makeFunction(name: vertex)
       d.depthAttachmentPixelFormat = .depth32Float
       if let fragment {
-        d.fragmentFunction = library.makeFunction(name: fragment)
+        if fragment == "quarterSurface" {
+          let values = MTLFunctionConstantValues()
+          var cutouts = !solid
+          values.setConstantValue(&cutouts, type: .bool, index: 0)
+          d.fragmentFunction = try library.makeFunction(name: fragment, constantValues: values)
+        } else {
+          d.fragmentFunction = library.makeFunction(name: fragment)
+        }
         d.colorAttachments[0].pixelFormat = ToneMapPass.sceneFormat
         if blend {
           let c = d.colorAttachments[0]!
@@ -444,6 +455,7 @@ final class QuarterPlayRenderer {
       return try dev.makeRenderPipelineState(descriptor: d)
     }
     showers = try pipeline("quarterRain", "rainDrop", blend: true)
+    solidShading = TeaStudy.enabled ? try? pipeline("quarterVertex", "quarterSurface", solid: true) : nil
     shading = try pipeline("quarterVertex", "quarterSurface")
     glass = try pipeline("quarterVertex", "quarterSurface", blend: true)
     air = try pipeline("quarterSky", "quarterAir")
@@ -560,17 +572,26 @@ final class QuarterPlayRenderer {
     }
     typealias SurfaceMaps = [UInt16:(any MTLTexture, any MTLTexture, any MTLTexture)]
     var cachedPhotoMaps = [String:SurfaceMaps]()
-    func vertexBuffer(_ vertices: [SceneMesh.Vertex]) throws -> any MTLBuffer {
-      let packed = vertices.map { QuarterVertex($0.position, $0.normal, $0.uv, [1, 1, 1]) }
+    func vertexBuffer(_ vertices: [SceneMesh.Vertex], plan: TriangleRefinement? = nil) throws -> any MTLBuffer {
+      var packed = vertices.map { QuarterVertex($0.position, $0.normal, $0.uv, [1, 1, 1]) }
+      if let plan {
+        // Derived slots contain only references into the immutable source stream.
+        packed += plan.edges.map { edge in
+          QuarterVertex([Float(edge.first), Float(edge.second), edge.smooth ? 1 : 0], .zero, .zero, .zero)
+        }
+      }
       guard let buffer = dev.makeBuffer(bytes: packed, length: packed.count * MemoryLayout<QuarterVertex>.stride)
       else { throw QuarterDrawError.allocation }
       return buffer
     }
-    func draws(_ mesh: SceneMesh, counterMaps: (any MTLTexture, any MTLTexture)? = nil, car: Bool = false, clothing: Bool = false, kavya: Bool = false,
+    func draws(_ mesh: SceneMesh, detail: Float = 0, counterMaps: (any MTLTexture, any MTLTexture)? = nil, car: Bool = false, clothing: Bool = false, kavya: Bool = false,
                photo: String? = nil, shared: (vertices: any MTLBuffer, first: UInt16)? = nil) throws -> [PlayDraw] {
       // The pose and skin streams index the complete actor. Rebase each validated chunk once at upload.
-      let vb = try shared?.vertices ?? vertexBuffer(mesh.vertices)
-      let indices = shared.map { chunk in mesh.indices.map { $0 + chunk.first } } ?? mesh.indices
+      let plan = detail > 0 && shared == nil
+        ? TriangleRefinement(vertexCount: mesh.vertices.count, indices: mesh.indices) : nil
+      let vb = try shared?.vertices ?? vertexBuffer(mesh.vertices, plan:plan)
+      let indices = plan?.indices ?? shared.map { chunk in mesh.indices.map { $0 + chunk.first } } ?? mesh.indices
+      let factor = plan == nil ? 1 : 4
       guard let ib = dev.makeBuffer(bytes: indices, length: indices.count * MemoryLayout<UInt16>.stride)
       else { throw QuarterDrawError.allocation }
       let materials = try Dictionary(
@@ -633,15 +654,19 @@ final class QuarterPlayRenderer {
             surface: [0.4,0,87,1], texture: maps.0,
             detailNormal: maps.1, detailRoughness: maps.1)
         }
+        let refinement = plan == nil ? V4.zero : V4(Float(mesh.vertices.count),detail,Float(sub.material.rawValue),0)
         return PlayDraw(
-          vertices: vb, indices: ib, offset: sub.indexRange.lowerBound * 2,
-          count: sub.indexRange.count, color: tint,
+          refinement: refinement, vertices: vb, indices: ib, offset: sub.indexRange.lowerBound * 2 * factor,
+          count: sub.indexRange.count * factor, color: tint,
           surface: [f?.roughness ?? 0.78, f?.metallic ?? 0, finish, alpha],
           texture: photoMaps[sub.material.rawValue]?.0 ?? tex,
           detailNormal: photoMaps[sub.material.rawValue]?.1,detailRoughness:photoMaps[sub.material.rawValue]?.2)
       }
     }
     let preview = homePlayer == nil && PhotoCastPreview.enabled
+    // The survey and the playable route share the same default cast and clothing.
+    let detailedCast = TeaStudy.enabled && !preview && homePlayer == nil && !KavyaBungalow.isLayout(layout)
+      && layout.footprint != RegionalAtlas.bounds
     let playerName = preview ? "kavya-photo" : "kavya"
     let player = try DistrictDecoration.authoredMesh(playerName)
     let accessories = localWardrobe ? try ["face", "outfit", "shoes", "groom"].map {
@@ -758,7 +783,7 @@ final class QuarterPlayRenderer {
     } else {
       let shopkeeper = try DistrictDecoration.authoredMesh("dev")
       devCount = shopkeeper.vertices.count
-      resident = try draws(shopkeeper)
+      resident = try draws(shopkeeper, detail:detailedCast ? 3 : 0)
       devPoses = try readPoses("dev", count: devCount, clips: 4)
     }
     func readFootContact(_ name: String, vertices: Int, hasSamples: Bool, maximumVertices: Int = SceneMesh.vertexLimit) throws -> QuarterFootContact {
@@ -789,7 +814,7 @@ final class QuarterPlayRenderer {
       outfitCount = clothes.vertices.count
       outfitPoses = try readPoses("kavya-outfit",count:outfitCount)
       outfitLegWeights = try legBuffer(readFootContact("kavya-outfit",vertices:outfitCount,hasSamples:false).weights)
-      outfit = try draws(clothes,clothing:true)
+      outfit = try draws(clothes,detail:detailedCast ? 2 : 0,clothing:true)
     }
     if homePlayer != nil {
       avatar = []
@@ -802,13 +827,13 @@ final class QuarterPlayRenderer {
         first += UInt16(chunk.vertices.count)
       }
     } else {
-      avatar = try draws(player,kavya:!preview,photo:preview ? playerName : nil)
+      avatar = try draws(player,detail:detailedCast ? 1 : 0,kavya:!preview,photo:preview ? playerName : nil)
     }
     if KavyaBungalow.isLayout(layout) {
       apron = WalkingMesh(parts: [], poses: poseBuffer, count: 0)
     } else {
       let apronMesh = try DistrictDecoration.authoredMesh("dev-apron")
-      apron = try WalkingMesh(parts: draws(apronMesh, clothing: true),
+      apron = try WalkingMesh(parts: draws(apronMesh, detail:detailedCast ? 4 : 0, clothing: true),
                               poses: readPoses("dev-apron", count: apronMesh.vertices.count, clips: 4),
                               count: apronMesh.vertices.count)
     }
@@ -1396,6 +1421,7 @@ final class QuarterPlayRenderer {
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 12)
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 13)
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 14)
+      var usingSolid = false
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
         transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil,
@@ -1449,9 +1475,25 @@ final class QuarterPlayRenderer {
             (item.surface.z == 14 && s.brakeLights) || (item.surface.z == 15 && s.scene.speed < -0.03)
           material.color = V4(item.color * tint, energized ? 1 : 0)
           material.surface = item.surface
+          material.refinement = item.refinement
           enc.setVertexBuffer(item.vertices, offset: 0, index: 0)
           enc.setVertexBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
           if !depthOnly {
+            // Only known opaque finishes. Preserve the ordinary pipeline for
+            // foliage, distant land, hair, new finishes and blended draws.
+            if !transparent, let solidShading {
+              let finish = Int(item.surface.z)
+              let solid: Bool
+              switch QuarterStreetscape.Finish(rawValue: finish) {
+              case .plaster, .asphalt, .cement, .glazedTile, .shopFloor, .limeRender, .castConcrete, .firedBrick:
+                solid = true
+              default: solid = false
+              }
+              if solid != usingSolid {
+                enc.setRenderPipelineState(solid ? solidShading : shading)
+                usingSolid = solid
+              }
+            }
             enc.setFragmentBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
             enc.setFragmentTexture(item.texture ?? white, index: 0)
             if let normal = item.detailNormal, let roughness = item.detailRoughness {

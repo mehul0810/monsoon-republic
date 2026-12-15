@@ -778,3 +778,37 @@ sizes and spatial upscaling retain the ordinary resolve. Similar-color motion
 can still blend. This study does not establish general TAA or physical audio
 quality. Run TeaReplayTests, TeaStudyTests and TeaAudioTests for the device
 and simulated output controls.
+
+### Tea study 04
+
+Compare the opt-in study with the same study at game revision 65fc8e1.
+Keep the default cast, route, weather, timing and resolution fixed. The
+bundled player, resident and their garments reuse the original pose streams.
+AEGIS plans the indexed triangle splits on the CPU at upload. The shader
+evaluates midpoints after pose sampling, with a displacement limit of
+2.5 mm on the body and 4 mm on clothing. Open edges
+remain linear. Oversized topology retains the original draw. Inspect the
+hand on the tap, garment pattern, face silhouette and apron in motion.
+The extra detail uses the existing authored meshes and procedural surfaces.
+It does not establish scanned skin or anatomically accurate deformation.
+
+Run the ordinary 13 views above with the study off, on, on, off in fresh
+processes. Repeat that sequence three times. Compare all repeat images,
+then check that the pooled median GPU time for 78 study samples is at
+most 1.25 times the 78 control samples. The opaque building pipeline log
+reports availability of a discard-free variant for eight static finishes.
+Creation failure falls back to ordinary shading. The log does not count
+draws. Separately, run this command twice
+using fresh output directories.
+
+```sh
+MR_TEA_ASSET_VIEWS=1 MR_TEA_TEMPORAL=1 MR_TEA_REALISM=1 MR_TEA_BENCHMARK=1 .build/release/monsoon-republic --varsha-quarter-250m --output-dir assets04
+```
+
+All 19 images should repeat, including the cut and return checks from 03.
+Use joinery.png to inspect the shop fittings and portrait.png to check
+the cast. These two inspection cameras are outside the GPU comparison.
+Check that the menu stays clear, objects sit on their supports and the
+doorway stays traversable. Run TeaArchitectureTests, TeaServicePropsTests
+and TeaRefinementTests alongside the existing tea study checks. Offscreen
+timings do not measure display cadence.

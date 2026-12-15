@@ -797,6 +797,10 @@ enum QuarterMotionQA {
         }) { state, name in
           guard let name, views.remove(name) != nil else { return }
           try render(state, "storm-"+name)
+          if environment["MR_TEA_ASSET_VIEWS"] == "1" && name == "threshold" {
+            try render(state, "joinery", recordTiming:false, observation:QuarterViewpoint(
+              eye: [11.95,1.58,3.15], target: [19.42,1.55,6.75]))
+          }
           if name == "counter-study" {
             let close = QuarterViewpoint(eye: [19.16,1.32,4.79], target: [19.78,1.177,4.25])
             try render(state, "detail", observation: close, accumulate:true)
@@ -811,10 +815,15 @@ enum QuarterMotionQA {
               try render(state, "pair-return", recordTiming:false, observation:close, accumulate:true)
               guard !renderer.teaPaired else { throw Failure.image }
             }
+            if environment["MR_TEA_ASSET_VIEWS"] == "1" {
+              try render(state, "portrait", recordTiming:false, observation:QuarterViewpoint(
+                eye: [19.94,1.61,4.82], target: [19.32,1.465,4.05]))
+            }
           }
         }
         guard views.isEmpty, !sound.pcm.isEmpty else { throw Failure.route }
         try sound.wave().write(to: export.directory.appendingPathComponent("rain.wav"), options: .withoutOverwriting)
+        print("Opaque building pipeline",renderer.usesSolidShading)
         print("Tea study: 5 extra views, enabled",TeaStudy.enabled,"GPU ms",timings,"peak marks",maxMarks,"audio bytes",sound.pcm.count)
       }
       print("Varsha 250 m: visited eight checkpoints, rendered \(rendered) views and restarted.")
