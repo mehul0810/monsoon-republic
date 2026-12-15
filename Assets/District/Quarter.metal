@@ -401,6 +401,20 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
             }
         }
     }
+    // Millimetre-scale cheek and lip shaping on the bundled head. Displace
+    // before the upper-body turn, identically across split UV edges.
+    if(int(u.surface.z)==23 && u.refinement.y==1. && a.p.y>1.43 && a.p.y<1.534 && a.p.z>-.058) {
+        // Ease the projecting cheek corners into the narrower lower jaw.
+        float side=smoothstep(.040,.063,abs(a.p.x))*smoothstep(-.058,-.013,a.p.z);
+        float2 contour=(a.p.y-float2(1.514,1.476))/float2(.014,.017);
+        float2 taper=exp(-contour*contour);
+        p.x+=sign(a.p.x)*side*dot(taper,float2(-.0036,.0016))
+             *smoothstep(1.43,1.45,a.p.y)*(1.-smoothstep(1.525,1.534,a.p.y));
+        float2 cheek=(abs(a.p.xy)-float2(.044,1.508))/float2(.024,.017);
+        float2 lip=(a.p.xy-float2(0,1.477))/float2(.019,.006);
+        float relief=.0018*exp(-dot(cheek,cheek))+.0012*exp(-dot(lip,lip));
+        p.z+=relief*smoothstep(-.01,.016,a.p.z)*(1.-smoothstep(1.524,1.534,a.p.y));
+    }
     if((u.phase.z>0. && u.interaction.w==0. || u.phonePose.y>.5) && joints.neckPivot.w>0.) {
         float2 weights = float2(0.);
         if(u.phonePose.y<.5) weights = float2(legWeights[id*8+6],legWeights[id*8+7])/255.;
@@ -1064,6 +1078,10 @@ float wardrobeSkinF0(float packed, bool face) {
 
 // A resist-printed cotton repeat anchored to the unposed garment. Offset
 // alternate rows and fade the fine brass-colored overprint with distance.
+static float3 teaDirection(float3 d) {
+    return d*rsqrt(max(dot(d,d),1.e-10));
+}
+
 float3 teaCotton(float3 bind, float slot) {
     float2 cloth=float2(bind.x+.71*bind.z,bind.y);
     float2 uv=cloth/float2(.058,.069);
@@ -1159,6 +1177,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(kind==83) base=albedo.sample(tile,i.uv).rgb*base;
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
     float dielectricF0=.04;
+    float eyeOpening=0.;
+    float2 eyeOffset=0.;
     bool skinMaterial=wardrobeSkin(kind,i.uv) || (kind>=70 && kind<=73);
     if(kind>=70 && kind<=74) {
         // Packed source color and bump maps, sampled on stable UVs.
@@ -1566,6 +1586,21 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float aa=max(.00045,fwidth(bind.y)*.6);
             float lid=max(smoothstep(top-aa,top+aa,bind.y),1.-smoothstep(bottom-aa,bottom+aa,bind.y));
             float lash=1.-smoothstep(.0003,.0016+aa,abs(bind.y-top));
+            if(u.refinement.y==1.) {
+                // Measured left and right iris centers on the two bind shells.
+                float2 iris=(bind.xy-float2(bind.x<0. ? -.02897 : .0308,1.54258))/.0058;
+                float radius=length(iris);
+                float width=max(fwidth(iris.x),fwidth(iris.y));
+                float3 weights=aegis::iris_weights(radius,.39,width);
+                float2 radial=iris/max(radius,.05);
+                float spokes=noise2(radial*24.+radius*2.);
+                float3 brown=mix(float3(.054,.018,.007),float3(.20,.075,.018),spokes);
+                float3 sclera=float3(.55,.48,.41)*(1.-.3*abs(uEye));
+                base=sclera*(1.-dot(weights,float3(1)))+.004*weights.x
+                    +float3(.017,.009,.005)*weights.y+brown*weights.z;
+                eyeOffset=iris;
+                eyeOpening=(1.-lid)*smoothstep(.002,.016,bind.z);
+            }
             base=mix(base,float3(.285,.146,.086)*2.*pigment.rgb,lid);
             base*=1.-.43*lash;
             rough=mix(.25,.59,lid);
@@ -1714,6 +1749,11 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float3 rearLight=aegis::patch_return(float3(21.71,1.42,5.4)-i.world,n,float3(-1,0,0),
                  2.2,float3(.37,.30,.19)+incident,float3(.44,.55,.49),.85);
             fill=fill*.88+floorLight+rearLight;
+            // Secondary return from the pale ceiling above the lit counter.
+            // Sky contribution follows the existing opening visibility field.
+            float3 overhead=float3(18.8,3.17,5.3)-i.world;
+            fill+=aegis::patch_return(overhead,n,float3(0,-1,0),2.6,
+                float3(.67,.49,.32)+daylight*.34*xy.y,float3(.69,.62,.54),.92);
             // Secondary return from the warm service lights onto the counter.
             fill+=aegis::patch_return(float3(19.95,2.5,4.6)-i.world,n,float3(0,-1,0),
                                      1.65,float3(1.28,.94,.65),float3(.42,.36,.28),.85);
@@ -1887,6 +1927,19 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float light=ndl*shade*shopSun*(1.-.79*u.weather.x);
         float3 direct=mix(float3(.93,.75,.59),float3(.70,.41,.25),u.sunlight.w);
         rgb=base*amb+light*(base*.8+mix(f*ggx*vis*.33,direct*.043*strand,flow));
+        if(u.refinement.y==1.) {
+            float across=kind==36 ? i.uv.y : i.uv.x;
+            float pitch=across*(kind==36 ? 163. : 31.);
+            float resolved=1.-smoothstep(.16,.58,fwidth(pitch));
+            float fibers=sin(6.283185*pitch+1.4*sin(pitch*.61));
+            rgb*=1.+.36*resolved*fibers;
+            float3 toStrip=float3(19.95,2.5,4.6)-i.world;
+            float3 halfStrip=teaDirection(v+teaDirection(toStrip));
+            float2 glints=aegis::fiber_lobes(dot(axis,halfStrip)*rsqrt(denom),rough);
+            float3 gloss=glints.x*float3(.043,.034,.026)+glints.y*float3(.016,.007,.004);
+            rgb+=studyRoom*flow*gloss*saturate(dot(n,teaDirection(toStrip)))
+                 *(1.+.72*resolved*fibers)/(1.+.38*dot(toStrip,toStrip));
+        }
         float rim=.17*pow(1.-ndv,4.);
         rgb+=env*mix(float3(.022),float3(.42,.34,.27),rim);
     } else {
@@ -1965,6 +2018,16 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             pendant = aegis::strip_direct(base,metal,rough,dielectricF0,n,v,
                                              arm,float3(0,0,.625),down,.0925);
         float3 lampColor = float3(1.,.80,.60);
+        if(eyeOpening>0.) {
+            float3 target=float3(21.60,2.11,3.70)-i.world;
+            float3 dir=teaDirection(target);
+            // The ten-vertex iris shell is almost flat. Approximate the
+            // corneal dome over its central radius for the reflected strip.
+            float3 lateral=(u.model*float4(eyeOffset.x,eyeOffset.y,0,0)).xyz;
+            float3 cornea=teaDirection(n+.54*(lateral-n*dot(n,lateral)));
+            float glint=powr(saturate(dot(cornea,teaDirection(dir+v))),95.);
+            rgb+=lampColor*(eyeOpening*glint*saturate(dot(cornea,dir))*6.4/(1.+dot(target,target)));
+        }
         float bounce = .24/(1.+.43*dot(arm,arm));
         if(studyRoom>0.) {
             float3 blocker=float3(19.99,1.25,4.25)-i.world;
@@ -2011,6 +2074,15 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             if(kind==36 || kind==37) {
                 float sheen=powr(saturate(dot(r,normalize(arm))),8.);
                 rgb+=float3(.044,.025,.012)*sheen*(1.-mask);
+            }
+            if(skinMaterial && u.refinement.y==1.) {
+                // The broad lit service wall wraps onto the lower face and
+                // hands. Attenuate by solid angle and the kettle occluder.
+                float3 toWall=float3(21.68,1.64,3.72)-i.world;
+                float wallMask=length(blocker)>.215 ? aegis::sphere_shadow(toWall,1.22,blocker,.19) : 0.;
+                float3 reflected=aegis::patch_return(toWall,n,float3(-1,0,0),
+                    1.22,float3(2.7,2.38,2.08),float3(.53,.60,.58),1.-wallMask);
+                rgb+=base*reflected*studyRoom;
             }
             if(skinMaterial) {
                 float3 scatter=aegis::thin_wrap(dot(n,normalize(arm)),.9);

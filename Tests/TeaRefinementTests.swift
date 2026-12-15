@@ -3,6 +3,24 @@ import MonsoonAssets
 import XCTest
 
 final class TeaRefinementTests: XCTestCase {
+  func testPortraitMapIsBoundedAndHasDistinctSurfaceRegions() throws {
+    let atlas = try DistrictDecoration.quarterRaster("kavya-portrait", size: 512)
+    XCTAssertEqual(atlas.count, 1_048_576)
+    XCTAssertThrowsError(try DistrictDecoration.quarterRaster("kavya-portrait", size: 128))
+    func roughness(_ x: Double, _ y: Double) -> Double {
+      let col = Int((x+0.089)*512/0.178)
+      let row = Int((y-1.423)*512/0.186)
+      var sum = 0
+      for r in row-3...row+3 {
+        for c in col-3...col+3 { sum += Int(atlas[4*(r*512+c)+3]) }
+      }
+      return Double(sum)/(49*255)
+    }
+    let upper = roughness(0.022,1.58)
+    XCTAssertLessThan(roughness(0.005,1.479), upper-0.10)
+    XCTAssertLessThan(roughness(0.002,1.518), upper-0.08)
+  }
+
   func testDefaultCastTopologyUsesOnlyOriginalPoseSamples() throws {
     for name in ["kavya","kavya-outfit","dev","dev-apron"] {
       let mesh = try DistrictDecoration.authoredMesh(name)

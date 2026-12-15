@@ -812,3 +812,27 @@ Check that the menu stays clear, objects sit on their supports and the
 doorway stays traversable. Run TeaArchitectureTests, TeaServicePropsTests
 and TeaRefinementTests alongside the existing tea study checks. Offscreen
 timings do not measure display cadence.
+
+### Tea study 05
+
+Keep the same default cast and compare against c836112 at the same exposure
+and weather. Follow the 04 timing protocol without extra inspection cameras.
+For the separate inspection run, add the face flag and repeat in a fresh
+directory. The 19 previous checkpoints and face.png must all repeat exactly.
+
+```sh
+swift build -c release --force-resolved-versions -j 2
+MR_TEA_FACE_VIEW=1 MR_TEA_ASSET_VIEWS=1 MR_TEA_TEMPORAL=1 MR_TEA_REALISM=1 MR_TEA_BENCHMARK=1 .build/release/monsoon-republic --varsha-quarter-250m --output-dir assets05
+swift test -j 2 --force-resolved-versions --filter TeaRefinementTests
+```
+
+Regenerate the original 512 × 512 pigment and roughness texture with
+`python3 Scripts/build-kavya-complexion.py --portrait`. Check that the SHA-256
+is `e75389c34973262c98a0e411e6122976ebc3613cc0a8ab3281272807fd12d87a`.
+The unflagged generator continues to write the original 128 × 128 map.
+The portrait uses bind-space cheek and lip relief, the existing eye shells
+and filtered iris masks. Inspect pupil alignment, lids and reflected light.
+The two highlights follow UV flow on the existing locks. Hair remains opaque
+geometry. The overhead bounce approximates one ceiling patch in the shop.
+These tests cover an authored material study on the existing rig. They
+cannot establish likeness, strand simulation or reference-quality skin.

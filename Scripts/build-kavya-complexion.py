@@ -1,8 +1,12 @@
 """Paint a local-space facial pigment multiplier and linear roughness for the original V14 head."""
+import argparse
 import math
 from pathlib import Path
 
-size = 128
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--portrait", action="store_true", help="Bake the separate tea study atlas")
+portrait = parser.parse_args().portrait
+size = 512 if portrait else 128
 data = bytearray()
 for row in range(size):
     y = 1.423 + (row + .5) / size * .186
@@ -31,9 +35,29 @@ for row in range(size):
                    1-.10*cheek-.18*lip-.17*orbit]
         shade = 1-.58*brow-.40*part-.41*nostril-.12*corner-.12*lower_lid+fleck
         rough = .63-.20*nose-.13*lip-.08*cheek+.07*orbit
+        if portrait:
+            # Painterly masks in metres. Keep color in linear space until the
+            # final encoding. Fine pigment and brow hairs are filtered by mips.
+            ridge = oval(.003,1.521,.008,.028)
+            trough = oval(.032,1.534,.017,.0038)
+            fold = oval(.033,1.550,.017,.0018)
+            philtrum = oval(.001,1.488,.003,.005)
+            chin = oval(.006,1.463,.015,.0035)
+            ridgelets = math.sin(x*3900 + 2*math.sin(x*850) + y*165)
+            pore = math.sin(5191*x+31*math.cos(86*y))*math.cos(4054*y+471*x)
+            shade *= (1+.065*ridge-.16*trough-.19*fold-.14*philtrum-.12*chin
+                      -.085*lip*ridgelets-.24*brow*math.sin(4200*side-740*y)
+                      +.032*pore-.18*part-.25*nostril)
+            flush = .21*cheek+.27*lip+.09*nose
+            pigment[0] *= 1+.29*flush
+            pigment[1] *= 1-.63*flush
+            pigment[2] *= 1-.38*flush
+            rough = max(.29,min(.82,rough-.105*ridge-.16*lip+.06*pore+.04*brow))
         for value in pigment:
             v = max(.01,min(1,value*shade/2))
             data.append(round(255*(1.055*v**(1/2.4)-.055)))
         data.append(round(255*rough))
 out = Path(__file__).resolve().parents[1]/"Assets/District/kavya-complexion.rgba"
+if portrait:
+    out = out.with_name("kavya-portrait.rgba")
 out.write_bytes(data)

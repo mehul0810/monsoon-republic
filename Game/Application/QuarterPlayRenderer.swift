@@ -482,7 +482,6 @@ final class QuarterPlayRenderer {
     func texture<Bytes: ContiguousBytes>(_ w: Int, _ h: Int, _ bytes: Bytes, _ srgb: Bool) throws -> any MTLTexture {
       try quarterTexture(w, h, bytes, srgb, device: dev, queue: queue)
     }
-    complexion = try texture(128, 128, DistrictDecoration.quarterRaster("kavya-complexion", size: 128), true)
     white = try texture(1, 1, [UInt8](repeating: 255, count: 4), true)
     // Build the bounded scene once; bake only its masonry finishes. Lime is
     // also sampled by the plaster shader, even when no lime batch is present.
@@ -667,6 +666,10 @@ final class QuarterPlayRenderer {
     // The survey and the playable route share the same default cast and clothing.
     let detailedCast = TeaStudy.enabled && !preview && homePlayer == nil && !KavyaBungalow.isLayout(layout)
       && layout.footprint != RegionalAtlas.bounds
+    let atlasSize = detailedCast ? 512 : 128
+    let atlasName = detailedCast ? "kavya-portrait" : "kavya-complexion"
+    complexion = try texture(atlasSize, atlasSize,
+      DistrictDecoration.quarterRaster(atlasName, size: atlasSize), true)
     let playerName = preview ? "kavya-photo" : "kavya"
     let player = try DistrictDecoration.authoredMesh(playerName)
     let accessories = localWardrobe ? try ["face", "outfit", "shoes", "groom"].map {

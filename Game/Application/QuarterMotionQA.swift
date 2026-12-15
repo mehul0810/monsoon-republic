@@ -818,6 +818,10 @@ enum QuarterMotionQA {
             if environment["MR_TEA_ASSET_VIEWS"] == "1" {
               try render(state, "portrait", recordTiming:false, observation:QuarterViewpoint(
                 eye: [19.94,1.61,4.82], target: [19.32,1.465,4.05]))
+              if environment["MR_TEA_FACE_VIEW"] == "1" {
+                try render(state, "face", recordTiming:false, observation:QuarterViewpoint(
+                  eye: [19.71,1.565,4.15], target: [19.30,1.55,4.05]))
+              }
             }
           }
         }
