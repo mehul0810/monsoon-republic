@@ -12,6 +12,16 @@ struct TeaSound {
   private(set) var pcm = Data()
   static let rate = 24000
 
+  private var room: EarlyReflections?
+  private var motors = Array(repeating: DirectSoundPath.Filter(), count: 4)
+  private var phase = [Float](repeating:0,count:4)
+
+  init(living: Bool = LivingStudy.enabled) {
+    if living {
+      room = EarlyReflections(sampleRate:Self.rate,firstSeconds:0.012,secondSeconds:0.032)
+    }
+  }
+
   private mutating func noise() -> Float {
     seed = seed &* 1664525 &+ 1013904223
     return Float(seed >> 8) / 8388608 - 1
@@ -33,7 +43,7 @@ struct TeaSound {
     // Only the original replay follows a fixed path across the threshold.
     // In free play, route rain through the shop opening only inside that room.
     let inShop = s.layout.interiors[DistrictLayout.bootstrapRoomIndex]?.bounds.contains(p) == true
-    let atOpening = referenceRoute || inShop
+    let atOpening = (referenceRoute && room == nil) || inShop
     let shelter: Float
     if atOpening {
       shelter = min(1,max(0,(p.x-9.45)/1.4))
@@ -57,10 +67,36 @@ struct TeaSound {
     guard let rainMix = rain.render(a,path:roof,sampleRate:Self.rate),
           let tapMix = tap.render(b,path:stream,sampleRate:Self.rate)
     else { throw QuarterMotionQA.Failure.route }
+    var mix = zip(rainMix,tapMix).map(+)
+    if room != nil {
+      // Keep a phase and a smoothed acoustic path per persistent motor.
+      for (j,car) in s.avenue.cars.prefix(motors.count).enumerated() {
+        let delta = car.position-p
+        guard let path = DirectSoundPath(offsetMeters:[delta.x,-0.9,delta.y],
+                                         listenerRight:right,obstruction:shelter)
+        else { throw QuarterMotionQA.Failure.route }
+        let step = 2 * Float.pi * (41 + 4*Float(j) + 5*car.speed) / Float(Self.rate)
+        var angle = phase[j]
+        var source = [Float]()
+        source.reserveCapacity(frames)
+        for _ in 0..<frames {
+          source.append(0.094*sin(angle)+0.042*sin(2*angle)+0.019*sin(3*angle))
+          angle += step
+          if angle >= 2 * .pi { angle -= 2 * .pi }
+        }
+        phase[j] = angle
+        guard let motor = motors[j].render(source,path:path,sampleRate:Self.rate)
+        else { throw QuarterMotionQA.Failure.route }
+        for i in mix.indices { mix[i] += motor[i] }
+      }
+      for i in mix.indices { mix[i] = simd_clamp(mix[i],SIMD2(repeating:-1),SIMD2(repeating:1)) }
+      guard let reflected = room?.render(mix,enclosure:shelter) else { throw QuarterMotionQA.Failure.route }
+      mix = reflected
+    }
     var samples = [Int16]()
     samples.reserveCapacity(frames*2)
     for i in 0..<frames {
-      let pair = rainMix[i] + tapMix[i]
+      let pair = mix[i]
       for channel in [pair.x,pair.y] {
         samples.append(Int16(max(-1,min(1,channel))*32767).littleEndian)
       }

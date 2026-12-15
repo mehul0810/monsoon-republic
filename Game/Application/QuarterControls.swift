@@ -298,6 +298,7 @@ struct QuarterSession {
     return t * t * (3 - 2 * t)
   }
   var weather = QuarterWeather()
+  private(set) var avenue = AvenueLife()
   private(set) var teaStudy = TeaStudy()
   var time: Float = 0
   var transfer: DriverTransfer?
@@ -697,7 +698,13 @@ struct QuarterSession {
     let steps = clock.advance(elapsedSeconds: elapsed).fixedSteps
     for _ in 0..<steps {
       let dt = Float(StreetSimulation.fixedStep)
+      let before = restartCount
       tick(dt)
+      if LivingStudy.enabled && before == restartCount {
+        let inside = layout.interiors[DistrictLayout.bootstrapRoomIndex]?.bounds.contains(scene.controlledPose.position) == true
+        avenue.step(dt,scene:scene,walkers:walkers.prefix(32).map(\.position),
+                    rain:weather.rain,dusk:dusk,inside:inside)
+      }
       if TeaStudy.enabled && !KavyaBungalow.isLayout(layout) {
         teaStudy.advance(dt, weather: weather, left: leftPlant, right: rightPlant,
                          player: scene.player.position, resident: dev, dispensing: dispensing,
@@ -772,6 +779,8 @@ struct QuarterSession {
       !Self.benchLegs.contains(where: { $0.contains(p, margin: radius) }),
       !(height > Self.shelfHeight && Self.shelf.contains(p, margin: radius))
     else { return false }
+    if LivingStudy.enabled && (avenue.blocked(p,half:SIMD2(repeating:radius))
+        || DistrictPlanting.blocked(p,half:SIMD2(repeating:radius))) { return false }
     if car {
       let d = p - scene.car.position
       let f = scene.car.forward
@@ -783,6 +792,8 @@ struct QuarterSession {
     let f = pose.forward
     let side = SIMD2(-f.y, f.x)
     let half = abs(f) * 2.18 + abs(side) * 0.90
+    if LivingStudy.enabled && (avenue.blocked(pose.position,half:half)
+        || DistrictPlanting.blocked(pose.position,half:half)) { return false }
     if layout.footprint == RegionalAtlas.bounds
       && KesarOutcrop.blocksCar(center: pose.position, forward: f, halfWidth: 0.90, halfLength: 2.18) {
       return false

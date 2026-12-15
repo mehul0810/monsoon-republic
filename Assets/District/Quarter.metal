@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds, refinement, districtStudy; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds, refinement, districtStudy, living, trafficA, trafficB; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct SkeletalInfluence { ushort4 joints; float4 weights; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
@@ -685,6 +685,10 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
     }
     VertexOut o;
     o.backsplash=0;
+    if(finish==91 && u.living.x>0.) {
+        float phase=u.living.y*2.4+dot(p.xz,float2(.49,.3));
+        p.xz+=aegis::wind_offset(float2(.07,.028)*(1.+u.weather.y),a.uv.y,phase);
+    }
     o.world=(u.model*float4(p,1)).xyz;
     if(u.teaStudy.x>.5 && finish==37) {
         // The lower, raised locks travel with the head. Only the free ends
@@ -1287,6 +1291,11 @@ float3 quarterAerialPerspective(float3 rgb,float3 world,constant Uniforms &u) {
     // A tree, a streamed slope and the coarse ridge behind it share the same air.
     float highlands=smoothstep(760.,1500.,-u.eye.z);
     float extinction=mix(u.lowlandAir.w,mix(.00063,.00145,u.weather.x),highlands);
+    if(u.living.x>0.) {
+        float density=aegis::layer_density(float2(u.eye.y,world.y),3.8);
+        float bank=noise2((world.xz+u.eye.xz)*.016-u.living.y*float2(.028,.011));
+        extinction+=density*(.00042+u.weather.y*(.002+.004*bank))*(1.-highlands);
+    }
     float fog=1.-exp(-length(world-u.eye.xyz)*extinction);
     float3 air=u.lowlandAir.xyz;
     if(u.districtStudy.x>0.) air*=mix(float3(1),float3(.095,.16,.23),smoothstep(.64,1.,u.sunlight.w));
@@ -2133,6 +2142,12 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         base*=1.-rain*(.13+.37*smoothstep(.52,.84,streak));
         rough=mix(rough,.45,rain);
     }
+    if(kind==91) {
+        float rib=abs(i.uv.x-.5);
+        float vein=1.-smoothstep(.01,.045+fwidth(rib),rib);
+        base*=mix(.78,1.14,i.uv.y)+.17*vein;
+        rough=mix(.64,.31,u.weather.z);
+    }
     float wetRoad=(kind==2 || kind==8) ? u.weather.z : 0.;
     float pool=0.;
     if(wetRoad>0.) {
@@ -2221,6 +2236,11 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float2 rel=roadPoint-u.carLamps.xy;
             float2 local=float2(dot(rel,float2(-f.y,f.x)),dot(rel,f));
             float contact=1.-smoothstep(.72,1.18,length(local/float2(1.24,2.65)));
+            if(u.living.x>0.) {
+                float2 cars[4]={u.trafficA.xy,u.trafficA.zw,u.trafficB.xy,u.trafficB.zw};
+                for(int j=0;j<4;++j)
+                    contact=max(contact,1.-smoothstep(.72,1.18,length((roadPoint-cars[j])/float2(1.24,2.65))));
+            }
             amb*=mix(1.,visible,.68)*(1.-.76*contact);
         } else if(abs(n.y)<.9 && verge>9.4 && verge<10.6 && n.x*roadPoint.x<0.) {
             float3 delta=float3(-sign(roadPoint.x)*1.8,.036-i.world.y,0);
@@ -2709,7 +2729,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         }
     }
     if(kind==21) rgb+=float3(1.0,.79,.51)*u.sunlight.w;
-    if(kind==22 && dot(u.carLamps.zw,u.carLamps.zw)>.9) rgb+=float3(1.6,1.45,1.19)*u.sunlight.w;
+    if(kind==22 && (u.living.z>0. || dot(u.carLamps.zw,u.carLamps.zw)>.9)) rgb+=float3(1.6,1.45,1.19)*u.sunlight.w;
     if(kind==16) {rgb=mix(float3(.48,.55,.51),env,.55);alpha=.19+.49*pow(1.-ndv,3.);}
     if(studyRoom>0. && kind==16) {
         float3 behind=mix(float3(.42,.34,.23),float3(.28,.087,.022),

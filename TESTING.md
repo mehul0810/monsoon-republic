@@ -1026,3 +1026,44 @@ For GPU comparisons omit MR_DISTRICT_VIEWS and alternate the district flag
 13 timings per process. Require pooled study median at most 1.25 times the
 control, exact repeat images and a fresh-process replay from a disposable
 bookmark. Render timings do not measure physical presentation.
+
+### Benchmarks 26–31 · Living Varsha
+
+Build with the exact package lock. Enable the three district flags for
+interactive play. The fourth flag opts into stationary history.
+
+```sh
+swift build -j 2 -c release --disable-automatic-resolution
+MR_TEA_REALISM=1 MR_DISTRICT_REALISM=1 MR_LIVING_DISTRICT=1 MR_TEA_TEMPORAL=1 \
+  .build/release/monsoon-republic --varsha-quarter-250m
+```
+
+Repeat the 20–25 comparison above with MR_DISTRICT_REALISM fixed at 1
+and MR_LIVING_DISTRICT set to the loop's mode. Leave MR_TEA_TEMPORAL
+unset for the 33-image comparison and the three 13-view timing groups.
+Compare both PNG and WAV files across repeats. Keep the same GPU limit.
+
+* 26. Look for six shade trees, six palms and five planters. Check that
+  leaf roots stay fixed in the wind and the shop entrance stays clear.
+  Allow 50,000 vertices. Collision approximates the trunks and containers.
+* 27. Inspect the skyline and pavement in rain. The engine integrates an
+  exponential height profile. A drifting noise sample approximates local
+  mist variation. This does not simulate fluid flow or multiple scattering.
+* 28. Walk to the counter, pour tea and release the tap. Inspect the grip,
+  bakery display, tiffin and pendant fixtures within 22,000 added vertices.
+  The display items are scenery. The existing tea interaction remains playable.
+* 29. Check four cars in two lanes, wheel travel, yielding, brake lamps and
+  restart. The fixed-step route reconstructs traffic on bookmark replay.
+  There is no new save format, city routing or persistent population database.
+* 30. Compare rain.wav across modes. Require 24 kHz stereo, different
+  channels and no full-scale samples. The moving motors are synthesized.
+  The room response uses two early reflections with 12 and 32 ms delays.
+* 31. Exposure follows a fixed-tick weather, daylight and shelter estimate.
+  The climate views hold the route exposure while changing the sky.
+  For a separate offscreen replay enable MR_TEA_TEMPORAL=1 alongside
+  MR_TEA_BENCHMARK=1 and the three district flags. Require pair-second
+  to differ from detail, pair-cut to match storm-counter-study and
+  pair-return to match detail. This only tests stationary history and cuts.
+
+The current gates cover offscreen SDR replay. Check actual presentation,
+speaker playback and interactive frame pacing separately.

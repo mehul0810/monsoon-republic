@@ -30,7 +30,7 @@ struct PavementWalker {
   mutating func advance(
     _ dt: Float, player: SIMD2<Float>?, car: Pose, other: SIMD2<Float>,
     playerVelocity: SIMD2<Float> = .zero, cityMinute: Int = 540,
-    conversation: Bool = false, giveSpace: Bool = false
+    conversation: Bool = false, giveSpace: Bool = false, planting: Bool = LivingStudy.enabled
   ) {
     let target: Float =
       adult == .ritu
@@ -64,12 +64,14 @@ struct PavementWalker {
     let walking = clear && !conversation && wait == 0 && abs(angle) < 0.20
     pace += min(1, dt * 8) * ((walking ? 1 : 0) - pace)
     // A small lateral move stays in this resident’s own strip of pavement.
-    let lane: Float = adult == .mei ? 7.98 : adult == .amara ? 8.93 : -8.56
+    let nearPots = planting && (-1...12).contains(position.y) && adult != .ritu
+    let lane: Float = nearPots ? (adult == .mei ? 7.84 : 8.55) : adult == .mei ? 7.98 : adult == .amara ? 8.93 : -8.56
     let outward: Float = adult == .mei ? -0.30 : 0.32
-    let lateral = lane + (giveSpace ? outward : 0) - position.x
+    let lateral = lane + (giveSpace && !nearPots ? outward : 0) - position.x
     let next = position + SIMD2(min(dt * 0.54, max(-dt * 0.54, lateral)), 0)
     let carOffset = next - car.position
     if (player.map { simd_distance(next, $0) >= min(0.73, simd_distance(position, $0)) } ?? true)
+      && (!planting || !DistrictPlanting.blocked(next,half:[0.28,0.28]))
       && simd_distance(other, next) > 0.65
       && (abs(simd_dot(carOffset, f)) > 2.47 || abs(simd_dot(carOffset, [-f.y, f.x])) > 1.20)
     {
@@ -82,7 +84,12 @@ struct PavementWalker {
     }
     if walking {
       let step = min(abs(target - position.y), speed * pace * dt)
-      position.y += direction * step
+      let forward = position + SIMD2(0,direction * step)
+      if planting && DistrictPlanting.blocked(forward,half:[0.28,0.28]) {
+        pace = 0
+        return
+      }
+      position = forward
       cycle = (cycle + step / adult.walkingStrideLength).truncatingRemainder(dividingBy: 1)
       if abs(target - position.y) < 0.001 {
         northbound.toggle()

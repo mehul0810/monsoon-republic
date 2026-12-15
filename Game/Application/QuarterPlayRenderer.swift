@@ -46,6 +46,7 @@ struct PlayUniform {
   var teaTrackBounds = V4.zero
   var refinement = V4.zero
   var districtStudy = V4.zero
+  var living = V4.zero, trafficA = V4.zero, trafficB = V4.zero
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -425,7 +426,11 @@ final class QuarterPlayRenderer {
     let daylightStart = ProcessInfo.processInfo.systemUptime
     teaDaylight = try TeaDaylightTextures(field: VarshaTeaDaylight.load(layout: layout), device: dev)
     teaDaylightSetupMilliseconds = (ProcessInfo.processInfo.systemUptime - daylightStart) * 1000
-    resolve = try ToneMapPass(device: dev)
+    if LivingStudy.enabled, let exposure = ToneMapPass.Exposure(stops:0) {
+      resolve = try ToneMapPass(device:dev,style:.pbrNeutral(exposure:exposure))
+    } else {
+      resolve = try ToneMapPass(device: dev)
+    }
     let library = try QuarterShader.makeLibrary(dev)
     teaHistory = TeaHistory.requested ? TeaHistory(library) : nil
     guard let skyKernel = library.makeFunction(name:"quarterReflectedSky") else { throw QuarterDrawError.resource }
@@ -949,6 +954,7 @@ final class QuarterPlayRenderer {
     var kit = try bungalowKit ?? QuarterStreetscape(
       layout.footprint == RegionalAtlas.bounds ? DistrictLayout.loadQuarter() : layout)
     if DistrictStudy.enabled { kit.districtDrainage() }
+    if LivingStudy.enabled { kit.districtCanopy(); kit.districtInterior() }
     reflectedFacades = kit.reflectedFacades
     apartmentRooms = try ApartmentRoomMaps.load(queue: queue, needed: kit.batches[.apartmentWindow] != nil)
     district += try upload(kit)
@@ -1384,6 +1390,19 @@ final class QuarterPlayRenderer {
     guard let climate = s.weather.atmosphere(dusk: s.dusk) else { throw QuarterDrawError.invalidAtmosphere }
     u.lowlandAir = V4(climate.linearHazeColor, climate.extinctionPerMeter)
     let wetness = climate.wetness
+    if LivingStudy.enabled {
+      u.living = [1,s.time,0,0]
+      let cars = s.avenue.cars
+      func positions(_ i: Int) -> V4 {
+        func contact(_ car: AvenueLife.Car) -> SIMD2<Float> {
+          s.avenue.visible(car,from:s.scene.controlledPose.position) ? car.position : [1000,1000]
+        }
+        let a = contact(cars[i]), b = contact(cars[i+1])
+        return [a.x,a.y,b.x,b.y]
+      }
+      u.trafficA = positions(0)
+      u.trafficB = positions(2)
+    }
     u.weather = [cover, rain, wetness, s.weather.seconds]
     let lightTarget = V3(round(target.x * 16) / 16, QuarterSession.floor(at:[target.x,target.z])+2, round(target.z * 16) / 16)
     let sun = simd_normalize(
@@ -1514,9 +1533,11 @@ final class QuarterPlayRenderer {
         phone: V4 = .zero, skeletal: Bool = false, homeBlend: Float? = nil,
         neighborExpression: (value: Float, eyeHeight: Float)? = nil, garmentDynamics: V4 = .zero, garmentGrip: V4 = .zero,
         face: (blend: Float, strength: Float)? = nil, gait: (blend: Float, weight: Float)? = nil,
-        neighborMotion: V4 = .zero, neighborPosture: V4 = .zero, photoCastPosture: V4 = .zero
+        neighborMotion: V4 = .zero, neighborPosture: V4 = .zero, photoCastPosture: V4 = .zero,
+        trafficBrake: Bool? = nil
       ) {
         var material = uniforms
+        if trafficBrake != nil { material.living.z = 1 }
         if residentPose {
           material.interaction = [0, 0, 0, 1]
           material.motion = [0, s.dev.stride, s.dev.gesture, s.dev.seated]
@@ -1558,7 +1579,7 @@ final class QuarterPlayRenderer {
              || item.surface.z == Float(QuarterStreetscape.Finish.gardenSpray.rawValue)
              || item.surface.z == Float(QuarterStreetscape.Finish.gardenUnderstory.rawValue) { continue }
           let energized =
-            (item.surface.z == 14 && s.brakeLights) || (item.surface.z == 15 && s.scene.speed < -0.03)
+            (item.surface.z == 14 && (trafficBrake ?? s.brakeLights)) || (trafficBrake == nil && item.surface.z == 15 && s.scene.speed < -0.03)
           material.color = V4(item.color * tint, energized ? 1 : 0)
           material.surface = item.surface
           material.refinement = item.refinement
@@ -1606,6 +1627,25 @@ final class QuarterPlayRenderer {
         draw(vehicle.body, vehicle.transform, 0)
         for transform in vehicle.wheelTransforms { draw(vehicle.wheel, transform, 0) }
       }
+      func drawAvenue(_ transparent: Bool) {
+        guard LivingStudy.enabled else { return }
+        for (i,car) in s.avenue.cars.enumerated()
+          where s.avenue.visible(car,from:s.scene.controlledPose.position) {
+          let model = translate([car.position.x,0.036,car.position.y]) * rotate(-car.heading,[0,1,0])
+          let tint: V3 = i.isMultiple(of:2) ? [0.64,0.81,0.95] : [0.95,0.73,0.56]
+          draw(body,model,0,transparent:transparent,tint:tint,trafficBrake:car.braking)
+          draw(door,model,0,transparent:transparent,tint:tint,trafficBrake:car.braking)
+          if !transparent {
+            for z: Float in [-1.26,1.26] {
+              for side: Float in [-1,1] {
+                let wheel = model * translate([side*0.793,QuarterSession.tire,z]) * rotate(-car.wheel,[1,0,0])
+                draw(wheels,wheel,0)
+              }
+            }
+          }
+        }
+      }
+      drawAvenue(false)
       if CityPlan.bounds.contains(s.scene.controlledPose.position,margin:400) { draw(district, identity, 0) }
       draw(nearbyFurnishings, identity, 0)
       if KavyaBungalow.isLayout(layout) {
@@ -2009,6 +2049,7 @@ final class QuarterPlayRenderer {
           if let forming = s.formingHygienePuddle { drawPuddle(forming) }
         }
         if !KavyaBungalow.isLayout(layout) {
+          drawAvenue(true)
           draw(body, modelCar, 0, transparent: true)
           draw(door, modelDoor, 0, transparent: true)
         }
@@ -2165,7 +2206,8 @@ final class QuarterPlayRenderer {
     } else {
       source = history?.resolve(main.hdr,command:command) ?? main.hdr
     }
-    guard resolve.encode(source: source, output: output, command: command, profiler: profiler) else {
+    let exposure = LivingStudy.enabled ? ToneMapPass.Exposure(stops:s.avenue.exposure?.stops ?? 0) : nil
+    guard resolve.encode(source: source, output: output, command: command, exposureOverride:exposure, profiler: profiler) else {
       throw QuarterDrawError.command
     }
     return road != nil
