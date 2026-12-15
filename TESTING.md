@@ -745,3 +745,36 @@ seams in detail.png and the wall clearance in storm-threshold.png.
 Compare the study against the same camera at c88e02c as well as the
 current control. Check that disabling the study preserves all eight
 standard captures. Keep the default cast for this comparison.
+
+### Tea study 03
+
+Use the default bundled cast on the Varsha route. The local palm and finger
+fit uses the authored pour clip, a moving lever anchor and a circular bend.
+Inspect the fingertips, thumb, sleeve and full body during approach, hold
+and release. The hand fit is specific to the original player. Compare the
+new brass and enamel badge against 8248933 at the same camera. The scene
+uses a diffuse return from an illuminated backsplash and a box projection
+for the glass. Both are local approximations.
+
+The interactive study includes stereo rain and tap audio. Moving the listener
+outside the doorway changes obstruction. Pause, switch focus and restart to
+check for stale playback. Output failure should leave gameplay available.
+The replay export uses a deterministic mix without opening an audio device.
+
+To test stationary counter sampling, run the following twice into distinct,
+fresh output directories. Keep the standard timing comparison separate.
+
+```sh
+MR_TEA_TEMPORAL=1 MR_TEA_REALISM=1 MR_TEA_BENCHMARK=1 .build/release/monsoon-republic --varsha-quarter-250m --output-dir temporal
+MR_TEA_REALISM=1 MR_TEA_TEMPORAL=1 .build/release/monsoon-republic --varsha-quarter-250m
+```
+
+Compare all 17 frames across the two exports. The paired views must differ
+from the centered detail. The camera cut must match storm-counter-study.png,
+and pair-return.png must match detail.png. The stationary filter needs a
+completed frame, an identical camera and at most 100 ms between samples.
+It retains two RGBA16F textures up to 1920 by 1080. Moving cameras, larger
+sizes and spatial upscaling retain the ordinary resolve. Similar-color motion
+can still blend. This study does not establish general TAA or physical audio
+quality. Run TeaReplayTests, TeaStudyTests and TeaAudioTests for the device
+and simulated output controls.

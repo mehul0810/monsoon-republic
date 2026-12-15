@@ -29,6 +29,19 @@ final class TeaStudyTests: XCTestCase {
     print("Tea detail vertices", vertices.count + slats.count)
   }
 
+  func testBadgeFacesAisleAndClearsLever() throws {
+    var kit = QuarterStreetscape()
+    kit.urnBadge()
+    let enamel = try XCTUnwrap(kit.batches[.painted])
+    XCTAssertFalse(enamel.isEmpty)
+    XCTAssertTrue(enamel.allSatisfy { $0.n.x < -0.9 && $0.n.z > 0.39 })
+    for v in kit.batches.values.flatMap({ $0 }) {
+      XCTAssertGreaterThan(v.p.z, 4.29)
+      XCTAssertGreaterThan(v.p.x, 19.75)
+      XCTAssertTrue((1.19...1.31).contains(v.p.y))
+    }
+  }
+
   func testFerrulesCloseAndClearTheMovingTap() throws {
     var kit = QuarterStreetscape()
     kit.urnTrim()
@@ -67,9 +80,18 @@ final class TeaStudyTests: XCTestCase {
     strike(10,2)
     strike(10,2)
     XCTAssertEqual(study.trail.marks.count,1)
+    var uniform = PlayUniform()
+    study.apply(to:&uniform, player:.zero, resident:.zero, staffPresent:false)
+    let mark = try XCTUnwrap(study.trail.marks.first)
+    XCTAssertLessThanOrEqual(uniform.teaTrackBounds.x, mark.center.x-0.14)
+    XCTAssertLessThanOrEqual(uniform.teaTrackBounds.y, mark.center.y-0.14)
+    XCTAssertGreaterThanOrEqual(uniform.teaTrackBounds.z, mark.center.x+0.14)
+    XCTAssertGreaterThanOrEqual(uniform.teaTrackBounds.w, mark.center.y+0.14)
     study.advance(80,weather:session.weather,left:nil,right:nil,player:.zero,
                   resident:session.dev,dispensing:false,present:false)
     XCTAssertTrue(study.trail.marks.isEmpty)
+    study.apply(to:&uniform, player:.zero, resident:.zero, staffPresent:false)
+    XCTAssertGreaterThan(uniform.teaTrackBounds.x, uniform.teaTrackBounds.z)
   }
 
   func testOutdoorMixAttenuatesAtCounter() throws {

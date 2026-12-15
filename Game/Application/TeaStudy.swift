@@ -38,9 +38,15 @@ struct TeaStudy {
     // x distinguishes the empty shop (1) from a staffed shop (2).
     u.teaStudy = [staffPresent ? 2 : 1, heat, 0, Float(min(8,trail.marks.count))]
     u.teaPeople = [player.x,player.y,resident.x,resident.y]
+    var low = SIMD2<Float>(repeating: .greatestFiniteMagnitude)
+    var high = -low
     for (index, mark) in trail.marks.prefix(8).enumerated() {
+      low = simd_min(low, mark.center)
+      high = simd_max(high, mark.center)
       let data = SIMD4(mark.center.x,mark.center.y,mark.heading,mark.strength)
       if index < 4 { u.teaTracksA[index] = data } else { u.teaTracksB[index-4] = data }
     }
+    // Both heel and forefoot stay within 15 cm at any orientation.
+    u.teaTrackBounds = [low.x-0.15,low.y-0.15,high.x+0.15,high.y+0.15]
   }
 }

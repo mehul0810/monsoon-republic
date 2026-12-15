@@ -121,6 +121,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   }
   private let relationship = NSTextField(labelWithString: "")
   private let socialSaveStatus = NSTextField(labelWithString: "")
+  private let teaAudio = TeaAudio()
   private let bungalowAudio = BungalowSoloAudio()
   private var failedTrack: BungalowSoloEvening.Audio?
 
@@ -582,6 +583,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     return .terminateNow
   }
   func windowWillClose(_ note: Notification) {
+    teaAudio.stop()
     saveRelationships(retry: true)
     if replay != nil, !replayFinished { failReplay("window closed early") }
     view.releaseLook()
@@ -589,12 +591,14 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     NSApp.terminate(nil)
   }
   func applicationWillTerminate(_ note: Notification) {
+    teaAudio.stop()
     refreshBungalowAudio(paused: true)
     if replay != nil, !replayFinished { failReplay("app quit early") }
     view.releaseLook()
     save()
   }
   private func setRenderingPaused(_ paused: Bool) {
+    if paused { teaAudio.stop() }
     if let displayLink { displayLink.isPaused = paused }
     else { view.isPaused = paused }
   }
@@ -635,8 +639,13 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       view.session.advance(min(0.1, max(0, now - (previous ?? now))))
       previous = now
       if view.session.restartCount != before {
+        teaAudio.stop()
         objective.reset()
         guidance = nil
+      }
+      if TeaStudy.enabled, recordURL == nil, !TeaStudy.capture, !idrisStart,
+         !KavyaBungalow.isLayout(view.session.layout) {
+        teaAudio.update(view.session, active: NSApp.isActive && view.session.physicsFailure == nil)
       }
       objective.advance(view.session.scene)
       takePendingBungalowPhoto()
@@ -734,7 +743,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     do { try renderer.encode(s, into: drawable.texture, command: command, observation:view.homeKeys?.preview.flatMap { preview in
       s.homeAppearanceView(preview,viewportWidth:Float(view.bounds.width),viewportHeight:Float(view.bounds.height),
                            panelWidth:267)
-    }) } catch {
+    }, accumulateTea: replay == nil && recordURL == nil) } catch {
       slots.signal()
       if replay != nil { failReplay("rendering stopped: \(error)") }
       setRenderingPaused(true)

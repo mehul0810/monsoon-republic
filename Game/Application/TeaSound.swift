@@ -1,8 +1,9 @@
 import AegisCore
 import Foundation
+import MonsoonWorld
 import simd
 
-/// Deterministic stereo reference for the replay. No device or microphone access.
+/// Deterministic stereo mixer shared by replay and interactive playback.
 struct TeaSound {
   private var rain = DirectSoundPath.Filter()
   private var tap = DirectSoundPath.Filter()
@@ -20,13 +21,29 @@ struct TeaSound {
     // Fixed 60 Hz replay only. Refuse a runaway route before growing the buffer.
     let frames = Self.rate / 60
     guard pcm.count + frames*4 <= Self.rate*4*120 else { throw QuarterMotionQA.Failure.route }
+    let samples = try block(s, referenceRoute: true)
+    samples.withUnsafeBytes { pcm.append(contentsOf: $0) }
+  }
+
+  /// Exactly one fixed tick. Live mixing never grows the replay archive.
+  mutating func block(_ s: QuarterSession, referenceRoute: Bool = false) throws -> [Int16] {
+    let frames = Self.rate / 60
     let p = s.scene.controlledPose.position
     let right = SIMD3(cos(s.yaw),Float(0),sin(s.yaw))
-    let shelter = min(1,max(0,(p.x-9.45)/1.4))
-    let near = SIMD3(min(0,9.25-p.x),1.2,Float(0))
+    // Only the original replay follows a fixed path across the threshold.
+    // In free play, route rain through the shop opening only inside that room.
+    let inShop = s.layout.interiors[DistrictLayout.bootstrapRoomIndex]?.bounds.contains(p) == true
+    let atOpening = referenceRoute || inShop
+    let shelter: Float
+    if atOpening {
+      shelter = min(1,max(0,(p.x-9.45)/1.4))
+    } else {
+      shelter = s.scene.driving || PhotoCastPreview.sheltered(p, layout: s.layout) ? 0.8 : 0
+    }
+    let near = SIMD3(atOpening ? min(0,9.25-p.x) : 0,1.2,Float(0))
     let nozzle = SIMD3(19.676-p.x,-0.4,4.25-p.y)
     guard let roof = DirectSoundPath(offsetMeters:near,listenerRight:right,obstruction:shelter),
-          let stream = DirectSoundPath(offsetMeters:nozzle,listenerRight:right,obstruction:1-shelter)
+          let stream = DirectSoundPath(offsetMeters:nozzle,listenerRight:right,obstruction:atOpening ? 1-shelter : 1)
     else { throw QuarterMotionQA.Failure.route }
     var a = [Float](), b = [Float]()
     a.reserveCapacity(frames)
@@ -48,7 +65,7 @@ struct TeaSound {
         samples.append(Int16(max(-1,min(1,channel))*32767).littleEndian)
       }
     }
-    samples.withUnsafeBytes { pcm.append(contentsOf: $0) }
+    return samples
   }
 
   func wave() -> Data {

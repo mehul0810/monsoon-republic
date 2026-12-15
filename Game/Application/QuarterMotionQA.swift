@@ -714,7 +714,7 @@ enum QuarterMotionQA {
     var expectedPassSamples = [Int](repeating: 0, count: passNames.count)
     func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true,
                 timingOnly: Bool = false, timingTarget: (any MTLTexture)? = nil, recordTiming: Bool = true,
-                observation: QuarterViewpoint? = nil) throws {
+                observation: QuarterViewpoint? = nil, accumulate: Bool = false) throws {
       guard export == nil || name != nil || timingOnly else { return }
       if gripOnly || steeringOnly {
         let keepGrip = gripOnly && name?.hasPrefix("driver-grip-") == true
@@ -725,7 +725,7 @@ enum QuarterMotionQA {
       let encodeStart = ProcessInfo.processInfo.systemUptime
       let target = timingTarget ?? image
       let reflected = try renderer.encode(state, into: target, command: cmd, profiler: profiler,
-                                          fitTerrainFeet: fittedFeet, observation: observation)
+                                          fitTerrainFeet: fittedFeet, observation: observation, accumulateTea: accumulate)
       let encodeMilliseconds = (ProcessInfo.processInfo.systemUptime - encodeStart) * 1000
       if measureRegionalEncode { regionalEncodeTimes.append(encodeMilliseconds) }
       cmd.commit()
@@ -798,8 +798,19 @@ enum QuarterMotionQA {
           guard let name, views.remove(name) != nil else { return }
           try render(state, "storm-"+name)
           if name == "counter-study" {
-            try render(state, "detail", observation: QuarterViewpoint(
-              eye: [19.16,1.32,4.79], target: [19.78,1.177,4.25]))
+            let close = QuarterViewpoint(eye: [19.16,1.32,4.79], target: [19.78,1.177,4.25])
+            try render(state, "detail", observation: close, accumulate:true)
+            if TeaHistory.requested {
+              guard !renderer.teaPaired else { throw Failure.image }
+              try render(state, "pair-first", recordTiming:false, observation:close, accumulate:true)
+              guard renderer.teaPaired else { throw Failure.image }
+              try render(state, "pair-second", recordTiming:false, observation:close, accumulate:true)
+              guard renderer.teaPaired else { throw Failure.image }
+              try render(state, "pair-cut", recordTiming:false, accumulate:true)
+              guard !renderer.teaPaired else { throw Failure.image }
+              try render(state, "pair-return", recordTiming:false, observation:close, accumulate:true)
+              guard !renderer.teaPaired else { throw Failure.image }
+            }
           }
         }
         guard views.isEmpty, !sound.pcm.isEmpty else { throw Failure.route }

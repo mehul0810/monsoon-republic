@@ -43,6 +43,7 @@ struct PlayUniform {
     photoCastPosture = V4.zero, lowlandAir = V4.zero
   var teaStudy = V4.zero, teaPeople = V4.zero
   var teaTracksA = identity, teaTracksB = identity
+  var teaTrackBounds = V4.zero
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -237,6 +238,8 @@ final class QuarterPlayRenderer {
   private let depthState: any MTLDepthStencilState
   private let readDepth: any MTLDepthStencilState
   private let resolve: ToneMapPass
+  private let teaHistory: TeaHistory?
+  var teaPaired: Bool { teaHistory?.paired == true }
   private let shadow: any MTLTexture
   private let devPoses: any MTLBuffer
   private let devCount: Int
@@ -418,6 +421,7 @@ final class QuarterPlayRenderer {
     teaDaylightSetupMilliseconds = (ProcessInfo.processInfo.systemUptime - daylightStart) * 1000
     resolve = try ToneMapPass(device: dev)
     let library = try QuarterShader.makeLibrary(dev)
+    teaHistory = TeaHistory.requested ? TeaHistory(library) : nil
     guard let skyKernel = library.makeFunction(name:"quarterReflectedSky") else { throw QuarterDrawError.resource }
     reflectedSky = try HDRLightingLookupPass(queue:queue,kernel:skyKernel,width:512,height:128,
                                              maximumTextureBytes:512 * 1024)
@@ -1077,7 +1081,7 @@ final class QuarterPlayRenderer {
     profiler: SerialRenderPassProfiler? = nil, upscale: HDRSpatialUpscalePass? = nil,
     roadReflectionMode: RoadReflectionMode = .bounded, contactEnabled: Bool = true,
     fitTerrainFeet: Bool = true, observation: QuarterViewpoint? = nil, applyHomeFace: Bool = true,
-    hidePlayer: Bool = false
+    hidePlayer: Bool = false, accumulateTea: Bool = false
   ) throws -> Bool {
     let w = upscale?.inputWidth ?? output.width
     let h = upscale?.inputHeight ?? output.height
@@ -1260,6 +1264,11 @@ final class QuarterPlayRenderer {
         [0, 0, near * far / (near - far), 0]
       ))
     u.vp = projection * look(eye, target)
+    let history = accumulateTea && upscale == nil && !hidePlayer && s.observingTea
+      ? teaHistory : nil
+    if let history {
+      u.vp = history.prepare(camera:u.vp,time:s.time,width:w,height:h,command:command)
+    } else { teaHistory?.reset() }
     u.inverseVP = u.vp.inverse
     u.eye = V4(eye, 1)
     if outcrop?.cliffMaps != nil {
@@ -2026,7 +2035,7 @@ final class QuarterPlayRenderer {
       }
       source = reconstructed
     } else {
-      source = main.hdr
+      source = history?.resolve(main.hdr,command:command) ?? main.hdr
     }
     guard resolve.encode(source: source, output: output, command: command, profiler: profiler) else {
       throw QuarterDrawError.command

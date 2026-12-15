@@ -35,6 +35,7 @@ extension QuarterStreetscape {
       }
     }
     urnTrim()
+    urnBadge()
     // Edge trim and steel hanging rails, clear of the lamp housings.
     for y: Float in [1.44,2.22] {
       box([21.471,y,5.54],[0.012,0.011,6.04],.metal,brass)
@@ -59,11 +60,60 @@ extension QuarterStreetscape {
       let z = 2.14 + Float(j)*0.84
       box([back-0.014,2.84,z],[0.018,0.61,0.062],.wood,timber)
       if j == 8 { break }
+      // Emit the three exposed faces only. Both ends meet the rails,
+      // and the enamel backing hides each slat's rear face.
       for k in 1...7 {
-        let x = back-0.011
         let center = z + Float(k)*0.105
-        box([x,2.84,center],[0.012,0.61,0.031],.wood,[0.37,0.175,0.062])
+        let slat = V3(0.37,0.175,0.062)
+        let a = V3(back-0.005,2.534,center-0.0155)
+        let b = V3(back-0.017,a.y,a.z)
+        let c = V3(b.x,a.y,center+0.0155)
+        let d = V3(a.x,a.y,c.z)
+        let rise = V3(0,0.612,0)
+        quad(a,b,b+rise,a+rise,.wood,slat)
+        quad(b,c,c+rise,b+rise,.wood,slat)
+        quad(c,d,d+rise,c+rise,.wood,slat)
       }
+      // A continuous brass lozenge bridges the slats in each bay.
+      func corner(_ index: Int, _ scale: Float) -> V3 {
+        let a = Float(index % 4) * (.pi/2)
+        return [back-0.018,2.84+0.312*scale*sin(a),z+0.42+0.396*scale*cos(a)]
+      }
+      for i in 0..<4 {
+        quad(corner(i,1),corner(i+1,1),corner(i+1,0.87),corner(i,0.87),.metal,brass)
+      }
+    }
+  }
+
+  /// Original enamel sun badge, tilted with the taper on the copper shell.
+  /// Seat the skirt inside the shell and keep the face off the tap centreline.
+  mutating func urnBadge() {
+    let gold = V3(0.86,0.52,0.16)
+    let enamel = V3(0.013,0.109,0.097)
+    let outward = simd_normalize(V3(-0.91,0,0.437))
+    let u = V3(outward.z,0,-outward.x)
+    let v = simd_normalize(V3(0,1,0) - outward * 0.05)
+    let normal = simd_cross(u,v)
+    let origin = V3(19.99,1.249,4.25) + outward * 0.222
+    func point(_ i: Int, _ radius: Float, _ depth: Float) -> V3 {
+      let a = Float(i % 24) * (.pi/12)
+      let radial = u*cos(a) + v*sin(a)
+      return origin + radial*radius + normal*depth
+    }
+    let rim: [(Float,Float)] = [
+      (0.054,-0.012),(0.054,0.004),(0.051,0.007),(0.047,0.007),(0.045,0.005)
+    ]
+    for i in 0..<24 {
+      for k in 1..<rim.count {
+        let a = rim[k-1], b = rim[k]
+        quad(point(i,a.0,a.1),point(i+1,a.0,a.1),point(i+1,b.0,b.1),point(i,b.0,b.1),.metal,gold)
+      }
+    }
+    for i in stride(from: 0,to: 24,by: 2) {
+      quad(point(i,0.045,0.005),point(i+1,0.045,0.005),point(i+2,0.045,0.005),
+           point(i,0,0.005),.painted,enamel)
+      quad(point(i,0,0.0056),point(i,0.039,0.0056),point(i+1,0.019,0.0056),
+           point(i+2,0.039,0.0056),.metal,gold)
     }
   }
 
