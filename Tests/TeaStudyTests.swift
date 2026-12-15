@@ -10,7 +10,15 @@ final class TeaStudyTests: XCTestCase {
     kit.teaFixtures()
     let vertices = kit.batches.values.flatMap { $0 }
     XCTAssertGreaterThan(vertices.count, 0)
-    XCTAssertLessThanOrEqual(vertices.count, 12000)
+    var upper = QuarterStreetscape()
+    upper.serviceTransom(back: 21.75)
+    let slats = upper.batches.values.flatMap { $0 }
+    XCTAssertFalse(slats.isEmpty)
+    XCTAssertTrue(slats.allSatisfy {
+      (21.725...21.75).contains($0.p.x) && (2.46...3.22).contains($0.p.y) &&
+      (2...9).contains($0.p.z) && simd_length($0.n).isFinite
+    })
+    XCTAssertLessThanOrEqual(vertices.count + slats.count, 12000)
     XCTAssertEqual(vertices.count % 3, 0)
     for vertex in vertices {
       XCTAssertTrue((19.614...21.75).contains(vertex.p.x))
@@ -18,7 +26,28 @@ final class TeaStudyTests: XCTestCase {
       XCTAssertTrue((2.49...8.57).contains(vertex.p.z))
       XCTAssertEqual(simd_length(vertex.n), 1, accuracy: 0.0001)
     }
-    print("Tea detail vertices", vertices.count)
+    print("Tea detail vertices", vertices.count + slats.count)
+  }
+
+  func testFerrulesCloseAndClearTheMovingTap() throws {
+    var kit = QuarterStreetscape()
+    kit.urnTrim()
+    let vertices = try XCTUnwrap(kit.batches[.metal])
+    let stride = 9 * 6
+    XCTAssertEqual(vertices.count, 2 * 48 * stride)
+    guard vertices.count == 2 * 48 * stride else { return }
+    for start in [0, 48 * stride] {
+      for ring in 0..<9 {
+        let first = start + ring * 6
+        let last = first + 47 * stride
+        XCTAssertEqual(vertices[first].p, vertices[last + 5].p)
+        XCTAssertEqual(vertices[first + 1].p, vertices[last + 2].p)
+      }
+    }
+    for v in vertices {
+      XCTAssertGreaterThan(v.p.x, 19.75)
+      XCTAssertTrue(v.p.y < 1.13 || v.p.y > 1.38)
+    }
   }
 
   func testWetFootStrikeOnlyOnceAndDrying() throws {

@@ -562,7 +562,7 @@ final class QuarterPlayRenderer {
       else { throw QuarterDrawError.allocation }
       return buffer
     }
-    func draws(_ mesh: SceneMesh, car: Bool = false, clothing: Bool = false, kavya: Bool = false,
+    func draws(_ mesh: SceneMesh, counterMaps: (any MTLTexture, any MTLTexture)? = nil, car: Bool = false, clothing: Bool = false, kavya: Bool = false,
                photo: String? = nil, shared: (vertices: any MTLBuffer, first: UInt16)? = nil) throws -> [PlayDraw] {
       // The pose and skin streams index the complete actor. Rebase each validated chunk once at upload.
       let vb = try shared?.vertices ?? vertexBuffer(mesh.vertices)
@@ -621,6 +621,14 @@ final class QuarterPlayRenderer {
         if car && sub.material.rawValue == 3 { finish = 22 }
         if car && sub.material.rawValue == 4 { finish = 14 }
         if car && sub.material.rawValue == 9 { finish = 15 }
+        // Only the stone slab in the authored counter uses this pair.
+        if let maps = counterMaps, sub.material.rawValue == 0 {
+          return PlayDraw(
+            vertices: vb, indices: ib, offset: sub.indexRange.lowerBound * 2,
+            count: sub.indexRange.count, color: [0.58,0.56,0.48],
+            surface: [0.4,0,87,1], texture: maps.0,
+            detailNormal: maps.1, detailRoughness: maps.1)
+        }
         return PlayDraw(
           vertices: vb, indices: ib, offset: sub.indexRange.lowerBound * 2,
           count: sub.indexRange.count, color: tint,
@@ -825,7 +833,10 @@ final class QuarterPlayRenderer {
     }
     if !KavyaBungalow.isLayout(layout) {
       district = try draws(art)
-      district += try draws(DistrictDecoration.authoredMesh("tea-counter"))
+      let stone = TeaStudy.enabled ? cityMaterials[.sangamTerrazzo] : nil
+      let slabNormal = sangamTerrazzoNormal
+      district += try draws(DistrictDecoration.authoredMesh("tea-counter"),
+                            counterMaps: stone.map { ($0, slabNormal) })
       district += try draws(DistrictDecoration.authoredMesh("tea-urn"))
     }
     let kit = try bungalowKit ?? QuarterStreetscape(

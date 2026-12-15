@@ -1320,6 +1320,17 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rough=mix(.86,.32+.09*noise2(i.uv*8.),face);
     } else if(kind==9) {
         rough=.36+.10*noise2(i.uv*3.);
+    } else if(kind==87) {
+        // The same two-metre CC0 set wraps the slab, including the return edges.
+        bool top=abs(n.y)>.7, front=abs(n.x)>.7;
+        float3 axis=front ? float3(0,0,1) : float3(1,0,0);
+        float3 up=top ? float3(0,0,-1) : float3(0,1,0);
+        float2 uv=.5*float2(dot(i.world,axis),-dot(i.world,up));
+        float4 stone=albedo.sample(tile,uv);
+        float4 detail=castNormal.sample(tile,uv);
+        base*=stone.rgb*mix(.74,1.,stone.a);
+        rough=clamp(detail.a*.72,.18,.68);
+        n=aegis::planar_normal(n,axis,up,detail.xyz*2.-1.);
     } else if(kind==41) {
         // Poly Haven terrazzo, two metres per repeat. Packed alpha retains AO
         // and roughness while normal RGB stays in linear texture space.
@@ -1468,6 +1479,9 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             for(uint j=0;j<min(uint(u.teaStudy.w),8u);++j) {
                 float4 imprint=j<4 ? u.teaTracksA[j] : u.teaTracksB[j-4];
                 float2 offset=p-imprint.xy;
+                // The longest sole radius is .060 + 1.08 * .073 metres.
+                // Outside this disk neither rotated lobe can contribute.
+                if(dot(offset,offset)>.15*.15) continue;
                 float2 axis=float2(sin(imprint.z),-cos(imprint.z));
                 float2 sole=float2(dot(offset,float2(-axis.y,axis.x)),dot(offset,axis));
                 float front=length((sole-float2(0,.060))/float2(.046,.073));
@@ -1476,6 +1490,16 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             }
             base*=1.-.41*transferred;
             rough=mix(rough,.145,transferred);
+        } else if(kind==0 && metal>.8 && base.r>base.b*2. && i.world.y>1.08 &&
+                  i.world.y<1.45 && distance(i.world.xz,float2(19.99,4.25))<.235) {
+            // The spun copper body has fine horizontal tool marks and uneven tarnish.
+            float h=i.world.y;
+            float2 uv=float2(i.uv.x*44.,h*26.);
+            float oxide=smoothstep(.45,.95,.65*noise2(uv)+.35*noise2(uv*3.7));
+            float brush=sin(h*1350.)*(1.-smoothstep(.001,.004,surfaceWidth.y));
+            base*=1.-.29*oxide+.024*brush;
+            rough=clamp(.23+.20*oxide+.034*brush,.19,.49);
+            n=normalize(n+float3(0,.012*brush,0));
         } else if(kind==9) {
             float2 uv=float2(abs(n.x)>.7 ? i.world.z : i.world.x,i.world.y-.09);
             float3 relief=aegis::tile_relief(uv,float2(.30,.24),abs(n.x)>.7 ? surfaceWidth.zy : surfaceWidth.xy,.002,.005);
@@ -1591,7 +1615,18 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             // Trace the reflection into the lit shelf plane and the daylight openings.
             float horizon=smoothstep(-.24,.28,r.y);
             float3 room=mix(float3(.086,.049,.033),float3(.39,.265,.16),horizon);
-            room+=float3(.78,.84,.92)*reflectedVisibility*2.6;
+            // Place the ceiling pendant and dark counter in the reflected room.
+            float4 boundary=aegis::interior_exit(i.world,r,float3(lo.x,1.005,lo.z),float3(hi.x,2.798,hi.z));
+            if(boundary.w>0.) {
+                float blur=.04+length(boundary.xyz-i.world)*rough*rough;
+                float3 offset=max(abs(boundary.xyz-float3(16.25,2.798,7.))-float3(.0925,.017,.625),0.);
+                room+=float3(3.7,2.9,1.8)*exp(-dot(offset,offset)/(blur*blur));
+                float edge=max(abs(boundary.x-20.01)-.395,abs(boundary.z-5.525)-3.01);
+                float slab=1.-smoothstep(0.,blur,max(edge,boundary.y-1.005));
+                room=mix(room,float3(.19,.17,.135),slab);
+                reflectedVisibility*=1.-slab;
+            }
+            room+=daylight*reflectedVisibility*2.6;
             float spread=.036+.29*rough*rough;
             if(r.x>.05) {
                 float2 shelf=i.world.yz+r.yz*((21.5-i.world.x)/r.x);
@@ -1912,7 +1947,10 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             for(int j=0;j<10;++j) {
                 float stepT=t+(float(j)-4.5)*.035;
                 float3 q=u.eye.xyz+ray*stepT-origin;
-                if(stepT<=0. || stepT>end || q.y<=0. || q.y>.32) continue;
+                // Samples are ordered by distance. Once behind the opaque
+                // surface all remaining steps are occluded as well.
+                if(stepT>end) break;
+                if(stepT<=0. || q.y<=0. || q.y>.32) continue;
                 float time=u.phase.x*3.4;
                 float drift=q.y*(.19+.13*sin(time*3.-q.y*21.));
                 float radius=.021+.16*q.y;

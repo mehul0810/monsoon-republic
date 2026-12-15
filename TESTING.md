@@ -732,3 +732,16 @@ gameplay poses, proxy shadows, approximate bounced light and a short steam
 plume. Pixel equality is a repeatability check only. Timings are serial
 offscreen samples and exclude presentation. Keep the exact dependency,
 device, settings and output size with any saved results.
+
+### Tea study 02
+
+The same opt-in switch also enables the turned urn trim, service transom,
+counter material and local reflection placement. The slab reuses the
+[existing CC0 terrazzo](Art/Materials/sangam-terrazzo/README.md) by Amal
+Kumar at a two-metre repeat, with linear normals and packed roughness.
+The copper finish and room reflections are authored approximations.
+The transom and fixtures share a 12,000-vertex limit. Inspect the trim
+seams in detail.png and the wall clearance in storm-threshold.png.
+Compare the study against the same camera at c88e02c as well as the
+current control. Check that disabling the study preserves all eight
+standard captures. Keep the default cast for this comparison.

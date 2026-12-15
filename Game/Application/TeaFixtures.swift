@@ -34,12 +34,61 @@ extension QuarterStreetscape {
         }
       }
     }
+    urnTrim()
     // Edge trim and steel hanging rails, clear of the lamp housings.
     for y: Float in [1.44,2.22] {
       box([21.471,y,5.54],[0.012,0.011,6.04],.metal,brass)
     }
     for z: Float in [2.64,4.21,6.91,8.44] {
       box([21.696,1.99,z],[0.043,1.06,0.034],.metal,dark)
+    }
+  }
+
+  /// A slatted transom above the shop shelves. Stays within the existing
+  /// 25 mm interior finish margin and clear of the shelf lights and doors.
+  mutating func serviceTransom(back: Float) {
+    let timber = V3(0.18,0.075,0.031)
+    let enamel = V3(0.025,0.084,0.071)
+    let brass = V3(0.53,0.29,0.085)
+    box([back-0.003,2.84,5.5],[0.004,0.68,6.72],.painted,enamel)
+    for y: Float in [2.50,3.18] {
+      box([back-0.014,y,5.5],[0.018,0.068,6.86],.wood,timber)
+      box([back-0.024,y,5.5],[0.002,0.011,6.80],.metal,brass)
+    }
+    for j in 0...8 {
+      let z = 2.14 + Float(j)*0.84
+      box([back-0.014,2.84,z],[0.018,0.61,0.062],.wood,timber)
+      if j == 8 { break }
+      for k in 1...7 {
+        let x = back-0.011
+        let center = z + Float(k)*0.105
+        box([x,2.84,center],[0.012,0.61,0.031],.wood,[0.37,0.175,0.062])
+      }
+    }
+  }
+
+  /// Rolled ferrules around the existing turned copper profile, in metres.
+  /// The bell-shaped edges turn the reflection gradually across each band.
+  mutating func urnTrim() {
+    let gold = V3(0.68,0.39,0.106)
+    let bronze = V3(0.195,0.092,0.036)
+    let profile: [(Float,Float)] = [
+      (-0.009,-0.004),(-0.008,0.001),(-0.006,0.003),(-0.004,0.0035),
+      (-0.003,0.002),(0.003,0.002),(0.004,0.0035),(0.006,0.003),
+      (0.008,0.001),(0.009,-0.004)
+    ]
+    for (height,radius) in [(Float(1.115),Float(0.227)),(1.398,0.211)] {
+      func point(_ segment: Int, _ ring: Int) -> V3 {
+        let a = Float(segment % 48) * (.pi/24)
+        let r = radius + profile[ring].1
+        return [19.99 + cos(a)*r, height + profile[ring].0, 4.25 + sin(a)*r]
+      }
+      for s in 0..<48 {
+        for j in 1..<profile.count {
+          quad(point(s,j-1),point(s,j),point(s+1,j),point(s+1,j-1),
+               .metal,j == 5 ? bronze : gold)
+        }
+      }
     }
   }
 }
