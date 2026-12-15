@@ -783,6 +783,10 @@ enum QuarterMotionQA {
         guard let previous else { throw Failure.route }
         if try bookmark.shouldRender(name, scene: state.scene, stage: previous) {
           try render(state, name)
+          if name == "pour", replayMode == .ordinary, environment["MR_PORTRAIT_VIEWS"] == "1" {
+            try render(state, "head-day", recordTiming:false, observation:QuarterViewpoint(
+              eye:[19.83,1.675,4.23], target:[19.30,1.619,4.05]))
+          }
           rendered += 1
         }
       }
@@ -814,6 +818,10 @@ enum QuarterMotionQA {
               guard !renderer.teaPaired else { throw Failure.image }
               try render(state, "pair-return", recordTiming:false, observation:close, accumulate:true)
               guard !renderer.teaPaired else { throw Failure.image }
+            }
+            if environment["MR_PORTRAIT_VIEWS"] == "1" {
+              try render(state, "head-rain", recordTiming:false, observation:QuarterViewpoint(
+                eye:[19.83,1.675,4.23], target:[19.30,1.619,4.05]))
             }
             if environment["MR_TEA_ASSET_VIEWS"] == "1" {
               try render(state, "portrait", recordTiming:false, observation:QuarterViewpoint(

@@ -282,6 +282,7 @@ final class QuarterPlayRenderer {
   private let pedestrians: [[WalkingMesh]]
   private let outfitPoses: any MTLBuffer
   private let outfitCount: Int
+  private var nearActor: [PlayDraw] = []
   private var outfit: [PlayDraw] = []
   private let poseBuffer: any MTLBuffer
   private let poseCount: Int
@@ -828,6 +829,53 @@ final class QuarterPlayRenderer {
       for chunk in chunks {
         avatar += try draws(chunk, photo: playerName, shared: (buffer, first))
         first += UInt16(chunk.vertices.count)
+      }
+      if let path = ProcessInfo.processInfo.environment["MR_PORTRAIT_PACK"], !path.isEmpty,
+         TeaStudy.enabled, layout.footprint != RegionalAtlas.bounds, !KavyaBungalow.isLayout(layout) {
+        do {
+          let pack = try PortraitAttachment.load(URL(fileURLWithPath:path,isDirectory:true),
+            face:accessories[0], first:player.vertices.count, device:dev, queue:queue)
+          let source = chunks.flatMap(\.vertices)
+          let detail = pack.parts.flatMap(\.vertices).map {
+            SceneMesh.Vertex(position:$0.position*0.01 + V3(0,1.65,0), normal:$0.normal, uv:$0.uv)
+          }
+          let dense = try vertexBuffer(source + detail)
+          // The original body also contains the simplified eye and mouth inserts.
+          // Keep the pose table intact and omit only those triangles at close range.
+          guard player.submeshes.count == 1, let bodyDraw = avatar.first, bodyDraw.surface.z == 46,
+                let faceDraw = avatar.first(where: { $0.surface.z == 47 }) else {
+            throw QuarterDrawError.invalidPose
+          }
+          let kept = PortraitAttachment.bodyIndices(player)
+          guard !kept.isEmpty, let filtered = dev.makeBuffer(bytes:kept,length:kept.count*2) else {
+            throw QuarterDrawError.allocation
+          }
+          var near = [PlayDraw(refinement:[0,7,0,0],vertices:buffer,indices:filtered,count:kept.count,
+            color:bodyDraw.color,surface:bodyDraw.surface,texture:bodyDraw.texture,
+            detailNormal:bodyDraw.detailNormal,detailRoughness:bodyDraw.detailRoughness)]
+          for var item in avatar where item.surface.z == 45 {
+            item.refinement = [0,8,0,0]
+            near.append(item)
+          }
+          var offset = source.count
+          for part in pack.parts {
+            guard offset + part.vertices.count <= 65536 else { throw QuarterDrawError.invalidPose }
+            let indices = part.indices.map { UInt16(Int($0)+offset) }
+            guard let ib = dev.makeBuffer(bytes:indices,length:indices.count*2) else {
+              throw QuarterDrawError.allocation
+            }
+            let slot = part.submeshes[0].material.rawValue
+            let finish: Float = slot == 1 ? 47 : slot == 6 ? 88 : slot == 3 ? 89 : 44
+            near.append(PlayDraw(refinement:pack.anchors,vertices:dense,indices:ib,count:indices.count,
+              color:[1,1,1],surface:[0.52,0,finish,1],texture:pack.textures[slot],
+              detailNormal:faceDraw.detailNormal,detailRoughness:faceDraw.detailRoughness))
+            offset += part.vertices.count
+          }
+          nearActor = near
+          print("Portrait ready",pack.parts.count,"chunks",offset-source.count,"vertices")
+        } catch {
+          print("Portrait unavailable. Retaining wardrobe.",type(of:error))
+        }
       }
     } else {
       avatar = try draws(player,detail:detailedCast ? 1 : 0,kavya:!preview,photo:preview ? playerName : nil)
@@ -1411,6 +1459,8 @@ final class QuarterPlayRenderer {
       skeletalFrame = nil
     }
     sampledSkeletalJointCount = skeletalFrame?.palette.count ?? 0
+    let head = modelPlayer * V4(0,1.65,0,1)
+    let usePortrait = !nearActor.isEmpty && simd_distance_squared(V4(eye,1),head) < 16
     func scene(_ enc: any MTLRenderCommandEncoder, depthOnly: Bool, uniforms: PlayUniform, rockDepth: simd_float4x4? = nil) {
       enc.setVertexBytes(&joints, length: MemoryLayout<PlayerJointUniform>.stride, index: 5)
       var defaultPalette = identity
@@ -1471,7 +1521,8 @@ final class QuarterPlayRenderer {
         for item in items where (item.surface.w < 1) == transparent {
           // Sprays use a cutout texture in the color pass. The opaque tree
           // branches and understory still contribute depth and cast shadows.
-          if depthOnly, item.surface.z == Float(QuarterStreetscape.Finish.treeLeaves.rawValue)
+          if depthOnly, (item.refinement.y == 6 && item.surface.z == 44)
+             || item.surface.z == Float(QuarterStreetscape.Finish.treeLeaves.rawValue)
              || item.surface.z == Float(QuarterStreetscape.Finish.gardenSpray.rawValue)
              || item.surface.z == Float(QuarterStreetscape.Finish.gardenUnderstory.rawValue) { continue }
           let energized =
@@ -1748,7 +1799,7 @@ final class QuarterPlayRenderer {
             enc.setVertexBytes(bytes.baseAddress!, length: bytes.count, index: 9)
           }
         }
-        draw(avatar, modelPlayer, poseCount, climate:playerClimate,
+        draw(usePortrait ? nearActor : avatar, modelPlayer, poseCount, climate:playerClimate,
              phone:phoneData, skeletal: skeletalFrame != nil)
         if let skeletalFrame {
           if let local = KavyaSkeletalPlayer.phoneTransform(socket: skeletalFrame.phone, weight: s.phonePoseWeight) {

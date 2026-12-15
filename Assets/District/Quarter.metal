@@ -485,6 +485,33 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
     }
     int finish=int(u.surface.z);
     float teaHand=0;
+    // Close the wardrobe gap at the waist, leaving the shorts and shoes
+    // unchanged. Follow the animated torso rather than a world-space plane.
+    if(u.refinement.y==8. && a.p.y>1.128 && a.p.y<1.255) {
+        float hem=1.-smoothstep(1.134,1.255,a.p.y);
+        p.y-=.107*hem;
+        p.xz+=(a.p.xz-float2(0,.019))*float2(.44,.31)*hem;
+    }
+    // Local wardrobe clip 6 has a longer reach and a different wrist plane.
+    if(u.refinement.y==7. && finish==46 && u.interaction.x>0. && a.p.x<-.31) {
+        float reach=smoothstep(.42,1.,u.interaction.x);
+        float grip=reach*smoothstep(.461,.534,-a.p.x);
+        float lever=.28*u.interaction.x;
+        float3 center=float3(19.71-.034*cos(lever)-.14*sin(lever),
+                             1.16-.034*sin(lever)+.14*cos(lever),4.25);
+        float3 anchor=(transpose(u.model)*float4(center-u.model[3].xyz,0)).xyz;
+        float3 palm=p-float3(-.34,1.387,.449);
+        float3 bend=aegis::arc_wrap(float2(.72*palm.x,palm.z),.036,2.42);
+        float3 target=anchor+float3(-palm.y,.036+bend.x,bend.y);
+        float3 rotated=float3(-n.y,n.x*cos(bend.z)-n.z*sin(bend.z),
+                              n.x*sin(bend.z)+n.z*cos(bend.z));
+        // Translate the forearm progressively before rolling the palm.
+        float3 shift=anchor+float3(0,.036,0)-float3(-.34,1.387,.449);
+        p+=shift*reach*smoothstep(.31,.52,-a.p.x);
+        p=mix(p,target,grip);
+        float3 turned=mix(n,rotated,grip);
+        if(dot(turned,turned)>1.e-8) n=normalize(turned);
+    }
     // Default cast only. Align the palm to the moving lever in actor space.
     // Bind-height weights keep the wrist continuous through interrupted reaches.
     if(u.teaStudy.x>0. && finish==23 && u.interaction.x>0. && u.interaction.w==0.
@@ -564,6 +591,42 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
                  device const SkeletalInfluence *skin,constant float4x4 *palette,
                  device const PackedPose *homeA,device const PackedPose *homeB,
                  device const PackedPose *faceA,device const PackedPose *faceB,device const PackedPose *faceRest) {
+    if(u.refinement.y==6.) {
+        // Only the wardrobe landmarks index animation data. The dense local
+        // surface follows the resulting rigid frame in every pass.
+        uint3 ids=uint3(u.refinement.xzw);
+        float3 posed[3];
+        #pragma clang loop unroll(disable)
+        for(uint k=0;k<3;++k) {
+            posed[k]=originalVertex(ids[k],v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette,
+                                     homeA,homeB,faceA,faceB,faceRest).world;
+        }
+        float3 origin=v[ids.x].p.xyz;
+        float3x3 rest=aegis::landmark_basis(origin,v[ids.y].p.xyz,v[ids.z].p.xyz);
+        float3x3 frame=aegis::landmark_basis(posed[0],posed[1],posed[2])*transpose(rest);
+        if(dot(frame[0],frame[0])<.5) frame=float3x3(u.model[0].xyz,u.model[1].xyz,u.model[2].xyz);
+        VertexOut o;
+        float3 local=v[id].p.xyz;
+        // Keep the lash line and adjacent lid vertices on the same blink.
+        if(u.surface.z==47. || u.surface.z==44.) {
+            float2 delta=(float2(abs(local.x),local.y)-float2(.0314,1.66418));
+            float aperture=1.-smoothstep(.013,.020,abs(delta.x));
+            float lid=aperture*(1.-smoothstep(.006,.016,abs(delta.y)))*smoothstep(.055,.070,local.z);
+            float closing=lid*saturate(u.posture.w);
+            local.y-=closing*(delta.y+.0022);
+            local.z+=.0038*closing;
+        }
+        o.world=posed[0]+frame*(local-origin);
+        float4 point=float4(o.world,1);
+        o.position=u.vp*point;
+        o.light=u.light*point;
+        o.clip=dot(u.clipPlane,point);
+        o.normal=normalize(frame*v[id].n.xyz);
+        o.uv=v[id].uv.xy;
+        o.color=u.surface.z==88. ? float4(local,1) : float4(1);
+        o.backsplash=0;
+        return o;
+    }
     // Never index a skin, pose, expression or contact buffer with a derived ID.
     bool split=u.refinement.x>0. && id>=uint(u.refinement.x);
     float3 link=split ? v[id].p.xyz : float3(0.);
@@ -1460,6 +1523,20 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float reed=noise2(uv*float2(10.,85.));
         base*=.84+threads+.25*reed;
         rough=.84;
+    } else if(kind==88) {
+        float2 iris=(float2(abs(i.color.x),i.color.y)-float2(.0314,1.66418))/.006;
+        float width=max(fwidth(iris.x),fwidth(iris.y));
+        float3 weights=aegis::iris_weights(length(iris),.39,width);
+        float fibers=noise2(iris*17.);
+        base=float3(.48,.40,.34)*(1.-dot(weights,float3(1)))+.005*weights.x
+             +float3(.021,.009,.004)*weights.y+float3(.14,.056,.018)*(.65+.6*fibers)*weights.z;
+        eyeOffset=float2(sign(i.color.x)*iris.x,iris.y);
+        eyeOpening=.24*smoothstep(.052,.067,i.color.z)*(1.-saturate(u.posture.w));
+        base*=.74;
+        rough=.32;
+    } else if(kind==89) {
+        base=float3(.026,.013,.008);
+        rough=.72;
     } else if(kind==44) {
         float4 strand=albedo.sample(tile,i.uv);
         if(surfaceCutouts && strand.a<.45) discard_fragment();
@@ -2025,7 +2102,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             // corneal dome over its central radius for the reflected strip.
             float3 lateral=(u.model*float4(eyeOffset.x,eyeOffset.y,0,0)).xyz;
             float3 cornea=teaDirection(n+.54*(lateral-n*dot(n,lateral)));
-            float glint=powr(saturate(dot(cornea,teaDirection(dir+v))),95.);
+            float glint=powr(saturate(dot(cornea,teaDirection(dir+v))),kind==88 ? 360. : 95.);
             rgb+=lampColor*(eyeOpening*glint*saturate(dot(cornea,dir))*6.4/(1.+dot(target,target)));
         }
         float bounce = .24/(1.+.43*dot(arm,arm));

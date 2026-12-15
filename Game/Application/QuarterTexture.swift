@@ -1,11 +1,14 @@
+import AegisAssets
 import AegisCore
 import Foundation
 import Metal
 
 func quarterTexture<Bytes: ContiguousBytes>(_ w: Int, _ h: Int, _ bytes: Bytes, _ srgb: Bool,
-  device: any MTLDevice, queue: any MTLCommandQueue) throws -> any MTLTexture {
-  guard (1...SceneMesh.BaseColor.maximumDimension).contains(w),
-        (1...SceneMesh.BaseColor.maximumDimension).contains(h),
+  device: any MTLDevice, queue: any MTLCommandQueue,
+  external: MipmappedRGBA8Source? = nil) throws -> any MTLTexture {
+  let limit = external?.edge ?? SceneMesh.BaseColor.maximumDimension
+  guard (1...limit).contains(w), (1...limit).contains(h),
+        external == nil || (w == limit && h == limit),
         bytes.withUnsafeBytes({ $0.count }) == w * h * 4 else { throw QuarterDrawError.resource }
   let d = MTLTextureDescriptor.texture2DDescriptor(
     pixelFormat: srgb ? .rgba8Unorm_srgb : .rgba8Unorm, width: w, height: h, mipmapped: max(w, h) > 1)

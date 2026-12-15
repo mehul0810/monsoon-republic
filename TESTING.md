@@ -836,3 +836,38 @@ The two highlights follow UV flow on the existing locks. Hair remains opaque
 geometry. The overhead bounce approximates one ceiling patch in the shop.
 These tests cover an authored material study on the existing rig. They
 cannot establish likeness, strand simulation or reference-quality skin.
+
+### Tea study 06
+
+This is an opt-in local wardrobe study. The public game keeps the existing
+bundled player. Use only an authorized editable wardrobe scene with matching
+meshes and packed images, the five-part wardrobe from the photo cast notes,
+Blender 5.3 and FFmpeg. Keep all source art, generated files and captures
+outside Git. Set the three path variables below to the matching local inputs
+and a new private output directory.
+
+```sh
+blender --background --factory-startup --disable-autoexec "$WARDROBE_BLEND" --python-exit-code 1 --python Scripts/export-portrait.py -- "$DETAIL"
+swift build -j 2 -c release --force-resolved-versions
+MONSOON_PHOTO_CAST=1 MONSOON_KAVYA_PACK="$WARDROBE" MR_PORTRAIT_PACK="$DETAIL" \
+MR_TEA_REALISM=1 MR_TEA_BENCHMARK=1 MR_TEA_ASSET_VIEWS=1 MR_TEA_FACE_VIEW=1 MR_TEA_TEMPORAL=1 MR_PORTRAIT_VIEWS=1 \
+.build/release/monsoon-republic --varsha-quarter-250m --output-dir "$CAPTURES"
+```
+
+For interactive inspection omit the output directory and capture flags,
+keeping both pack paths, photo cast and tea realism enabled. Confirm the
+portrait readiness message and compare head-day, head-rain, portrait and
+detail. The two additional head views are untimed. Check all 22 frames
+twice and compare a second clean export. Repeat the 04 timing protocol
+with the same wardrobe and tea study on both sides, changing only the
+portrait pack path. A bad header must fall back to the original wardrobe.
+Verify valid relaunch and that the ordinary bundled route still matches 05.
+
+The pack header contains MR, version byte 6 and a part count from 5 to 16.
+Each geometry-only part is a bounded JSON mesh in centimetres relative to
+(0, 1.65, 0) metres. Total detail is capped at 49,152 vertices. The three
+external maps (4096 face, 2048 hair and 1024 lashes) have a shared logical
+mip budget of 128 MiB. Their memory stays resident beyond the four-metre
+draw cutoff. Source and posed landmarks drive one rigid head frame.
+Blink and lever contact are local approximations. This does not establish
+seamless detail switching, independent hair motion or full facial animation.
