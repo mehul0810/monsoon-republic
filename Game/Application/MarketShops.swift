@@ -69,6 +69,7 @@ extension QuarterStreetscape {
     part([0,0.704,-6.87],[8.65,0.085,1.75],.wood,wood)
     part([0,2.72,-7.12],[8.69,0.17,1.16],.wood,wood)
     part([0,2.61,-6.61],[8.46,0.056,0.11],.lampDiffuser,light)
+    if RegionalAtlas.CoastMarket.surfaceStudy { marketProps(origin,silk:silk) }
     marketStock(origin+[0,0.76,-7.53],facing:[0,0,1],silk:silk,span:8.4)
   }
 

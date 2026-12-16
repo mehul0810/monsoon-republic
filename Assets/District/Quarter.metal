@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds, refinement, regionalWindow, districtStudy, shopFloors, living, trafficA, trafficB; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds, refinement, regionalWindow, districtStudy, shopFloors, timber, timberLayer, timberDetail, stone, stoneLayer, stoneDetail, living, trafficA, trafficB; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct SkeletalInfluence { ushort4 joints; float4 weights; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
@@ -687,7 +687,10 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
     o.backsplash=0;
     if(finish==91 && (u.living.x>0. || u.living.w>0.)) {
         float phase=u.living.y*2.4+dot(p.xz,float2(.49,.3));
-        p.xz+=aegis::wind_offset(float2(.07,.028)*(1.+u.weather.y),a.uv.y,phase);
+        float2 wind=aegis::wind_offset(float2(.07,.028)*(1.+u.weather.y),a.uv.y,phase);
+        if(u.shopFloors.w>0. && abs(p.x-1184.)<58. && abs(p.z-288.)<23.)
+            p+=aegis::wet_branch(wind,a.uv.y,u.weather.z,.034);
+        else p.xz+=wind;
     }
     o.world=(u.model*float4(p,1)).xyz;
     if(u.teaStudy.x>.5 && finish==37) {
@@ -1455,6 +1458,7 @@ float3 teaCotton(float3 bind, float slot) {
 
 // Removing all discard sites lets opaque tiles resolve visibility before lighting.
 constant bool surfaceCutouts [[function_constant(0)]];
+constant bool surfaceStudy [[function_constant(3)]];
 constant bool fiberLighting [[function_constant(2)]];
 constant bool marketLighting [[function_constant(1)]];
 fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[buffer(1)]],
@@ -1482,6 +1486,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
     float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
     float3 geometricNormal=n;
+    // Obtain footprint before cutouts and surface-dependent control flow.
+    float3 pixelX=dfdx(i.world), pixelY=dfdy(i.world);
     float teaWeight = teaRoomWeight(i.world,u.teaMinimum,u.teaMaximum);
     float studyRoom = u.teaStudy.x > .5 ? teaWeight : 0.;
     float3 sun=u.sunlight.xyz, h=normalize(sun+v);
@@ -2327,6 +2333,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float depression=.31+.51*noise2(p*.77)+.24*furrow-.09*lane*wear;
             depression+=.19*noise2(p*2.3)+.12*noise2(p*.19);
             float2 film=aegis::rain_fill(.79*u.weather.z*sidewalk,depression,max(drain,canopy),.055+footprint*.3);
+            if(surfaceStudy && showcase)
+                film=aegis::drained_film(.79*u.weather.z*sidewalk,depression,canopy,drain,.055+footprint*.3,0.);
             standing=film.y;
             base*=1.-.37*film.x;
             rough=mix(rough,clamp(grain.a,.32,.94),sidewalk);
@@ -2411,6 +2419,40 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         base*=.85+.22*waviness+detail*(grain-.5)*.5;
         base=mix(base,float3(.38,.26,.14),salt*(.09+.49*toe));
         rough=mix(.34,.79,salt*.7+toe*.3);
+    }
+    // Local axes align grain with the face, independent of either shop's tint.
+    if(surfaceStudy && showcase && abs(room.x)<4.96 && room.z> -7.8 && room.z<1.96 &&
+       room.y<4.12 && (kind==7 || kind==11 || kind==5 || kind==1)) {
+        bool wood=kind==7 || kind==5;
+        float4 substrate=wood ? u.timber : u.stone;
+        float4 patina=wood ? u.timberLayer : u.stoneLayer;
+        float4 detail=wood ? u.timberDetail : u.stoneDetail;
+        float3 axisU=abs(geometricNormal.x)>.7 ? float3(0,0,1) : float3(1,0,0);
+        float3 axisV=abs(geometricNormal.y)>.7 ? float3(0,0,1) : float3(0,1,0);
+        float2 coord=float2(dot(room,axisU),dot(room,axisV));
+        float2 du=float2(dot(pixelX,axisU),dot(pixelX,axisV));
+        float2 dv=float2(dot(pixelY,axisU),dot(pixelY,axisV));
+        float footprint=length(abs(du)+abs(dv));
+        float2 uv=coord*detail.z;
+        float4 mineral=mineralMap.sample(tile,uv,gradient2d(du*detail.z,dv*detail.z));
+        float warp=noise2(uv*float2(2.,3.));
+        float signal=noise2(float2(uv.x*2.,uv.y*62.+warp*3.));
+        float fade=1.-smoothstep(.006,.042,footprint*detail.z);
+        float grain=wood ? mix(warp,signal,.72*fade) : mineral.b;
+        float2 grid=fract(coord*1.8)-.5;
+        float seams=min(abs(grid.x),abs(grid.y));
+        float grout=wood ? 0. : 1.-smoothstep(.003,.009+footprint,seams);
+        float salt=(1.-smoothstep(.02,.65,room.y))*smoothstep(.23,.84,warp);
+        float mask=saturate(.31*grain+salt+.68*grout);
+        float4 finish=aegis::deposit_layer(substrate,patina,mask*detail.x,
+                           u.weather.z*smoothstep(-.1,.62,room.z),detail.w);
+        // Slopes in the cooked map remain defined at material and room edges.
+        float2 bevel=abs(grid.x)<abs(grid.y) ? float2(sign(grid.x),0) : float2(0,sign(grid.y));
+        float2 slope=(mineral.rg-.502)*detail.z*160.+bevel*grout*(1.-grout)*320.;
+        n=aegis::height_normal(n,axisU,axisV,slope*detail.y*fade);
+        float3 tint=kind==5 ? base : mix(base,finish.xyz,.54);
+        base=tint*(.69+.55*grain)*(1.-.38*grout);
+        rough=finish.w;
     }
     float wetRoad=(kind==2 || kind==8) ? u.weather.z : 0.;
     float pool=0.;
@@ -2724,6 +2766,18 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float d2=max(.09,dot(toLamp,toLamp));
         float attenuation=saturate(dot(n,toLamp*rsqrt(d2)))/(1.+.64*d2);
         amb+=warm*1.85*attenuation;
+        if(surfaceStudy) {
+            // Daylight through the opening and the warm under-shelf return.
+            float3 aperture=aegis::opening_irradiance(room-float3(0,1.25,0),n,float2(1.45,1.25),sky);
+            float3 returnLight=aegis::opening_irradiance(float3(room.x,room.z+3.6,-room.y),
+                                float3(n.x,n.z,-n.y),float2(3.4,2.5),bounce);
+            float gap=min(3.6-abs(room.x),room.z+6.);
+            float under=1.-smoothstep(.0,.55,max(0.,gap));
+            float contact=under*(1.-smoothstep(.0,.54,abs(room.y)));
+            amb=(amb*(.64+.21*shadow)+aperture*.83+returnLight*.32)*(1.-.53*contact);
+            float3 reflected=aegis::ambient_cube(r,.22*warm,.22*warm,.43*warm,.12*bounce,sky,.24*warm);
+            env=mix(env,reflected,.76);
+        }
         shade*=1.-smoothstep(.05,2.5,-room.z);
         if(kind==11) {
             float2 gap=float2(3.58-abs(room.x),room.z+5.96);
@@ -3160,6 +3214,11 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             mirror=float3(.06,.053,.045)+float3(1.,.72,.38)*lit;
         }
         rgb=mix(rgb,mirror,standing*(.11+.72*powr(saturate(1.-ndv),4.)));
+    }
+    if(surfaceStudy && u.weather.y>0. && !inShop) {
+        float3 centre=float3(1174.,u.shopFloors.x+1.1,291.);
+        float haze=aegis::mist_opacity(u.eye.xyz-centre,i.world-centre,12.,.024*u.weather.y);
+        rgb=mix(rgb,float3(.38,.44,.49)*(1.-.72*u.sunlight.w),haze);
     }
     if(u.living.w>2.) {
         float nearMarket=1.-smoothstep(56.,111.,distance(u.eye.xz,float2(1184.,286.)));

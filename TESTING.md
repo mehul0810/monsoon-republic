@@ -1327,3 +1327,37 @@ cross-thread relief and roughness. The 512² board stores sRGB colour and a
 linear lettering mask. AEGIS evaluates a directional highlight using each
 pleat normal. Local fill, glazing film and edge wear are approximations.
 The offscreen route cannot establish photometric calibration or display cadence.
+
+### Coastal market studies 82–111
+
+This opt-in study extends Benchmark 81. The numbers below describe investigation scope. A rendered example alone does not qualify a production subsystem. Use the exact AEGIS revision from Package.resolved. Run from the repository root with a fresh output directory.
+
+```sh
+export MR_REGIONAL_RELIEF=1 MR_REGIONAL_DETAIL=1 MR_COAST_MARKET=1 MR_MARKET_DETAIL=1
+export MR_MARKET_SHOWCASE=1 MR_SILK_STUDY=1 MR_SURFACE_STUDY=1
+swift build -j 2 -c release --disable-automatic-resolution
+.build/release/monsoon-republic --full-world
+```
+
+For finish editing, copy market-wood.json and market-stone.json from Assets/District into a separate local directory. Set MR_FINISH_DIRECTORY to its absolute path before launch. Option-R requests both finishes together. A failed reload keeps the prior pair. Scripts/build-counter-tins.py documents the Blender export and offline compiler commands for both original props.
+
+```sh
+export MR_SILK_VIEWS=1 MR_SHOP_ROUTE=1 MR_MARKET_WALK=1 MR_REGIONAL_VIEWS=1
+newdir=$(mktemp -d) && for mode in control study repeat; do
+  on=1
+  if [ "$mode" = control ]; then on=0; fi
+  MR_SURFACE_STUDY="$on" MR_SURFACE_AUDIT="$on" .build/release/monsoon-republic \
+    --regional-survey --output-dir "$newdir/$mode" || break
+done
+```
+
+Compare all 99 control PNGs with the prior route on the same machine. Require exact study/repeat PNG equality, visible changes in both rooms and rain, at most 25 resident sectors and a median below 33.33 ms for the 38 GPU samples at 1024×576. Inspect walk and traversal tails separately. The audit compares 60 sampled session states over 3,600 ticks and captures native recovery after a spatial upscale when supported. These are offscreen measurements.
+
+| Study | Exercised scope and remaining work |
+| --- | --- |
+| 82–86 | Two versioned finish recipes, layered deposits, surface normals and image comparisons. Texture residency and compression (84), displaced silhouettes (85) and photographic matching (86) remain open. |
+| 87–91 | Local opening light, ambient cube reflection and contact darkening. Exposure, probes and shadows have separate lab checks. Calibrated game exposure, spatial probe interpolation, dynamic GI, traced reflections and cached shadow updates remain open. |
+| 92–96 | Two original Blender prop variants cooked through the static compiler. Automatic clustering and LOD, virtual geometry, scan ingestion and GPU instancing remain open. |
+| 97–101 | Local mist, drainage response and branch motion in existing weather. No new physical sky, volumetric clouds, persistent water simulation, ecosystem or procedural city generator. |
+| 102–106 | Separate engine motion and temporal checks, optional 768×432 to 1024×576 spatial MetalFX comparison and native fallback. Skinned motion, temporal reveal in this scene, automatic scaling, physical camera and HDR display matching remain open. |
+| 107–111 | Session snapshots, divergence reporting, paired finish reload, PNG regression and bounded GPU timings. Full state inspection, whole-game determinism, shader and scene reload, independent visual review and physical performance qualification remain open. |

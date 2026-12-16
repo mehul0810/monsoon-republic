@@ -9,6 +9,7 @@ extension RegionalAtlas {
     public static let detailed = enabled && ProcessInfo.processInfo.environment["MR_MARKET_DETAIL"] == "1"
     public static let showcase = detailed && ProcessInfo.processInfo.environment["MR_MARKET_SHOWCASE"] == "1"
     public static let silkStudy = showcase && ProcessInfo.processInfo.environment["MR_SILK_STUDY"] == "1"
+    public static let surfaceStudy = silkStudy && ProcessInfo.processInfo.environment["MR_SURFACE_STUDY"] == "1"
     public static let bays = (0..<8).map { 1145 + Float($0)*11 }
     public static let front: Float = 279
     public static let planter: Float = 287

@@ -683,6 +683,22 @@ enum QuarterMotionQA {
     }
   }
 
+  // Exact bits for the controlled walk and local actors, in stable route order.
+  static func marketState(_ session: QuarterSession) -> [UInt32] {
+    let p = session.scene.player.position
+    let market = session.regionalLife.market
+    var words = [p.x.bitPattern,p.y.bitPattern,session.yaw.bitPattern,session.time.bitPattern]
+    if let car = market.car {
+      words += [1,car.distance.bitPattern,car.speed.bitPattern,car.braking ? 1 : 0]
+    } else { words.append(0) }
+    for actor in market.walkers {
+      let pose = actor.pose
+      words += [UInt32(actor.index),pose.position.x.bitPattern,pose.position.y.bitPattern,
+                pose.heading.bitPattern,pose.cycle.bitPattern]
+    }
+    return words
+  }
+
   static func run(
     renderer: QuarterPlayRenderer, layout: StreetLayout, width: Int, height: Int,
     export: SmokeFrameExport?, profileRenderPasses: Bool = false, study: DistrictFrameStudy = .district,
@@ -714,7 +730,8 @@ enum QuarterMotionQA {
     var expectedPassSamples = [Int](repeating: 0, count: passNames.count)
     func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true,
                 timingOnly: Bool = false, timingTarget: (any MTLTexture)? = nil, recordTiming: Bool = true,
-                observation: QuarterViewpoint? = nil, accumulate: Bool = false) throws {
+                observation: QuarterViewpoint? = nil, accumulate: Bool = false,
+                spatial: HDRSpatialUpscalePass? = nil) throws {
       guard export == nil || name != nil || timingOnly else { return }
       if gripOnly || steeringOnly {
         let keepGrip = gripOnly && name?.hasPrefix("driver-grip-") == true
@@ -724,7 +741,7 @@ enum QuarterMotionQA {
       guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
       let encodeStart = ProcessInfo.processInfo.systemUptime
       let target = timingTarget ?? image
-      let reflected = try renderer.encode(state, into: target, command: cmd, profiler: profiler,
+      let reflected = try renderer.encode(state, into: target, command: cmd, profiler: profiler, upscale: spatial,
                                           fitTerrainFeet: fittedFeet, observation: observation, accumulateTea: accumulate)
       let encodeMilliseconds = (ProcessInfo.processInfo.systemUptime - encodeStart) * 1000
       if measureRegionalEncode { regionalEncodeTimes.append(encodeMilliseconds) }
@@ -1141,10 +1158,14 @@ enum QuarterMotionQA {
         route.scene.player.position = [1140,283]
         route.look(dx:(Float.pi/2-route.yaw)/0.0028,dy:0)
         route.input.key(13,pressed:true)
+        let audit = RegionalAtlas.CoastMarket.surfaceStudy && environment["MR_SURFACE_AUDIT"] == "1"
+        let initial = route
+        var recorded = [[UInt32]]()
         let start = timings.count
         for step in 0..<3600 {
           route.advance(StreetSimulation.fixedStep)
           if step.isMultiple(of:60) {
+            if audit { recorded.append(marketState(route)) }
             let p = route.scene.player.position
             let eye = V3(p.x,RegionalAtlas.surface(p)+1.65,p.y)
             let name = step.isMultiple(of:720) ? "street-\(step)" : nil
@@ -1153,6 +1174,35 @@ enum QuarterMotionQA {
           }
         }
         route.input.key(13,pressed:false)
+        if audit {
+          var playback = initial
+          guard recorded.count == 60 else { throw Failure.route }
+          for step in 0..<3600 {
+            playback.advance(StreetSimulation.fixedStep)
+            if step.isMultiple(of:60) {
+              let snapshot = marketState(playback)
+              guard snapshot == recorded[step/60] else {
+                print("Market replay diverged at tick \(step+1)")
+                throw Failure.route
+              }
+              print("Market state \(step+1) \(snapshot)")
+            }
+          }
+          // Explicit serial comparison, outside both timing populations.
+          let scaled: HDRSpatialUpscalePass?
+          do {
+            scaled = try HDRSpatialUpscalePass(device: renderer.device,inputWidth:width*3/4,
+              inputHeight:height*3/4,outputWidth:width,outputHeight:height,maximumOutputBytes:16*1024*1024)
+          } catch HDRSpatialUpscalePass.Failure.unsupported {
+            scaled = nil
+          }
+          if let scaled {
+            try render(visit,"surface-scaled",recordTiming:false,observation:front,spatial:scaled)
+            guard !renderer.teaPaired else { throw Failure.image }
+          } else { print("Market spatial upscaling unsupported. Using native render.") }
+          try render(visit,"surface-native",recordTiming:false,observation:front)
+          guard !renderer.teaPaired else { throw Failure.image }
+        }
         let travel = route.scene.player.position.x-1140
         let samples = Array(timings[start...])
         timings.removeSubrange(start...)

@@ -27,6 +27,7 @@ final class QuarterPlayView: MTKView {
   private(set) var captured = false
   var replaysRoute = false
   var homeKeys: BungalowKeyControls?
+  var reloadMaterials: (() -> Void)?
   var openMap: (() -> Void)?
   var openConversation: ((Int) -> Void)?
   var openEvening: (() -> Void)?
@@ -71,6 +72,12 @@ final class QuarterPlayView: MTKView {
        homeKeys?.press(event.keyCode,repeated:event.isARepeat,in:&session) == true {
       if let index = homeKeys?.takeConversationTarget() { openConversation?(index) }
       if homeKeys?.takeEveningRequest() == true { openEvening?() }
+      return
+    }
+    if event.keyCode == 15, !event.isARepeat, !replaysRoute,
+       event.modifierFlags.intersection([.command,.control,.option,.shift]) == .option,
+       let reloadMaterials {
+      reloadMaterials()
       return
     }
     if event.keyCode == 46, !KavyaBungalow.isLayout(session.layout), !replaysRoute, !event.isARepeat, event.modifierFlags.intersection([.command,.control,.option]).isEmpty {
@@ -243,6 +250,15 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
     ])
     view.openMap = { [weak self] in self?.showTravelMap() }
+    if RegionalAtlas.CoastMarket.surfaceStudy, view.session.layout.footprint == RegionalAtlas.bounds,
+       let path = ProcessInfo.processInfo.environment["MR_FINISH_DIRECTORY"], path.hasPrefix("/") {
+      let directory = URL(fileURLWithPath:path,isDirectory:true)
+      view.reloadMaterials = { [weak self] in
+        do {
+          if try self?.renderer.reloadFinishes(from:directory) == true { print("Market finishes replaced") }
+        } catch { print("Invalid market finishes. Keeping the previous pair.") }
+      }
+    }
     if replay == nil, KavyaBungalow.isLayout(view.session.layout) {
       if recordURL == nil, let url = BungalowSocialSave.playerFile {
         let store = BungalowSocialSave(url: url)

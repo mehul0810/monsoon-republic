@@ -1,0 +1,5 @@
+{
+  "version": 1, "base": [0.185, 0.065, 0.027, 0.39],
+  "deposit": [0.34, 0.222, 0.12, 0.84], "coverage": 0.68,
+  "relief": 0.0014, "repeats": 1.6, "wetRoughness": 0.19
+}

@@ -1,4 +1,5 @@
 import AegisCore
+import AegisAssets
 import AegisMetal
 import Foundation
 import Metal
@@ -48,6 +49,8 @@ struct PlayUniform {
   var regionalWindow = V4.zero
   var districtStudy = V4.zero
   var shopFloors = V4.zero
+  var timber = V4.zero, timberLayer = V4.zero, timberDetail = V4.zero
+  var stone = V4.zero, stoneLayer = V4.zero, stoneDetail = V4.zero
   var living = V4.zero, trafficA = V4.zero, trafficB = V4.zero
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
@@ -339,6 +342,17 @@ final class QuarterPlayRenderer {
   private let outfitLegWeights: any MTLBuffer
   private let skinDetail: (any MTLTexture)?
   private let white: any MTLTexture
+  private var finishes: SurfaceRecipe.Palette?
+  private static let finishNames = ["market-wood","market-stone"]
+
+  func reloadFinishes(from folder: URL) throws -> Bool {
+    guard finishes != nil else { return false }
+    let files = Self.finishNames.map { folder.appendingPathComponent($0+".json") }
+    guard try finishes?.reload(files:files) == true else { return false }
+    teaHistory?.reset()
+    return true
+  }
+
   private let marketMineral: any MTLTexture
   private let bedroomDetail: any MTLTexture
   private let cityMaterials: [QuarterStreetscape.Finish: MTLTexture]
@@ -403,6 +417,11 @@ final class QuarterPlayRenderer {
     homePackDirectory: URL? = nil
   ) throws {
     self.layout = layout
+    if RegionalAtlas.CoastMarket.surfaceStudy && layout.footprint == RegionalAtlas.bounds {
+      finishes = try SurfaceRecipe.Palette(files: Self.finishNames.map {
+        try DistrictDecoration.quarterResource($0,extension:"json")
+      })
+    }
     let awning = try DistrictDecoration.roomAwningCameraVolume(for: DistrictDecoration.roomAwning())
     rainShelters =
       layout.interiors.sorted { $0.key < $1.key }.map {
@@ -460,6 +479,8 @@ final class QuarterPlayRenderer {
           values.setConstantValue(&localLighting, type: .bool, index: 1)
           var fibers = shops && RegionalAtlas.CoastMarket.silkStudy
           values.setConstantValue(&fibers, type: .bool, index: 2)
+          var surfaces = shops && RegionalAtlas.CoastMarket.surfaceStudy
+          values.setConstantValue(&surfaces, type: .bool, index: 3)
           var cutouts = !solid
           values.setConstantValue(&cutouts, type: .bool, index: 0)
           d.fragmentFunction = try library.makeFunction(name: fragment, constantValues: values)
@@ -1373,6 +1394,16 @@ final class QuarterPlayRenderer {
            simd_distance_squared(SIMD2(eye.x,eye.z),SIMD2(1184,286)) < 240*240 {
           let levels = RegionalAtlas.CoastMarket.floorLevels
           u.shopFloors = [levels[0],levels[1],1,0]
+          if let finishes {
+            let wood = finishes.surfaces[0], paving = finishes.surfaces[1]
+            u.shopFloors.w = 1
+            u.timber = wood.base
+            u.timberLayer = wood.deposit
+            u.timberDetail = wood.parameters
+            u.stone = paving.base
+            u.stoneLayer = paving.deposit
+            u.stoneDetail = paving.parameters
+          }
         }
       }
     }
