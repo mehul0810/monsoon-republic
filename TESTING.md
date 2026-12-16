@@ -1286,3 +1286,44 @@ the two walk timings separately. Keep the 25-sector limit, 8 MiB detailed
 ground sector budget and fewer than 65,000 market vertices per sector.
 Review the playable camera separately from the survey viewpoints. These
 checks do not establish physical presentation or neighbourhood photorealism.
+
+## Benchmark 81. Silk shop
+
+The original shop remains available with MR_SILK_STUDY unset. For a
+comparison, build the pinned release and run the following in a subshell.
+Approach (1167, 279) from positive Z for the playable storefront.
+
+```sh
+(
+  set -e
+  export MR_REGIONAL_RELIEF=1 MR_REGIONAL_DETAIL=1 MR_COAST_MARKET=1
+  export MR_MARKET_DETAIL=1 MR_MARKET_SHOWCASE=1 MR_SILK_STUDY=1
+  swift build -j 2 -c release --disable-automatic-resolution
+  survey=$(mktemp -d)
+  python3 Scripts/build-silk.py "$survey"
+  for f in silk-brocade silk-fascia; do
+    cmp "Assets/District/$f.rgba" "$survey/$f.rgba"
+  done
+  for mode in control study repeat; do
+    show=1
+    if [ "$mode" = control ]; then show=0; fi
+    MR_SILK_STUDY="$show" MR_SILK_VIEWS=1 MR_REGIONAL_VIEWS=1 MR_MARKET_WALK=1 MR_SHOP_ROUTE=1 \
+      .build/release/monsoon-republic --regional-survey --output-dir "$survey/$mode"
+  done
+  diff -qr "$survey/study" "$survey/repeat"
+  swift test -j 2 --filter 'SilkDisplay|RegionalMarket|RegionalGround'
+  .build/release/monsoon-republic --full-world
+)
+```
+
+The two additional views show the window and the right-hand fabric rack.
+Compare all 99 enhanced frames across two runs and the original 97 controls
+with Benchmark 80. Retain the existing sector, timing and clearance limits.
+Inspect the doorway, letter edges and highlights from more than one angle.
+
+The deterministic Python bake draws the original ornament and lettering.
+The 1024² linear textile stores pigment variation, gold thread coverage,
+cross-thread relief and roughness. The 512² board stores sRGB colour and a
+linear lettering mask. AEGIS evaluates a directional highlight using each
+pleat normal. Local fill, glazing film and edge wear are approximations.
+The offscreen route cannot establish photometric calibration or display cadence.

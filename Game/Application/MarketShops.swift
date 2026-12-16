@@ -41,7 +41,9 @@ extension QuarterStreetscape {
         let center = u+Float(j)*0.68-1.02
         let height = Float(j%3)*0.095 + (silk ? 0.89 : 0.39)
         let pigment = j.isMultiple(of:2) ? accent : wood*1.9
-        if silk {
+        if silk && RegionalAtlas.CoastMarket.silkStudy {
+          silkWindow(origin,center:center,index:j,side:side)
+        } else if silk {
           part([center,2.525-height/2,-0.16],[0.47,height,0.048],.painted,pigment)
           part([center,2.59-height,-0.16],[0.472,0.06,0.068],.painted,brass)
           let a = origin+V3(center,2.35-height/2,-0.122)
@@ -89,6 +91,12 @@ extension QuarterStreetscape {
       for i in 0..<count {
         let tint = shades[(seed+i*3)%shades.count]
         let hem = 0.07 + Float((i+seed)%3)*0.08
+        if RegionalAtlas.CoastMarket.silkStudy {
+          let foot = p(start+pitch*(Float(i)+0.5),hem,0.38)
+          brocade(foot,facing:facing,width:pitch*0.95,height:1.73-hem,
+                   amplitude:0.095,phase:Float(i+seed),pigment:tint)
+          continue
+        }
         // Unequal folds break the reflection across the hanging lengths.
         for fold in 0..<5 {
           func point(_ k: Int, _ y: Float) -> V3 {

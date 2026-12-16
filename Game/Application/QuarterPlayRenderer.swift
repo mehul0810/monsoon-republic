@@ -458,6 +458,8 @@ final class QuarterPlayRenderer {
           let values = MTLFunctionConstantValues()
           var localLighting = shops
           values.setConstantValue(&localLighting, type: .bool, index: 1)
+          var fibers = shops && RegionalAtlas.CoastMarket.silkStudy
+          values.setConstantValue(&fibers, type: .bool, index: 2)
           var cutouts = !solid
           values.setConstantValue(&cutouts, type: .bool, index: 0)
           d.fragmentFunction = try library.makeFunction(name: fragment, constantValues: values)
@@ -555,6 +557,10 @@ final class QuarterPlayRenderer {
         DistrictDecoration.quarterRaster("sangam-terrazzo-color-ao", size: 512), true)
       sangamTerrazzoNormal = try texture(512, 512,
         DistrictDecoration.quarterRaster("sangam-terrazzo-normal-roughness", size: 512), false)
+    }
+    if RegionalAtlas.CoastMarket.silkStudy && layout.footprint == RegionalAtlas.bounds {
+      materials[.brocade] = try texture(1024,1024,DistrictDecoration.quarterRaster("silk-brocade",size:1024),false)
+      materials[.silkFascia] = try texture(512,512,DistrictDecoration.quarterRaster("silk-fascia",size:512),true)
     }
     cityMaterials = materials
     asphaltNormal = try texture(1024, 1024, DistrictDecoration.quarterRaster("asphalt-normal", size: 1024), false)

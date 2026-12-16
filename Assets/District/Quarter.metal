@@ -1455,6 +1455,7 @@ float3 teaCotton(float3 bind, float slot) {
 
 // Removing all discard sites lets opaque tiles resolve visibility before lighting.
 constant bool surfaceCutouts [[function_constant(0)]];
+constant bool fiberLighting [[function_constant(2)]];
 constant bool marketLighting [[function_constant(1)]];
 fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[buffer(1)]],
                              texture2d<float> albedo [[texture(0)]], depth2d<float> shadow [[texture(1)]],
@@ -2372,6 +2373,45 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             base*=1.-.64*band;
         }
     }
+    bool atelier=fiberLighting && showcase && silk && abs(room.x)<4.95 &&
+                 room.z> -7.75 && room.z<1.96 && room.y<4.2;
+    float foil=0.;
+    if(fiberLighting && kind==92) {
+        float4 weaveMap=albedo.sample(tile,i.uv);
+        // The dye recipe selects a weave while the woven selvage stays
+        // continuous. Filter the overlaid thread patterns at street distance.
+        float2 uv=i.uv;
+        float2 edge=min(uv,1.-uv);
+        float border=1.-smoothstep(.098,.124,min(edge.x,edge.y*1.66));
+        float2 phase=uv*float2(6.,14.);
+        float2 aa=fwidth(phase);
+        float lod=1.-smoothstep(.15,.72,max(aa.x,aa.y));
+        float2 cell=abs(fract(phase)-.5);
+        float diamond=1.-smoothstep(.034,.066+aa.x,abs(cell.x+cell.y-.38));
+        float stripe=1.-smoothstep(.07,.115+aa.y,abs(fract(phase.y+cell.x)-.5));
+        float pattern=base.r>2.*base.g ? mix(.14,diamond,lod) :
+                      base.b>base.g ? mix(.14,stripe,lod) :
+                      base.r>base.g ? .035 : weaveMap.g;
+        foil=mix(pattern,weaveMap.g,border);
+        base=mix(base*weaveMap.r*1.56,float3(.83,.49,.135),foil);
+        rough=weaveMap.a;
+        n=normalize(n+cross(float3(0,1,0),n)*(weaveMap.b-.5)*.45);
+    } else if(fiberLighting && kind==93) {
+        float4 enamel=albedo.sample(tile,i.uv);
+        base=enamel.rgb;
+        foil=enamel.a;
+        rough=mix(.62,.28,foil);
+    } else if(atelier && (kind==7 || kind==5 || kind==6)) {
+        float2 uv=float2(abs(n.x)>.7 ? room.z : room.x, abs(n.y)>.7 ? room.z : room.y);
+        float waviness=noise2(uv*float2(2.,6.));
+        float grain=noise2(float2(uv.x*7.,uv.y*98.+waviness*3.));
+        float detail=1.-smoothstep(.004,.029,length(fwidth(uv)));
+        float salt=smoothstep(.54,.8,noise2(uv*float2(5.,1.4))+.16*grain*detail);
+        float toe=1.-smoothstep(.04,.35,room.y);
+        base*=.85+.22*waviness+detail*(grain-.5)*.5;
+        base=mix(base,float3(.38,.26,.14),salt*(.09+.49*toe));
+        rough=mix(.34,.79,salt*.7+toe*.3);
+    }
     float wetRoad=(kind==2 || kind==8) ? u.weather.z : 0.;
     float pool=0.;
     if(wetRoad>0.) {
@@ -2690,10 +2730,30 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             amb*=mix(.35,1.,smoothstep(.0,.5,min(gap.x,gap.y)));
         }
     }
+    if(atelier && inShop) {
+        float fall=exp(.49*room.z);
+        float window=exp(-1.8*abs(abs(room.x)-3.16));
+        float counterGap=smoothstep(.0,.19,abs(room.y-.75));
+        float shelf=smoothstep(3.65,4.1,abs(room.x))+smoothstep(6.2,7.1,-room.z);
+        amb*=mix(.66,1.04,fall)*mix(1.,.51+.49*counterGap,saturate(shelf));
+        amb+=float3(.49,.29,.136)*window*fall*saturate(.56-.44*n.y);
+    }
     if (u.ambientContact.x > 0.0 && alpha >= 1.0) {
         amb *= ambientVisibility(i.position, u.ambientContact, contact);
     }
     float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*shopSun*(1.-.79*u.weather.x)*mix(float3(1.32,1.27,1.13),float3(.91,.48,.25),u.sunlight.w);
+    if(atelier && kind==92) {
+        float3 key=float3(copysign(2.36,room.x),2.917,room.z< -4. ? -3.55 : -1.18)-room;
+        float3 fill=float3(-room.x,1.76-room.y,1.9-room.z);
+        float3 warp=float3(0,1,0);
+        float lobe=aegis::fiber_lobe(n,warp,key,v,.21,.83)
+                  +.62*aegis::fiber_lobe(n,warp,fill,v,.28,.68);
+        float3 sheen=mix(.18+.4*base,float3(.94,.62,.22),foil);
+        float occlusion=.63+.37*smoothstep(.0,.14,min(i.uv.x,1.-i.uv.x));
+        rgb=(rgb+sheen*lobe*.42)*occlusion;
+        rgb*=.56+.44*smoothstep(0.,.17,1.-i.uv.y);
+    }
+    if(atelier && kind==93) rgb+=float3(.7,.45,.16)*foil*(.36+.49*u.sunlight.w);
     if(night>0. && teaWeight==0.) rgb*=1.-.68*night;
     if(skinMaterial) {
         // Broaden the diffuse terminator on skin but keep specular response and
@@ -3027,6 +3087,14 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     }
     if(kind==21) rgb+=float3(1.0,.79,.51)*u.sunlight.w;
     if(kind==22 && (u.living.z>0. || dot(u.carLamps.zw,u.carLamps.zw)>.9)) rgb+=float3(1.6,1.45,1.19)*u.sunlight.w;
+    if(atelier && kind==20) {
+        float2 pane=room.xy;
+        float streak=noise2(pane*float2(24.,3.));
+        float film=smoothstep(.53,.84,streak+.17*noise2(pane*52.));
+        float sill=1.-smoothstep(.66,.91,pane.y);
+        alpha=saturate(alpha+.05+.11*film+.19*sill);
+        rgb=mix(rgb,float3(.33,.28,.19),.18*film+.39*sill);
+    }
     if(kind==16) {rgb=mix(float3(.48,.55,.51),env,.55);alpha=.19+.49*pow(1.-ndv,3.);}
     if(studyRoom>0. && kind==16) {
         float3 behind=mix(float3(.42,.34,.23),float3(.28,.087,.022),

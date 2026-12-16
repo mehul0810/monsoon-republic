@@ -38,7 +38,7 @@ struct QuarterStreetscape {
     case bedroomRug = 55, bedroomCurtain, gardenLeaf, gardenSpray, bedroomDuvet, bedroomThrow, bedroomPrint, gardenUnderstory
     case bungalowDamp = 75
     case bungalowLawn = 80, gardenPaving, treeLeaves, treeTrunk
-    case districtLeaf = 91
+    case districtLeaf = 91, brocade, silkFascia
     case wovenBamboo = 35
     case sangamTerrazzo = 41
   }

@@ -1113,6 +1113,14 @@ enum QuarterMotionQA {
         visit.scene.player.position = [1160,283]
         for _ in 0..<360 { visit.advance(StreetSimulation.fixedStep) }
         let front = QuarterViewpoint(eye:[1168,floor+1.61,284.8],target:[1167,floor+1.9,278])
+        if environment["MR_SILK_VIEWS"] == "1" && RegionalAtlas.CoastMarket.showcase {
+          let display = QuarterViewpoint(eye:[1169.4,floor+1.54,280.95],target:[1170.18,floor+1.52,278.83])
+          let folds = QuarterViewpoint(eye:[1169.19,floor+1.48,276.2],target:[1171.15,floor+1.61,275.19])
+          visit.scene.player.position = [1167,278]
+          try render(visit,"silk-glass",recordTiming:false,observation:display)
+          try render(visit,"silk-folds",recordTiming:false,observation:folds)
+          visit.scene.player.position = [1160,283]
+        }
         visit.daylightSeconds = 204
         try render(visit,"region-sunset",recordTiming:false,observation:front)
         visit.daylightSeconds = 350

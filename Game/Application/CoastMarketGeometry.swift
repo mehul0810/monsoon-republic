@@ -87,7 +87,9 @@ extension QuarterStreetscape {
         "I":[7,2,2,2,7],"C":[7,4,4,4,7],"S":[7,4,7,1,7],"L":[4,4,4,4,7],
         "M":[5,7,7,5,5],"B":[6,5,6,5,6],"O":[7,5,5,5,7],"K":[5,5,6,5,5]]
       let sign = ["TEA","RICE","SILK","BOOKS","ICE","CAKES","MART","TEA"][i]
-      for (j,letter) in sign.enumerated() {
+      let silk = Market.silkStudy && i == 2
+      if silk { silkSign(origin) }
+      for (j,letter) in sign.enumerated() where !silk {
         let u = (Float(j)-Float(sign.count-1)*0.5)*0.46
         for (row,bits) in (glyphs[letter] ?? []).enumerated() {
           for col in 0...2 where bits & (4 >> col) != 0 {
