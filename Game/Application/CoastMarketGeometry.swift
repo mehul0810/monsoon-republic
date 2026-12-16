@@ -17,30 +17,36 @@ extension QuarterStreetscape {
       func part(_ center: V3,_ extent: V3,_ finish: Finish,_ tint: V3) {
         box(origin+center,extent,finish,tint)
       }
-      // Exterior shell with a recessed window band and raised parapet.
-      part([0,roof/2-0.5,-4.1],[9.9,roof+1,7.8],.limeRender,trim*0.87)
-      part([0,roof,-4],[10.05,0.22,8.2],.castConcrete,paint)
-      part([0,roof+0.33,-0.26],[9.9,0.6,0.19],.plaster,paint)
-      // Store coordinates in metres for the display behind the front glass.
-      func pane(_ u: Float,_ v: Float) -> QuarterVertex {
-        QuarterVertex(origin+[u,v,-0.11],[0,0,1],[u,v],[0.04,0.105,0.107])
-      }
-      let a = pane(-4.8,-0.18), b = pane(4.8,-0.18)
-      let c = pane(4.8,2.84), d = pane(-4.8,2.84)
-      batches[.window,default:[]] += [a,b,c,a,c,d]
-      part([0,0.09,-0.03],[9.55,0.27,0.08],.metal,iron)
-      part([0,2.14,-0.03],[9.55,0.095,0.08],.metal,iron)
-      for side: Float in [-1,1] {
-        part([side*0.16,1.19,-0.042],[0.042,0.56,0.16],.metal,trim)
-        part([side*3.1,0.38,-0.067],[3.05,0.43,0.08],.painted,paint)
-        part([side*3.1,0.62,0.015],[3.08,0.055,0.15],.wood,trim)
-      }
-      for j in -3...3 {
-        let u = Float(j)*1.55
-        part([u,1.44,-0.055],[0.095,2.88,0.11],.metal,iron)
-        if abs(j)<3 {
-          let drop = Float((j+4+i)%4)*0.21+0.15
-          part([u,2.78-drop/2,-0.095],[1.39,drop,0.07],.painted,paint)
+      if Market.showcase && (i == 2 || i == 3) {
+        marketShop(origin, roof:roof, silk:i == 2)
+        part([0,roof,-4],[10.05,0.22,8.2],.castConcrete,paint)
+        part([0,roof+0.33,-0.26],[9.9,0.6,0.19],.plaster,paint)
+      } else {
+        part([0,roof/2-0.5,-4.1],[9.9,roof+1,7.8],.limeRender,trim*0.87)
+        part([0,roof,-4],[10.05,0.22,8.2],.castConcrete,paint)
+        part([0,roof+0.33,-0.26],[9.9,0.6,0.19],.plaster,paint)
+        if Market.showcase { marketCrown(origin, roof:roof, index:i) }
+        // Store coordinates in metres for the display behind the front glass.
+        func pane(_ u: Float,_ v: Float) -> QuarterVertex {
+          QuarterVertex(origin+[u,v,-0.11],[0,0,1],[u,v],[0.04,0.105,0.107])
+        }
+        let a = pane(-4.8,-0.18), b = pane(4.8,-0.18)
+        let c = pane(4.8,2.84), d = pane(-4.8,2.84)
+        batches[.window,default:[]] += [a,b,c,a,c,d]
+        part([0,0.09,-0.03],[9.55,0.27,0.08],.metal,iron)
+        part([0,2.14,-0.03],[9.55,0.095,0.08],.metal,iron)
+        for side: Float in [-1,1] {
+          part([side*0.16,1.19,-0.042],[0.042,0.56,0.16],.metal,trim)
+          part([side*3.1,0.38,-0.067],[3.05,0.43,0.08],.painted,paint)
+          part([side*3.1,0.62,0.015],[3.08,0.055,0.15],.wood,trim)
+        }
+        for j in -3...3 {
+          let u = Float(j)*1.55
+          part([u,1.44,-0.055],[0.095,2.88,0.11],.metal,iron)
+          if abs(j)<3 {
+            let drop = Float((j+4+i)%4)*0.21+0.15
+            part([u,2.78-drop/2,-0.095],[1.39,drop,0.07],.painted,paint)
+          }
         }
       }
       for j in -1...1 {
@@ -61,7 +67,13 @@ extension QuarterStreetscape {
         let a = origin+V3(u-0.32,3.23,-0.18), b = a+V3(0, -0.52,2.08)
         let w = V3(0.64,0,0)
         quad(a,b,b+w,a+w,.painted,cloth)
-        part([u,2.61,1.9],[0.64,0.21,0.04],.painted,cloth)
+        if Market.showcase {
+          // A single unculled cloth face shares the leading edge of the awning.
+          let hem = b - V3(0,0.205,0)
+          quad(b,hem,hem+w,b+w,.painted,cloth)
+        } else {
+          part([u,2.61,1.9],[0.64,0.21,0.04],.painted,cloth)
+        }
       }
       part([0,3.64,-0.08],[9.65,0.7,0.22],.painted,paint*0.56)
       for side: Float in [-1,1] {
@@ -79,8 +91,14 @@ extension QuarterStreetscape {
         let u = (Float(j)-Float(sign.count-1)*0.5)*0.46
         for (row,bits) in (glyphs[letter] ?? []).enumerated() {
           for col in 0...2 where bits & (4 >> col) != 0 {
-            part([u+Float(col-1)*0.098,3.64+Float(2-row)*0.098,0.05],
-                 [0.098,0.098,0.04],.lampDiffuser,trim)
+            let center = V3(u+Float(col-1)*0.098,3.64+Float(2-row)*0.098,0.05)
+            if Market.showcase {
+              let q = origin+center+[0,0,0.02]
+              let dx = V3(0.049,0,0), dy = V3(0,0.049,0)
+              quad(q-dx-dy,q+dx-dy,q+dx+dy,q-dx+dy,.lampDiffuser,trim)
+            } else {
+              part(center,[0.098,0.098,0.04],.lampDiffuser,trim)
+            }
           }
         }
       }

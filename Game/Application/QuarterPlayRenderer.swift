@@ -47,6 +47,7 @@ struct PlayUniform {
   var refinement = V4.zero
   var regionalWindow = V4.zero
   var districtStudy = V4.zero
+  var shopFloors = V4.zero
   var living = V4.zero, trafficA = V4.zero, trafficB = V4.zero
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
@@ -181,6 +182,11 @@ struct QuarterViewpoint {
         blockers:blockers,occluders:SagarWorkShelterView.cameraOccluders)
     }
     eye.y = max(ground + 0.20, eye.y)
+    let storefront = RegionalAtlas.CoastMarket.front
+    if eye.z <= storefront+1.92,
+       let floor = RegionalAtlas.CoastMarket.floor(at:[eye.x,min(eye.z,storefront)]) {
+      eye.y = min(eye.y,floor+2.32)
+    }
     if KavyaBungalow.isLayout(layout), KavyaBungalow.house.contains([eye.x,eye.z]) {
       eye.y = min(QuarterSession.floor(at:[eye.x,eye.z]) + 2.75, eye.y)
     }
@@ -229,6 +235,8 @@ final class QuarterPlayRenderer {
   let masonryBudget: (textures: Int, logicalBytes: Int)
   var usesSolidShading: Bool { solidShading != nil }
   private let solidShading: (any MTLRenderPipelineState)?
+  private let shopShading: (any MTLRenderPipelineState)?
+  private let shopGlass: (any MTLRenderPipelineState)?
   private let shading: any MTLRenderPipelineState
   private let showers: any MTLRenderPipelineState
   private struct RainShelter {
@@ -331,6 +339,7 @@ final class QuarterPlayRenderer {
   private let outfitLegWeights: any MTLBuffer
   private let skinDetail: (any MTLTexture)?
   private let white: any MTLTexture
+  private let marketMineral: any MTLTexture
   private let bedroomDetail: any MTLTexture
   private let cityMaterials: [QuarterStreetscape.Finish: MTLTexture]
   private let plaster: any MTLTexture
@@ -434,11 +443,11 @@ final class QuarterPlayRenderer {
       resolve = try ToneMapPass(device: dev)
     }
     let library = try QuarterShader.makeLibrary(dev)
-    teaHistory = TeaHistory.requested ? TeaHistory(library) : nil
+    teaHistory = (TeaHistory.requested || RegionalAtlas.CoastMarket.showcase) ? TeaHistory(library) : nil
     guard let skyKernel = library.makeFunction(name:"quarterReflectedSky") else { throw QuarterDrawError.resource }
     reflectedSky = try HDRLightingLookupPass(queue:queue,kernel:skyKernel,width:512,height:128,
                                              maximumTextureBytes:512 * 1024)
-    func pipeline(_ vertex: String, _ fragment: String?, blend: Bool = false, solid: Bool = false) throws
+    func pipeline(_ vertex: String, _ fragment: String?, blend: Bool = false, solid: Bool = false, shops: Bool = false) throws
       -> any MTLRenderPipelineState
     {
       let d = MTLRenderPipelineDescriptor()
@@ -447,6 +456,8 @@ final class QuarterPlayRenderer {
       if let fragment {
         if fragment == "quarterSurface" {
           let values = MTLFunctionConstantValues()
+          var localLighting = shops
+          values.setConstantValue(&localLighting, type: .bool, index: 1)
           var cutouts = !solid
           values.setConstantValue(&cutouts, type: .bool, index: 0)
           d.fragmentFunction = try library.makeFunction(name: fragment, constantValues: values)
@@ -462,6 +473,13 @@ final class QuarterPlayRenderer {
         }
       }
       return try dev.makeRenderPipelineState(descriptor: d)
+    }
+    if RegionalAtlas.CoastMarket.showcase && layout.footprint == RegionalAtlas.bounds {
+      shopShading = try pipeline("quarterVertex", "quarterSurface", shops: true)
+      shopGlass = try pipeline("quarterVertex", "quarterSurface", blend: true, shops: true)
+    } else {
+      shopShading = nil
+      shopGlass = nil
     }
     showers = try pipeline("quarterRain", "rainDrop", blend: true)
     solidShading = TeaStudy.enabled ? try? pipeline("quarterVertex", "quarterSurface", solid: true) : nil
@@ -492,6 +510,9 @@ final class QuarterPlayRenderer {
       try quarterTexture(w, h, bytes, srgb, device: dev, queue: queue)
     }
     white = try texture(1, 1, [UInt8](repeating: 255, count: 4), true)
+    if RegionalAtlas.CoastMarket.showcase && layout.footprint == RegionalAtlas.bounds {
+      marketMineral = try texture(1024,1024,DistrictDecoration.quarterRaster("market-mineral",size:1024),false)
+    } else { marketMineral = white }
     // Build the bounded scene once; bake only its masonry finishes. Lime is
     // also sampled by the plaster shader, even when no lime batch is present.
     let bungalowKit = KavyaBungalow.isLayout(layout) ? QuarterStreetscape.bungalow() : nil
@@ -1339,8 +1360,19 @@ final class QuarterPlayRenderer {
       if RegionalAtlas.enhanced {
         u.living.w = RegionalAtlas.CoastMarket.detailed ? 3 : (RegionalAtlas.CoastMarket.enabled ? 2 : 1)
         u.living.y = s.time
+        // Skip local material bindings and the glass pass outside the block.
+        // The exposure transition ends at 111 m. Keep the full frontage
+        // active beyond that range for oblique street approaches.
+        if RegionalAtlas.CoastMarket.showcase,
+           simd_distance_squared(SIMD2(eye.x,eye.z),SIMD2(1184,286)) < 240*240 {
+          let levels = RegionalAtlas.CoastMarket.floorLevels
+          u.shopFloors = [levels[0],levels[1],1,0]
+        }
       }
     }
+    // Specialize away market sampling, lighting and derivatives elsewhere.
+    let localShading = u.shopFloors.z > 0 ? shopShading ?? shading : shading
+    let localGlass = u.shopFloors.z > 0 ? shopGlass ?? glass : glass
     let windowNearby = !patilBlind.isEmpty && simd_distance_squared(s.scene.controlledPose.position,PatilWindow.center) < 34*34
     let blindDrop = 0.08+(PatilWindow.top-PatilWindow.bottom-0.08)*s.blindPosition
     if windowNearby {
@@ -1388,7 +1420,9 @@ final class QuarterPlayRenderer {
         [0, 0, near * far / (near - far), 0]
       ))
     u.vp = projection * look(eye, target)
-    let history = accumulateTea && upscale == nil && !hidePlayer && s.observingTea
+    let marketHistory = u.shopFloors.z > 0 && simd_distance_squared(eye,[1172,0,279]) < 80*80
+      && (observation == nil || accumulateTea)
+    let history = upscale == nil && !hidePlayer && ((accumulateTea && s.observingTea) || marketHistory)
       ? teaHistory : nil
     if let history {
       u.vp = history.prepare(camera:u.vp,time:s.time,width:w,height:h,command:command)
@@ -1602,7 +1636,7 @@ final class QuarterPlayRenderer {
           if !depthOnly {
             // Only known opaque finishes. Preserve the ordinary pipeline for
             // foliage, distant land, hair, new finishes and blended draws.
-            if !transparent, let solidShading {
+            if !transparent, u.shopFloors.z == 0, let solidShading {
               let finish = Int(item.surface.z)
               let solid: Bool
               switch QuarterStreetscape.Finish(rawValue: finish) {
@@ -1611,7 +1645,7 @@ final class QuarterPlayRenderer {
               default: solid = false
               }
               if solid != usingSolid {
-                enc.setRenderPipelineState(solid ? solidShading : shading)
+                enc.setRenderPipelineState(solid ? solidShading : localShading)
                 usingSolid = solid
               }
             }
@@ -2037,9 +2071,10 @@ final class QuarterPlayRenderer {
       }
       outcrop?.draw(enc, uniforms: uniforms, depth: rockDepth)
       if !depthOnly {
-        enc.setRenderPipelineState(glass)
+        enc.setRenderPipelineState(localGlass)
         enc.setDepthStencilState(readDepth)
         draw(district, identity, 0, transparent: true)
+        if u.shopFloors.z > 0 { draw(regionalDraws, identity, 0, transparent: true) }
         if KavyaBungalow.isLayout(layout) {
           let home = s.bungalowActivities
           if s.visitTea.stage == .filled && s.visitTea.fillSeconds > 0,
@@ -2155,7 +2190,7 @@ final class QuarterPlayRenderer {
       enc.setFragmentTexture(gardenHorizon ?? white, index:0)
       enc.setFragmentBytes(&sky, length: MemoryLayout<PlayUniform>.stride, index: 1)
       enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-      enc.setRenderPipelineState(shading)
+      enc.setRenderPipelineState(localShading)
       enc.setFragmentTexture(shadow, index: 1)
       enc.setFragmentTexture(roughness, index: 2)
       enc.setFragmentTexture(complexion, index: 3)
@@ -2175,6 +2210,7 @@ final class QuarterPlayRenderer {
       enc.setFragmentTexture(white,index:17)
       enc.setFragmentTexture(skinDetail ?? white,index:18)
       enc.setFragmentTexture(bedroomDetail,index:19)
+      enc.setFragmentTexture(uniforms.shopFloors.z > 0 ? marketMineral : white,index:21)
       enc.setFragmentTexture(cityMaterials[.asphalt] ?? white,index:20)
       reflectedFacades.withUnsafeBytes { data in
         enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)

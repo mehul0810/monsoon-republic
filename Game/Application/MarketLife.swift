@@ -13,6 +13,32 @@ struct MarketLife {
       RegionalResident.walk(seconds, start:start, end:end, speed:speed, dwell:dwell,
         phase:phase, walkCycleDistance:RegionalResident.roster[mesh].walkCycleDistance)
     }
+
+    // Only the two window-side shoppers stop to look into the displays.
+    // Keep the authored stop, idle and departure times and the distance clock.
+    func browsingPose(_ seconds: Float) -> RegionalResident.Pose {
+      var result = pose(seconds)
+      guard start.y < 283 else { return result }
+      let distance = simd_distance(start,end)
+      let duration = distance/speed
+      let half = duration+dwell
+      let time = (seconds+phase).truncatingRemainder(dividingBy:2*half)
+      let outbound = time < half
+      let stopped = (outbound ? time : time-half)-duration
+      guard stopped >= 0 else { return result }
+
+      // Both stops face the windows to the north across the pavement.
+      let incoming: Float = ((end.x > start.x) == outbound) ? .pi/2 : -.pi/2
+      let enter = min(1,stopped/1.1)
+      let leave = max(0,min(1,(stopped-dwell+1.1)/1.1))
+      func ease(_ t: Float) -> Float { t*t*(3-2*t) }
+      result.heading = incoming*(1-ease(enter)-ease(leave))
+      let pivot = sin(.pi*(enter+leave))
+      result.turn = pivot*pivot
+      result.pace = 0.37*result.turn
+      result.cycle = distance/RegionalResident.roster[mesh].walkCycleDistance + (enter+leave)*0.5
+      return result
+    }
   }
   // Leave a clear walking lane through the middle of the arcade.
   static let errands = [
@@ -42,6 +68,14 @@ struct MarketLife {
 
     static func extent(_ f: Point) -> Point { abs(f)*2.2 + abs(Point(-f.y,f.x))*0.94 }
 
+    // Ease down over the final eight metres and hold a constant speed
+    // through both tight bends. The normal acceleration limit handles exit.
+    var curveSpeed: Float {
+      let remaining = Self.straight-distance.truncatingRemainder(dividingBy:Self.halfLap)
+      let t = min(1,max(0,remaining/8))
+      return 2.1+1.7*t*t*(3-2*t)
+    }
+
     var transform: simd_float4x4 {
       let (p,f) = Self.route(distance), side = Point(-f.y,f.x)
       func ground(_ q: Point) -> SIMD3<Float> { [q.x,RegionalAtlas.surface(q),q.y] }
@@ -56,6 +90,8 @@ struct MarketLife {
   private(set) var walkers: [RegionalLife.Local] = []
   private(set) var car: Car?
   private var clocks = Array(repeating:Float.zero,count:errands.count)
+
+  private var rates = Array(repeating:Float(1),count:errands.count)
 
   static func overlaps(_ delta: Point, _ half: Point) -> Bool {
     abs(delta.x) < half.x && abs(delta.y) < half.y
@@ -82,6 +118,35 @@ struct MarketLife {
         (!scene.driving && Self.overlaps(scene.player.position-p,half+Point(repeating:0.31)))
     }
     for (i,route) in Self.errands.enumerated() {
+      if RegionalAtlas.CoastMarket.showcase {
+        let current = route.browsingPose(clocks[i])
+        // Reduce the gait clock as well as the blend weight. A pause never
+        // advances the route under a planted foot or skips the next display.
+        var target: Float = 1
+        func yieldTo(_ point: Point, half: Point) {
+          let delta = point-current.position
+          guard abs(delta.y) < half.y+0.48, delta.x*current.velocity.x > 0 else { return }
+          let gap = abs(delta.x)-half.x
+          target = min(target,max(0,(gap-0.75)/0.9))
+        }
+        if !scene.driving { yieldTo(scene.player.position,half:Point(repeating:0.31)) }
+        yieldTo(scene.car.position,half:carHalf)
+        if target < 0.08 { target = 0 }
+        rates[i] += min(dt*1.8,max(-dt*2.8,target-rates[i]))
+        let advance = dt*rates[i]
+        var next = route.browsingPose(clocks[i]+advance)
+        if occupied(next.position,half:Point(repeating:0.35)) {
+          // A save can put the observer on a spawn point. Wait to spawn
+          // until there is space for the same shopper to continue.
+          guard !occupied(current.position,half:Point(repeating:0.30)) else { continue }
+          next = current
+          rates[i] = 0
+        } else { clocks[i] += advance }
+        next.pace *= rates[i]
+        next.velocity *= rates[i]
+        walkers.append(.init(index:route.mesh,pose:next))
+        continue
+      }
       let next = route.pose(clocks[i]+dt)
       var pose = next
       if occupied(next.position,half:Point(repeating:0.5)) {
@@ -100,7 +165,7 @@ struct MarketLife {
     }
     // A resumed save can already occupy the initial point. Defer spawning.
     if car == nil && conflict(vehicle.distance) { return }
-    var target: Float = 3.8
+    var target: Float = RegionalAtlas.CoastMarket.showcase ? vehicle.curveSpeed : 3.8
     for i in 1...12 {
       let lookahead = Float(i)*0.5
       if conflict(vehicle.distance+lookahead) {

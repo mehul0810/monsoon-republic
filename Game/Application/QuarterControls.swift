@@ -739,7 +739,7 @@ struct QuarterSession {
     return floor(at:p)
   }
   static func floor(at p: SIMD2<Float>) -> Float {
-    if !CityPlan.bounds.contains(p) { return RegionalHomes.floor(at: p) ?? RegionalShops.floor(at: p) ?? RegionalAtlas.surface(p) }
+    if !CityPlan.bounds.contains(p) { return RegionalAtlas.CoastMarket.floor(at:p) ?? RegionalHomes.floor(at: p) ?? RegionalShops.floor(at: p) ?? RegionalAtlas.surface(p) }
     // Pedestrian pavements have short sloped kerbs at both edges.
     let distance = abs(abs(p.x) - 8.5)
     let crossDistance = CityPlan.avenueCrossings.map { abs(p.y - $0) }.min()!
@@ -801,6 +801,11 @@ struct QuarterSession {
       return false
     }
     if layout.footprint == RegionalAtlas.bounds && !CityPlan.bounds.contains(pose.position,margin:-3) {
+      // The open shop thresholds are pedestrian-only.
+      for x in RegionalAtlas.CoastMarket.openShops
+        where abs(pose.position.x-x) <= 1.45+half.x && abs(pose.position.y-RegionalAtlas.CoastMarket.front) <= half.y {
+        return false
+      }
       if RegionalAtlas.rebuilt && RegionalLandmarkPlan.blocked(pose.position,radius:2.36) { return false }
       for x: Float in [-0.90,0.90] { for z: Float in [-2.18,2.18] {
         if !RegionalAtlas.passable(pose.position + side*x + f*z,radius:0.05) { return false }

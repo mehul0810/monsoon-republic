@@ -1106,6 +1106,53 @@ enum QuarterMotionQA {
         print(String(format:"Market walk %.3f metres · 60 GPU samples · p50 %.3f p95 %.3f max %.3f ms",
                      distance,gpu.medianMilliseconds,gpu.p95Milliseconds,gpu.maxMilliseconds))
       }
+      if environment["MR_SHOP_ROUTE"] == "1" {
+        var visit = QuarterSession(layout)
+        let x: Float = 1167
+        let floor = RegionalAtlas.surface([x,279])
+        visit.scene.player.position = [1160,283]
+        for _ in 0..<360 { visit.advance(StreetSimulation.fixedStep) }
+        let front = QuarterViewpoint(eye:[1168,floor+1.61,284.8],target:[1167,floor+1.9,278])
+        visit.daylightSeconds = 204
+        try render(visit,"region-sunset",recordTiming:false,observation:front)
+        visit.daylightSeconds = 350
+        try render(visit,"region-night",recordTiming:false,observation:front)
+        if RegionalAtlas.CoastMarket.showcase {
+          for (index,shop) in RegionalAtlas.CoastMarket.openShops.enumerated() {
+            let y = RegionalAtlas.CoastMarket.floorLevels[index]
+            let view = QuarterViewpoint(eye:[shop,y+1.59,277.6],target:[shop+(index==0 ? 1.6 : -2.55),y+1.42,272.2])
+            visit.scene.player.position = [shop,278.54]
+            try render(visit,index == 0 ? "room-silk" : "room-books",recordTiming:false,observation:view,accumulate:true)
+            guard !renderer.teaPaired else { throw Failure.image }
+            visit.advance(StreetSimulation.fixedStep)
+            try render(visit,index == 0 ? "paired-silk" : "paired-books",recordTiming:false,observation:view,accumulate:true)
+            guard renderer.teaPaired else { throw Failure.image }
+          }
+        }
+        var route = QuarterSession(layout)
+        route.scene.player.position = [1140,283]
+        route.look(dx:(Float.pi/2-route.yaw)/0.0028,dy:0)
+        route.input.key(13,pressed:true)
+        let start = timings.count
+        for step in 0..<3600 {
+          route.advance(StreetSimulation.fixedStep)
+          if step.isMultiple(of:60) {
+            let p = route.scene.player.position
+            let eye = V3(p.x,RegionalAtlas.surface(p)+1.65,p.y)
+            let name = step.isMultiple(of:720) ? "street-\(step)" : nil
+            try render(route,name,timingOnly:name == nil,observation:QuarterViewpoint(eye:eye,target:eye+[11,0.4,-4]),accumulate:true)
+            guard !renderer.teaPaired else { throw Failure.image }
+          }
+        }
+        route.input.key(13,pressed:false)
+        let travel = route.scene.player.position.x-1140
+        let samples = Array(timings[start...])
+        timings.removeSubrange(start...)
+        guard travel >= 88, samples.count == 60,
+              let gpu = FrameStatistics(milliseconds:samples,budget:1000/30) else { throw Failure.route }
+        print(String(format:"Street traversal %.2f m · 60 sampled frames · GPU median %.3f ms p95 %.3f ms",
+                     travel,gpu.medianMilliseconds,gpu.p95Milliseconds))
+      }
       let passCapture: ((QuarterSession,Int) throws -> Void)? = capturePassMotion ? { state, frame in
         try render(state, String(format: "pass-motion-%04d", frame), recordTiming: false)
       } : nil

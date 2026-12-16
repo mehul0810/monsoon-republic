@@ -10,6 +10,7 @@ extension QuarterStreetscape {
       p.x>=origin.x && p.x<origin.x+size && p.y>=origin.y && p.y<origin.y+size
     }
     appendTerrain(sector)
+    if RegionalAtlas.CoastMarket.showcase { marketVerge(sector) }
     if RegionalAtlas.CoastMarket.enabled { coastMarket(sector) }
     if RegionalAtlas.enhanced { regionalRoadDetail(sector) }
     appendFootways(sector)

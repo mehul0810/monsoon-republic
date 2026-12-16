@@ -1235,3 +1235,54 @@ existing 38 views. Retain the 33.33 ms regional median gate, 25 resident
 sectors and 8 MiB per detailed ground sector. These captures wait for each
 command buffer and measure offscreen work. They do not measure display
 cadence. A single market block cannot establish city-wide fidelity or cost.
+
+## Coastal market interiors and light (66–80)
+
+Run the opt-in study from the pinned package. The silk and book shops open
+at street coordinates (1167, 279) and (1178, 279). Approach from positive Z.
+The original six other shops remain exterior sets.
+
+```sh
+swift build -j 2 -c release --disable-automatic-resolution
+export MR_REGIONAL_RELIEF=1 MR_REGIONAL_DETAIL=1 MR_COAST_MARKET=1 MR_MARKET_DETAIL=1
+export MR_MARKET_SHOWCASE=1
+swift test -j 2 --filter 'Regional|TravelMap|Sagar|Kesar|PassMotionCapture'
+.build/release/monsoon-republic --full-world
+survey=$(mktemp -d)
+for mode in control study repeat; do
+  show=1
+  if [ "$mode" = control ]; then show=0; fi
+  MR_MARKET_SHOWCASE="$show" MR_REGIONAL_VIEWS=1 MR_MARKET_WALK=1 MR_SHOP_ROUTE=1 \
+    .build/release/monsoon-republic --regional-survey --output-dir "$survey/$mode"
+done
+diff -qr "$survey/study" "$survey/repeat"
+python3 Scripts/build-market-mineral.py "$survey/mineral.rgba"
+cmp Assets/District/market-mineral.rgba "$survey/mineral.rgba"
+unset MR_MARKET_SHOWCASE MR_MARKET_DETAIL MR_COAST_MARKET MR_REGIONAL_DETAIL MR_REGIONAL_RELIEF
+```
+
+| Study | Scope and inspection |
+| --- | --- |
+| 66 | Compare the street silhouette, shade and shop scale at eye height. Dimensions are authored estimates. |
+| 67 | Inspect the modular bays, parapets, openings and canopy edges. |
+| 68 | Rebuild the original procedural 1024² tile. One metre repeats with linear RG slopes, blue pigment variation and alpha roughness. |
+| 69 | Check recessed glass, trim, cloth folds and shelving at oblique angles. Edge detailing is selective. |
+| 70 | Enter and leave both rooms. Test the shelving boundaries, canopy clearance and vehicle exclusion. |
+| 71 | Compare doorway and rear light on different normals. The two artist-set AEGIS ambient cubes per room approximate indirect light. |
+| 72 | Inspect shelf and wall contacts plus warm strip illumination. Analytic darkening does not trace occluders. |
+| 73 | Compare reflected frontage and sky on wet ground. The analytic panel test omits moving objects. |
+| 74 | Compare sunset and night at a common camera. SDR exposure follows location and weather. |
+| 75 | Check a fresh frame then paired history in each room. Camera changes reset accumulation. Moving-camera reconstruction remains separate. |
+| 76 | Inspect planted verge roots, silhouettes and curb drainage. |
+| 77 | Check service traffic braking, clearance and recovery. |
+| 78 | Observe a pedestrian pause and turn toward a display. Behaviour follows authored paths. |
+| 79 | Compare rain rings, sheltered paving and dry views. Water coverage is procedural. |
+| 80 | Check both room visits and the lane walk. The additional 3,600 fixed ticks sample every 60 ticks with five street exports. |
+
+Expect 93 control images including the previous 86 unchanged. Each enhanced
+run adds four room frames for 97 total. Require identical repeat PNGs.
+Keep the 38-view offscreen median below 33.33 ms at 1024 × 576 and report
+the two walk timings separately. Keep the 25-sector limit, 8 MiB detailed
+ground sector budget and fewer than 65,000 market vertices per sector.
+Review the playable camera separately from the survey viewpoints. These
+checks do not establish physical presentation or neighbourhood photorealism.

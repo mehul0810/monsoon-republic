@@ -10,18 +10,22 @@ final class RegionalMarketTests: XCTestCase {
     XCTAssertEqual(Market.bays.count,8)
     let layout = try DistrictLayout.loadRegion()
     if Market.enabled {
-      XCTAssertEqual(Market.obstacles.count,16)
+      XCTAssertEqual(Market.obstacles.count,Market.showcase ? 24 : 16)
       for block in Market.obstacles {
         XCTAssertTrue(layout.buildings.contains { $0.lower == block.lower && $0.upper == block.upper })
       }
       var state = QuarterSession(layout)
-      state.scene.player.position = [1167,280]
+      state.scene.player.position = [Market.showcase ? 1156 : 1167,280]
       state.look(dx:(Float.pi-state.yaw)/0.0028,dy:0)
       let camera = QuarterViewpoint.follow(state,occluders:.empty)
       XCTAssertGreaterThan(camera.eye.z,Market.front)
     }
     for x in Market.bays {
       for z in [Market.front-2,Market.planter] {
+        if Market.openShops.contains(x) && z == Market.front-2 {
+          XCTAssertTrue(RegionalAtlas.passable([x,z],radius:0.29))
+          continue
+        }
         XCTAssertEqual(Market.blocked([x,z],radius:0.29),Market.enabled)
         if Market.enabled { XCTAssertFalse(RegionalAtlas.passable([x,z],radius:0.29)) }
       }
