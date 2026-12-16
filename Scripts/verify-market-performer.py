@@ -42,19 +42,23 @@ for pack in packs:
          args.scene.resolve(), "--python-exit-code", "1", "--python", cook, "--", pack, args.prefix],
         pack.stem+".log", env)
 candidate = digest(packs[0])
+with packs[0].open("rb") as stream:
+    if stream.read(4) != b"AVP2":
+        raise SystemExit("Expected a layered AVP2 export")
 if candidate != digest(packs[1]) or source != digest(args.scene) or recipe != digest(cook):
     raise SystemExit("Nonrepeatable cook or changed input")
 env.update(MR_LANDSCAPE="1", MR_REGIONAL_VIEWS="1", MR_MARKET_PERFORMER=str(packs[0]),
            MR_PERFORMER_STUDY="1", MR_TEA_REALISM="1")
 run([game, "--regional-survey", "--output-dir", out/"frames"], "survey.log", env)
 log = (out/"survey.log").read_text()
+detail = digest(out/"frames"/"market-performer-detail.png")
 frames = [digest(out/"frames"/f"market-performer-{i}.png") for i in range(3)]
-if ("Performer market exit and re-entry passed" not in log or len(set(frames)) != 3
+if ("Performer market exit and re-entry passed" not in log or len(set(frames + [detail])) != 4
         or binary != digest(game) or recipe != digest(cook) or source != digest(args.scene)
         or any(digest(pack) != candidate for pack in packs)):
     raise SystemExit("Survey incomplete or executable changed")
 receipt = dict(source=source, cook=recipe, game=binary, pack=candidate,
-               views=frames)
+               views=frames, detail=detail)
 receipt["blender"] = next(line for line in (out/"candidate.log").read_text().splitlines()
                           if line.startswith("Blender ") and "hash" in line)
 with (out/"verified.json").open("x") as file:

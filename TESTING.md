@@ -1564,12 +1564,18 @@ MR_TEA_REALISM=1 swift test -j 2 --filter 'SurfaceStepTests|TeaStudyTests'
 ```
 
 Repeat the cook to a second filename and compare exact bytes. Inspect the
-three market-performer frames and require the exit and re-entry check to
+three walking frames and the market-performer-detail portrait. Require the exit and re-entry check to
 pass. Use MR_MARKET_PERFORMER and MR_LANDSCAPE with the regional game
 for ordinary playback. The character replaces one background appearance.
 The existing route controls motion, avoidance and stopping. The two clips
 use 12 samples each. The fitted outfit and shoes are game-authored.
-Skin detail is sampled per vertex. This path does not import the source
+AVP2 stores explicit skin and textile coverage per vertex. Trim, shoes and
+accessories stay on the base layer. Check the collar and hands for spill.
+Legacy AVP1 keeps the roughness-based wetness estimate. Skin detail is
+sampled per vertex. The cook expects head-bound brow and lash polylines
+and a packed 1024-square radial iris map. It transfers strand coverage from
+the first idle pose. Inspect the portrait for dark rings and UV seams.
+This path does not import the source
 renderer, live cloth, facial controls or full-resolution shading networks.
 
 The CPU cache remains loaded. Optional GPU parts are staged with the market
@@ -1592,7 +1598,7 @@ python3 Scripts/verify-market-performer.py "$CAST_SCENE" "$ACTOR" "$OUTPUT" --bl
 ```
 
 The tool cooks twice, compares hashes, checks the original scene is
-unchanged and runs the release survey with three distinct images and
+unchanged and runs the release survey with four distinct images and
 a sector exit and return. Only a successful run writes verified.json.
 It records file digests for repeatability. It cannot assess artistic quality.
 To try the candidate locally, run the same release with MR_LANDSCAPE=1,

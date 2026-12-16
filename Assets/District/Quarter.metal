@@ -725,6 +725,7 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
     o.color=float4((finish==23 || finish==24) ? a.p.xyz : (finish>=64 && finish<=68) ? a.tint.xyz : a.tint.xyz*u.color.xyz,1.);
     if(u.refinement.y==7. && u.refinement.w==1.) o.color.xyz=u.color.xyz;
     if(u.living.w>0. && (finish==28 || finish==32)) o.color.w=a.tint.w;
+    if(finish==94) o.color.w=a.tint.w;
     if(finish==23) o.color.w=teaHand;
     if(finish==13 && u.refinement.y>0.) o.color.xyz=a.p.xyz;
     if(finish==7) o.color.w=a.tint.w; // Crate boards use a vertex material marker.
@@ -1592,14 +1593,14 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     // it through the near water path after clipping the resident window.
     if(region && kind==28 && i.uv.x<0.) kind=30;
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
+    bool layeredCast=kind==94 && i.color.w>=0.;
     if(kind==94) {
-        // Packed linear pigment and roughness, with dampening on rough cloth.
-        float cloth=smoothstep(.63,.8,i.uv.x);
+        float cloth=layeredCast ? saturate(i.color.w) : smoothstep(.63,.8,i.uv.x);
         float wet=cloth*saturate(u.weather.z);
         rough=clamp(i.uv.x-.14*wet,.13,.95);
         base*=1.-.18*wet;
     }
-    float dielectricF0=.04;
+    float dielectricF0=layeredCast ? mix(.04,.028,saturate(i.uv.y)) : .04;
     float eyeOpening=0.;
     float2 eyeOffset=0.;
     bool skinMaterial=wardrobeSkin(kind,i.uv) || (kind>=70 && kind<=73);
@@ -2649,20 +2650,30 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         amb=aegis::hemisphere_diffuse(n.y,visibility,float3(.39,.49,.63),returnLight);
         amb*=1.-.19*shadowCloud;
     }
-    if(market && terrain) {
+    if(market && (terrain || layeredCast)) {
         float2 p=i.world.xz;
         float dx=1145.+11.*clamp(round((p.x-1145.)/11.),0.,7.)-p.x;
-        float4 shop=aegis::diffuse_blocker(n,float3(dx,3.4,276.-p.y),4.5,float3(.17,.096,.049));
+        float height=layeredCast ? i.world.y-u.model[3].y : 0.;
+        float4 shop=aegis::diffuse_blocker(n,float3(dx,3.4-height,276.-p.y),4.5,float3(.17,.096,.049));
         // Keep the storefront bounce. Fade the smaller bench contribution
         // only when the adaptive view no longer resolves local detail.
         float seatFade=u.quality.x>0. ? smoothstep(45.,85.,distance(u.eye.xyz,i.world)) : 0.;
         float4 seat=float4(0.,0.,0.,1.);
         if(seatFade<1.) {
-            float4 local=aegis::diffuse_blocker(n,float3(dx-clamp(dx,-1.7,1.7),.45,287.-p.y),.92,float3(.057,.072,.037));
+            float4 local=aegis::diffuse_blocker(n,float3(dx-clamp(dx,-1.7,1.7),.45-height,287.-p.y),.92,float3(.057,.072,.037));
             seat=mix(local,seat,seatFade);
         }
         amb=(amb*shop.w+shop.xyz)*seat.w+seat.xyz;
         float spill=exp(-abs(p.y-279.)*.69)*(1.-smoothstep(3.7,5.4,abs(dx)));
+        if(layeredCast) {
+            // The awning lights face the lane. Let the pavement return
+            // softer light onto downward-facing cheeks and the underside of the chin.
+            float3 lamp=float3(dx-clamp(dx,-2.8,2.8),3.4-height,279.-p.y);
+            float3 toLamp=lamp*rsqrt(max(.01,dot(lamp,lamp)));
+            float skyReturn=(.5-.5*n.y)*(1.-.48*u.weather.z)*(1.-u.sunlight.w);
+            amb+=float3(.24,.207,.17)*skyReturn;
+            spill*=saturate(.3+.7*dot(n,toLamp));
+        }
         amb+=float3(1.,.57,.23)*spill*(.16+.74*u.sunlight.w);
     }
     amb*=mix(float3(1.),float3(.43,.47,.57),u.sunlight.w);
@@ -2913,7 +2924,16 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if (u.ambientContact.x > 0.0 && alpha >= 1.0) {
         amb *= ambientVisibility(i.position, u.ambientContact, contact);
     }
-    float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*shopSun*(1.-.79*u.weather.x)*mix(float3(1.32,1.27,1.13),float3(.91,.48,.25),u.sunlight.w);
+    float3 diffuseLight=float3(ndl);
+    if(layeredCast) {
+        float4 layers=aegis::layered_diffuse(dot(n,sun),ndv,float2(i.uv.y,i.color.w),u.weather.z);
+        diffuseLight=layers.rgb;
+        // Lift grazing fibres towards the yarn tint without adding emission.
+        base=mix(base,sqrt(saturate(base)),.38*layers.w);
+    }
+    float3 keyLight=mix(float3(1.32,1.27,1.13),float3(.91,.48,.25),u.sunlight.w);
+    float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*shopSun*(1.-.79*u.weather.x)*keyLight;
+    if(layeredCast) rgb+=base*(1.-metal)*.8*(diffuseLight-ndl)*shade*shopSun*(1.-.79*u.weather.x)*keyLight;
     if(atelier && kind==92) {
         float3 key=float3(copysign(2.36,room.x),2.917,room.z< -4. ? -3.55 : -1.18)-room;
         float3 fill=float3(-room.x,1.76-room.y,1.9-room.z);

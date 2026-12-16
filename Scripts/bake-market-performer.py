@@ -29,27 +29,64 @@ def vectors(mesh, attr):
     mesh.vertices.foreach_get(attr, array.ravel())
     return array
 
-def sample(name):
+def sample(name, mesh, channel, size):
     image = bpy.data.images[prefix + " • " + name]
     w, h = image.size
-    assert image.packed_file and w == h == 4096
-    uv = np.empty((len(body.data.loops), 2), np.float32)
-    body.data.uv_layers["Body UV"].data.foreach_get("uv", uv.ravel())
+    assert image.packed_file and w == h == size
+    uv = np.empty((len(mesh.loops), 2), np.float32)
+    mesh.uv_layers[channel].data.foreach_get("uv", uv.ravel())
     indices = np.empty(len(uv), np.int32)
-    body.data.loops.foreach_get("vertex_index", indices)
+    mesh.loops.foreach_get("vertex_index", indices)
     pixels = np.empty((h, w, 4), np.float32)
     image.pixels.foreach_get(pixels.ravel())
     xy = np.floor(uv * [w, h]).astype(int) % [w, h]
-    values = np.zeros((len(body.data.vertices), 4), np.float32)
-    values[indices] = pixels[xy[:, 1], xy[:, 0]]
+    values = np.zeros((len(mesh.vertices), 4), np.float32)
+    if name == "Iris":
+        # Radial maps are clamped. Average shared corners before quantizing.
+        xy = np.floor(uv * [w, h]).astype(int).clip(0, size-1)
+        np.add.at(values, indices, pixels[xy[:, 1], xy[:, 0]])
+        values /= np.maximum(1, np.bincount(indices, minlength=len(values)))[:,None]
+    else:
+        values[indices] = pixels[xy[:, 1], xy[:, 0]]
     return values
+
+def facial_coverage(graph, mesh, colors):
+    # Bake sub-millimetre hairs at the first idle sample. Keep coverage
+    # attached to the same vertices through both clips, including turns.
+    from mathutils.kdtree import KDTree
+    inverse = body.evaluated_get(graph).matrix_world.inverted()
+    points = []
+    for name in ("Brow hairs", "Lashes", "Lower lashes"):
+        obj = actor(name).evaluated_get(graph)
+        local = inverse @ obj.matrix_world
+        if not obj.data.splines:
+            raise ValueError("Missing facial strands")
+        for strand in obj.data.splines:
+            if strand.type != "POLY":
+                raise ValueError("Expected polyline facial strands")
+            for point in strand.points:
+                if len(points) >= 16384:
+                    raise ValueError("Facial curve budget exceeded")
+                points.append(local @ point.co.xyz)
+    if not points:
+        raise ValueError("Missing facial curves")
+    tree = KDTree(len(points))
+    for i, point in enumerate(points):
+        tree.insert(point, i)
+    tree.balance()
+    distance = np.array([tree.find(v.co)[2] for v in mesh.vertices])
+    coverage = np.exp(-.5*(distance/.00125)**2) * .69
+    if not np.any(coverage > .4):
+        raise ValueError("Facial curves do not match the pose")
+    colors[:,:3] += coverage[:,None] * (np.array([.014,.008,.006]) - colors[:,:3])
+    print("Facial coverage", int((coverage > .4).sum()), "vertices")
 
 def wardrobe():
     # Opaque fitted indigo trousers, teal woven long-sleeve top and brass trim.
     # Classify on bind coordinates so the bands stay attached throughout motion.
     x, y, z = vectors(body.data, "co").T
-    colors = sample("Pigment")
-    colors[:, 3] = sample("Roughness")[:, 0].clip(.35, .78)
+    colors = sample("Pigment", body.data, "Body UV", 4096)
+    colors[:, 3] = sample("Roughness", body.data, "Body UV", 4096)[:, 0].clip(.35, .78)
     hand = np.zeros(len(x), bool)
     for v in body.data.vertices:
         hand[v.index] = any(g.weight > .25 and body.vertex_groups[g.group].name.startswith(
@@ -61,12 +98,20 @@ def wardrobe():
     fold = np.sin(94*z + 8*x + 5*np.sin(12*y)) * np.exp(-((z-.91)/.15)**2)
     pleat = np.cos(142*z + 22*x) * np.exp(-((z-.43)/.095)**2)
     colors[top | pants,:3] *= (1 + .16*fold + .11*pleat)[top | pants,None]
-    colors[top & ((abs(z-.817)<.011) | (z>1.33))] = [.75, .45, .12, .42]
+    # Antialias the curved yoke in bind space across the coarse shoulder rings.
+    collar = np.clip((z - 1.31 - .019*np.minimum(1, (x/.15)**2))/.025, 0, 1)
+    trim = top * np.maximum(collar*collar*(3-2*collar), abs(z-.817)<.011)
+    colors += trim[:,None] * (np.array([.75,.45,.12,.42]) - colors)
     colors[z < .12] = [.08, .041, .022, .5]
     # Bind-space ease and crease variation follow the same skin as the clothing.
     ease = np.where(top, .014+.004*fold, np.where(pants, .008+.003*pleat, 0))
     ease *= np.clip((z-.07)/.09,0,1)
-    return colors, ease[:,None]
+    exposed = ~(top | pants) & (z >= .12)
+    fabric = ((top | pants) & (z >= .12)) * (1-trim)
+    weights = np.rint(np.column_stack((exposed, fabric))*255).astype("u1")
+    if not exposed.any() or not fabric.any():
+        raise ValueError("Missing body or garment layer")
+    return colors, ease[:,None], weights
 
 def shoe(side):
     # Swept leather upper, rubber welt and outsole, following the ankle to ball axis.
@@ -111,13 +156,17 @@ def encode(p, n):
         raise ValueError("Invalid local coordinates")
     return np.rint(packed * [1000,1000,1000,32767,32767,32767]).astype("<i2").tobytes()
 
-costume, lift = wardrobe()
+costume, lift, layers = wardrobe()
 def material(name, n):
     if name == "Body":
         return costume
+    if name.startswith("Iris."):
+        iris = sample("Iris", actor(name).data, "Radial", 1024)
+        iris[:,3] = .21
+        return iris
     rgba = {"Hair": [.026,.014,.01,.49], "Chignon": [.022,.012,.009,.43],
             "Eye": [.64,.59,.53,.29], "Pupil": [.004,.004,.004,.16],
-            "Earring": [.79,.47,.11,.23], "Iris": [.088,.039,.012,.21]}
+            "Earring": [.79,.47,.11,.23]}
     return np.tile(rgba[name.split(".")[0].split(" ")[0]], (n,1))
 
 parts = {}
@@ -139,6 +188,8 @@ for action in ("Standing idle", "Walk • AEGIS"):
             mesh.loop_triangles.foreach_get("vertices", tri.ravel())
             if name not in parts:
                 assert 3 <= len(xyz) <= 65535
+                if name == "Body":
+                    facial_coverage(graph, mesh, costume)
                 parts[name] = (tri, material(name, len(xyz)), [])
             indices, colors, poses = parts[name]
             # Deformed quads may change diagonal. Keep frame one's triangulation.
@@ -156,11 +207,12 @@ for action in ("Standing idle", "Walk • AEGIS"):
             tri, rgba, p, n = shoe(side)
             parts.setdefault("shoe_"+side,(tri,rgba,[]))[2].append(encode(p,n))
 
-data = bytearray(struct.pack("<4sIII", b"AVP1", len(parts), 2, 12))
-for indices, colors, poses in parts.values():
+data = bytearray(struct.pack("<4sIII", b"AVP2", len(parts), 2, 12))
+for name, (indices, colors, poses) in parts.items():
     data.extend(struct.pack("<II", len(colors), indices.size))
     data.extend(indices.astype("<u2").tobytes())
     data.extend(np.rint(colors.clip(0,1)*255).astype("u1").tobytes())
+    data.extend(layers.tobytes() if name == "Body" else bytes(2 * len(colors)))
     data.extend(b"".join(poses))
 data.extend(hashlib.sha256(data).digest())
 with out.open("xb") as stream:

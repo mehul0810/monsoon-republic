@@ -1245,6 +1245,11 @@ enum QuarterMotionQA {
               let center = V3(p.x,QuarterSession.floor(at:p)+0.86,p.y)
               let camera = QuarterViewpoint(eye:center+[2.1,0.42,1.15],target:center)
               try render(study,"market-performer-\(i)",recordTiming:false,observation:camera)
+              if i == 0 {
+                let head = center + V3(0,0.67,0)
+                let portrait = QuarterViewpoint(eye:head+[0.77,0.06,0.42],target:head)
+                try render(study,"market-performer-detail",recordTiming:false,observation:portrait)
+              }
               print("Performer sample",i,shopper.pose.pace,shopper.pose.cycle)
             }
           }

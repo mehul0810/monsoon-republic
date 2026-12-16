@@ -316,7 +316,14 @@ final class QuarterPlayRenderer {
         let c = part.surface
         let color = V3(Float(c[i]),Float(c[i+1]),Float(c[i+2]))/255
         // Both position and normal come from the packed pose stream.
-        vertices.append(QuarterVertex(.zero,[0,1,0],[Float(c[i+3])/255,0],color))
+        var vertex = QuarterVertex(.zero,[0,1,0],[Float(c[i+3])/255,0],color)
+        // Negative fabric coverage selects the legacy roughness heuristic.
+        vertex.tint.w = -1
+        if let layers = part.layerWeights {
+          vertex.uv.y = Float(layers[i/2])/255
+          vertex.tint.w = Float(layers[i/2+1])/255
+        }
+        vertices.append(vertex)
       }
       guard let vertex = device.makeBuffer(bytes:vertices,length:vertices.count*MemoryLayout<QuarterVertex>.stride)
       else { throw QuarterDrawError.allocation }
