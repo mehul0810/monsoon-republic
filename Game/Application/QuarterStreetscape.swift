@@ -50,6 +50,7 @@ struct QuarterStreetscape {
   }
   var reflectedFacades: [ReflectedFacade] = []
   var batches: [Finish: [QuarterVertex]] = [:]
+  var regionalPaintedPrefix: Int?
   mutating func quad(_ a: V3, _ b: V3, _ c: V3, _ d: V3, _ finish: Finish, _ color: V3) {
     let n = simd_normalize(simd_cross(b - a, c - a))
     let points = [a, b, c, a, c, d]

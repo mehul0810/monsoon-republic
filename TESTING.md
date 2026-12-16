@@ -1506,8 +1506,8 @@ Capture three fresh directories using these options.
 Compare full geometry renders pixel by pixel, including quay-mirror
 (a forced full-frame wet road reflection). Require positive depth, main
 and mirror counts. Compare all Market state lines and review changes from
-the third run. Only complete thin metal fittings can drop beyond 125 m
-from the nearest point of the draw bounds. Check the reported coarse draws
+the third run. Only complete thin metal fittings and the small painted stones and
+fixings can drop beyond 125 m from the nearest point of the draw bounds. Check the reported coarse draws
 and vertices saved at the regional views checkpoint. These count submitted main-view
 draws across sampled frames, not unique geometry or time saved.
 
@@ -1603,3 +1603,52 @@ a sector exit and return. Only a successful run writes verified.json.
 It records file digests for repeatability. It cannot assess artistic quality.
 To try the candidate locally, run the same release with MR_LANDSCAPE=1,
 MR_MARKET_PERFORMER="$OUTPUT/candidate.avp" and the --full-world argument.
+
+### Coastal market benchmarks 133–150
+
+Build the pinned checkout with `swift build -j 2 -c release --disable-automatic-resolution`.
+Keep each run in a new local directory. The ordinary game entry remains
+`MR_LANDSCAPE=1 MR_REGION_CULLING=lod .build/release/monsoon-republic --full-world`.
+
+```sh
+output=$(mktemp -d)
+MR_LANDSCAPE=1 MR_REGION_CULLING=lod MR_TEA_REALISM=1 MR_REGIONAL_VIEWS=1 \
+  MR_MARKET_WALK=1 MR_MARKET_CONTROLS=1 \
+  .build/release/monsoon-republic --regional-survey --output-dir "$output/market"
+MR_LANDSCAPE=1 MR_REGION_CULLING=lod swift test -j 2 --filter 'MarketMipTests|MarketStreetDetailTests|MarketSurveyImageTests|RegionalMarketTests|RegionalGroundWindowTests'
+```
+
+- **133**. Use the follow camera throughout the 60-tick walk. Check all
+  camera positions against a body proxy with 10 cm clearance. The four
+  walk exports and two fixed storefront views must have at least 4% neutral
+  pavement candidates in each outer bottom ninth. Keep this screen-space
+  check specific to these landscape views. Inspect every image for partial
+  occlusion. For an attended, unlocked Mac, adding `MR_MARKET_PRESENTATION=1`
+  briefly shows one corner panel during the survey. Require 30 positive
+  callbacks and 29 intervals at a fixed 1024×576 drawable. Submission is
+  deliberately serialized. These intervals cannot certify gameplay throughput.
+- **134–136**. Compare `MR_MARKET_MIPS=compact`, `full` and `baseline` in
+  separate runs. The budget covers logical mip payload for four maps.
+  The mineral slopes contribute to filtered roughness. R8 masonry uses
+  the same world scale across tiers. All texture channels are preserved.
+  Check lower-detail painted sectors for retained balconies and lamps.
+- **137–141**. Check moving contact darkening, local bounce, glass, pavement
+  cracks and stained plaster. The optional local cast flags above enable
+  the baked heel and toe check for the known shoe layout. Compare the
+  rain view with the disabled planar pass. Require at least 64 changed
+  pixels and fewer than a quarter of the frame. Wet surfaces retain the
+  capture after rain stops. Dry surfaces must release the pass. This
+  is a local projection, authored irradiance and SDR surface treatment.
+- **142–148**. Inspect planting bed sediment and loose stones, tapered
+  palms, backlit fronds, distant cloud and mist layers, shower rings, river
+  and coastal water and recessed displays. Use the tidal, rapids, ridge,
+  arcade, drying and dry views. These are bounded shading and geometry
+  techniques. Full fluid transport, computed scene-wide indirect light,
+  HDR display qualification and navigable interiors behind closed glazing
+  remain separate.
+- **149–150**. Exercise all eight bays, compare the placement prefix after
+  eviction and reload, and check the resident sector anchors change from
+  20 to 21 and back on opposing controller walks. Inspect the seam captures
+  for gaps and popping. Keep the 8 MiB per-sector vertex limit and the
+  existing 25-sector window. These short walks do not qualify a city-scale
+  endurance run.

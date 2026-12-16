@@ -56,6 +56,10 @@ struct PlayUniform {
   var timber = V4.zero, timberLayer = V4.zero, timberDetail = V4.zero
   var stone = V4.zero, stoneLayer = V4.zero, stoneDetail = V4.zero
   var living = V4.zero, trafficA = V4.zero, trafficB = V4.zero, quality = V4.zero
+  var shoes = simd_float4x4(columns: (.zero,.zero,.zero,.zero))
+  var walkers = simd_float4x4(columns: (.zero,.zero,.zero,.zero))
+  var marketCar = V4.zero, marketAxle = V4.zero
+  var playerSoles = simd_float4x4(columns: (.zero,.zero,.zero,.zero))
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -299,6 +303,8 @@ final class QuarterPlayRenderer {
     let count: Int
   }
   private let regionalPeople: [WalkingMesh]
+  private(set) var encodedEye: V3?
+  private(set) var sampledSoles = false
   private var performerPack: VertexAnimationPack?
   private var performer: [WalkingMesh] = []
   var performerReady: Bool { !performer.isEmpty }
@@ -447,7 +453,7 @@ final class QuarterPlayRenderer {
   private var nearbyFurnishings: [PlayDraw] = []
   private var furnishingCell: SIMD2<Int>?
   private var activeSectors = RegionalGroundWindow<[PlayDraw]>()
-  private var sectorAnchor: SIMD2<Int>?
+  private(set) var sectorAnchor: SIMD2<Int>?
   private var regionalDraws: [PlayDraw] = []
   private var boxes = [StaticDrawCullingPass.Box]()
   private lazy var gpuCulling = Self.gpuRegion ? try? StaticDrawCullingPass(device:device) : nil
@@ -603,8 +609,18 @@ final class QuarterPlayRenderer {
       try quarterTexture(w, h, bytes, srgb, device: dev, queue: queue)
     }
     white = try texture(1, 1, [UInt8](repeating: 255, count: 4), true)
-    if RegionalAtlas.CoastMarket.showcase && layout.footprint == RegionalAtlas.bounds {
-      marketMineral = try texture(1024,1024,DistrictDecoration.quarterRaster("market-mineral",size:1024),false)
+    let useMarket = RegionalAtlas.CoastMarket.showcase && layout.footprint == RegionalAtlas.bounds
+    let marketMips = (useMarket && RegionalAtlas.landscape && dev.hasUnifiedMemory)
+      ? MarketMipPlan(mode: ProcessInfo.processInfo.environment["MR_MARKET_MIPS"],
+                      recommendedBytes: dev.recommendedMaxWorkingSetSize) : nil
+    if useMarket {
+      let mineral = try DistrictDecoration.quarterRaster("market-mineral", size: MarketMipPlan.mineralEdge)
+      if let marketMips {
+        marketMineral = try marketMips.mineralTexture(device: dev, rgba: mineral)
+        print("Market textures · source level \(marketMips.residency.firstLevel) · \(marketMips.residency.logicalByteCount) logical bytes")
+      } else {
+        marketMineral = try texture(MarketMipPlan.mineralEdge, MarketMipPlan.mineralEdge, mineral, false)
+      }
     } else { marketMineral = white }
     // Build the bounded scene once; bake only its masonry finishes. Lime is
     // also sampled by the plaster shader, even when no lime batch is present.
@@ -613,7 +629,7 @@ final class QuarterPlayRenderer {
     let baseline = ProcessInfo.processInfo.environment["MONSOON_BUNGALOW_ALL_MASONRY"] == "1"
     let requiredMasonry = baseline ? nil : bungalowKit.map { Set($0.batches.keys).union([.limeRender]) }
     var materials = try CityMaterials.bake(device: dev, queue: queue, library: library,
-                                          requiredFinishes: requiredMasonry)
+                                          requiredFinishes: requiredMasonry, market: marketMips)
     let masonryMaps = Array(materials.values)
     let logicalBytes = masonryMaps.reduce(0) { total, map in
       total + (0..<map.mipmapLevelCount).reduce(0) { bytes, level in
@@ -1220,8 +1236,8 @@ final class QuarterPlayRenderer {
     var result: [PlayDraw] = []
     for finish in QuarterStreetscape.Finish.allCases {
       guard var verts = kit.batches[finish], !verts.isEmpty else { continue }
-      let coarse = sectorBoundsEnabled && Self.lodRegion && finish == .metal
-        ? RegionalMetalLOD.partition(&verts) : nil
+      let coarse = sectorBoundsEnabled && Self.lodRegion
+        ? kit.coarseVertexCount(for: finish, vertices: &verts) : nil
       guard
         let vb = device.makeBuffer(
           bytes: verts, length: verts.count * MemoryLayout<QuarterVertex>.stride)
@@ -1539,6 +1555,8 @@ final class QuarterPlayRenderer {
     let view = observation ?? s.visitShotViewpoint() ?? QuarterViewpoint.follow(s, occluders: nearRocks ? passOccluders : occluders)
     let target = view.target
     let eye = view.eye
+    encodedEye = eye
+    sampledSoles = false
     var u = PlayUniform()
     u.quality.x = Float(detail.rawValue)
     if RegionalAtlas.rebuilt, let anchor = sectorAnchor {
@@ -1555,6 +1573,12 @@ final class QuarterPlayRenderer {
            simd_distance_squared(SIMD2(eye.x,eye.z),SIMD2(1184,286)) < 240*240 {
           let levels = RegionalAtlas.CoastMarket.floorLevels
           u.shopFloors = [levels[0],levels[1],1,0]
+          let points = MarketContacts(s, pack: performer.isEmpty ? nil : performerPack)
+          u.shoes = points.shoes
+          u.walkers = points.walkers
+          u.marketCar = points.car
+          u.marketAxle = points.axle
+          sampledSoles = (0..<4).allSatisfy { points.shoes[$0].w == 1 }
           if let finishes {
             let wood = finishes.surfaces[0], paving = finishes.surfaces[1]
             u.shopFloors.w = 1
@@ -1752,6 +1776,15 @@ final class QuarterPlayRenderer {
     if !useSkeletal, let footResult {
       activeFit = footResult.fit
       modelPlayer.columns.3.y += footResult.hipOffset
+    }
+    if u.shopFloors.z > 0, !hidePlayer, !s.scene.driving, s.transfer == nil, homePlayer == nil, !useSkeletal,
+       s.jumpHeight == 0, s.legPosePhase <= 0, s.teaReach == 0 {
+      for leg in 0..<2 {
+        let stance = footContact.stance(leg,s)
+        let shoe = modelPlayer * (leg == 0 ? activeFit.leftShoe : activeFit.rightShoe)
+        u.playerSoles[leg*2] = shoe * V4(stance.heel,1)
+        u.playerSoles[leg*2+1] = shoe * V4(stance.toe,1)
+      }
     }
     let hinge = DriverEntry.hinge
     let modelDoor = modelCar * translate(hinge) * rotate(doorAngle, [0, 1, 0]) * translate(-hinge)
@@ -2542,16 +2575,21 @@ final class QuarterPlayRenderer {
     }
 
     var road: (any MTLTexture)?
-    let surfaceY = QuarterStreetscape.roadSurfaceY
+    // Only the low, wet frontage pays for a second view. This local patch
+    // has a separate elevation and projection from the quay road.
+    let patchY = u.shopFloors.z > 0 ? RegionalAtlas.surface([min(1222,max(1145,eye.x)),283]) : 0
+    let marketPlane = u.shopFloors.z > 0 && abs(eye.x - 1184) < 64
+      && abs(eye.z - 288) < 24 && eye.y > patchY + 0.08 && eye.y < patchY + 12
+    let surfaceY = marketPlane ? patchY : QuarterStreetscape.roadSurfaceY
     if roadReflectionMode != .disabled, wetness > 0.01, let mirror = PlanarReflectionView(
       viewProjection: u.vp, eye: eye, pointOnPlane: [0, surfaceY, 0], normal: [0, 1, 0],
       clipOffset: 0.016
     ) {
       // At most 2,073,600 pixels and 1920 on either axis, including unusual viewport shapes.
-      let scale = min(detail == .full ? 0.5 : (detail == .balanced ? 0.375 : 0.25), 1920 / Double(max(w, h)), sqrt(2_073_600 / Double(w * h)))
+      let scale = min(marketPlane ? 0.25 : (detail == .full ? 0.5 : (detail == .balanced ? 0.375 : 0.25)), 1920 / Double(max(w, h)), sqrt(2_073_600 / Double(w * h)))
       let captureWidth = max(1, Int(Double(w) * scale))
       let captureHeight = max(1, Int(Double(h) * scale))
-      let scissor = roadReflectionMode == .fullFrame
+      let scissor = marketPlane || roadReflectionMode == .fullFrame
         ? MTLScissorRect(x: 0, y: 0, width: captureWidth, height: captureHeight)
         : reflectionScissor(u.vp, width: captureWidth, height: captureHeight)
       if let scissor {
@@ -2568,7 +2606,7 @@ final class QuarterPlayRenderer {
         reflected.clipPlane = mirror.clipPlane
         try encodeColor(capture, reflected, scissor: scissor)
         road = capture.hdr
-        u.roadReflection = [Float(w), Float(h), surfaceY, 1]
+        u.roadReflection = [Float(w), Float(h), surfaceY, marketPlane ? 2 : 1]
       }
     }
     if contact != nil { u.ambientContact = [Float(w), Float(h), near, far] }

@@ -1,3 +1,4 @@
+import AegisCore
 import MonsoonWorld
 import simd
 
@@ -122,12 +123,35 @@ extension QuarterStreetscape {
       box(base+[0,0.51,-0.76+Float(j)*0.13],[4.2,0.1,0.11],.wood,trunk*1.52)
     }
     let height = Float(index*7%5)*0.62+4.6
-    for j in 0..<15 {
-      let y = Float(j)*height/15
-      let w = 0.36-0.008*Float(j)
-      box(base+[0,y+height/30,0.2],[w,height/15,w],.wood,trunk*(j%2==0 ? 1 : 0.78))
+    let scatter = ProgressiveScatter2D(seed: UInt64(index)+200)
+    var crown = base+V3(0,height,0.2)
+    if RegionalAtlas.landscape {
+      // Seven shared rings replace the hidden end faces of fifteen stacked boxes.
+      // Keep the foot in the planter and curve the stem toward the crown.
+      let tilt = scatter.point(at: 0) - SIMD2<Float>(repeating: 0.5)
+      let lean = V3(tilt.x*0.78,0,tilt.y*0.34)
+      let root = base + V3(0,0.42,0.2)
+      func ring(_ j: Int,_ k: Int) -> V3 {
+        let t = Float(j)/6
+        let center = root + V3(0,(height-0.42)*t,0) + lean*(t*t)
+        let radius: Float = 0.19 - t*0.079 + (j == 0 ? 0.046 : 0)
+        let angle = Float(k%8)*(.pi/4)
+        return center + V3(cos(angle),0,sin(angle))*radius
+      }
+      for j in 0..<6 {
+        for k in 0..<8 {
+          let pigment = trunk*(0.67 + 0.37*scatter.point(at: UInt32(j*8+k)).x)
+          quad(ring(j,k),ring(j+1,k),ring(j+1,k+1),ring(j,k+1),.wood,pigment)
+        }
+      }
+      crown += lean
+    } else {
+      for j in 0..<15 {
+        let y = Float(j)*height/15
+        let w = 0.36-0.008*Float(j)
+        box(base+[0,y+height/30,0.2],[w,height/15,w],.wood,trunk*(j%2==0 ? 1 : 0.78))
+      }
     }
-    let crown = base+V3(0,height,0.2)
     for j in 0..<18 {
       let a = Float(j)*2.4+Float(index)
       let ray = V3(cos(a),0,sin(a)), side = V3(-ray.z,0,ray.x)
@@ -141,7 +165,13 @@ extension QuarterStreetscape {
         let t = Float(k)*0.1
         let p = at(t), q = at(t+0.1)
         for sign: Float in [-1,1] {
-          let blade = side*(sign*(0.09+0.38*sin(.pi*t)))+ray*0.22-V3(0,0.19,0)
+          var blade = side*(sign*(0.09+0.38*sin(.pi*t)))+ray*0.22-V3(0,0.19,0)
+          if RegionalAtlas.landscape {
+            let sample = scatter.point(at: UInt32(j*20+k*2+(sign > 0 ? 1 : 0)))
+            let spread = (0.085+0.38*sin(.pi*t))*(0.79+sample.x*0.42)
+            let sweep = 0.14 + 0.21*sample.y
+            blade = side*(sign*spread) + ray*sweep - V3(0,0.09+sample.x*0.19,0)
+          }
           // The leaf shader takes normalized rib distance and wind weight.
           let normal = simd_normalize(simd_cross(q-p,blade)) * -sign
           let edge: Float = sign < 0 ? 0 : 1

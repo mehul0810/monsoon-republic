@@ -45,3 +45,12 @@ enum RegionalMetalLOD {
     return true
   }
 }
+
+extension QuarterStreetscape {
+  func coarseVertexCount(for finish: Finish, vertices: inout [QuarterVertex]) -> Int? {
+    if finish == .metal { return RegionalMetalLOD.partition(&vertices) }
+    guard finish == .painted, let count = regionalPaintedPrefix,
+          count > 0, count < vertices.count, count.isMultiple(of: 3) else { return nil }
+    return count
+  }
+}

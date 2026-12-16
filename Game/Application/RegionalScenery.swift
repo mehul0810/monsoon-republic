@@ -109,6 +109,7 @@ extension QuarterStreetscape {
         for rail in RegionalAtlas.sangamRailOffsets { box([cx,y+0.25,z+rail],[2,0.17,0.085],.metal,[0.34,0.31,0.27]) }
       }
     }
+    if RegionalAtlas.landscape { marketStreetDetails(sector) }
   }
   /// The pavement and gravel meet at a shared edge on the existing road plane.
   private mutating func wornTerminalRoad(lo:Float, hi:Float, segmentLength:Float,

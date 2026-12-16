@@ -699,7 +699,7 @@ enum QuarterMotionQA {
     return words
   }
 
-  static func run(
+  @MainActor static func run(
     renderer: QuarterPlayRenderer, layout: StreetLayout, width: Int, height: Int,
     export: SmokeFrameExport?, profileRenderPasses: Bool = false, study: DistrictFrameStudy = .district,
     regionalSurvey: Bool = false, capturePassMotion: Bool = false, replayMode: VarshaCaptureMode = .ordinary
@@ -735,7 +735,19 @@ enum QuarterMotionQA {
       throw Failure.route
     }
     let clockLabel = renderer.useMetal4Scene ? "encode through completion" : "GPU"
-    func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true,
+    guard let body = CameraVisibilityProxy(lower: [-0.37,0,-0.37], upper: [0.37,2.05,0.37]) else {
+      throw Failure.route
+    }
+    let controls = environment["MR_MARKET_CONTROLS"] == "1"
+    if controls {
+      let otherRoutes = ["PHYSICS","PHONE","PHOTO_CAST","REGIONAL_HOMES","PATIL","ERRANDS","SANGAM_SHOP","HOUSEHOLDS"]
+      guard !otherRoutes.contains(where: { environment["MONSOON_\($0)_QA"] == "1" }),
+            regionalSurvey, export != nil, RegionalAtlas.landscape,
+            environment["MR_REGIONAL_VIEWS"] == "1", environment["MR_MARKET_WALK"] == "1"
+      else { throw Failure.route }
+    }
+    var disabledMirror: [UInt32]?
+    func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true, verifyWalk: Bool = false,
                 timingOnly: Bool = false, timingTarget: (any MTLTexture)? = nil, recordTiming: Bool = true,
                 observation: QuarterViewpoint? = nil, accumulate: Bool = false,
                 spatial: HDRSpatialUpscalePass? = nil, adaptive: RegionalResolution? = nil, reconstruction: RegionalReconstruction? = nil, requireNative: Bool = false) throws {
@@ -754,9 +766,20 @@ enum QuarterMotionQA {
         let selected = adaptive?.select(target) ?? spatial
         guard !requireNative || selected == nil else { throw Failure.gpu }
         let reflected = try renderer.encode(state, into: target, command: cmd, profiler: profiler, upscale: selected, reconstruction: reconstruction, detail: adaptive?.tier ?? .full,
-                                            roadReflectionMode: name == "quay-mirror" ? .fullFrame : .bounded,
+                                            roadReflectionMode: name == "region-no-mirror" ? .disabled : (name == "quay-mirror" ? .fullFrame : .bounded),
                                             fitTerrainFeet: fittedFeet, observation: observation, accumulateTea: accumulate)
         if name == "quay-mirror" && !reflected { throw Failure.gpu }
+        if controls && (name == "region-monsoon" || name == "region-drying") && !reflected { throw Failure.gpu }
+        if (name == "region-no-mirror" || name == "region-dry") && reflected { throw Failure.gpu }
+        if regionalSurvey && (name?.hasPrefix("region-") == true || name?.hasPrefix("walk-") == true || verifyWalk) {
+          let p = state.scene.player.position
+          let anchor = V3(p.x, QuarterSession.floor(at:p, layout:layout), p.y)
+          guard let eye = renderer.encodedEye, body.clears(eye: eye, anchor: anchor, margin: 0.1)
+          else { throw Failure.image }
+          if verifyWalk && controls && environment["MR_PERFORMER_STUDY"] == "1" && !renderer.sampledSoles {
+            throw Failure.route
+          }
+        }
         let encodeMilliseconds = (ProcessInfo.processInfo.systemUptime - encodeStart) * 1000
         if measureRegionalEncode { regionalEncodeTimes.append(encodeMilliseconds) }
         cmd.commit()
@@ -801,6 +824,17 @@ enum QuarterMotionQA {
             if colors.count > 64 { break }
           }
           guard colors.count > 64 else { throw Failure.image }
+          if RegionalAtlas.landscape && (verifyWalk || name == "region-market" || name == "region-monsoon") {
+            guard MarketSurveyImage.showsStreet(p, width: width, height: height) else { throw Failure.image }
+          }
+          if controls && name == "region-no-mirror" { disabledMirror = p }
+          if controls && name == "region-monsoon" {
+            guard let previous = disabledMirror, previous.count == p.count else { throw Failure.image }
+            let changes = zip(previous,p).reduce(0) { $0 + ($1.0 == $1.1 ? 0 : 1) }
+            print("Wet market mirror changed \(changes) of \(p.count) pixels")
+            guard changes >= 64, changes < p.count/4 else { throw Failure.image }
+            disabledMirror = nil
+          }
           try export.write(p, width: width, height: height, name: name + ".png")
         }
       }
@@ -1098,15 +1132,21 @@ enum QuarterMotionQA {
           ("towers",[1218,tower+18,306],[1184,tower+14,210]),
           ("port",[1872,shed+6,355],[1881,shed+4,403.9]),
           ("station",[734,station+4,-1229],[720,station+4,-1264]),
-          ("rapids",[-266,50,-2195],[-282,28,-2260]),
+          // Look upstream from over the channel, clear of the east bank.
+          ("rapids",[-380,58,-2186],[-280,31,-2260]),
           ("road",[1990,road+3.5,324],[1950,road+0.8,313.84]),
           ("dusk",[1872,shed+6,355],[1881,shed+4,403.9])
         ]
         for (name,eye,target) in views {
           var probe = QuarterSession(layout)
           probe.scene.player.position = [eye.x,eye.z]
-          // Keep the close oblique lens clear of the player shoulder.
-          if name == "shopfront" { probe.scene.player.position.x += 2 }
+          // Keep the player behind low survey lenses. Still draw the avatar
+          // and its shadows. The walk below uses the interactive follow camera.
+          let direction = SIMD2<Float>(target.x-eye.x, target.z-eye.z)
+          if eye.y - QuarterSession.floor(at: probe.scene.player.position, layout: layout) < 2.3 {
+            guard simd_length_squared(direction) > 0.001 else { throw Failure.route }
+            probe.scene.player.position -= simd_normalize(direction) * 2.5
+          }
           if name == "dusk" || name == "monsoon" {
             probe.weather.advance(60)
             probe.daylightSeconds = 360
@@ -1265,8 +1305,19 @@ enum QuarterMotionQA {
             guard renderer.performerReady else { throw Failure.route }
             print("Performer market exit and re-entry passed")
           }
+          if controls && name == "monsoon" {
+            try render(probe,"region-no-mirror",recordTiming:false,observation:QuarterViewpoint(eye:eye,target:target))
+          }
           try render(probe,"region-"+name,recordTiming:false,
                      observation:QuarterViewpoint(eye:eye,target:target))
+          if controls && name == "monsoon" {
+            probe.weather.advance(48)
+            guard probe.weather.rain == 0 && probe.weather.wetness > 0.8 else { throw Failure.route }
+            try render(probe,"region-drying",recordTiming:false,observation:QuarterViewpoint(eye:eye,target:target))
+            probe.weather.advance(70)
+            guard probe.weather.wetness == 0 else { throw Failure.route }
+            try render(probe,"region-dry",recordTiming:false,observation:QuarterViewpoint(eye:eye,target:target))
+          }
         }
       }
       if renderer.useMetal4Scene, environment["MR_REGIONAL_VIEWS"] == "1" {
@@ -1291,13 +1342,35 @@ enum QuarterMotionQA {
         let first = timings.count
         for frame in 0..<60 {
           walk.advance(StreetSimulation.fixedStep)
-          let p = walk.scene.player.position
-          let eye = V3(p.x,RegionalAtlas.surface(p)+1.65,p.y)
           let name = frame % 20 == 0 || frame == 59 ? "walk-\(frame)" : nil
-          try render(walk,name,timingOnly:name == nil,
-                     observation:QuarterViewpoint(eye:eye,target:eye+[14,0.35,-3]))
+          try render(walk,name,verifyWalk:true,timingOnly:name == nil)
         }
         walk.input.key(13,pressed:false)
+        if controls {
+          // Sector 20 ends at the sixth shop. Walk across it
+          // in both directions with the same follow camera and ordinary culling.
+          for east in [true, false] {
+            var seam = QuarterSession(layout)
+            seam.scene.player.position = [east ? 1199.55 : 1200.45,283]
+            let heading: Float = east ? .pi/2 : -.pi/2
+            seam.look(dx:(heading-seam.yaw)/0.0028,dy:0)
+            seam.input.key(13,pressed:true)
+            var anchors: [Int] = []
+            for tick in 0..<40 {
+              seam.advance(StreetSimulation.fixedStep)
+              if tick % 4 != 0 && tick != 39 { continue }
+              let direction = east ? "east" : "west"
+              try render(seam, "region-seam-\(direction)-\(tick)", recordTiming:false)
+              guard let anchor = renderer.sectorAnchor, anchor.y == 16 else { throw Failure.route }
+              if anchors.last != anchor.x { anchors.append(anchor.x) }
+            }
+            guard anchors == (east ? [20,21] : [21,20]) else { throw Failure.route }
+            print("Market streaming anchors \(anchors)")
+          }
+        }
+        if environment["MR_MARKET_PRESENTATION"] == "1" {
+          try MarketPresentation.run(renderer: renderer, layout: layout, output: export.directory)
+        }
         let samples = Array(timings[first...])
         timings.removeSubrange(first...)
         let distance = walk.scene.player.position.x-1157
