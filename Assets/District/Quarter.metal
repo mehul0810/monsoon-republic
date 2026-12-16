@@ -719,6 +719,7 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
     o.position=u.vp*float4(o.world,1);
     o.clip=dot(u.clipPlane,float4(o.world,1));
     o.light=u.light*float4(o.world,1);
+    if(finish==94 && dot(n,n)<1e-8) n=float3(0,1,0);
     o.normal=normalize((u.model*float4(n,0)).xyz);
     o.uv=a.uv.xy;
     o.color=float4((finish==23 || finish==24) ? a.p.xyz : (finish>=64 && finish<=68) ? a.tint.xyz : a.tint.xyz*u.color.xyz,1.);
@@ -1505,7 +1506,9 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                              texture2d<float> mineralMap [[texture(21)]],
                              constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
-    float3 n=normalize(i.normal),v=normalize(u.eye.xyz-i.world);
+    float3 normal=i.normal;
+    if(u.surface.z==94. && dot(normal,normal)<1e-8) normal=float3(0,1,0);
+    float3 n=normalize(normal),v=normalize(u.eye.xyz-i.world);
     float3 geometricNormal=n;
     // Obtain footprint before cutouts and surface-dependent control flow.
     float3 pixelX=dfdx(i.world), pixelY=dfdy(i.world);
@@ -1589,6 +1592,13 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     // it through the near water path after clipping the resident window.
     if(region && kind==28 && i.uv.x<0.) kind=30;
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
+    if(kind==94) {
+        // Packed linear pigment and roughness, with dampening on rough cloth.
+        float cloth=smoothstep(.63,.8,i.uv.x);
+        float wet=cloth*saturate(u.weather.z);
+        rough=clamp(i.uv.x-.14*wet,.13,.95);
+        base*=1.-.18*wet;
+    }
     float dielectricF0=.04;
     float eyeOpening=0.;
     float2 eyeOffset=0.;
@@ -2569,6 +2579,17 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rough=wall.a;
     }
 #endif
+    if(inShop && u.teaStudy.w>0. && abs(room.y)<.08 && n.y>.85
+       && all(i.world.xz>=u.teaTrackBounds.xy) && all(i.world.xz<=u.teaTrackBounds.zw)) {
+        for(uint j=0;j<min(8u,uint(u.teaStudy.w));++j) {
+            float4 m=j<4 ? u.teaTracksA[j] : u.teaTracksB[j-4];
+            float2 d=i.world.xz-m.xy, axis=float2(sin(m.z),-cos(m.z));
+            float2 sole=float2(dot(d,axis)/.123,dot(d,float2(-axis.y,axis.x))/.054);
+            float ink=(1.-smoothstep(.82,1.,length(sole)))*m.w;
+            base*=1.-.25*ink;
+            rough=mix(rough,.19,ink);
+        }
+    }
     bool terrain=kind==32 || kind==28 || kind==33;
     if(!terrain && dot(v,n)<0)n=-n;
     float3 r=reflect(-v,n);

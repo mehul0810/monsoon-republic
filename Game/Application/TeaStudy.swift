@@ -1,20 +1,27 @@
 import AegisCore
 import Foundation
+import MonsoonWorld
 import simd
 
 /// Opt in before launch. Both the native session and replay use the same simulation steps.
 struct TeaStudy {
   static let enabled = ProcessInfo.processInfo.environment["MR_TEA_REALISM"] == "1"
   static let capture = ProcessInfo.processInfo.environment["MR_TEA_BENCHMARK"] == "1"
-  private(set) var trail = SurfaceTransfer()
+  private var steps = SurfaceStep(seed: 73)
+  var trail: SurfaceTransfer { steps.trail }
+  private(set) var latest: SurfaceStep.Cue?
+  private var age: Float = 0
   private(set) var attention = DampedResponse3()
   private var previous: [Float?] = [nil, nil]
   private(set) var heat: Float = 0
 
   mutating func advance(_ dt: Float, weather: QuarterWeather, left: QuarterFootPlant?,
                         right: QuarterFootPlant?, player: SIMD2<Float>, resident: TeaResident,
-                        dispensing: Bool, present: Bool) {
-    trail.advance(seconds: dt)
+                        dispensing: Bool, present: Bool, landed: Bool = false, heading: Float = 0) {
+    guard steps.advance(seconds: dt) else { return }
+    age += dt
+    if age > 0.12 { latest = nil }
+    if landed { strike(player,heading,weather,.land,1) }
     heat = dispensing ? 1 : heat * exp(-dt / 18)
     for (leg, plant) in [left, right].enumerated() {
       defer { previous[leg] = plant?.gait.cycle }
@@ -23,8 +30,8 @@ struct TeaStudy {
       // local marks independent of camera motion and render frequency.
       let h = plant.root.heading
       let p = plant.root.position + SIMD2(cos(h),sin(h)) * (leg == 0 ? -0.096 : 0.096)
-      guard p.x > 5, p.x < 22, p.y > 0, p.y < 11 else { continue }
-      trail.touch(at: p, heading: h, wetness: p.x < 9.5 ? weather.wetness : 0)
+      let pace = min(2,max(0,plant.gait.pace))
+      if !landed { strike(p,h,weather,pace > 0.5 ? .run : .walk,0.45 + 0.22*pace) }
     }
     let d = player - resident.position
     let lateral = simd_dot(d, SIMD2(cos(resident.heading),sin(resident.heading)))
@@ -32,6 +39,24 @@ struct TeaStudy {
     let watching = present && forward > 0.15 && simd_length(d) < 3.2 && resident.seated < 0.05
     let turn = watching ? max(-0.48, min(0.48, atan2(lateral,forward))) : 0
     attention.advance(toward: [turn,0,0], angularFrequency: 12, seconds: dt)
+  }
+
+  private mutating func strike(_ p: SIMD2<Float>, _ heading: Float, _ weather: QuarterWeather,
+                               _ action: SurfaceStep.Action, _ force: Float) {
+    let floor: Bool
+    if p.x > 5, p.x < 22, p.y > 0, p.y < 11 {
+      floor = p.x >= 9.5
+    } else if RegionalAtlas.CoastMarket.showcase, abs(p.x-1172.5) < 12, abs(p.y-279) < 10 {
+      floor = RegionalAtlas.CoastMarket.floor(at:p) != nil
+    } else { return }
+    // Both interiors have mineral floors. Rain is a water film, not immersion.
+    let wet: Float = floor ? 0 : weather.wetness
+    if let cue = steps.contact(id:(steps.lastID ?? 0) &+ 1,grounded:true,at:p,heading:heading,
+                               material:.stone,wetness:wet,force:force,footwear:.hard,
+                               action:action,optionalVoice:action == .run) {
+      latest = cue
+      age = 0
+    }
   }
 
   func apply(to u: inout PlayUniform, player: SIMD2<Float>, resident: SIMD2<Float>, staffPresent: Bool) {

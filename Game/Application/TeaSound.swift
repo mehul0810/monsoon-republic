@@ -7,6 +7,7 @@ import simd
 struct TeaSound {
   private var rain = DirectSoundPath.Filter()
   private var tap = DirectSoundPath.Filter()
+  private var steps = StepVoice()
   private var seed: UInt32 = 73
   private var rumble: Float = 0
   private(set) var pcm = Data()
@@ -93,6 +94,7 @@ struct TeaSound {
       guard let reflected = room?.render(mix,enclosure:shelter) else { throw QuarterMotionQA.Failure.route }
       mix = reflected
     }
+    steps.mix(s.teaStudy.latest, listener:p, right:right, into:&mix)
     var samples = [Int16]()
     samples.reserveCapacity(frames*2)
     for i in 0..<frames {

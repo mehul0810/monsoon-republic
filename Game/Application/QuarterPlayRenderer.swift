@@ -299,6 +299,32 @@ final class QuarterPlayRenderer {
     let count: Int
   }
   private let regionalPeople: [WalkingMesh]
+  private var performerPack: VertexAnimationPack?
+  private var performer: [WalkingMesh] = []
+  var performerReady: Bool { !performer.isEmpty }
+
+  private static func uploadPerformer(_ pack: VertexAnimationPack, device: any MTLDevice) throws -> [WalkingMesh] {
+    func upload(_ bytes: Data) throws -> any MTLBuffer {
+      guard let buffer = bytes.withUnsafeBytes({ device.makeBuffer(bytes:$0.baseAddress!,length:$0.count) })
+      else { throw QuarterDrawError.allocation }
+      return buffer
+    }
+    return try pack.parts.map { part in
+      var vertices = [QuarterVertex]()
+      vertices.reserveCapacity(part.vertexCount)
+      for i in stride(from:0,to:part.surface.count,by:4) {
+        let c = part.surface
+        let color = V3(Float(c[i]),Float(c[i+1]),Float(c[i+2]))/255
+        // Both position and normal come from the packed pose stream.
+        vertices.append(QuarterVertex(.zero,[0,1,0],[Float(c[i+3])/255,0],color))
+      }
+      guard let vertex = device.makeBuffer(bytes:vertices,length:vertices.count*MemoryLayout<QuarterVertex>.stride)
+      else { throw QuarterDrawError.allocation }
+      let draw = PlayDraw(vertices:vertex,indices:try upload(part.indices),count:part.indices.count/2,
+                          color:[1,1,1],surface:[0.6,0,94,1])
+      return WalkingMesh(parts:[draw],poses:try upload(part.poses),count:part.vertexCount)
+    }
+  }
   private var bungalowNeighborOuterwear: [WalkingMesh] = []
   private let bungalowNeighborGreeting: [any MTLBuffer]
   private let elenaGreenDress: WalkingMesh?
@@ -807,6 +833,17 @@ final class QuarterPlayRenderer {
       return buffer
     }
     photoKavyaGreeting = preview ? try greetingSkin(playerName,count:poseCount,maximumVertices:playerLimit) : nil
+    if layout.footprint == RegionalAtlas.bounds, RegionalAtlas.CoastMarket.detailed,
+       let path = ProcessInfo.processInfo.environment["MR_MARKET_PERFORMER"], path.hasPrefix("/") {
+      do {
+        let pack = try VertexAnimationPack(file:URL(fileURLWithPath:path))
+        guard pack.clips == 2, pack.framesPerClip == 12 else { throw QuarterDrawError.invalidPose }
+        performerPack = pack
+        print("Market performer ready · \(pack.parts.count) parts")
+      } catch {
+        print("Market performer unavailable. Retaining the original cast.")
+      }
+    }
     let people = layout.footprint == RegionalAtlas.bounds ? RegionalResident.roster
       : KavyaBungalow.isLayout(layout) ? Array(RegionalResident.roster.prefix(3)) : []
     regionalPeople = try people.map { person in
@@ -1232,6 +1269,17 @@ final class QuarterPlayRenderer {
       return try upload(kit, sectorBoundsEnabled: Self.cullRegion)
     }
     try outcrop?.prepare(anchor: anchor, active: wanted)
+    // Stage the optional cast only with its market sector. Previously submitted
+    // frames retain their own buffers through ordinary or Metal 4 completion.
+    if let pack = performerPack {
+      let market = (SIMD2<Float>(1161,281.25)-RegionalAtlas.bounds.lower)/RegionalAtlas.sectorSize
+      if !wanted.contains(RegionalAtlas.Sector(Int(market.x),Int(market.y))) {
+        performer.removeAll()
+      } else if performer.isEmpty {
+        do { performer = try Self.uploadPerformer(pack,device:device) }
+        catch { print("Market upload declined. Retaining the original cast.") }
+      }
+    }
     activeSectors = staged
     regionalDraws = order.flatMap { staged.payload($0) ?? [] }
     boxes.removeAll(keepingCapacity:true)
@@ -2228,6 +2276,13 @@ final class QuarterPlayRenderer {
         let p = actor.pose.position
         let mesh = regionalPeople[actor.index]
         let model = translate([p.x,QuarterSession.floor(at:p),p.y])*rotate(.pi-actor.pose.heading,[0,1,0])
+        if actor.index == 1 && !performer.isEmpty {
+          for part in performer {
+            enc.setVertexBuffer(part.poses,offset:0,index:2)
+            draw(part.parts,model,part.count,walker:(actor.pose.pace,actor.pose.cycle))
+          }
+          continue
+        }
         enc.setVertexBuffer(mesh.poses,offset:0,index:2)
         draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,actor.pose.cycle))
       }

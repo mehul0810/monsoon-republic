@@ -1230,6 +1230,36 @@ enum QuarterMotionQA {
             }
             print("Regional overlap · 4 pairs matched both cameras · \((ProcessInfo.processInfo.systemUptime-start)*1000) ms including readback")
           }
+          if name == "market", environment["MR_PERFORMER_STUDY"] == "1" {
+            guard renderer.performerReady else { throw Failure.route }
+            var study = probe
+            for i in 0..<3 {
+              if i > 0 {
+                for _ in 0..<18 {
+                  study.regionalLife.market.step(Float(StreetSimulation.fixedStep), scene:study.scene)
+                }
+              }
+              guard let shopper = study.regionalLife.market.walkers.first(where: { $0.index == 1 })
+              else { throw Failure.route }
+              let p = shopper.pose.position
+              let center = V3(p.x,QuarterSession.floor(at:p)+0.86,p.y)
+              let camera = QuarterViewpoint(eye:center+[2.1,0.42,1.15],target:center)
+              try render(study,"market-performer-\(i)",recordTiming:false,observation:camera)
+              print("Performer sample",i,shopper.pose.pace,shopper.pose.cycle)
+            }
+          }
+          if name == "port", environment["MR_PERFORMER_STUDY"] == "1" {
+            let camera = QuarterViewpoint(eye:eye,target:target)
+            try render(probe,nil,timingOnly:true,recordTiming:false,observation:camera)
+            guard !renderer.performerReady else { throw Failure.route }
+            var back = probe
+            back.scene.player.position = [1161,283]
+            back.regionalLife.market.step(Float(StreetSimulation.fixedStep),scene:back.scene)
+            try render(back,nil,timingOnly:true,recordTiming:false,
+                       observation:QuarterViewpoint(eye:[1161,lane+1.65,283],target:[1176,lane+2,277]))
+            guard renderer.performerReady else { throw Failure.route }
+            print("Performer market exit and re-entry passed")
+          }
           try render(probe,"region-"+name,recordTiming:false,
                      observation:QuarterViewpoint(eye:eye,target:target))
         }

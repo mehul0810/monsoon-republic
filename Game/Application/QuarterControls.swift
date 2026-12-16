@@ -699,6 +699,7 @@ struct QuarterSession {
     for _ in 0..<steps {
       let dt = Float(StreetSimulation.fixedStep)
       let before = restartCount
+      let airborne = jumpHeight > 0
       tick(dt)
       if LivingStudy.enabled && before == restartCount {
         let inside = layout.interiors[DistrictLayout.bootstrapRoomIndex]?.bounds.contains(scene.controlledPose.position) == true
@@ -706,9 +707,11 @@ struct QuarterSession {
                     rain:weather.rain,dusk:dusk,inside:inside)
       }
       if TeaStudy.enabled && !KavyaBungalow.isLayout(layout) {
-        teaStudy.advance(dt, weather: weather, left: leftPlant, right: rightPlant,
+        let walking = !scene.driving && transfer == nil && jumpHeight == 0 && before == restartCount
+        teaStudy.advance(dt, weather: weather, left: walking ? leftPlant : nil, right: walking ? rightPlant : nil,
                          player: scene.player.position, resident: dev, dispensing: dispensing,
-                         present: devAtWork && !scene.driving)
+                         present: devAtWork && !scene.driving,
+                         landed: walking && airborne && landingRecovery > 0, heading: scene.player.heading)
       }
     }
   }

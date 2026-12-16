@@ -1544,3 +1544,56 @@ notifications and recovers on the ordinary renderer after a failure.
 Spatial scaling shares the GPU event chain when used with the scene
 backend. Standalone spatial scaling retains its serial path. Check native
 presentation separately from offscreen image correctness.
+
+### Local sampled market character and wet contact replay
+
+Use an authorized local cast scene with the original rig, packed pigment
+and roughness, and matching standing and walking actions. Keep the blend
+file, cooked output, logs and captures outside Git. Set BLENDER to the
+Blender executable, CAST_SCENE to the absolute source path and ACTOR to
+the object prefix. For the manual steps create an empty directory outside
+the checkout first and set OUTPUT to its absolute path.
+
+```sh
+"$BLENDER" --background --factory-startup --disable-autoexec "$CAST_SCENE" \
+  --python-exit-code 1 --python Scripts/bake-market-performer.py -- "$OUTPUT/actor.avp" "$ACTOR"
+MR_LANDSCAPE=1 MR_REGIONAL_VIEWS=1 MR_TEA_REALISM=1 MR_PERFORMER_STUDY=1 \
+  MR_MARKET_PERFORMER="$OUTPUT/actor.avp" \
+  .build/release/monsoon-republic --regional-survey --output-dir "$OUTPUT/survey"
+MR_TEA_REALISM=1 swift test -j 2 --filter 'SurfaceStepTests|TeaStudyTests'
+```
+
+Repeat the cook to a second filename and compare exact bytes. Inspect the
+three market-performer frames and require the exit and re-entry check to
+pass. Use MR_MARKET_PERFORMER and MR_LANDSCAPE with the regional game
+for ordinary playback. The character replaces one background appearance.
+The existing route controls motion, avoidance and stopping. The two clips
+use 12 samples each. The fitted outfit and shoes are game-authored.
+Skin detail is sampled per vertex. This path does not import the source
+renderer, live cloth, facial controls or full-resolution shading networks.
+
+The CPU cache remains loaded. Optional GPU parts are staged with the market
+sector and released on exit after in-flight references drain. Without the
+pack the original cast is used. For a negative control pass a truncated
+copy without MR_PERFORMER_STUDY and compare to the original cast. With
+MR_PERFORMER_STUDY the same missing character must fail verification.
+
+MR_TEA_REALISM enables synthesized footfalls and moisture transfer on the
+supported walking routes. The same contact ID links an audible cue and a
+deposited mark when moisture transfers to dry ground. The wet-walk test
+checks IDs and positions. A separate synthetic mix test compares signal
+energy by distance. Listen separately to assess mix quality.
+
+For a single local verification command after building release, run the
+following with OUTPUT set to a new, nonexistent path outside the checkout.
+
+```sh
+python3 Scripts/verify-market-performer.py "$CAST_SCENE" "$ACTOR" "$OUTPUT" --blender "$BLENDER"
+```
+
+The tool cooks twice, compares hashes, checks the original scene is
+unchanged and runs the release survey with three distinct images and
+a sector exit and return. Only a successful run writes verified.json.
+It records file digests for repeatability. It cannot assess artistic quality.
+To try the candidate locally, run the same release with MR_LANDSCAPE=1,
+MR_MARKET_PERFORMER="$OUTPUT/candidate.avp" and the --full-world argument.
