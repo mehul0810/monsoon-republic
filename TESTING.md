@@ -1491,6 +1491,37 @@ freeze the simulation, step the camera laterally with jitter and cut back on
 the last frame. Compare temporal-0 against temporal-8 and reconstruction-recovery
 against region-towers. This explicit study requires both scaler paths. It
 must fail when either is unavailable instead of reporting fallback as success.
-The temporal path is restricted to the survey. Moving people and vehicles
-need independent velocities before enabling it during ordinary play. The
-final command time omits the separate scene producer and Metal 4 work.
+
+### Regional rigid motion, detail and Metal 4 scene checks
+
+Add MR_VEHICLE_MOTION_STUDY=1 and MR_MIRROR_STUDY=1 to the survey above.
+Capture three fresh directories using these options.
+
+| Run | MR_REGION_CULLING | MR_METAL4_SCENE |
+| --- | --- | --- |
+| Full geometry control | gpu | 0 |
+| Scene backend comparison | gpu | 1 |
+| Distance selection | lod | 1 |
+
+Compare full geometry renders pixel by pixel, including quay-mirror
+(a forced full-frame wet road reflection). Require positive depth, main
+and mirror counts. Compare all Market state lines and review changes from
+the third run. Only complete thin metal fittings can drop beyond 125 m
+from the nearest point of the draw bounds. Check the reported coarse draws
+and vertices saved at the regional views checkpoint. These count submitted main-view
+draws across sampled frames, not unique geometry or time saved.
+
+Both vehicle resets must clear velocity and the two moving frames must
+show motion with a stationary camera. Check vehicle-motion-0 against
+vehicle-motion-3. For interactive regional landscape play use
+MR_DRIVE_TEMPORAL=1 without replay, recording or MR_METAL4_SPATIAL.
+This tests opaque hatchback parts and wheels while driving. Leaving the car,
+large camera changes and resizing clear history. Pedestrians, glass and
+other vehicles have no independent velocities here.
+
+MR_METAL4_SCENE=1 selects serial shadow and contact depth, reflected and
+main HDR rendering on supported systems. Compute, temporal scaling and
+output still use ordinary Metal. Survey times for this backend span encode
+through completion. Do not combine with adaptive resolution, stage profiling
+or MR_PROFILE_4K. The interactive path disables adaptive sampling for this
+experiment. Keep the default path for ordinary play pending displayed tests.

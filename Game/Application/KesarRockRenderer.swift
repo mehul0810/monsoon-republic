@@ -1,5 +1,6 @@
 import AegisAssets
 import AegisCore
+import AegisMetal
 import Foundation
 import Metal
 import MonsoonAssets
@@ -178,7 +179,7 @@ final class KesarRockRenderer {
     batches = next
   }
 
-  func draw(_ encoder: any MTLRenderCommandEncoder, uniforms: PlayUniform, depth: simd_float4x4?) {
+  func draw(_ encoder: SceneDrawEncoder, uniforms: PlayUniform, depth: simd_float4x4?) {
     guard !batches.isEmpty else { return }
     encoder.setRenderPipelineState(depth == nil ? colorPipeline : depthPipeline)
     if var depth { encoder.setVertexBytes(&depth, length: MemoryLayout<simd_float4x4>.stride, index: 1) }

@@ -158,6 +158,8 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   private var displayLink: CAMetalDisplayLink?
   private let slots: DispatchSemaphore
   private let resolution: RegionalResolution?
+  private var driveTemporal = false
+  private var driveHistory: RegionalReconstruction?
   private var requestMetal4 = false
   private var metal4: RegionalReconstruction?
   private let replayCommands = DispatchGroup()
@@ -170,9 +172,14 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       && layout.footprint == RegionalAtlas.bounds && replay == nil && output == nil
     let spatial4 = RegionalAtlas.landscape && layout.footprint == RegionalAtlas.bounds
       && replay == nil && output == nil && ProcessInfo.processInfo.environment["MR_METAL4_SPATIAL"] == "1"
+    let temporal = !spatial4 && RegionalAtlas.landscape && layout.footprint == RegionalAtlas.bounds
+      && replay == nil && output == nil && ProcessInfo.processInfo.environment["MR_DRIVE_TEMPORAL"] == "1"
+    driveTemporal = temporal
+    renderer.useMetal4Scene = RegionalAtlas.landscape && layout.footprint == RegionalAtlas.bounds
+      && replay == nil && output == nil && ProcessInfo.processInfo.environment["MR_METAL4_SCENE"] == "1"
     requestMetal4 = spatial4
-    resolution = adaptive && !spatial4 ? RegionalResolution(device:renderer.device) : nil
-    slots = DispatchSemaphore(value: adaptive || spatial4 ? 1 : 3)
+    resolution = adaptive && !spatial4 && !temporal && !renderer.useMetal4Scene ? RegionalResolution(device:renderer.device) : nil
+    slots = DispatchSemaphore(value: adaptive || spatial4 || temporal || renderer.useMetal4Scene ? 1 : 3)
     self.renderer = renderer
     self.replay = replay
     idrisStart = initialSession != nil
@@ -768,18 +775,40 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     }
     if requestMetal4, metal4?.width != drawable.texture.width || metal4?.height != drawable.texture.height {
       metal4 = try? RegionalReconstruction(device:renderer.device,width:drawable.texture.width,
-                                           height:drawable.texture.height,cameraOnly:false)
+                                           height:drawable.texture.height,useTemporal:false)
       if metal4 == nil {
         requestMetal4 = false
         print("Metal 4 spatial unavailable, retaining native rendering")
       }
     }
+    if driveTemporal && s.scene.driving {
+      if driveHistory?.width != drawable.texture.width || driveHistory?.height != drawable.texture.height {
+        driveHistory = try? RegionalReconstruction(device:renderer.device,width:drawable.texture.width,
+                                                  height:drawable.texture.height,useTemporal:true)
+        driveHistory?.vehicleMotion = true
+        if driveHistory == nil { driveTemporal = false }
+      }
+    } else { driveHistory = nil }
     let spatial = resolution?.select(drawable.texture)
-    do { try renderer.encode(s, into: drawable.texture, command: command, upscale: spatial, reconstruction: metal4, detail: resolution?.tier ?? .full, observation:view.homeKeys?.preview.flatMap { preview in
+    do { try renderer.encode(s, into: drawable.texture, command: command, upscale: spatial, reconstruction: driveHistory ?? metal4, detail: resolution?.tier ?? .full, observation:view.homeKeys?.preview.flatMap { preview in
       s.homeAppearanceView(preview,viewportWidth:Float(view.bounds.width),viewportHeight:Float(view.bounds.height),
                            panelWidth:267)
     }, accumulateTea: replay == nil && recordURL == nil) } catch {
       slots.signal()
+      if renderer.useMetal4Scene {
+        renderer.useMetal4Scene = false
+        driveHistory = nil
+        metal4 = nil
+        requestMetal4 = false
+        print("Metal 4 scene stopped, retrying next frame with ordinary draws · \(error)")
+        return
+      }
+      if driveHistory != nil {
+        driveTemporal = false
+        driveHistory = nil
+        print("Vehicle temporal failed, returning to native on a fresh frame · \(error)")
+        return
+      }
       if metal4 != nil {
         requestMetal4 = false
         metal4 = nil

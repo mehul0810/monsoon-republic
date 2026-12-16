@@ -728,6 +728,13 @@ enum QuarterMotionQA {
     var vertexTimings = [[Double]](repeating: [], count: passNames.count)
     var fragmentTimings = [[Double]](repeating: [], count: passNames.count)
     var expectedPassSamples = [Int](repeating: 0, count: passNames.count)
+    renderer.useMetal4Scene = regionalSurvey && environment["MR_METAL4_SCENE"] == "1"
+    // Separate queues finish before the output command starts. Its GPU timestamps
+    // alone cannot drive resolution or represent the complete scene.
+    if renderer.useMetal4Scene && (RegionalResolution.enabled || profileRenderPasses || environment["MR_PROFILE_4K"] == "1") {
+      throw Failure.route
+    }
+    let clockLabel = renderer.useMetal4Scene ? "encode through completion" : "GPU"
     func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true,
                 timingOnly: Bool = false, timingTarget: (any MTLTexture)? = nil, recordTiming: Bool = true,
                 observation: QuarterViewpoint? = nil, accumulate: Bool = false,
@@ -738,53 +745,62 @@ enum QuarterMotionQA {
         let keepSteering = steeringOnly && name?.hasPrefix("driver-steer-") == true
         if !keepGrip && !keepSteering { return }
       }
-      guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
-      let encodeStart = ProcessInfo.processInfo.systemUptime
-      let target = timingTarget ?? image
-      let selected = adaptive?.select(target) ?? spatial
-      guard !requireNative || selected == nil else { throw Failure.gpu }
-      let reflected = try renderer.encode(state, into: target, command: cmd, profiler: profiler, upscale: selected, reconstruction: reconstruction, detail: adaptive?.tier ?? .full,
-                                          fitTerrainFeet: fittedFeet, observation: observation, accumulateTea: accumulate)
-      let encodeMilliseconds = (ProcessInfo.processInfo.systemUptime - encodeStart) * 1000
-      if measureRegionalEncode { regionalEncodeTimes.append(encodeMilliseconds) }
-      cmd.commit()
-      cmd.waitUntilCompleted()
-      guard cmd.status == .completed else { throw Failure.gpu }
-      let ms = (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
-      if let adaptive {
-        adaptive.submitted(cmd)
-        print("Adaptive sample input=\(selected?.inputWidth ?? target.width)x\(selected?.inputHeight ?? target.height) output=\(target.width)x\(target.height) gpuMS=\(ms) detail=\(adaptive.tier)")
-      }
-      if recordTiming && ms > 0 && ms.isFinite { timings.append(ms) }
-      if name?.hasPrefix("turn-") == true {
-        turnEncodeTimes.append(encodeMilliseconds)
-        if ms > 0 && ms.isFinite { turnGPUTimes.append(ms) }
-      }
-      if let profiler {
-        let measured = try profiler.readCompletedCommand()
-        let indices = reflected ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 4, 5]
-        guard measured.count == indices.count else { throw Failure.gpu }
-        for (index, stage) in zip(indices, measured) {
-          expectedPassSamples[index] += 1
-          if let value = stage.vertexMilliseconds { vertexTimings[index].append(value) }
-          if let value = stage.fragmentMilliseconds { fragmentTimings[index].append(value) }
+      // A command-line survey has no display run loop draining temporary
+      // Metal objects. Release each frame after completion and readback.
+      try autoreleasepool {
+        guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
+        let encodeStart = ProcessInfo.processInfo.systemUptime
+        let target = timingTarget ?? image
+        let selected = adaptive?.select(target) ?? spatial
+        guard !requireNative || selected == nil else { throw Failure.gpu }
+        let reflected = try renderer.encode(state, into: target, command: cmd, profiler: profiler, upscale: selected, reconstruction: reconstruction, detail: adaptive?.tier ?? .full,
+                                            roadReflectionMode: name == "quay-mirror" ? .fullFrame : .bounded,
+                                            fitTerrainFeet: fittedFeet, observation: observation, accumulateTea: accumulate)
+        if name == "quay-mirror" && !reflected { throw Failure.gpu }
+        let encodeMilliseconds = (ProcessInfo.processInfo.systemUptime - encodeStart) * 1000
+        if measureRegionalEncode { regionalEncodeTimes.append(encodeMilliseconds) }
+        cmd.commit()
+        cmd.waitUntilCompleted()
+        guard cmd.status == .completed else { throw Failure.gpu }
+        if environment["MR_REGION_CULLING"] == "lod" { renderer.collectLODCounts() }
+        let ms = renderer.useMetal4Scene
+          ? (ProcessInfo.processInfo.systemUptime - encodeStart) * 1000
+          : (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
+        if let adaptive {
+          adaptive.submitted(cmd)
+          print("Adaptive sample input=\(selected?.inputWidth ?? target.width)x\(selected?.inputHeight ?? target.height) output=\(target.width)x\(target.height) gpuMS=\(ms) detail=\(adaptive.tier)")
         }
-      }
-      if let export, let name {
-        let width = target.width, height = target.height
-        var p = [UInt32](repeating: 0, count: width * height)
-        p.withUnsafeMutableBytes {
-          target.getBytes(
-            $0.baseAddress!, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height),
-            mipmapLevel: 0)
+        if recordTiming && ms > 0 && ms.isFinite { timings.append(ms) }
+        if name?.hasPrefix("turn-") == true {
+          turnEncodeTimes.append(encodeMilliseconds)
+          if ms > 0 && ms.isFinite { turnGPUTimes.append(ms) }
         }
-        var colors = Set<UInt32>()
-        for pixel in p {
-          colors.insert(pixel)
-          if colors.count > 64 { break }
+        if let profiler {
+          let measured = try profiler.readCompletedCommand()
+          let indices = reflected ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 4, 5]
+          guard measured.count == indices.count else { throw Failure.gpu }
+          for (index, stage) in zip(indices, measured) {
+            expectedPassSamples[index] += 1
+            if let value = stage.vertexMilliseconds { vertexTimings[index].append(value) }
+            if let value = stage.fragmentMilliseconds { fragmentTimings[index].append(value) }
+          }
         }
-        guard colors.count > 64 else { throw Failure.image }
-        try export.write(p, width: width, height: height, name: name + ".png")
+        if let export, let name {
+          let width = target.width, height = target.height
+          var p = [UInt32](repeating: 0, count: width * height)
+          p.withUnsafeMutableBytes {
+            target.getBytes(
+              $0.baseAddress!, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height),
+              mipmapLevel: 0)
+          }
+          var colors = Set<UInt32>()
+          for pixel in p {
+            colors.insert(pixel)
+            if colors.count > 64 { break }
+          }
+          guard colors.count > 64 else { throw Failure.image }
+          try export.write(p, width: width, height: height, name: name + ".png")
+        }
       }
     }
     if study == .varshaRoute {
@@ -1003,7 +1019,7 @@ enum QuarterMotionQA {
         let samples = Array(timings[start...])
         guard samples.count == 24, let stats = FrameStatistics(milliseconds: samples, budget: 1000/60)
         else { throw Failure.gpu }
-        print(String(format: "%@ · 3840×2160 · 24 warm GPU commands · p50 %.3f, p95 %.3f, max %.3f ms · Metal allocated %.1f MiB · %d palette joints",
+        print(String(format: "%@ · 3840×2160 · 24 warm \(clockLabel) commands · p50 %.3f, p95 %.3f, max %.3f ms · Metal allocated %.1f MiB · %d palette joints",
                      name, stats.medianMilliseconds, stats.p95Milliseconds, stats.maxMilliseconds,
                      Double(renderer.device.currentAllocatedSize) / 1_048_576, renderer.sampledSkeletalJointCount))
       }
@@ -1040,7 +1056,7 @@ enum QuarterMotionQA {
         for _ in 0..<24 { try render(state, nil, timingOnly: true, timingTarget: target, observation: view) }
         let samples = Array(timings[start...])
         guard samples.count == 24, let stats = FrameStatistics(milliseconds: samples, budget: 1000/60) else { throw Failure.gpu }
-        print(String(format: "%@ · 3840×2160 · 24 warm GPU commands · %d nearby household residents · p50 %.3f, p95 %.3f, max %.3f ms",
+        print(String(format: "%@ · 3840×2160 · 24 warm \(clockLabel) commands · %d nearby household residents · p50 %.3f, p95 %.3f, max %.3f ms",
                      name, state.householdLife.local.count, stats.medianMilliseconds, stats.p95Milliseconds, stats.maxMilliseconds))
       }
       if sangamShop {
@@ -1096,6 +1112,37 @@ enum QuarterMotionQA {
           if RegionalAtlas.CoastMarket.detailed && ["market","arcade","monsoon","shopfront","service"].contains(name) {
             probe.regionalLife.market.step(Float(StreetSimulation.fixedStep), scene:probe.scene)
           }
+          if environment["MR_VEHICLE_MOTION_STUDY"] == "1", name == "towers" {
+            let sequence = try RegionalReconstruction(device:renderer.device,width:image.width,
+                                                      height:image.height,useTemporal:true)
+            sequence.vehicleMotion = true
+            var drive = QuarterSession(layout)
+            let origin = SIMD2<Float>(2175,369)
+            drive.scene.player.position = origin + [-4,0]
+            let y = QuarterSession.floor(at:origin)
+            let camera = QuarterViewpoint(eye:[origin.x+8,y+2,origin.y],target:[origin.x,y+0.8,origin.y])
+            for i in 0...3 {
+              drive.scene.car = Pose(position:origin+[0,i == 3 ? 0 : Float(i)*0.25],heading:.pi)
+              sequence.reset = i == 0 || i == 3
+              try render(drive,"vehicle-motion-\(i)",recordTiming:false,observation:camera,reconstruction:sequence)
+              guard let pass = sequence.temporal, pass.lastReset == sequence.reset,
+                    let copy = renderer.queue.makeCommandBuffer(),
+                    let data = renderer.device.makeBuffer(length:pass.inputWidth*pass.inputHeight*4,options:.storageModeShared),
+                    let blit = copy.makeBlitCommandEncoder() else { throw Failure.gpu }
+              blit.copy(from:pass.motion,sourceSlice:0,sourceLevel:0,sourceOrigin:MTLOrigin(),
+                        sourceSize:MTLSize(width:pass.inputWidth,height:pass.inputHeight,depth:1),
+                        to:data,destinationOffset:0,destinationBytesPerRow:pass.inputWidth*4,
+                        destinationBytesPerImage:data.length)
+              blit.endEncoding()
+              copy.commit()
+              copy.waitUntilCompleted()
+              guard copy.status == .completed else { throw Failure.gpu }
+              let values = data.contents().assumingMemoryBound(to:Float16.self)
+              let moving = (0..<(data.length/4)).filter { abs(values[2*$0]) > 1 }.count
+              print("Rigid car motion · frame \(i) · \(moving) pixels over one input pixel")
+              guard sequence.reset ? moving == 0 : moving >= 32 else { throw Failure.gpu }
+            }
+          }
           if environment["MR_RECONSTRUCTION_STUDY"] == "1", name == "towers" {
             guard profiler == nil else { throw Failure.route }
             let w = image.width, h = image.height
@@ -1103,9 +1150,9 @@ enum QuarterMotionQA {
             let baseline = try HDRSpatialUpscalePass(device:renderer.device,inputWidth:w/2,inputHeight:h/2,
               outputWidth:w,outputHeight:h,maximumOutputBytes:64 << 20)
             try render(probe,"spatial-reference",recordTiming:false,observation:camera,spatial:baseline)
-            let bridge = try RegionalReconstruction(device:renderer.device,width:w,height:h,cameraOnly:false)
+            let bridge = try RegionalReconstruction(device:renderer.device,width:w,height:h,useTemporal:false)
             try render(probe,"spatial-metal4",recordTiming:false,observation:camera,reconstruction:bridge)
-            let sequence = try RegionalReconstruction(device:renderer.device,width:w,height:h,cameraOnly:true)
+            let sequence = try RegionalReconstruction(device:renderer.device,width:w,height:h,useTemporal:true)
             let samples: [SIMD2<Float>] = [[0,0],[-0.25,0.25],[0.25,-0.25],[0.125,0.375]]
             for i in 0...8 {
               let offset = V3(i == 8 ? 0 : Float(i)*0.16,0,0)
@@ -1146,6 +1193,15 @@ enum QuarterMotionQA {
                      observation:QuarterViewpoint(eye:eye,target:target))
         }
       }
+      if renderer.useMetal4Scene, environment["MR_REGIONAL_VIEWS"] == "1" {
+        print("Metal 4 regional depth passes · \(renderer.metal4DepthCount)")
+        print("Metal 4 regional HDR passes · \(renderer.metal4ColorCount) main · \(renderer.metal4MirrorCount) mirror")
+        guard renderer.metal4DepthCount >= 2, renderer.metal4ColorCount > 0 else { throw Failure.gpu }
+      }
+      if environment["MR_REGION_CULLING"] == "lod", environment["MR_REGIONAL_VIEWS"] == "1" {
+        print("Regional LOD · \(renderer.lodReducedDraws) coarse draws · \(renderer.lodSavedVertices) vertices avoided")
+        guard renderer.lodReducedDraws > 0, renderer.lodSavedVertices > 0 else { throw Failure.gpu }
+      }
       if environment["MR_REGION_CULLING"] == "gpu", environment["MR_REGIONAL_VIEWS"] == "1" {
         print("Regional GPU culling · \(renderer.indirectPasses) indirect passes")
         guard renderer.indirectPasses > 0 else { throw Failure.gpu }
@@ -1176,7 +1232,7 @@ enum QuarterMotionQA {
             throw Failure.route
           }
         }
-        print(String(format:"Market walk %.3f metres · 60 GPU samples · p50 %.3f p95 %.3f max %.3f ms",
+        print(String(format:"Market walk %.3f metres · 60 \(clockLabel) samples · p50 %.3f p95 %.3f max %.3f ms",
                      distance,gpu.medianMilliseconds,gpu.p95Milliseconds,gpu.maxMilliseconds))
       }
       if environment["MR_SHOP_ROUTE"] == "1" {
@@ -1264,7 +1320,7 @@ enum QuarterMotionQA {
         timings.removeSubrange(start...)
         guard travel >= 88, samples.count == 60,
               let gpu = FrameStatistics(milliseconds:samples,budget:1000/30) else { throw Failure.route }
-        print(String(format:"Street traversal %.2f m · 60 sampled frames · GPU median %.3f ms p95 %.3f ms",
+        print(String(format:"Street traversal %.2f m · 60 sampled frames · \(clockLabel) median %.3f ms p95 %.3f ms",
                      travel,gpu.medianMilliseconds,gpu.p95Milliseconds))
       }
       let passCapture: ((QuarterSession,Int) throws -> Void)? = capturePassMotion ? { state, frame in
@@ -1293,7 +1349,7 @@ enum QuarterMotionQA {
                   let cpu = FrameStatistics(milliseconds:regionalEncodeTimes,budget:1000/60) else {
               throw Failure.gpu
             }
-            print(String(format:"%@ · %d×%d · 24 warm commands · GPU p50 %.3f, p95 %.3f, max %.3f ms · encode p50 %.3f, p95 %.3f, max %.3f ms · %d sector geometry bytes",
+            print(String(format:"%@ · %d×%d · 24 warm commands · \(clockLabel) p50 %.3f, p95 %.3f, max %.3f ms · encode p50 %.3f, p95 %.3f, max %.3f ms · %d sector geometry bytes",
                          name,target.width,target.height,gpu.medianMilliseconds,gpu.p95Milliseconds,gpu.maxMilliseconds,
                          cpu.medianMilliseconds,cpu.p95Milliseconds,cpu.maxMilliseconds,renderer.regionalBudget.bytes))
             regionalEncodeTimes.removeAll(keepingCapacity:true)
@@ -1314,7 +1370,7 @@ enum QuarterMotionQA {
                 timings.removeSubrange(start...)
                 guard samples.count == 24,
                       let gpu = FrameStatistics(milliseconds:samples,budget:1000.0/30) else { throw Failure.gpu }
-                print(String(format:"%@ · MetalFX %d×%d → 3840×2160 · 24 warm commands · GPU p50 %.3f, p95 %.3f ms · %@",
+                print(String(format:"%@ · MetalFX %d×%d → 3840×2160 · 24 warm commands · \(clockLabel) p50 %.3f, p95 %.3f ms · %@",
                   name,inputWidth,pass.inputHeight,gpu.medianMilliseconds,gpu.p95Milliseconds,
                   gpu.p95Milliseconds <= 1000.0/30 ? "within GPU budget only" : "over 30 FPS GPU budget"))
               } catch HDRSpatialUpscalePass.Failure.unsupported {
@@ -1327,6 +1383,9 @@ enum QuarterMotionQA {
       }
       try RegionalSurvey.harbourArrival(layout) { state, name in
         try render(state,name)
+        if name == "quay-low-wet-dusk", environment["MR_MIRROR_STUDY"] == "1" {
+          try render(state, "quay-mirror", recordTiming: false)
+        }
         if name.hasPrefix("quay-sector-") { return }
         let start = timings.count
         for _ in 0..<24 { try render(state,nil,timingOnly:true) }
@@ -1335,7 +1394,7 @@ enum QuarterMotionQA {
         guard warm.count == 24, let stats = FrameStatistics(milliseconds:warm,budget:1000/60) else {
           throw Failure.gpu
         }
-        print(String(format:"%@ · 24 warm GPU commands · p50 %.3f, p95 %.3f, max %.3f ms · %d sector geometry bytes",
+        print(String(format:"%@ · 24 warm \(clockLabel) commands · p50 %.3f, p95 %.3f, max %.3f ms · %d sector geometry bytes",
                      name,stats.medianMilliseconds,stats.p95Milliseconds,stats.maxMilliseconds,renderer.regionalBudget.bytes))
       }
       for vehicle: ParkedVehicle in [.ambulance, .freight] {
@@ -1344,8 +1403,12 @@ enum QuarterMotionQA {
       try RegionalSurvey.parcelPickup(layout) { try render($0, $1, recordTiming: false) }
       try RegionalSurvey.stationBus(layout) { try render($0, $1, recordTiming: false) }
       try RegionalSurvey.meetResidents(layout) { try render($0,$1) }
+      if renderer.useMetal4Scene {
+        print("Metal 4 survey totals · \(renderer.metal4DepthCount) depth · \(renderer.metal4ColorCount) main · \(renderer.metal4MirrorCount) mirror")
+        if environment["MR_MIRROR_STUDY"] == "1" && renderer.metal4MirrorCount == 0 { throw Failure.gpu }
+      }
       if let stats=FrameStatistics(milliseconds:timings,budget:1000/60) {
-        print(String(format:"Regional captures · %d×%d · %d completed GPU samples · p50 %.3f, p95 %.3f, max %.3f ms · Metal allocated %.1f MiB",
+        print(String(format:"Regional captures · %d×%d · %d completed \(clockLabel) samples · p50 %.3f, p95 %.3f, max %.3f ms · Metal allocated %.1f MiB",
           width,height,stats.count,stats.medianMilliseconds,stats.p95Milliseconds,stats.maxMilliseconds,
           Double(renderer.device.currentAllocatedSize)/1048576))
       }
