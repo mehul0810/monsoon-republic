@@ -731,7 +731,7 @@ enum QuarterMotionQA {
     func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true,
                 timingOnly: Bool = false, timingTarget: (any MTLTexture)? = nil, recordTiming: Bool = true,
                 observation: QuarterViewpoint? = nil, accumulate: Bool = false,
-                spatial: HDRSpatialUpscalePass? = nil, adaptive: RegionalResolution? = nil, requireNative: Bool = false) throws {
+                spatial: HDRSpatialUpscalePass? = nil, adaptive: RegionalResolution? = nil, reconstruction: RegionalReconstruction? = nil, requireNative: Bool = false) throws {
       guard export == nil || name != nil || timingOnly else { return }
       if gripOnly || steeringOnly {
         let keepGrip = gripOnly && name?.hasPrefix("driver-grip-") == true
@@ -743,7 +743,7 @@ enum QuarterMotionQA {
       let target = timingTarget ?? image
       let selected = adaptive?.select(target) ?? spatial
       guard !requireNative || selected == nil else { throw Failure.gpu }
-      let reflected = try renderer.encode(state, into: target, command: cmd, profiler: profiler, upscale: selected,
+      let reflected = try renderer.encode(state, into: target, command: cmd, profiler: profiler, upscale: selected, reconstruction: reconstruction, detail: adaptive?.tier ?? .full,
                                           fitTerrainFeet: fittedFeet, observation: observation, accumulateTea: accumulate)
       let encodeMilliseconds = (ProcessInfo.processInfo.systemUptime - encodeStart) * 1000
       if measureRegionalEncode { regionalEncodeTimes.append(encodeMilliseconds) }
@@ -753,7 +753,7 @@ enum QuarterMotionQA {
       let ms = (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
       if let adaptive {
         adaptive.submitted(cmd)
-        print("Adaptive sample input=\(selected?.inputWidth ?? target.width)x\(selected?.inputHeight ?? target.height) output=\(target.width)x\(target.height) gpuMS=\(ms)")
+        print("Adaptive sample input=\(selected?.inputWidth ?? target.width)x\(selected?.inputHeight ?? target.height) output=\(target.width)x\(target.height) gpuMS=\(ms) detail=\(adaptive.tier)")
       }
       if recordTiming && ms > 0 && ms.isFinite { timings.append(ms) }
       if name?.hasPrefix("turn-") == true {
@@ -1096,14 +1096,42 @@ enum QuarterMotionQA {
           if RegionalAtlas.CoastMarket.detailed && ["market","arcade","monsoon","shopfront","service"].contains(name) {
             probe.regionalLife.market.step(Float(StreetSimulation.fixedStep), scene:probe.scene)
           }
+          if environment["MR_RECONSTRUCTION_STUDY"] == "1", name == "towers" {
+            guard profiler == nil else { throw Failure.route }
+            let w = image.width, h = image.height
+            let camera = QuarterViewpoint(eye:eye,target:target)
+            let baseline = try HDRSpatialUpscalePass(device:renderer.device,inputWidth:w/2,inputHeight:h/2,
+              outputWidth:w,outputHeight:h,maximumOutputBytes:64 << 20)
+            try render(probe,"spatial-reference",recordTiming:false,observation:camera,spatial:baseline)
+            let bridge = try RegionalReconstruction(device:renderer.device,width:w,height:h,cameraOnly:false)
+            try render(probe,"spatial-metal4",recordTiming:false,observation:camera,reconstruction:bridge)
+            let sequence = try RegionalReconstruction(device:renderer.device,width:w,height:h,cameraOnly:true)
+            let samples: [SIMD2<Float>] = [[0,0],[-0.25,0.25],[0.25,-0.25],[0.125,0.375]]
+            for i in 0...8 {
+              let offset = V3(i == 8 ? 0 : Float(i)*0.16,0,0)
+              sequence.jitter = samples[i % samples.count]
+              sequence.reset = i == 0 || i == 8
+              try render(probe,"temporal-\(i)",recordTiming:false,
+                observation:QuarterViewpoint(eye:eye+offset,target:target+offset),reconstruction:sequence)
+              guard sequence.temporal?.lastReset == sequence.reset else { throw Failure.gpu }
+            }
+            // Reject mismatched targets before encoding. Native recovery uses a fresh command.
+            guard let invalid = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
+            do {
+              try renderer.encode(probe,into:fullResolution,command:invalid,reconstruction:sequence,observation:camera)
+              throw Failure.gpu
+            } catch QuarterDrawError.command {}
+            try render(probe,"reconstruction-recovery",recordTiming:false,observation:camera)
+            print("Regional reconstruction · Metal 4 spatial and nine temporal frames · reset and rejection passed")
+          }
           if RegionalResolution.enabled && RegionalAtlas.landscape && name == "towers" {
             let adaptive = RegionalResolution(device:renderer.device)
             let camera = QuarterViewpoint(eye:eye,target:target)
             full.storageMode = .shared
             guard let audit = renderer.device.makeTexture(descriptor:full) else { throw Failure.gpu }
             full.storageMode = .private
-            for index in 0..<14 {
-              let label = [0:"adaptive-start", 6:"adaptive-middle", 13:"adaptive-end"][index]
+            for index in 0..<22 {
+              let label = [0:"adaptive-start", 6:"adaptive-middle", 10:"adaptive-floor", 13:"adaptive-middle-detail", 21:"adaptive-end"][index]
               try render(probe,label,timingOnly:true,timingTarget:audit,recordTiming:false,
                          observation:camera,adaptive:adaptive)
             }
@@ -1117,6 +1145,10 @@ enum QuarterMotionQA {
           try render(probe,"region-"+name,recordTiming:false,
                      observation:QuarterViewpoint(eye:eye,target:target))
         }
+      }
+      if environment["MR_REGION_CULLING"] == "gpu", environment["MR_REGIONAL_VIEWS"] == "1" {
+        print("Regional GPU culling · \(renderer.indirectPasses) indirect passes")
+        guard renderer.indirectPasses > 0 else { throw Failure.gpu }
       }
       if environment["MR_MARKET_WALK"] == "1" {
         // Measure controller-driven movement separately from the regional samples.

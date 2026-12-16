@@ -158,6 +158,8 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   private var displayLink: CAMetalDisplayLink?
   private let slots: DispatchSemaphore
   private let resolution: RegionalResolution?
+  private var requestMetal4 = false
+  private var metal4: RegionalReconstruction?
   private let replayCommands = DispatchGroup()
   private let replayCommandFailed = OSAllocatedUnfairLock(initialState: false)
   private var replaySubmitted = 0
@@ -166,8 +168,11 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
        replay: QuarterPresentationReplay?, initialSession: QuarterSession?) {
     let adaptive = RegionalResolution.enabled && RegionalAtlas.landscape
       && layout.footprint == RegionalAtlas.bounds && replay == nil && output == nil
-    resolution = adaptive ? RegionalResolution(device:renderer.device) : nil
-    slots = DispatchSemaphore(value: adaptive ? 1 : 3)
+    let spatial4 = RegionalAtlas.landscape && layout.footprint == RegionalAtlas.bounds
+      && replay == nil && output == nil && ProcessInfo.processInfo.environment["MR_METAL4_SPATIAL"] == "1"
+    requestMetal4 = spatial4
+    resolution = adaptive && !spatial4 ? RegionalResolution(device:renderer.device) : nil
+    slots = DispatchSemaphore(value: adaptive || spatial4 ? 1 : 3)
     self.renderer = renderer
     self.replay = replay
     idrisStart = initialSession != nil
@@ -761,12 +766,26 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       }
       failReplay("drawable size changed from 3840 × 2160 to \(drawable.texture.width) × \(drawable.texture.height) after \(replaySubmitted) submissions")
     }
+    if requestMetal4, metal4?.width != drawable.texture.width || metal4?.height != drawable.texture.height {
+      metal4 = try? RegionalReconstruction(device:renderer.device,width:drawable.texture.width,
+                                           height:drawable.texture.height,cameraOnly:false)
+      if metal4 == nil {
+        requestMetal4 = false
+        print("Metal 4 spatial unavailable, retaining native rendering")
+      }
+    }
     let spatial = resolution?.select(drawable.texture)
-    do { try renderer.encode(s, into: drawable.texture, command: command, upscale: spatial, observation:view.homeKeys?.preview.flatMap { preview in
+    do { try renderer.encode(s, into: drawable.texture, command: command, upscale: spatial, reconstruction: metal4, detail: resolution?.tier ?? .full, observation:view.homeKeys?.preview.flatMap { preview in
       s.homeAppearanceView(preview,viewportWidth:Float(view.bounds.width),viewportHeight:Float(view.bounds.height),
                            panelWidth:267)
     }, accumulateTea: replay == nil && recordURL == nil) } catch {
       slots.signal()
+      if metal4 != nil {
+        requestMetal4 = false
+        metal4 = nil
+        print("Metal 4 spatial stopped, returning to native on a fresh frame · \(error)")
+        return
+      }
       if spatial != nil {
         resolution?.abandon()
         return

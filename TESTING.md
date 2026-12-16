@@ -1433,9 +1433,64 @@ Spatial frames skip native temporal accumulation. A failed scaler is disabled
 until resize. This does not select a Metal 4 backend or guarantee a frame rate.
 
 Add MR_ADAPTIVE_RENDERING=1 to the landscape regional survey with
-MR_REGIONAL_VIEWS=1. Inspect the 14 tower samples and corresponding start,
+MR_REGIONAL_VIEWS=1. Inspect the 22 tower samples and corresponding start,
 middle and end captures. The injected rejection must restore native 3840×2160
 on the next frame and remain native when resized. Compare adaptive-restored.png
 with adaptive-start.png and adaptive-recovery.png with region-towers.png.
 These are serial offscreen measurements on a shared target, separate from
 the private-target performance run and physical presentation.
+
+
+### Regional detail and visibility experiments
+
+Keep the landscape and adaptive flags above for both survey runs. Set
+MR_REGION_CULLING=1 for one run and 0 for the other. Use separate empty
+output directories. Compare all regular PNGs and all 60 Market state lines.
+The static sector CPU test uses separate camera, mirror and depth transforms.
+It does not perform GPU occlusion queries.
+
+The tower survey logs 22 adaptive samples plus rejection and resize.
+Under continuous overload, check for 4 native samples, 4 at three quarters
+and the rest at half size. Within half size expect full, balanced and
+constrained detail after each four misses. A different device may remain
+native. Serious thermal or memory pressure can lower detail immediately.
+Low power mode prevents recovery. The constrained path retains shadow
+mapping and storefront bounce while reducing shadow taps, omitting screen
+contact and reducing planar reflection size. It also simplifies distant
+terrain and thins decorative crowns. Compare adaptive-floor.png with
+adaptive-end.png at matching internal sizes. Inspect the logged tiers first.
+
+The current game has no qualified alternate backend receipts. Device support
+alone cannot switch the command queue or enable temporal reconstruction.
+
+### Regional GPU draws and reconstruction
+
+The standard launch is unchanged. From a release build run
+`MR_LANDSCAPE=1 MR_REGION_CULLING=gpu MR_METAL4_SPATIAL=1 .build/release/monsoon-republic --full-world`
+to evaluate static GPU frustum draws and serial half-size HDR input on the
+Metal 4 spatial path. The scene and output still use the ordinary queue.
+This diagnostic takes precedence over adaptive resolution, uses one frame
+in flight and excludes recording and presentation replay. Unsupported
+extents or unavailable setup keep native output. Encoding failure retires
+the experiment and resumes native rendering on the next frame. A resize
+to an unsupported extent requires a relaunch to try the experiment again.
+
+For repeatable offscreen checks, use separate empty output folders.
+
+```sh
+output=$(mktemp -d)
+MR_LANDSCAPE=1 MR_REGIONAL_VIEWS=1 MR_SURFACE_AUDIT=1 MR_SILK_VIEWS=1 \
+  MR_MARKET_WALK=1 MR_SHOP_ROUTE=1 MR_REGION_CULLING=gpu MR_RECONSTRUCTION_STUDY=1 \
+  .build/release/monsoon-republic --regional-survey --output-dir "$output/gpu"
+```
+
+Repeat with MR_REGION_CULLING=0 and 1 to compare direct and CPU visibility.
+Check the GPU pass count, regular view images and 60 Market state samples.
+Compare spatial-metal4 against spatial-reference. The nine temporal frames
+freeze the simulation, step the camera laterally with jitter and cut back on
+the last frame. Compare temporal-0 against temporal-8 and reconstruction-recovery
+against region-towers. This explicit study requires both scaler paths. It
+must fail when either is unavailable instead of reporting fallback as success.
+The temporal path is restricted to the survey. Moving people and vehicles
+need independent velocities before enabling it during ordinary play. The
+final command time omits the separate scene producer and Metal 4 work.

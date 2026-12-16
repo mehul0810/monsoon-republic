@@ -1,8 +1,8 @@
 import AegisCore
 import AegisMetal
+import AegisPlatform
 import Foundation
 import Metal
-import MetalFX
 
 /// Called only on the serial survey or after the previous window submission completes.
 final class RegionalResolution {
@@ -11,18 +11,36 @@ final class RegionalResolution {
   private var previous: (any MTLCommandBuffer)?
   private var pass: HDRSpatialUpscalePass?
   private let supported: Bool
+  private var extent = SIMD2<Int>.zero
+  private var detail = AdaptiveDetail()
+  var tier: AdaptiveDetail.Tier { detail.tier }
+  private var rejected = false
 
   init(device: any MTLDevice) {
-    supported = MTLFXSpatialScalerDescriptor.supportsDevice(device)
-    print("Regional adaptive rendering · spatial support \(supported) · starting native")
+    // No portable qualification receipt is bundled. Only the opt-in serial
+    // spatial experiment can respond to overload on the baseline queue.
+    let environment = NativeHardwareReport.graphicsEnvironment(
+      device:device,engineRevision:"f2762d85078668a42a6aae61412beb65fb0eeb76",workloadID:"regional-play")
+    let selection = GraphicsRoute.select(environment:environment,available:[.spatial])
+    supported = GraphicsRoute.spatial.supported(in:environment)
+    let family = environment.deviceSupport["metal4.family"] == .supported
+    let temporal = GraphicsRoute.temporal.supported(in:environment)
+    print("Regional startup · \(selection.route.rawValue) · Metal 4 family \(family), queue untested")
+    print("Regional MetalFX · spatial \(supported) · temporal \(temporal), motion inputs unavailable")
   }
 
   func submitted(_ command: any MTLCommandBuffer) { previous = command }
 
-  func abandon() {
+  func abandon(underPressure: Bool = false) {
     pass = nil
     previous = nil
     feedback.rejectScaler()
+    rejected = true
+    detail = AdaptiveDetail()
+    if underPressure {
+      detail.observe(gpuMS:nil,budgetMS:feedback.budgetMilliseconds,atResolutionFloor:true,
+                     underPressure:true,allowRecovery:false)
+    }
     print("Regional adaptive rendering · scaler rejected, native until resize")
   }
 
@@ -38,10 +56,28 @@ final class RegionalResolution {
       }
     }
     previous = nil
+    if extent != SIMD2(w,h) {
+      extent = SIMD2(w,h)
+      ms = nil
+      rejected = false
+      detail = AdaptiveDetail()
+      pass = nil
+    }
     let info = ProcessInfo.processInfo
     let increase = !info.isLowPowerModeEnabled && info.thermalState == .nominal
+    let limit = device.recommendedMaxWorkingSetSize
+    let used = UInt64(device.currentAllocatedSize)
+    let tight = limit > 0 && used >= limit - limit / 10
+    let severe = info.thermalState == .serious || info.thermalState == .critical
+    let scalable = supported && !rejected && w.isMultiple(of:2) && h.isMultiple(of:2)
+      && w <= 4096 && h <= 4096 && w * h <= 8_388_608
+    if !rejected || severe || tight || tier != .full {
+      detail.observe(gpuMS:ms,budgetMS:feedback.budgetMilliseconds,
+                     atResolutionFloor:!scalable || pass?.inputWidth == w / 2,
+                     underPressure:severe || tight,allowRecovery:increase)
+    }
     guard let input = feedback.input(width:w, height:h, spatialAvailable:supported,
-                                    previousGPUTimeMS:ms, allowIncrease:increase) else {
+                                    previousGPUTimeMS:ms, allowIncrease:increase && tier == .full) else {
       if pass != nil { print("Regional adaptive rendering · native \(w)x\(h)") }
       pass = nil
       return nil
@@ -50,10 +86,8 @@ final class RegionalResolution {
     pass = nil
     // Leave room for HDR output, smaller scene targets and transient work.
     // This is a headroom check, not an upper bound on driver allocations.
-    let limit = device.recommendedMaxWorkingSetSize
-    let used = UInt64(device.currentAllocatedSize)
     guard used < limit, limit - used >= UInt64(w * h * 32) else {
-      abandon()
+      abandon(underPressure:true)
       return nil
     }
     do {
@@ -62,7 +96,7 @@ final class RegionalResolution {
       print("Regional adaptive rendering · MetalFX spatial \(input.x)x\(input.y) to \(w)x\(h)")
     } catch {
       print("Regional scaler creation failed · \(error)")
-      abandon()
+      abandon(underPressure:severe || tight)
     }
     return pass
   }

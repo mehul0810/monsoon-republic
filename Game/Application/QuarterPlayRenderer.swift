@@ -55,7 +55,7 @@ struct PlayUniform {
   var shopFloors = V4.zero
   var timber = V4.zero, timberLayer = V4.zero, timberDetail = V4.zero
   var stone = V4.zero, stoneLayer = V4.zero, stoneDetail = V4.zero
-  var living = V4.zero, trafficA = V4.zero, trafficB = V4.zero
+  var living = V4.zero, trafficA = V4.zero, trafficB = V4.zero, quality = V4.zero
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -104,6 +104,8 @@ struct PlayerJointUniform {
   }
 }
 private struct PlayDraw {
+  var clipBounds: StaticClipBounds?
+  var indirectIndex: Int?
   var refinement = V4.zero
   let vertices: any MTLBuffer
   var indices: (any MTLBuffer)?
@@ -404,6 +406,9 @@ final class QuarterPlayRenderer {
   private var activeSectors = RegionalGroundWindow<[PlayDraw]>()
   private var sectorAnchor: SIMD2<Int>?
   private var regionalDraws: [PlayDraw] = []
+  private var boxes = [StaticDrawCullingPass.Box]()
+  private lazy var gpuCulling = Self.gpuRegion ? try? StaticDrawCullingPass(device:device) : nil
+  private(set) var indirectPasses = 0
   private var landmarkCasters: [PlayDraw] = []
   private var ridgeDraws: [PlayDraw] = []
   var regionalBudget: (sectors: Int, bytes: Int, rocks: Int, rockTextureBytes: Int) {
@@ -1115,7 +1120,29 @@ final class QuarterPlayRenderer {
     bungalowPhotoTexture = texture
   }
 
-  private func upload(_ kit: QuarterStreetscape) throws -> [PlayDraw] {
+  private static let gpuRegion = RegionalAtlas.landscape
+    && ProcessInfo.processInfo.environment["MR_REGION_CULLING"] == "gpu"
+  private static let cullRegion = gpuRegion || RegionalAtlas.landscape
+    && ProcessInfo.processInfo.environment["MR_REGION_CULLING"] == "1"
+
+  // Only static world-space sector batches. Use the actual vertex extent since
+  // road joins and buildings can extend beyond their owning sector.
+  private func sectorBounds(_ vertices: [QuarterVertex], _ finish: QuarterStreetscape.Finish) -> StaticClipBounds? {
+    switch finish {
+    case .districtLeaf, .tea, .stream, .tapLever: return nil
+    default: break
+    }
+    var low = V3(repeating: .infinity), high = -low
+    for vertex in vertices {
+      let point = V3(vertex.p.x, vertex.p.y, vertex.p.z)
+      guard point.x.isFinite, point.y.isFinite, point.z.isFinite else { return nil }
+      low = simd_min(low, point)
+      high = simd_max(high, point)
+    }
+    return StaticClipBounds(minimum:low, maximum:high)
+  }
+
+  private func upload(_ kit: QuarterStreetscape, sectorBoundsEnabled: Bool = false) throws -> [PlayDraw] {
     var result: [PlayDraw] = []
     for finish in QuarterStreetscape.Finish.allCases {
       guard let verts = kit.batches[finish], !verts.isEmpty else { continue }
@@ -1127,6 +1154,7 @@ final class QuarterPlayRenderer {
       let metal: Float = finish == .metal ? 0.67 : 0
       result.append(
         PlayDraw(
+          clipBounds: sectorBoundsEnabled ? sectorBounds(verts, finish) : nil,
           vertices: vb, count: verts.count, color: [1, 1, 1],
           surface: [
             rough, metal, Float(finish.rawValue),
@@ -1168,26 +1196,37 @@ final class QuarterPlayRenderer {
       let vertices = kit.batches.values.reduce(0) { $0 + $1.count }
       guard vertices <= RegionalGroundWindow<[PlayDraw]>.sectorBytes / MemoryLayout<QuarterVertex>.stride
       else { throw QuarterDrawError.allocation }
-      return try upload(kit)
+      return try upload(kit, sectorBoundsEnabled: Self.cullRegion)
     }
     try outcrop?.prepare(anchor: anchor, active: wanted)
     activeSectors = staged
     regionalDraws = order.flatMap { staged.payload($0) ?? [] }
+    boxes.removeAll(keepingCapacity:true)
+    if Self.gpuRegion, regionalDraws.count <= StaticDrawCullingPass.maximumCount {
+      for index in regionalDraws.indices {
+        let item = regionalDraws[index]
+        guard item.indices == nil, let bounds = item.clipBounds,
+              let box = StaticDrawCullingPass.Box(minimum:bounds.minimum, maximum:bounds.maximum,
+                                                  vertexCount:item.count) else { continue }
+        regionalDraws[index].indirectIndex = boxes.count
+        boxes.append(box)
+      }
+    }
     sectorAnchor = anchor
   }
 
-  private func targets(width: Int, height: Int, usage: MTLTextureUsage, cached: Targets?) throws
+  private func targets(width: Int, height: Int, usage: MTLTextureUsage, depthUsage: MTLTextureUsage = .renderTarget, cached: Targets?) throws
     -> Targets
   {
     if let cached, cached.hdr.width == width, cached.hdr.height == height,
-       cached.hdr.usage.contains(usage) { return cached }
+       cached.hdr.usage.contains(usage), cached.depth.usage.contains(depthUsage) { return cached }
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(
       pixelFormat: ToneMapPass.sceneFormat, width: width, height: height, mipmapped: false)
     descriptor.storageMode = .private
     descriptor.usage = usage
     guard let hdr = device.makeTexture(descriptor: descriptor) else { throw QuarterDrawError.allocation }
     descriptor.pixelFormat = .depth32Float
-    descriptor.usage = .renderTarget
+    descriptor.usage = depthUsage
     guard let depth = device.makeTexture(descriptor: descriptor) else { throw QuarterDrawError.allocation }
     return Targets(hdr: hdr, depth: depth)
   }
@@ -1245,23 +1284,36 @@ final class QuarterPlayRenderer {
 
   /// Returns whether this command includes a mirrored road capture before the main scene.
   @discardableResult func encode(
-    _ s: QuarterSession, into output: any MTLTexture, command: any MTLCommandBuffer,
+    _ s: QuarterSession, into output: any MTLTexture, command finalCommand: any MTLCommandBuffer,
     profiler: SerialRenderPassProfiler? = nil, upscale: HDRSpatialUpscalePass? = nil,
-    roadReflectionMode: RoadReflectionMode = .bounded, contactEnabled: Bool = true,
+    reconstruction: RegionalReconstruction? = nil, detail: AdaptiveDetail.Tier = .full, roadReflectionMode: RoadReflectionMode = .bounded, contactEnabled: Bool = true,
     fitTerrainFeet: Bool = true, observation: QuarterViewpoint? = nil, applyHomeFace: Bool = true,
     hidePlayer: Bool = false, accumulateTea: Bool = false
   ) throws -> Bool {
-    let w = upscale?.inputWidth ?? output.width
-    let h = upscale?.inputHeight ?? output.height
+    let command: any MTLCommandBuffer
+    if let reconstruction {
+      guard upscale == nil, profiler == nil, output.width == reconstruction.width,
+            output.height == reconstruction.height, finalCommand.status == .notEnqueued,
+            finalCommand.commandQueue === queue else { throw QuarterDrawError.command }
+    }
+    if reconstruction?.metal4 != nil {
+      guard let producer = queue.makeCommandBuffer() else { throw QuarterDrawError.command }
+      command = producer
+    } else { command = finalCommand }
+    let w = upscale?.inputWidth ?? (reconstruction == nil ? output.width : output.width/2)
+    let h = upscale?.inputHeight ?? (reconstruction == nil ? output.height : output.height/2)
     guard (1...8192).contains(w), (1...8192).contains(h) else { throw QuarterDrawError.allocation }
     if let upscale {
       guard upscale.outputWidth == output.width, upscale.outputHeight == output.height
       else { throw QuarterDrawError.allocation }
     }
-    let inputUsage: MTLTextureUsage = [.renderTarget, .shaderRead, upscale?.requiredInputUsage ?? []]
+    let inputUsage: MTLTextureUsage = [.renderTarget, .shaderRead, upscale?.requiredInputUsage ?? reconstruction?.inputUsage ?? []]
     let main = try targets(width: w, height: h, usage: inputUsage,
-                           cached: upscale == nil ? nativeTargets : spatialTargets)
-    if upscale == nil { nativeTargets = main } else { spatialTargets = main }
+                           depthUsage:[.renderTarget,reconstruction?.temporal?.requiredDepthUsage ?? []],
+                           cached: reconstruction == nil ? (upscale == nil ? nativeTargets : spatialTargets) : nil)
+    if reconstruction == nil {
+      if upscale == nil { nativeTargets = main } else { spatialTargets = main }
+    }
     try prepareRegion(near: s.scene.controlledPose.position)
     try prepareRooms(near:s.scene.controlledPose.position)
     // Frame-local immutable buffer: Metal retains it for the command's lifetime,
@@ -1385,6 +1437,7 @@ final class QuarterPlayRenderer {
     let target = view.target
     let eye = view.eye
     var u = PlayUniform()
+    u.quality.x = Float(detail.rawValue)
     if RegionalAtlas.rebuilt, let anchor = sectorAnchor {
       let lo = RegionalAtlas.Sector(anchor.x-2,anchor.y-2).lower
       let hi = RegionalAtlas.Sector(anchor.x+3,anchor.y+3).lower
@@ -1464,7 +1517,14 @@ final class QuarterPlayRenderer {
     u.vp = projection * look(eye, target)
     let marketHistory = u.shopFloors.z > 0 && simd_distance_squared(eye,[1172,0,279]) < 80*80
       && (observation == nil || accumulateTea)
-    let history = upscale == nil && !hidePlayer && ((accumulateTea && s.observingTea) || marketHistory)
+    let unjittered = u.vp
+    if let reconstruction, reconstruction.temporal != nil {
+      var shift = matrix_identity_float4x4
+      shift.columns.3.x = 2 * reconstruction.jitter.x / Float(w)
+      shift.columns.3.y = -2 * reconstruction.jitter.y / Float(h)
+      u.vp = shift * u.vp
+    }
+    let history = reconstruction == nil && upscale == nil && !hidePlayer && ((accumulateTea && s.observingTea) || marketHistory)
       ? teaHistory : nil
     if let history {
       u.vp = history.prepare(camera:u.vp,time:s.time,width:w,height:h,command:command)
@@ -1602,7 +1662,14 @@ final class QuarterPlayRenderer {
     sampledSkeletalJointCount = skeletalFrame?.palette.count ?? 0
     let head = modelPlayer * V4(0,1.65,0,1)
     let usePortrait = !nearActor.isEmpty && simd_distance_squared(V4(eye,1),head) < 16
-    func scene(_ enc: any MTLRenderCommandEncoder, depthOnly: Bool, uniforms: PlayUniform, rockDepth: simd_float4x4? = nil) {
+    func indirect(_ matrix: simd_float4x4) -> (any MTLBuffer)? {
+      guard !boxes.isEmpty, let args = gpuCulling?.encode(command:command,boxes:boxes,matrix:matrix)
+      else { return nil }
+      indirectPasses &+= 1
+      return args
+    }
+    func scene(_ enc: any MTLRenderCommandEncoder, depthOnly: Bool, uniforms: PlayUniform,
+               arguments: (any MTLBuffer)?, rockDepth: simd_float4x4? = nil) {
       enc.setVertexBytes(&joints, length: MemoryLayout<PlayerJointUniform>.stride, index: 5)
       var defaultPalette = identity
       enc.setVertexBuffer(bodyLegWeights, offset: 0, index: 8)
@@ -1662,6 +1729,9 @@ final class QuarterPlayRenderer {
         material.phase.z = Float(animatedCount)
         material.phase.w = Float(reflectedFacades.count)
         for item in items where (item.surface.w < 1) == transparent {
+          // Shadow and contact depth supply their own matrices. Reflections use the mirror VP.
+          let indirectIndex = arguments == nil ? nil : item.indirectIndex
+          if indirectIndex == nil, let bounds = item.clipBounds, bounds.outside(rockDepth ?? uniforms.vp) { continue }
           // Sprays use a cutout texture in the color pass. The opaque tree
           // branches and understory still contribute depth and cast shadows.
           if depthOnly, ((item.refinement.y == 6 || item.refinement.y == 9 || item.refinement.y == 10) && item.surface.z == 44)
@@ -1702,6 +1772,9 @@ final class QuarterPlayRenderer {
             enc.drawIndexedPrimitives(
               type: .triangle, indexCount: item.count, indexType: .uint16, indexBuffer: ib,
               indexBufferOffset: item.offset)
+          } else if let arguments, let indirectIndex {
+            enc.drawPrimitives(type:.triangle, indirectBuffer:arguments,
+                               indirectBufferOffset:indirectIndex * StaticDrawCullingPass.stride)
           } else {
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: item.count)
           }
@@ -2173,6 +2246,7 @@ final class QuarterPlayRenderer {
       pass.depthAttachment.texture = texture
       pass.depthAttachment.loadAction = .clear
       pass.depthAttachment.storeAction = .store
+      let args = indirect(matrix)
       pass.depthAttachment.clearDepth = 1
       guard profiler?.attach(to: pass, command: command) != false,
             let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
@@ -2180,18 +2254,18 @@ final class QuarterPlayRenderer {
       }
       encoder.label = label
       encoder.setRenderPipelineState(pipeline)
-      scene(encoder, depthOnly: true, uniforms: u, rockDepth: matrix)
+      scene(encoder, depthOnly: true, uniforms: u, arguments: args, rockDepth: matrix)
       encoder.endEncoding()
     }
     try encodeDepth(shadow, pipeline: shadowPass, matrix: u.light, label: "Varsha sun shadow")
 
     var contact: (any MTLTexture)?
-    if contactEnabled {
+    if contactEnabled && detail != .constrained {
       let maximumDistance: Float = 18
       guard let configuration = ScreenSpaceContactOcclusionPass.Configuration(
         near: near, far: far, scale: [sy / aspect, sy], radius: 0.48, maximumDistance: maximumDistance
       ) else { throw QuarterDrawError.command }
-      let scale = min(0.5, 1280 / Double(max(w, h)), sqrt(921_600 / Double(w * h)))
+      let scale = min(detail == .full ? 0.5 : 0.33, 1280 / Double(max(w, h)), sqrt(921_600 / Double(w * h)))
       let width = max(1, Int(Double(w) * scale))
       let height = max(1, Int(Double(h) * scale))
       let targets = try contactTargets(
@@ -2216,7 +2290,8 @@ final class QuarterPlayRenderer {
       pass.colorAttachments[0].storeAction = .store
       pass.depthAttachment.texture = targets.depth
       pass.depthAttachment.loadAction = .clear
-      pass.depthAttachment.storeAction = .dontCare
+      let args = indirect(uniforms.vp)
+      pass.depthAttachment.storeAction = reconstruction?.temporal != nil && targets.depth === main.depth ? .store : .dontCare
       pass.depthAttachment.clearDepth = 1
       guard profiler?.attach(to: pass, command: command) != false,
             let enc = command.makeRenderCommandEncoder(descriptor: pass) else {
@@ -2257,7 +2332,7 @@ final class QuarterPlayRenderer {
       reflectedFacades.withUnsafeBytes { data in
         enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
       }
-      scene(enc, depthOnly: false, uniforms: uniforms)
+      scene(enc, depthOnly: false, uniforms: uniforms, arguments:args)
       if scissor == nil && rain > 0.01 {
         var droplets = uniforms
         // A drop is always within 10.5 m of the eye in each horizontal axis.
@@ -2289,7 +2364,7 @@ final class QuarterPlayRenderer {
       clipOffset: 0.016
     ) {
       // At most 2,073,600 pixels and 1920 on either axis, including unusual viewport shapes.
-      let scale = min(0.5, 1920 / Double(max(w, h)), sqrt(2_073_600 / Double(w * h)))
+      let scale = min(detail == .full ? 0.5 : (detail == .balanced ? 0.375 : 0.25), 1920 / Double(max(w, h)), sqrt(2_073_600 / Double(w * h)))
       let captureWidth = max(1, Int(Double(w) * scale))
       let captureHeight = max(1, Int(Double(h) * scale))
       let scissor = roadReflectionMode == .fullFrame
@@ -2313,7 +2388,20 @@ final class QuarterPlayRenderer {
     if contact != nil { u.ambientContact = [Float(w), Float(h), near, far] }
     try encodeColor(main, u, road: road, contact: contact)
     let source: any MTLTexture
-    if let upscale {
+    if let reconstruction, let temporal = reconstruction.temporal {
+      guard let result = temporal.encode(source:main.hdr,depth:main.depth,viewProjection:unjittered,
+        reset:reconstruction.reset,jitter:reconstruction.jitter,command:command)
+      else { throw QuarterDrawError.command }
+      source = result
+    } else if let metal4 = reconstruction?.metal4 {
+      // Private, uncached input. A timeout cannot expose it to the next frame.
+      let done = DispatchSemaphore(value:0)
+      command.addCompletedHandler { _ in done.signal() }
+      command.commit()
+      guard done.wait(timeout:.now() + .seconds(3)) == .success, command.status == .completed
+      else { throw QuarterDrawError.command }
+      source = try metal4(main.hdr)
+    } else if let upscale {
       guard let reconstructed = upscale.encode(source: main.hdr, command: command) else {
         throw QuarterDrawError.command
       }
@@ -2322,7 +2410,7 @@ final class QuarterPlayRenderer {
       source = history?.resolve(main.hdr,command:command) ?? main.hdr
     }
     let exposure = LivingStudy.enabled ? ToneMapPass.Exposure(stops:s.avenue.exposure?.stops ?? 0) : nil
-    guard resolve.encode(source: source, output: output, command: command, exposureOverride:exposure, profiler: profiler) else {
+    guard resolve.encode(source: source, output: output, command: finalCommand, exposureOverride:exposure, profiler: profiler) else {
       throw QuarterDrawError.command
     }
     return road != nil

@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds, refinement, regionalWindow, districtStudy, shopFloors, timber, timberLayer, timberDetail, stone, stoneLayer, stoneDetail, living, trafficA, trafficB; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds, refinement, regionalWindow, districtStudy, shopFloors, timber, timberLayer, timberDetail, stone, stoneLayer, stoneDetail, living, trafficA, trafficB, quality; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct SkeletalInfluence { ushort4 joints; float4 weights; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
@@ -1569,6 +1569,9 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(region && kind==28 && i.uv.x>500.) {
         float2 root=round(i.uv-float2(4000.,0.));
         if(all(root>=u.regionalWindow.xy) && all(root<u.regionalWindow.zw)) discard_fragment();
+        // Stable thinning of distant decorative crowns only, never resident trees.
+        if(u.quality.x>=2. && fract(dot(root,float2(.1327,.3743)))<.25*smoothstep(1200.,1900.,distance(root,u.eye.xz)))
+            discard_fragment();
         kind=5;
     }
 #endif
@@ -2309,8 +2312,12 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 smoothstep(.19,.84,noise2(p*.028))),vegetation);
 
 #if MR_LANDSCAPE
-            float4 zone=aegis_land::field(p);
-            base=aegis_land::terrain(base,i.world,n.y,length(abs(pixelX.xz)+abs(pixelY.xz)),zone);
+            float landPixel=length(abs(pixelX.xz)+abs(pixelY.xz));
+            float fade=u.quality.x>=2. ? smoothstep(1.5,3.,landPixel) : 0.;
+            if(fade<1.) {
+                float4 zone=aegis_land::field(p);
+                base=mix(aegis_land::terrain(base,i.world,n.y,landPixel,zone),base,fade);
+            }
 #endif
             // World-space precast aprons at the depot, station and coastal blocks.
             float2 port=abs(p-float2(1905.,377.))-float2(194.,43.);
@@ -2603,7 +2610,10 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float shade=1.;
     if(all(uv>0.)&&all(uv<1.)&&q.z>0.&&q.z<1.) {
         float bias=.00048+.0010*(1.-ndl);
-        shade=quarterShadowVisibility(shadow,uv,q.z-bias);
+        if(u.quality.x>=2.) {
+            constexpr sampler reduced(coord::normalized,address::clamp_to_edge,filter::linear,compare_func::less_equal);
+            shade=shadow.sample_compare(reduced,uv,q.z-bias);
+        } else shade=quarterShadowVisibility(shadow,uv,q.z-bias);
     }
     float3 amb=mix(float3(.23,.214,.18),float3(.51,.56,.58),n.y*.5+.5);
     if(enhanced) {
@@ -2622,7 +2632,14 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float2 p=i.world.xz;
         float dx=1145.+11.*clamp(round((p.x-1145.)/11.),0.,7.)-p.x;
         float4 shop=aegis::diffuse_blocker(n,float3(dx,3.4,276.-p.y),4.5,float3(.17,.096,.049));
-        float4 seat=aegis::diffuse_blocker(n,float3(dx-clamp(dx,-1.7,1.7),.45,287.-p.y),.92,float3(.057,.072,.037));
+        // Keep the storefront bounce. Fade the smaller bench contribution
+        // only when the adaptive view no longer resolves local detail.
+        float seatFade=u.quality.x>0. ? smoothstep(45.,85.,distance(u.eye.xyz,i.world)) : 0.;
+        float4 seat=float4(0.,0.,0.,1.);
+        if(seatFade<1.) {
+            float4 local=aegis::diffuse_blocker(n,float3(dx-clamp(dx,-1.7,1.7),.45,287.-p.y),.92,float3(.057,.072,.037));
+            seat=mix(local,seat,seatFade);
+        }
         amb=(amb*shop.w+shop.xyz)*seat.w+seat.xyz;
         float spill=exp(-abs(p.y-279.)*.69)*(1.-smoothstep(3.7,5.4,abs(dx)));
         amb+=float3(1.,.57,.23)*spill*(.16+.74*u.sunlight.w);
