@@ -266,6 +266,10 @@ final class QuarterPlayRenderer {
   private let teaHistory: TeaHistory?
   var teaPaired: Bool { teaHistory?.paired == true }
   private let shadow: any MTLTexture
+  private let asyncEnabled = ProcessInfo.processInfo.environment["MR_SERIAL_SCENE"] != "1"
+  private var scheduler: Metal4FrameScheduler?
+  private(set) var submittedFrame: Metal4Frame?
+  var schedulesScene: Bool { useMetal4Scene && asyncEnabled }
   private var sceneBackend: AnyObject?
   private(set) var metal4DepthCount = 0
   private(set) var metal4ColorCount = 0
@@ -1320,6 +1324,18 @@ final class QuarterPlayRenderer {
     fitTerrainFeet: Bool = true, observation: QuarterViewpoint? = nil, applyHomeFace: Bool = true,
     hidePlayer: Bool = false, accumulateTea: Bool = false
   ) throws -> Bool {
+    // A completed output alone does not validate upstream scene passes.
+    if let previous = submittedFrame, !schedulesScene || !previous.waitForCompletion(timeout: .now()) {
+      teaHistory?.reset()
+    }
+    submittedFrame = nil
+    let frame: Metal4Frame?
+    if schedulesScene {
+      guard #available(macOS 26.0, *) else { throw QuarterDrawError.unavailable }
+      let owner = try scheduler ?? Metal4FrameScheduler(device: device)
+      scheduler = owner
+      frame = try owner.begin()
+    } else { frame = nil }
     let command: any MTLCommandBuffer
     if let reconstruction {
       guard upscale == nil, profiler == nil, output.width == reconstruction.width,
@@ -1710,6 +1726,7 @@ final class QuarterPlayRenderer {
       }
     }
     func submit(_ producer: any MTLCommandBuffer) throws {
+      if let frame { return try frame.submit(producer) }
       let done = DispatchSemaphore(value:0)
       producer.addCompletedHandler { _ in done.signal() }
       producer.commit()
@@ -1719,10 +1736,14 @@ final class QuarterPlayRenderer {
     func indirect(_ matrix: simd_float4x4) throws -> (any MTLBuffer)? {
       guard !boxes.isEmpty, let gpuCulling else { return nil }
       guard let compute = useMetal4Scene ? queue.makeCommandBuffer() : command else { throw QuarterDrawError.command }
+      try frame?.prepare(compute)
       let buffer = Self.lodRegion
         ? gpuCulling.encode(command:compute,boxes:boxes,matrix:matrix,eye:eye,coarseBeyond:125)
         : gpuCulling.encode(command:compute,boxes:boxes,matrix:matrix)
-      guard let args = buffer else { return nil }
+      guard let args = buffer else {
+        if frame != nil { try submit(compute) }
+        return nil
+      }
       if useMetal4Scene { try submit(compute) }
       indirectPasses &+= 1
       return args
@@ -2297,8 +2318,8 @@ final class QuarterPlayRenderer {
       let args = try indirect(matrix)
       if useMetal4Scene {
         guard #available(macOS 26.0, *), profiler == nil else { throw QuarterDrawError.unavailable }
-        let backend = try (sceneBackend as? SerialMetal4ScenePass) ?? SerialMetal4ScenePass(device:device)
-        sceneBackend = backend
+        let backend = try frame?.scenePass() ?? (sceneBackend as? SerialMetal4ScenePass) ?? SerialMetal4ScenePass(device:device)
+        if frame == nil { sceneBackend = backend }
         try backend.render(depth:texture,pipeline:pipeline) { encoder in
           scene(encoder, depthOnly:true, uniforms:u, arguments:args, rockDepth:matrix)
         }
@@ -2345,11 +2366,13 @@ final class QuarterPlayRenderer {
         if upscale == nil { nativeContactTargets = targets } else { spatialContactTargets = targets }
       }
       try encodeDepth(targets.depth, pipeline: contactDepthPass, matrix: u.vp, label: "Varsha contact depth")
+      try frame?.prepare(command)
       guard contactOcclusion.encode(depth: targets.depth, output: targets.visibility,
                                     configuration: configuration, command: command, profiler: profiler)
       else { throw QuarterDrawError.command }
       contact = targets.visibility
     }
+    if contact == nil { try frame?.prepare(command) }
     // Both the mirrored view and the main view use this one sky field.
     guard let lookup = reflectedSky.encode(parameters:[u.weather.x,u.sunlight.w,u.weather.w,0],
                                             command:command) else { throw QuarterDrawError.command }
@@ -2432,7 +2455,7 @@ final class QuarterPlayRenderer {
         }
       }
       if useMetal4Scene {
-        guard #available(macOS 26.0, *), let backend = sceneBackend as? SerialMetal4ScenePass
+        guard #available(macOS 26.0, *), let backend = try frame?.scenePass() ?? (sceneBackend as? SerialMetal4ScenePass)
         else { throw QuarterDrawError.unavailable }
         try backend.render(color:targets.hdr,depth:targets.depth,scissor:scissor,draws:drawColor)
         if scissor == nil { metal4ColorCount += 1 } else { metal4MirrorCount += 1 }
@@ -2488,6 +2511,7 @@ final class QuarterPlayRenderer {
     }
     if contact != nil { u.ambientContact = [Float(w), Float(h), near, far] }
     try encodeColor(main, u, road: road, contact: contact)
+    if reconstruction?.metal4 == nil { try frame?.prepare(finalCommand) }
     let source: any MTLTexture
     if let reconstruction, let temporal = reconstruction.temporal {
       var motion = [HDRTemporalUpscalePass.RigidDraw]()
@@ -2517,7 +2541,8 @@ final class QuarterPlayRenderer {
     } else if let metal4 = reconstruction?.metal4 {
       // Private, uncached input. A timeout cannot expose it to the next frame.
       if !useMetal4Scene { try submit(command) }
-      source = try metal4(main.hdr)
+      source = try metal4(main.hdr,frame)
+      try frame?.prepare(finalCommand)
     } else if let upscale {
       guard let reconstructed = upscale.encode(source: main.hdr, command: finalCommand) else {
         throw QuarterDrawError.command
@@ -2530,6 +2555,8 @@ final class QuarterPlayRenderer {
     guard resolve.encode(source: source, output: output, command: finalCommand, exposureOverride:exposure, profiler: profiler) else {
       throw QuarterDrawError.command
     }
+    try frame?.finish(finalCommand)
+    submittedFrame = frame
     return road != nil
   }
 }

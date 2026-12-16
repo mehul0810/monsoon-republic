@@ -1,4 +1,5 @@
 import AegisCore
+import AegisMetal
 import AegisPlatform
 import AppKit
 import MetalKit
@@ -157,6 +158,12 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   private var previous: Double?
   private var displayLink: CAMetalDisplayLink?
   private let slots: DispatchSemaphore
+  private var submissionNumber: UInt64 = 0
+  private let presentedNumber = OSAllocatedUnfairLock(initialState: UInt64(0))
+  private final class Presentation: @unchecked Sendable {
+    let drawable: any CAMetalDrawable
+    init(_ drawable: any CAMetalDrawable) { self.drawable = drawable }
+  }
   private let resolution: RegionalResolution?
   private var driveTemporal = false
   private var driveHistory: RegionalReconstruction?
@@ -179,7 +186,9 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       && replay == nil && output == nil && ProcessInfo.processInfo.environment["MR_METAL4_SCENE"] == "1"
     requestMetal4 = spatial4
     resolution = adaptive && !spatial4 && !temporal && !renderer.useMetal4Scene ? RegionalResolution(device:renderer.device) : nil
-    slots = DispatchSemaphore(value: adaptive || spatial4 || temporal || renderer.useMetal4Scene ? 1 : 3)
+    let capacity = renderer.schedulesScene && !temporal ? 2 :
+      (adaptive || spatial4 || temporal || renderer.useMetal4Scene ? 1 : 3)
+    slots = DispatchSemaphore(value: capacity)
     self.renderer = renderer
     self.replay = replay
     idrisStart = initialSession != nil
@@ -795,7 +804,10 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
                            panelWidth:267)
     }, accumulateTea: replay == nil && recordURL == nil) } catch {
       slots.signal()
+      if case Metal4FrameScheduler.Failure.busy = error { return }
       if renderer.useMetal4Scene {
+        let lastSubmission = submissionNumber
+        presentedNumber.withLock { $0 = lastSubmission }
         renderer.useMetal4Scene = false
         driveHistory = nil
         metal4 = nil
@@ -834,6 +846,24 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     }
     resolution?.submitted(command)
     let semaphore = slots
+    if let frame = renderer.submittedFrame {
+      submissionNumber &+= 1
+      let number = submissionNumber
+      let latest = presentedNumber
+      let output = Presentation(drawable)
+      frame.notify(on: .main) { success in
+        defer { semaphore.signal() }
+        guard success else { return }
+        latest.withLock {
+          if number > $0 {
+            $0 = number
+            output.drawable.present()
+          }
+        }
+      }
+      command.commit()
+      return
+    }
     if replay != nil {
       let commands = replayCommands
       let failed = replayCommandFailed

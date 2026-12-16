@@ -9,7 +9,7 @@ final class RegionalReconstruction {
   let height: Int
   let inputUsage: MTLTextureUsage
   let temporal: HDRTemporalUpscalePass?
-  let metal4: (((any MTLTexture)) throws -> any MTLTexture)?
+  let metal4: (((any MTLTexture), Metal4Frame?) throws -> any MTLTexture)?
   var reset = true
   var vehicleMotion = false
   var previousVehicle = [simd_float4x4]()
@@ -46,7 +46,7 @@ final class RegionalReconstruction {
         outputWidth:width,outputHeight:height,maximumOutputBytes:64 << 20)
       temporal = nil
       inputUsage = pass.requiredInputUsage
-      metal4 = { try pass.resolve(source:$0) }
+      metal4 = { try pass.resolve(source:$0,frame:$1) }
     } else { throw QuarterDrawError.allocation }
   }
 }

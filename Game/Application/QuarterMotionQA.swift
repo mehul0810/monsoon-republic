@@ -760,7 +760,9 @@ enum QuarterMotionQA {
         let encodeMilliseconds = (ProcessInfo.processInfo.systemUptime - encodeStart) * 1000
         if measureRegionalEncode { regionalEncodeTimes.append(encodeMilliseconds) }
         cmd.commit()
-        cmd.waitUntilCompleted()
+        if let frame = renderer.submittedFrame {
+          guard frame.waitForCompletion(timeout: .now() + 5) else { throw Failure.gpu }
+        } else { cmd.waitUntilCompleted() }
         guard cmd.status == .completed else { throw Failure.gpu }
         if environment["MR_REGION_CULLING"] == "lod" { renderer.collectLODCounts() }
         let ms = renderer.useMetal4Scene
@@ -1188,6 +1190,45 @@ enum QuarterMotionQA {
                        observation:camera,adaptive:adaptive,requireNative:true)
             try render(probe,"adaptive-recovery",recordTiming:false,observation:camera,
                        adaptive:adaptive,requireNative:true)
+          }
+          if name == "towers", environment["MR_FRAME_OVERLAP"] == "1" {
+            guard renderer.schedulesScene, image.storageMode == .shared else { throw Failure.route }
+            let cameras = [QuarterViewpoint(eye:eye,target:target),
+                           QuarterViewpoint(eye:eye+[4,0,0],target:target)]
+            func pixels(_ texture: any MTLTexture) -> [UInt32] {
+              var result = [UInt32](repeating:0,count:texture.width*texture.height)
+              result.withUnsafeMutableBytes {
+                texture.getBytes($0.baseAddress!,bytesPerRow:texture.width*4,
+                                 from:MTLRegionMake2D(0,0,texture.width,texture.height),mipmapLevel:0)
+              }
+              return result
+            }
+            var control = [[UInt32]]()
+            for camera in cameras {
+              try render(probe,nil,timingOnly:true,recordTiming:false,observation:camera)
+              control.append(pixels(image))
+            }
+            guard control[0] != control[1] else { throw Failure.image }
+            let start = ProcessInfo.processInfo.systemUptime
+            for _ in 0..<4 {
+              try autoreleasepool {
+                var pair = [(Metal4Frame, any MTLCommandBuffer, any MTLTexture)]()
+                for camera in cameras {
+                  guard let cmd = renderer.queue.makeCommandBuffer(),
+                        let destination = renderer.device.makeTexture(descriptor:d) else { throw Failure.gpu }
+                  try renderer.encode(probe,into:destination,command:cmd,observation:camera)
+                  guard let frame = renderer.submittedFrame else { throw Failure.gpu }
+                  pair.append((frame,cmd,destination))
+                }
+                // Keep both output commands uncommitted until both frames own slots.
+                for (_,cmd,_) in pair { cmd.commit() }
+                for (index,item) in pair.enumerated() {
+                  guard item.0.waitForCompletion(timeout:.now()+5), item.1.status == .completed,
+                        pixels(item.2) == control[index] else { throw Failure.image }
+                }
+              }
+            }
+            print("Regional overlap · 4 pairs matched both cameras · \((ProcessInfo.processInfo.systemUptime-start)*1000) ms including readback")
           }
           try render(probe,"region-"+name,recordTiming:false,
                      observation:QuarterViewpoint(eye:eye,target:target))

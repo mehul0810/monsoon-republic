@@ -1519,9 +1519,28 @@ This tests opaque hatchback parts and wheels while driving. Leaving the car,
 large camera changes and resizing clear history. Pedestrians, glass and
 other vehicles have no independent velocities here.
 
-MR_METAL4_SCENE=1 selects serial shadow and contact depth, reflected and
+MR_METAL4_SCENE=1 schedules shadow and contact depth, reflected and
 main HDR rendering on supported systems. Compute, temporal scaling and
 output still use ordinary Metal. Survey times for this backend span encode
 through completion. Do not combine with adaptive resolution, stage profiling
 or MR_PROFILE_4K. The interactive path disables adaptive sampling for this
 experiment. Keep the default path for ordinary play pending displayed tests.
+
+### Scheduled frame comparison
+
+Keep MR_METAL4_SCENE=1 and MR_REGION_CULLING=lod in both runs of the
+regional survey above. Include the mirror and vehicle checks. Use
+MR_SERIAL_SCENE=1 for the synchronous control. Omit it for the scheduled
+run and set MR_FRAME_OVERLAP=1. Compare every image and Market state
+line. Require four pairs of independent tower-camera outputs to match
+their individually drained reference images. The overlap test holds two
+output commands before committing either. Its duration includes readback.
+The ordinary 38-view timing series still drains each frame for capture.
+
+Interactive regional scenes use at most two submitted frames, or one
+with driving history. The game skips a submission when all slots are
+occupied. It presents only after aggregate completion, discards stale
+notifications and recovers on the ordinary renderer after a failure.
+Spatial scaling shares the GPU event chain when used with the scene
+backend. Standalone spatial scaling retains its serial path. Check native
+presentation separately from offscreen image correctness.
