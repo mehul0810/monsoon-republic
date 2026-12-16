@@ -5,11 +5,11 @@ import simd
 extension RegionalAtlas {
   /// Eight shopfronts and companion planters along the south promenade.
   public enum CoastMarket {
-    public static let enabled = enhanced && ProcessInfo.processInfo.environment["MR_COAST_MARKET"] == "1"
-    public static let detailed = enabled && ProcessInfo.processInfo.environment["MR_MARKET_DETAIL"] == "1"
-    public static let showcase = detailed && ProcessInfo.processInfo.environment["MR_MARKET_SHOWCASE"] == "1"
-    public static let silkStudy = showcase && ProcessInfo.processInfo.environment["MR_SILK_STUDY"] == "1"
-    public static let surfaceStudy = silkStudy && ProcessInfo.processInfo.environment["MR_SURFACE_STUDY"] == "1"
+    public static let enabled = enhanced && (RegionalAtlas.landscape || ProcessInfo.processInfo.environment["MR_COAST_MARKET"] == "1")
+    public static let detailed = enabled && (RegionalAtlas.landscape || ProcessInfo.processInfo.environment["MR_MARKET_DETAIL"] == "1")
+    public static let showcase = detailed && (RegionalAtlas.landscape || ProcessInfo.processInfo.environment["MR_MARKET_SHOWCASE"] == "1")
+    public static let silkStudy = showcase && (RegionalAtlas.landscape || ProcessInfo.processInfo.environment["MR_SILK_STUDY"] == "1")
+    public static let surfaceStudy = silkStudy && (RegionalAtlas.landscape || ProcessInfo.processInfo.environment["MR_SURFACE_STUDY"] == "1")
     public static let bays = (0..<8).map { 1145 + Float($0)*11 }
     public static let front: Float = 279
     public static let planter: Float = 287

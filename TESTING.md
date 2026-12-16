@@ -1361,3 +1361,81 @@ Compare all 99 control PNGs with the prior route on the same machine. Require ex
 | 97–101 | Local mist, drainage response and branch motion in existing weather. No new physical sky, volumetric clouds, persistent water simulation, ecosystem or procedural city generator. |
 | 102–106 | Separate engine motion and temporal checks, optional 768×432 to 1024×576 spatial MetalFX comparison and native fallback. Skinned motion, temporal reveal in this scene, automatic scaling, physical camera and HDR display matching remain open. |
 | 107–111 | Session snapshots, divergence reporting, paired finish reload, PNG regression and bounded GPU timings. Full state inspection, whole-game determinism, shader and scene reload, independent visual review and physical performance qualification remain open. |
+
+### Seven-district landscape study
+
+Run `MR_LANDSCAPE=1 swift run -c release --disable-automatic-resolution monsoon-republic --full-world` to play. This single launch switch opts into the rebuilt terrain, regional detail and coastal market through the layered finish study. It does not install an app or require access to the reference photos. Omit the switch for normal play.
+
+For a repeatable offscreen check, use the existing survey in a fresh directory.
+
+```sh
+swift build -c release -j 2 --disable-automatic-resolution
+output=$(mktemp -d) && MR_LANDSCAPE=1 MR_REGIONAL_VIEWS=1 MR_SURFACE_AUDIT=1 \
+  MR_SILK_VIEWS=1 MR_MARKET_WALK=1 MR_SHOP_ROUTE=1 \
+  .build/release/monsoon-republic --regional-survey --output-dir "$output/study"
+MR_LANDSCAPE=1 swift test -j 2 --filter 'LandscapeTests|Regional|MarketSurfaceTests'
+```
+
+Use the landscape compiler from the AEGIS working source. It is an offline
+authoring tool independent of the pinned runtime package. From the game root,
+run `python3 "$AEGIS/Scripts/cook_landscape.py" Configuration/landscape.json Assets/District/Landscape.metal`
+where AEGIS points to the engine checkout containing the tool. Review the
+generated diff and rerun the survey. No reference art belongs in this bundle.
+
+The game brief uses local X east and Z south with seven overlapping ellipses in
+reference order. Match them to the ridge, farms, fort, station, towers, tidal
+and port views. These are existing diagnostic cameras and differ from the
+concept compositions. The numeric daylight fit comes from corresponding
+ungraded frames. To retune, omit daylight, cook, rebuild and capture those
+views. Follow the engine's ADR 0203 with the new ungraded pairs.
+
+The north, east and west visual perimeter joins the ten-metre lattice and
+carries no gameplay surfaces outside the 6 × 4 km bounds. Distant tree crowns
+use the same roots as streamed trees. The static draw uses UV X=2 for
+perimeter terrain and X above 500 for a root encoded as (X+4000,Z). The
+perimeter and crown batch is tracked separately from streamed sector memory.
+The added station hood, ventilator and fittings are exterior details. No new
+rail service, flyover, navigable buildings or simulation state is implied.
+
+### Regional architecture and output resolution
+
+With MR_LANDSCAPE enabled the game places three balcony assemblies on each
+of eight towers, five screens above the station arcade and a louvre on both
+ends of eight warehouses. The game supplies the millimetre patterns in
+Configuration/frontage.json. Run
+`python3 "$AEGIS/Scripts/cook_frontage.py" Configuration/frontage.json Assets/District/frontage.json`
+to regenerate the parts, then repeat the landscape cook for the wall shader.
+Missing or invalid assemblies leave the original shells in place.
+Use `MR_LANDSCAPE=1 swift test -j 2 --filter 'RegionalFrontageTests|RegionalArchitectureTests|RegionalGroundWindowTests'`
+to check dimensions, invalid data, mirrored placement and sector limits.
+
+Add MR_PROFILE_4K=1 to the regional survey command to compare the two
+mountain views with spatial MetalFX after the normal native measurements.
+Each spatial input gets a warm-up and 24 timed serial commands at 3840×2160
+output. Unsupported sizes are reported separately. The final command uses
+native resolution again. The 33.33 ms p95 limit is a GPU-only screen.
+Use `--compare-spatial-4k` separately for the paired Varsha route.
+
+The window uses its drawable size on the standard Metal queue. Neither
+measurement selects a live quality profile or enables the Metal 4 backend.
+A live selection needs successful presentation, sufficient memory and a
+supported scaler with safe overlapping frame lifetimes.
+
+### Serial resolution experiment
+
+Run `MR_LANDSCAPE=1 MR_ADAPTIVE_RENDERING=1 .build/release/monsoon-republic --full-world`.
+Output follows drawable pixels. Recording and presentation replay retain their
+existing modes. The live experiment allows one submission in flight. When
+supported, HDR MetalFX spatial scaling can lower internal resolution after
+four consecutive GPU times over 33.33 ms. The floor is half each dimension.
+Only nominal thermal state with low power mode off permits a step back up.
+Spatial frames skip native temporal accumulation. A failed scaler is disabled
+until resize. This does not select a Metal 4 backend or guarantee a frame rate.
+
+Add MR_ADAPTIVE_RENDERING=1 to the landscape regional survey with
+MR_REGIONAL_VIEWS=1. Inspect the 14 tower samples and corresponding start,
+middle and end captures. The injected rejection must restore native 3840×2160
+on the next frame and remain native when resized. Compare adaptive-restored.png
+with adaptive-start.png and adaptive-recovery.png with region-towers.png.
+These are serial offscreen measurements on a shared target, separate from
+the private-target performance run and physical presentation.

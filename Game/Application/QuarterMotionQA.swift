@@ -731,7 +731,7 @@ enum QuarterMotionQA {
     func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true,
                 timingOnly: Bool = false, timingTarget: (any MTLTexture)? = nil, recordTiming: Bool = true,
                 observation: QuarterViewpoint? = nil, accumulate: Bool = false,
-                spatial: HDRSpatialUpscalePass? = nil) throws {
+                spatial: HDRSpatialUpscalePass? = nil, adaptive: RegionalResolution? = nil, requireNative: Bool = false) throws {
       guard export == nil || name != nil || timingOnly else { return }
       if gripOnly || steeringOnly {
         let keepGrip = gripOnly && name?.hasPrefix("driver-grip-") == true
@@ -741,7 +741,9 @@ enum QuarterMotionQA {
       guard let cmd = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
       let encodeStart = ProcessInfo.processInfo.systemUptime
       let target = timingTarget ?? image
-      let reflected = try renderer.encode(state, into: target, command: cmd, profiler: profiler, upscale: spatial,
+      let selected = adaptive?.select(target) ?? spatial
+      guard !requireNative || selected == nil else { throw Failure.gpu }
+      let reflected = try renderer.encode(state, into: target, command: cmd, profiler: profiler, upscale: selected,
                                           fitTerrainFeet: fittedFeet, observation: observation, accumulateTea: accumulate)
       let encodeMilliseconds = (ProcessInfo.processInfo.systemUptime - encodeStart) * 1000
       if measureRegionalEncode { regionalEncodeTimes.append(encodeMilliseconds) }
@@ -749,6 +751,10 @@ enum QuarterMotionQA {
       cmd.waitUntilCompleted()
       guard cmd.status == .completed else { throw Failure.gpu }
       let ms = (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
+      if let adaptive {
+        adaptive.submitted(cmd)
+        print("Adaptive sample input=\(selected?.inputWidth ?? target.width)x\(selected?.inputHeight ?? target.height) output=\(target.width)x\(target.height) gpuMS=\(ms)")
+      }
       if recordTiming && ms > 0 && ms.isFinite { timings.append(ms) }
       if name?.hasPrefix("turn-") == true {
         turnEncodeTimes.append(encodeMilliseconds)
@@ -1090,6 +1096,24 @@ enum QuarterMotionQA {
           if RegionalAtlas.CoastMarket.detailed && ["market","arcade","monsoon","shopfront","service"].contains(name) {
             probe.regionalLife.market.step(Float(StreetSimulation.fixedStep), scene:probe.scene)
           }
+          if RegionalResolution.enabled && RegionalAtlas.landscape && name == "towers" {
+            let adaptive = RegionalResolution(device:renderer.device)
+            let camera = QuarterViewpoint(eye:eye,target:target)
+            full.storageMode = .shared
+            guard let audit = renderer.device.makeTexture(descriptor:full) else { throw Failure.gpu }
+            full.storageMode = .private
+            for index in 0..<14 {
+              let label = [0:"adaptive-start", 6:"adaptive-middle", 13:"adaptive-end"][index]
+              try render(probe,label,timingOnly:true,timingTarget:audit,recordTiming:false,
+                         observation:camera,adaptive:adaptive)
+            }
+            // Inject a scaler refusal and exercise the same-size native and resize paths.
+            adaptive.abandon()
+            try render(probe,"adaptive-restored",timingTarget:audit,recordTiming:false,
+                       observation:camera,adaptive:adaptive,requireNative:true)
+            try render(probe,"adaptive-recovery",recordTiming:false,observation:camera,
+                       adaptive:adaptive,requireNative:true)
+          }
           try render(probe,"region-"+name,recordTiming:false,
                      observation:QuarterViewpoint(eye:eye,target:target))
         }
@@ -1241,6 +1265,31 @@ enum QuarterMotionQA {
                          name,target.width,target.height,gpu.medianMilliseconds,gpu.p95Milliseconds,gpu.maxMilliseconds,
                          cpu.medianMilliseconds,cpu.p95Milliseconds,cpu.maxMilliseconds,renderer.regionalBudget.bytes))
             regionalEncodeTimes.removeAll(keepingCapacity:true)
+          }
+          if environment["MR_PROFILE_4K"] == "1" {
+            // Serial only. Every command has drained before reusing the scaler.
+            // Never combine offscreen GPU times with display cadence evidence.
+            for inputWidth in [2560,1920] {
+              do {
+                let pass = try HDRSpatialUpscalePass(device:renderer.device,inputWidth:inputWidth,
+                  inputHeight:inputWidth*9/16,outputWidth:3840,outputHeight:2160,maximumOutputBytes:64<<20)
+                try render(state,nil,timingOnly:true,timingTarget:fullResolution,recordTiming:false,spatial:pass)
+                let start = timings.count
+                for _ in 0..<24 {
+                  try render(state,nil,timingOnly:true,timingTarget:fullResolution,spatial:pass)
+                }
+                let samples = Array(timings[start...])
+                timings.removeSubrange(start...)
+                guard samples.count == 24,
+                      let gpu = FrameStatistics(milliseconds:samples,budget:1000.0/30) else { throw Failure.gpu }
+                print(String(format:"%@ · MetalFX %d×%d → 3840×2160 · 24 warm commands · GPU p50 %.3f, p95 %.3f ms · %@",
+                  name,inputWidth,pass.inputHeight,gpu.medianMilliseconds,gpu.p95Milliseconds,
+                  gpu.p95Milliseconds <= 1000.0/30 ? "within GPU budget only" : "over 30 FPS GPU budget"))
+              } catch HDRSpatialUpscalePass.Failure.unsupported {
+                print("Spatial MetalFX unavailable for this size. Retaining native output.")
+              }
+            }
+            try render(state,nil,timingOnly:true,timingTarget:fullResolution,recordTiming:false)
           }
         }
       }

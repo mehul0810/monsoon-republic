@@ -1,0 +1,13 @@
+{
+  "version": 1, "cloud": 0.82, "snowLine": 740,
+  "daylight": {"contrast":1.52,"offsetEV":-0.65,"pivot":0.17597840052812633},
+  "zones": [
+    {"center":[1570,-2620],"radii":[2370,990],"profile":"alpine"},
+    {"center":[-455,-1560],"radii":[1240,770],"profile":"farmland"},
+    {"center":[-2220,-1330],"radii":[960,930],"profile":"old-town"},
+    {"center":[730,-1240],"radii":[710,570],"profile":"industrial"},
+    {"center":[660,180],"radii":[1510,960],"profile":"coastal"},
+    {"center":[-1990,5],"radii":[1370,1250],"profile":"wetland"},
+    {"center":[2130,395],"radii":[760,510],"profile":"industrial"}
+  ]
+}

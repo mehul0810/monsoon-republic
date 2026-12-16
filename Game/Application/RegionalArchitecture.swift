@@ -53,6 +53,14 @@ extension QuarterStreetscape {
           }
         }
       }
+      if RegionalAtlas.landscape {
+        let phase = Int((p.x-1010)/58)
+        for i in 0..<3 {
+          let level = 1+(i*(floors-2))/2
+          let x = Float((phase+i)%3-1)*5.6
+          frontage("balcony",at:origin+V3(x,Float(level)*3.2+0.62,half.y))
+        }
+      }
       // Lift overrun, screened condenser bank and a service aerial.
       part([-3,h+1.97,1],[7,3.5,6],.castConcrete,[0.55,0.54,0.49])
       part([-3,h+3.86,1],[7.48,0.28,6.42],.metal,trim)
@@ -65,6 +73,27 @@ extension QuarterStreetscape {
       }
     case .warehouse:
       let paint = Int(p.x).isMultiple(of:2) ? jade : oxide
+      if RegionalAtlas.landscape {
+        for side: Float in [-1,1] {
+          frontage("vent",at:origin+V3(0,h+1.27,side*(half.y+0.26)),facing:side)
+        }
+        // Galvanised ventilator, roof louvres, gutter pipes and shutter warning bands.
+        part([0,h+3.32,0],[3.1,0.92,30],.metal,ink)
+        part([0,h+3.85,0],[3.5,0.16,30.4],.metal,zinc)
+        for j in -4...4 {
+          part([Float(j)*0.32,h+3.39,-15.05],[0.09,0.68,0.08],.metal,zinc)
+        }
+        for side: Float in [-1,1] {
+          let z = side*(half.y+0.2)
+          for x: Float in [-15.5,15.5] {
+            part([x,h/2,z],[0.17,h,0.09],.metal,ink)
+          }
+          for x: Float in [-10,0,10] {
+            part([x,0.67,z+side*0.03],[5.97,0.12,0.018],.painted,[0.81,0.49,0.035])
+            part([x,4.56,z+side*0.03],[1.37,0.25,0.018],.painted,cream)
+          }
+        }
+      }
       for side: Float in [-1,1] {
         let front = side*half.y
         // A continuous pleated metal rainscreen drawn as strips. Two
@@ -116,6 +145,33 @@ extension QuarterStreetscape {
         }
       }
     case .station:
+      if RegionalAtlas.landscape {
+        // Folded rain hood, turquoise fascia and clerestory over the public arcade.
+        let sea = V3(0.052,0.184,0.265)
+        for j in -5...5 {
+          let x = Float(j)*5.6
+          let z = half.y
+          if j.isMultiple(of:2) { frontage("screen",at:origin+V3(x,5.99,z+0.32)) }
+          part([x,4.48,z+0.08],[5.26,1.98,0.07],.window,ink)
+          for k in -2...2 {
+            part([x+Float(k)*1.04,4.48,z+0.17],[0.062,1.91,0.068],.metal,jade)
+          }
+          part([x,4.37,z+0.2],[5.28,0.085,0.07],.metal,jade)
+          let a = origin+V3(x,4.03,z+0.26)
+          let b = origin+V3(x,3.34,z+4.37)
+          let dx = V3(2.8,0,0)
+          quad(a-dx,b-dx,b+dx,a+dx,.metal,j.isMultiple(of:3) ? sea : sea*1.26)
+          part([x,3.26,z+4.35],[5.60,0.26,0.14],.painted,sea)
+          for side: Float in [-1,1] {
+            let pin = dx*(side*0.94)
+            let top = a+pin+[0,1.1,0], foot = b+pin
+            let w = V3(0.035,0,0)
+            quad(top-w,foot-w,foot+w,top+w,.metal,ink)
+            quad(top+w,foot+w,foot-w,top-w,.metal,ink)
+          }
+          part([x,6.38,z-0.07],[5.58,0.26,0.39],.limeRender,cream)
+        }
+      }
       // The existing platform canopy is cantilevered. Leave the entire
       // approach and rail-side crossing clear of freestanding supports.
       let face = half.y

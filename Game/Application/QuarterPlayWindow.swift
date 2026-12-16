@@ -156,13 +156,18 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   private var startsPresentationSegment = false
   private var previous: Double?
   private var displayLink: CAMetalDisplayLink?
-  private let slots = DispatchSemaphore(value: 3)
+  private let slots: DispatchSemaphore
+  private let resolution: RegionalResolution?
   private let replayCommands = DispatchGroup()
   private let replayCommandFailed = OSAllocatedUnfairLock(initialState: false)
   private var replaySubmitted = 0
   private var replayFinished = false
   init(_ renderer: QuarterPlayRenderer, layout: StreetLayout, room: StreetInterior, output: URL?,
        replay: QuarterPresentationReplay?, initialSession: QuarterSession?) {
+    let adaptive = RegionalResolution.enabled && RegionalAtlas.landscape
+      && layout.footprint == RegionalAtlas.bounds && replay == nil && output == nil
+    resolution = adaptive ? RegionalResolution(device:renderer.device) : nil
+    slots = DispatchSemaphore(value: adaptive ? 1 : 3)
     self.renderer = renderer
     self.replay = replay
     idrisStart = initialSession != nil
@@ -756,11 +761,16 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       }
       failReplay("drawable size changed from 3840 × 2160 to \(drawable.texture.width) × \(drawable.texture.height) after \(replaySubmitted) submissions")
     }
-    do { try renderer.encode(s, into: drawable.texture, command: command, observation:view.homeKeys?.preview.flatMap { preview in
+    let spatial = resolution?.select(drawable.texture)
+    do { try renderer.encode(s, into: drawable.texture, command: command, upscale: spatial, observation:view.homeKeys?.preview.flatMap { preview in
       s.homeAppearanceView(preview,viewportWidth:Float(view.bounds.width),viewportHeight:Float(view.bounds.height),
                            panelWidth:267)
     }, accumulateTea: replay == nil && recordURL == nil) } catch {
       slots.signal()
+      if spatial != nil {
+        resolution?.abandon()
+        return
+      }
       if replay != nil { failReplay("rendering stopped: \(error)") }
       setRenderingPaused(true)
       view.releaseLook()
@@ -774,6 +784,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       capture.observe(drawable, startsSegment: startsPresentationSegment)
       startsPresentationSegment = false
     }
+    resolution?.submitted(command)
     let semaphore = slots
     if replay != nil {
       let commands = replayCommands

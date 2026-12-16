@@ -11,7 +11,11 @@ import simd
 enum QuarterShader {
   static func makeLibrary(_ device: any MTLDevice, extra: String = "") throws -> any MTLLibrary {
     let shader = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
-    let source = try String(contentsOf: shader, encoding: .utf8)
+    var source = try String(contentsOf: shader, encoding: .utf8)
+    if RegionalAtlas.landscape {
+      let prefix = try DistrictDecoration.quarterResource("Landscape", extension: "metal")
+      source = "#define MR_LANDSCAPE 1\n" + (try String(contentsOf: prefix, encoding: .utf8)) + "\n" + source
+    }
     return try SurfaceShaderLibrary.makeLibrary(device: device, source: source + "\n" + extra)
   }
 }
@@ -1065,6 +1069,7 @@ final class QuarterPlayRenderer {
     if layout.footprint.contains(PatilWindow.center) { patilBlind = try upload(PatilWindow.blindMesh) }
     if layout.footprint == RegionalAtlas.bounds {
       ridgeDraws = try upload(RegionalAtlas.rebuilt ? .regionalBackdrop() : .regionalHorizon())
+      if RegionalAtlas.landscape { ridgeDraws += try upload(.landscapeRim()) }
       landmarkCasters = ridgeDraws.filter { $0.surface.z != Float(QuarterStreetscape.Finish.distantLand.rawValue) }
     }
   }
@@ -1476,7 +1481,7 @@ final class QuarterPlayRenderer {
     u.lowlandAir = V4(climate.linearHazeColor, climate.extinctionPerMeter)
     let wetness = climate.wetness
     if LivingStudy.enabled {
-      u.living = [1,s.time,0,0]
+      u.living = [1,s.time,0,RegionalAtlas.landscape ? u.living.w : 0]
       let cars = s.avenue.cars
       func positions(_ i: Int) -> V4 {
         func contact(_ car: AvenueLife.Car) -> SIMD2<Float> {

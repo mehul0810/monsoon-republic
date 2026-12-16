@@ -3,9 +3,10 @@ import Foundation
 import simd
 
 extension RegionalAtlas {
+  public static let landscape = ProcessInfo.processInfo.environment["MR_LANDSCAPE"] == "1"
   /// Opt in at process launch so the map, collision and rendering share one surface.
-  public static let enhanced = rebuilt && ProcessInfo.processInfo.environment["MR_REGIONAL_DETAIL"] == "1"
-  public static let rebuilt = ProcessInfo.processInfo.environment["MR_REGIONAL_RELIEF"] == "1"
+  public static let enhanced = rebuilt && (RegionalAtlas.landscape || ProcessInfo.processInfo.environment["MR_REGIONAL_DETAIL"] == "1")
+  public static let rebuilt = (RegionalAtlas.landscape || ProcessInfo.processInfo.environment["MR_REGIONAL_RELIEF"] == "1")
 }
 
 enum RegionalRelief {
