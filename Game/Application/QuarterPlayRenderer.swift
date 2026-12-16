@@ -13,8 +13,17 @@ enum QuarterShader {
     let shader = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
     var source = try String(contentsOf: shader, encoding: .utf8)
     if RegionalAtlas.landscape {
+      // Strip indentation only in the trusted bundled source. Preserve
+      // preprocessor lines and diagnostics while leaving room for Metal
+      // probes under the existing 256 KiB composed-source limit.
+      source = source.split(separator:"\n",omittingEmptySubsequences:false)
+        .map { $0.drop(while: { $0 == " " || $0 == "\t" }) }.joined(separator:"\n")
       let prefix = try DistrictDecoration.quarterResource("Landscape", extension: "metal")
-      source = "#define MR_LANDSCAPE 1\n" + (try String(contentsOf: prefix, encoding: .utf8)) + "\n" + source
+      // This study changes shader cost. Leave frame scheduling and
+      // texture budgets independent, including on the ordinary path.
+      let detail = ProcessInfo.processInfo.environment["MR_DISTRICT_DETAIL"] == "1"
+      let options = "#define MR_LANDSCAPE 1\n#define MR_DISTRICT_DETAIL \(detail ? 1 : 0)\n"
+      source = options + (try String(contentsOf: prefix, encoding: .utf8)) + "\n" + source
     }
     return try SurfaceShaderLibrary.makeLibrary(device: device, source: source + "\n" + extra)
   }
@@ -249,6 +258,7 @@ final class QuarterPlayRenderer {
   let masonryBudget: (textures: Int, logicalBytes: Int)
   var usesSolidShading: Bool { solidShading != nil }
   private let solidShading: (any MTLRenderPipelineState)?
+  private let opaqueShopShading: (any MTLRenderPipelineState)?
   private let shopShading: (any MTLRenderPipelineState)?
   private let shopGlass: (any MTLRenderPipelineState)?
   private let shading: any MTLRenderPipelineState
@@ -408,6 +418,8 @@ final class QuarterPlayRenderer {
     return true
   }
 
+  private let roofField: (any MTLTexture)?
+  private let arcadeSurfaces: RegionalArcadeSurfaces?
   private let marketMineral: any MTLTexture
   private let bedroomDetail: any MTLTexture
   private let cityMaterials: [QuarterStreetscape.Finish: MTLTexture]
@@ -576,7 +588,14 @@ final class QuarterPlayRenderer {
     if RegionalAtlas.CoastMarket.showcase && layout.footprint == RegionalAtlas.bounds {
       shopShading = try pipeline("quarterVertex", "quarterSurface", shops: true)
       shopGlass = try pipeline("quarterVertex", "quarterSurface", blend: true, shops: true)
+      // Same market, fibre and surface constants. Remove the discard path only
+      // for known opaque finishes. Keep the unified pipeline for comparison.
+      let specialize = RegionalAtlas.landscape &&
+        ProcessInfo.processInfo.environment["MR_REGION_SHADING"] != "unified"
+      opaqueShopShading = specialize
+        ? try? pipeline("quarterVertex", "quarterSurface", solid: true, shops: true) : nil
     } else {
+      opaqueShopShading = nil
       shopShading = nil
       shopGlass = nil
     }
@@ -610,6 +629,19 @@ final class QuarterPlayRenderer {
     }
     white = try texture(1, 1, [UInt8](repeating: 255, count: 4), true)
     let useMarket = RegionalAtlas.CoastMarket.showcase && layout.footprint == RegionalAtlas.bounds
+    roofField = useMarket && RegionalAtlas.landscape && dev.hasUnifiedMemory
+      ? RegionalRoofField.region().texture(dev) : nil
+    if useMarket && RegionalAtlas.landscape && dev.hasUnifiedMemory &&
+        RegionalArcadeSurfaces.fits(dev.recommendedMaxWorkingSetSize) &&
+        ProcessInfo.processInfo.environment["MR_ARCADE_SURFACES"] != "baseline" {
+      do {
+        arcadeSurfaces = try RegionalArcadeSurfaces(device:dev, queue:queue)
+        print("Arcade surfaces · two pairs · \(RegionalArcadeSurfaces.bytes) logical bytes")
+      } catch {
+        arcadeSurfaces = nil
+        print("Arcade maps unavailable · retaining regional materials")
+      }
+    } else { arcadeSurfaces = nil }
     let marketMips = (useMarket && RegionalAtlas.landscape && dev.hasUnifiedMemory)
       ? MarketMipPlan(mode: ProcessInfo.processInfo.environment["MR_MARKET_MIPS"],
                       recommendedBytes: dev.recommendedMaxWorkingSetSize) : nil
@@ -667,7 +699,11 @@ final class QuarterPlayRenderer {
     }
     if RegionalAtlas.CoastMarket.silkStudy && layout.footprint == RegionalAtlas.bounds {
       materials[.brocade] = try texture(1024,1024,DistrictDecoration.quarterRaster("silk-brocade",size:1024),false)
-      materials[.silkFascia] = try texture(512,512,DistrictDecoration.quarterRaster("silk-fascia",size:512),true)
+      if RegionalAtlas.landscape {
+        materials[.silkFascia] = try texture(1024,1024,DistrictDecoration.quarterRaster("arcade-signs",size:1024),true)
+      } else {
+        materials[.silkFascia] = try texture(512,512,DistrictDecoration.quarterRaster("silk-fascia",size:512),true)
+      }
     }
     cityMaterials = materials
     asphaltNormal = try texture(1024, 1024, DistrictDecoration.quarterRaster("asphalt-normal", size: 1024), false)
@@ -1103,7 +1139,9 @@ final class QuarterPlayRenderer {
     if DistrictStudy.enabled { kit.districtDrainage() }
     if LivingStudy.enabled { kit.districtCanopy(); kit.districtInterior() }
     reflectedFacades = kit.reflectedFacades
-    apartmentRooms = try ApartmentRoomMaps.load(queue: queue, needed: kit.batches[.apartmentWindow] != nil)
+    // Streamed upper-storey rooms are absent from the initial backdrop kit.
+    apartmentRooms = try ApartmentRoomMaps.load(queue: queue,
+        needed: kit.batches[.apartmentWindow] != nil || (useMarket && RegionalAtlas.landscape))
     district += try upload(kit)
     if KavyaBungalow.isLayout(layout) {
       for (name,finish,limit) in [("bungalow-tree-leaves",QuarterStreetscape.Finish.treeLeaves,120_000),
@@ -1161,8 +1199,8 @@ final class QuarterPlayRenderer {
     }
     if layout.footprint.contains(PatilWindow.center) { patilBlind = try upload(PatilWindow.blindMesh) }
     if layout.footprint == RegionalAtlas.bounds {
-      ridgeDraws = try upload(RegionalAtlas.rebuilt ? .regionalBackdrop() : .regionalHorizon())
-      if RegionalAtlas.landscape { ridgeDraws += try upload(.landscapeRim()) }
+      ridgeDraws = try uploadHorizon(RegionalAtlas.rebuilt ? .regionalBackdrop() : .regionalHorizon())
+      if RegionalAtlas.landscape { ridgeDraws += try uploadHorizon(.landscapeRim()) }
       landmarkCasters = ridgeDraws.filter { $0.surface.z != Float(QuarterStreetscape.Finish.distantLand.rawValue) }
     }
   }
@@ -1230,6 +1268,27 @@ final class QuarterPlayRenderer {
       high = simd_max(high, point)
     }
     return StaticClipBounds(minimum:low, maximum:high)
+  }
+
+  // Keep triangle order, preserve each finish, and test each consecutive
+  // group with the actual pass matrix. The static horizon never participates
+  // in sector LOD or the indirect argument table.
+  private func uploadHorizon(_ kit: QuarterStreetscape) throws -> [PlayDraw] {
+    guard Self.cullRegion else { return try upload(kit) }
+    var draws = [PlayDraw]()
+    for finish in QuarterStreetscape.Finish.allCases {
+      guard let vertices = kit.batches[finish] else { continue }
+      let chunk = 3 * 4096
+      for start in stride(from:0,to:vertices.count,by:chunk) {
+        let batch = Array(vertices[start..<min(start+chunk,vertices.count)])
+        var part = QuarterStreetscape()
+        part.batches[finish] = batch
+        var draw = try upload(part)
+        if !draw.isEmpty { draw[0].clipBounds = sectorBounds(batch,finish) }
+        draws += draw
+      }
+    }
+    return draws
   }
 
   private func upload(_ kit: QuarterStreetscape, sectorBoundsEnabled: Bool = false) throws -> [PlayDraw] {
@@ -1594,6 +1653,7 @@ final class QuarterPlayRenderer {
     }
     // Specialize away market sampling, lighting and derivatives elsewhere.
     let localShading = u.shopFloors.z > 0 ? shopShading ?? shading : shading
+    let opaqueShading = u.shopFloors.z > 0 ? opaqueShopShading : solidShading
     let localGlass = u.shopFloors.z > 0 ? shopGlass ?? glass : glass
     let windowNearby = !patilBlind.isEmpty && simd_distance_squared(s.scene.controlledPose.position,PatilWindow.center) < 34*34
     let blindDrop = 0.08+(PatilWindow.top-PatilWindow.bottom-0.08)*s.blindPosition
@@ -1916,7 +1976,7 @@ final class QuarterPlayRenderer {
           if !depthOnly {
             // Only known opaque finishes. Preserve the ordinary pipeline for
             // foliage, distant land, hair, new finishes and blended draws.
-            if !transparent, u.shopFloors.z == 0, let solidShading {
+            if !transparent, let solidShading = opaqueShading {
               let finish = Int(item.surface.z)
               let solid: Bool
               switch QuarterStreetscape.Finish(rawValue: finish) {
@@ -2523,6 +2583,13 @@ final class QuarterPlayRenderer {
         enc.setFragmentTexture(bedroomDetail,index:19)
         enc.setFragmentTexture(uniforms.shopFloors.z > 0 ? marketMineral : white,index:21)
         enc.setFragmentTexture(cityMaterials[.asphalt] ?? white,index:20)
+        if RegionalAtlas.landscape {
+          enc.setFragmentTexture(roofField ?? white,index:22)
+          enc.setFragmentTexture(arcadeSurfaces?.paving ?? white,index:23)
+          enc.setFragmentTexture(arcadeSurfaces?.pavingRelief ?? white,index:24)
+          enc.setFragmentTexture(arcadeSurfaces?.plaster ?? white,index:25)
+          enc.setFragmentTexture(arcadeSurfaces?.plasterRelief ?? white,index:26)
+        }
         reflectedFacades.withUnsafeBytes { data in
           enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
         }

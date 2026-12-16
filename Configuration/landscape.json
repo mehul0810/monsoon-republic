@@ -1,6 +1,6 @@
 {
   "version": 1, "cloud": 0.82, "snowLine": 740,
-  "daylight": {"contrast":1.52,"offsetEV":-0.65,"pivot":0.17597840052812633},
+  "daylight": {"contrast":1.32,"offsetEV":-0.38,"pivot":0.17597840052812633},
   "zones": [
     {"center":[1570,-2620],"radii":[2370,990],"profile":"alpine"},
     {"center":[-455,-1560],"radii":[1240,770],"profile":"farmland"},

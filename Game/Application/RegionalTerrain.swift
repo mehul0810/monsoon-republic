@@ -38,6 +38,10 @@ struct RegionalTerrainGrid {
           let eastWest = visible(heights[i-1])+visible(heights[i+1])
           let northSouth = visible(heights[i-pitch])+visible(heights[i+pitch])
           vertex.tint.w = 0.25*(eastWest+northSouth)
+          if RegionalAtlas.landscape {
+            let exposure = RegionalGroundCover.sample(p)
+            vertex.tint.w *= exposure
+          }
         }
         result.append(vertex)
       }

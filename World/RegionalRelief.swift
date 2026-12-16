@@ -24,7 +24,7 @@ enum RegionalRelief {
     TerrainRelief.Mound(center:[2640,-2570],radii:[680,585],height:360)!
   ]
 
-  static func relief(_ p: Point, _ original: Float) -> Float {
+  static func relief(_ p: Point, _ original: Float, bank: Float? = nil) -> Float {
     let alpine = simd_smoothstep(1950,2600,-p.y)
     let upland = simd_smoothstep(410,1100,-p.y)
     let offset = landforms.reduce(Float.zero) { $0 + ($1.offset(at:p) ?? 0) }
@@ -47,7 +47,23 @@ enum RegionalRelief {
       let channel = abs(shore.sample(warped) ?? 0)
       cut = alpine*(1-simd_smoothstep(0.015,0.27,channel))*min(105,original*0.16)
     }
-    return original + weight*(offset+rough-cut)
+    let hills = original + weight*(offset+rough-cut)
+    guard RegionalAtlas.landscape, p.y < -1450 else { return hills }
+    // A spreading apron of alluvium and lateral spurs interrupts the old
+    // uniform cliff along the headwaters. Fade the apron into the high cirque.
+    // The atlas still blends down to water level and stamps the road last.
+    let distance = bank ?? RegionalAtlas.bank(p)
+    let valley = simd_smoothstep(1450,1840,-p.y) * (1-simd_smoothstep(2590,2820,-p.y))
+    let runoff = Point(p.x*0.61+p.y*0.39,p.y*0.83-p.x*0.26+54*variation)
+    let rill = shore.sample(runoff) ?? 0
+    let width = (229 + alpine*235) * (1 + 0.26*variation + 0.13*rill)
+    let bench = simd_smoothstep(0,width,distance)
+    let bed = RegionalAtlas.waterLevel(p)
+    let shelf = bed + 9 + 0.13*max(0,distance)
+    let eroded = max(0,hills-shelf) * (1-bench) * valley
+    // Keep branching fins of rock on the shoulder instead of a smooth ramp.
+    let spur = (0.37-abs(rill)) * (13 + alpine*78) * bench
+    return hills + weight * (spur*simd_smoothstep(1450,2020,-p.y) - eroded)
   }
 
   static func coast(_ x: Float) -> Float {

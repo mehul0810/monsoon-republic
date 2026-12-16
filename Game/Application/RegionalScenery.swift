@@ -11,6 +11,7 @@ extension QuarterStreetscape {
     }
     appendTerrain(sector)
     if RegionalAtlas.CoastMarket.showcase { marketVerge(sector) }
+    if RegionalAtlas.landscape { regionalPromenade(sector) }
     if RegionalAtlas.CoastMarket.enabled { coastMarket(sector) }
     if RegionalAtlas.enhanced { regionalRoadDetail(sector) }
     appendFootways(sector)
@@ -91,6 +92,7 @@ extension QuarterStreetscape {
       }
     }
     for site in RegionalAtlas.sites where owns(site.center) { regionalSite(site) }
+    if RegionalAtlas.landscape { for block in RegionalAtlas.infill(in: sector) { regionalInfill(block) } }
     if owns(RegionalAtlas.berthLip.lower) { sagarBerth() }
     if owns(SagarWorkShelter.center) { sagarWorkShelter() }
     let cellsX=Int(floor(origin.x/32))...Int(floor((origin.x+size)/32))
@@ -98,8 +100,10 @@ extension QuarterStreetscape {
     for z in cellsZ { for x in cellsX {
       if let g=RegionalAtlas.tree(cellX:x,cellZ:z), owns(g.center) { nativeTree(g) }
     }}
+    if RegionalAtlas.landscape { RegionalGroundCover.nearScrub(in:sector,to:&self) }
     // The freight siding follows the river terrace behind Sangam's station.
-    if origin.x < 1190 && origin.x+size > 280 && origin.y <= -1278 && origin.y+size > -1278 {
+    let railZ = RegionalAtlas.sangamRailZ
+    if origin.x < 1190 && origin.x+size > 280 && origin.y <= railZ && origin.y+size > railZ {
       let start=max(280,Int(origin.x)), end=min(1190,Int(origin.x+size))
       for x in stride(from:start,to:end,by:2) {
         let cx=Float(x)+1, z = RegionalAtlas.sangamRailZ, y=RegionalAtlas.meshGround([cx,z])
@@ -107,6 +111,10 @@ extension QuarterStreetscape {
         box([cx,y+0.035,z],[2,0.14,3.1],.cement,[0.30,0.28,0.24])
         box([cx,y+0.12,z],[0.24,0.16,2.55],.wood,[0.23,0.18,0.13])
         for rail in RegionalAtlas.sangamRailOffsets { box([cx,y+0.25,z+rail],[2,0.17,0.085],.metal,[0.34,0.31,0.27]) }
+      }
+      if let train = RegionalAtlas.sangamTrain {
+        let center = (train.lower+train.upper)*0.5
+        if owns(center) { sangamLocal(at:center) }
       }
     }
     if RegionalAtlas.landscape { marketStreetDetails(sector) }
@@ -180,6 +188,10 @@ extension QuarterStreetscape {
     }
   }
   private mutating func nativeTree(_ g:RegionalAtlas.Grove) {
+    if RegionalAtlas.landscape {
+      RegionalCanopy(g).appendNear(to: &self)
+      return
+    }
     let root=V3(g.center.x,RegionalAtlas.meshGround(g.center),g.center.y)
     let height:Float=(g.mangrove ? 4.0 : 9.0)+Float(g.seed%5)*0.38
     let fork=root+V3(0.2,height*0.36,-0.08)
@@ -257,6 +269,10 @@ extension QuarterStreetscape {
     let p=site.center, size=site.bounds.upper-site.bounds.lower, h=site.height
     let y=RegionalAtlas.ground(p), stone=V3(0.54,0.396,0.28), teal=V3(0.13,0.255,0.225)
     if RegionalAtlas.enhanced { regionalArchitecture(site) }
+    if RegionalAtlas.landscape {
+      tradeAttachments(site)
+      districtApron(site)
+    }
     let bottom=min(y-1,RegionalAtlas.ground(site.bounds.lower)-1,RegionalAtlas.ground(site.bounds.upper)-1)
     func block(_ dx:Float,_ level:Float,_ dz:Float,_ w:Float,_ height:Float,_ d:Float,_ f:Finish,_ rgb:V3) {
       box([p.x+dx,y+level,p.y+dz],[w,height,d],f,rgb)
@@ -307,6 +323,7 @@ extension QuarterStreetscape {
       if let index = RegionalAtlas.sites.firstIndex(where: { $0.bounds == site.bounds }),
          let home = RegionalHomes.home(forSite: index) {
         regionalHome(home, site: site)
+        if RegionalAtlas.landscape { regionalRoofscape(site, home: home) }
       }
     case .transitShed:
       sagarShed(site)

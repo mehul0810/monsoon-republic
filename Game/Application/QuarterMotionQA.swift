@@ -1117,7 +1117,7 @@ enum QuarterMotionQA {
         let shed = RegionalAtlas.ground([1881,403.9])
         let station = RegionalAtlas.ground([720,-1264])
         let road = RegionalAtlas.carriageway([1990,324]).height
-        let views: [(String,V3,V3)] = [
+        var views: [(String,V3,V3)] = [
           ("fort",[-2190,260,-1280],[-2390,160,-1465]),
           ("farms",[-268,216,-1330],[-402,60,-1550]),
           ("mole",[2206,6.6,439],[2244,1.7,529]),
@@ -1137,6 +1137,17 @@ enum QuarterMotionQA {
           ("road",[1990,road+3.5,324],[1950,road+0.8,313.84]),
           ("dusk",[1872,shed+6,355],[1881,shed+4,403.9])
         ]
+        if RegionalAtlas.landscape && environment["MR_REGIONAL_TRADE_VIEWS"] == "1" {
+          let siding = RegionalAtlas.meshGround([655,-1278])
+          let gallery = RegionalAtlas.meshGround([-2398,-1288])
+          let quay = RegionalAtlas.ground([1970,438])
+          views += [
+            ("siding",[676,siding+5,-1259],[655,siding+2,-1278]),
+            ("gallery",[-2390,gallery+10,-1255],[-2398,gallery+6,-1289]),
+            ("gantry",[2014,quay+19,490],[1981,quay+12,438]),
+            ("flyover",[1322,tower+26,325],[1245,tower+16,255])
+          ]
+        }
         for (name,eye,target) in views {
           var probe = QuarterSession(layout)
           probe.scene.player.position = [eye.x,eye.z]

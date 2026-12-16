@@ -10,6 +10,11 @@ final class LandscapeTests: XCTestCase {
     let kit = QuarterStreetscape.landscapeRim()
     let land = try XCTUnwrap(kit.batches[.distantLand])
     XCTAssertLessThan(land.count,160_000)
+    let scrub = RegionalGroundCover.scrub.flatMap { $0.map(\.center) }
+    let expectedScrub = Set(scrub)
+    XCTAssertEqual(expectedScrub.count,scrub.count)
+    var scrubVertices = [SIMD2<Float>:Int]()
+    var treeVertices = [SIMD2<Float>:Int]()
     var roots = Set<SIMD2<Float>>()
     var edge = Set<SIMD2<Float>>()
     var sloped = 0
@@ -25,9 +30,14 @@ final class LandscapeTests: XCTestCase {
         XCTAssertEqual(simd_length(SIMD3(v.n.x,v.n.y,v.n.z)),1,accuracy:0.001)
         if v.uv.x > 500 {
           let root = SIMD2(v.uv.x-4000,v.uv.y)
-          if roots.insert(root).inserted {
-            let source = RegionalAtlas.tree(cellX:Int(floor(root.x/32)),cellZ:Int(floor(root.y/32)))
-            XCTAssertEqual(source?.center,root)
+          if expectedScrub.contains(root) {
+            scrubVertices[root,default:0] += 1
+          } else {
+            treeVertices[root,default:0] += 1
+            if roots.insert(root).inserted {
+              let source = RegionalAtlas.tree(cellX:Int(floor(root.x/32)),cellZ:Int(floor(root.y/32)))
+              XCTAssertEqual(source?.center,root)
+            }
           }
         } else if RegionalAtlas.bounds.contains(p) {
           if edge.insert(p).inserted {
@@ -39,7 +49,20 @@ final class LandscapeTests: XCTestCase {
     XCTAssertEqual(edge.count,1401)
     XCTAssertGreaterThan(sloped,100)
     XCTAssertGreaterThan(roots.count,200)
-    XCTAssertEqual(land.count,1400*8*6+roots.count*15)
-    print("Regional perimeter vertices",land.count,"canopies",roots.count)
+    var expectedTrees = Set<SIMD2<Float>>()
+    for z in -94...31 {
+      for x in -94...93 {
+        if let tree = RegionalAtlas.tree(cellX:x,cellZ:z), RegionalAtlas.bounds.contains(tree.center) {
+          expectedTrees.insert(tree.center)
+        }
+      }
+    }
+    XCTAssertTrue(expectedTrees.isDisjoint(with:expectedScrub))
+    XCTAssertEqual(roots,expectedTrees)
+    XCTAssertTrue(treeVertices.values.allSatisfy { $0 == 15 })
+    XCTAssertEqual(Set(scrubVertices.keys),expectedScrub)
+    XCTAssertTrue(scrubVertices.values.allSatisfy { $0 == 12 })
+    XCTAssertEqual(land.count,1400*8*6+roots.count*15+scrub.count*12)
+    print("Regional perimeter vertices",land.count,"canopies",roots.count,"scrub",scrub.count)
   }
 }

@@ -3,8 +3,9 @@ import Foundation
 import Metal
 
 /// Share one detail tier across the regional mineral and masonry maps.
-/// This is the logical mip payload only. One tier down is the minimum
-/// authored quality, including when the device gives no recommendation.
+/// This measures logical texel payload only. Keep the ordinary tier
+/// unchanged. A second reduction is available for the overlapping Metal
+/// study, whose additional frame targets displace the top masonry level.
 struct MarketMipPlan {
   static let mineralEdge = 1024
   let residency: MaterialMipResidency
@@ -12,15 +13,19 @@ struct MarketMipPlan {
   init?(mode: String?, recommendedBytes: UInt64) {
     if mode == "baseline" { return nil }
     let compactBytes = 114 << 20
+    // A 114 MiB chain set left too little room for retained HDR, motion
+    // and depth targets in the overlapping scene. A complete 29 MiB set
+    // leaves the target allocation independent of the device's model.
+    let reduced = mode == "overlap"
     let budget: Int
     switch mode {
     case "full": budget = 454 << 20
     case "compact": budget = compactBytes
-    default: budget = max(compactBytes, Int(recommendedBytes / 64))
+    default: budget = reduced ? 29 << 20 : max(compactBytes, Int(recommendedBytes / 64))
     }
     var maps = CityMaterials.recipes.map { MaterialMipResidency.Map(edge: $0.1, format: .r8) }
     maps.append(.init(edge: Self.mineralEdge, format: .rgba8))
-    guard let plan = MaterialMipResidency(maps: maps, maximumBytes: budget, maximumDrop: 1) else {
+    guard let plan = MaterialMipResidency(maps: maps, maximumBytes: budget, maximumDrop: reduced ? 2 : 1) else {
       return nil
     }
     residency = plan

@@ -1652,3 +1652,166 @@ MR_LANDSCAPE=1 MR_REGION_CULLING=lod swift test -j 2 --filter 'MarketMipTests|Ma
   for gaps and popping. Keep the 8 MiB per-sector vertex limit and the
   existing 25-sector window. These short walks do not qualify a city-scale
   endurance run.
+
+### Regional environment
+
+Start the landscape with the same `--full-world` command as the market.
+The named sites and home indices stay fixed. Extra exterior shells are part
+of the static landmark draw. Balconies and roof fittings stream with their
+owning sector. Check the full building list for camera and vehicle clearance,
+as well as the sector-local pedestrian check. These dwellings have no interiors.
+
+The game owns the layout, settlement rules, tree silhouettes, art direction
+and 10 m ground-cover field. Its generated shader includes the AEGIS landscape
+functions. The Swift package pin alone does not identify the offline tool.
+When recooking, record the engine template and generated shader hashes, then
+compare the bytes before replacing an asset. Use an engine checkout that
+implements `terrain_surface`, `cloud_uv` and `wind_chop`.
+
+```sh
+output=$(mktemp -d)
+python3 "$AEGIS_CHECKOUT/Scripts/cook_landscape.py" Configuration/landscape.json "$output/Landscape.metal"
+cmp "$output/Landscape.metal" Assets/District/Landscape.metal
+shasum -a 256 "$AEGIS_CHECKOUT/Scripts/Landscape.metal.in" Assets/District/Landscape.metal
+MR_LANDSCAPE=1 MR_REGION_CULLING=lod swift test -j 2 --filter 'LandscapeTests|RegionalAtlasTests|RegionalCanopyTests|RegionalInfillTests|RegionalRoofscapeTests|RegionalTerrainSurfaceTests|RegionalGroundWindowTests|RegionalDetailTests'
+swift build -j 2 -c release --disable-automatic-resolution
+MR_LANDSCAPE=1 MR_REGION_CULLING=lod MR_TEA_REALISM=1 MR_REGIONAL_VIEWS=1 \
+MR_MARKET_WALK=1 MR_MARKET_CONTROLS=1 .build/release/monsoon-republic \
+  --regional-survey --output-dir "$output/survey"
+```
+
+Inspect the ridge snow and silhouettes, the valley crop boundaries, the hill
+fort and terraces, station canopies, coastal roofs and market, estuary crowns,
+harbour water and loading sheds. Compare the same views at fixed quality
+before and after each art change. Check both streaming directions. Keep
+survey images local. This route measures offscreen rendering. It cannot
+demonstrate presentation cadence, visual parity with reference photographs
+or continuous traversal of every parcel.
+
+### Regional coast, terrain and trading districts
+
+Use the same pinned runtime and landscape cook above. Start the regional
+game with `MR_LANDSCAPE=1 MR_REGION_CULLING=lod MR_TEA_REALISM=1
+.build/release/monsoon-republic --full-world`. Run the survey in a fresh
+directory and keep the quality flags, camera, game revision and device fixed.
+Add `MR_REGIONAL_TRADE_VIEWS=1` to include the siding, stepped market,
+gantry and flyover. For an opaque pipeline comparison use
+`MR_REGION_SHADING=unified` to disable the optional specialization. The
+unified pipeline is also the fallback when specialization fails.
+
+Run the regional tests with and without the landscape flags. Include
+`RegionalEcologyTests`, `RegionalFlyoverTests`, `RegionalPromenadeTests`,
+`RegionalTradeTests`, `RegionalRoofscapeTests` and `LandscapeTests`. Check the
+ground batch ceiling (8 MiB per sector), both window crossing directions,
+static occupancy, terrain contacts and the 36,000 vertex total budget for
+trade scenery. The flyover deck is decorative. The siding, crane and stalls
+add fixed scenery and do not simulate transport or trade.
+
+The mineral sheet supplies slope, pigment and roughness. Inspect its loaded
+mip level on the target device. Daylight contrast and offset were adjusted
+by eye from 1.52 and −0.65 EV to 1.32 and −0.38 EV at the same pivot. This
+change is independent of the reference fitter. Compare the same windows
+and pavement in daylight, rain and dusk.
+
+The regional roof field covers 1,500 × 1,000 four-metre cells, with a
+6,000,000 byte RGBA8 payload and a similarly sized temporary CPU grid. At
+most 1,024 static stamps are accepted. Height uses whole metres from −7 to
+247. Reject oversized, out-of-map and unrepresentable stamps. Four horizon
+samples approximate diffuse colour and sky visibility. Five sun samples
+extend coverage near the shadow boundary and three probes supply nearby
+colour for glazing. The field cannot represent covered passages or moving
+objects. If it is unavailable, retain local shading and shadows. Check for
+leaks at roof edges and for changes while the terrain window moves.
+
+### South arcade materials and detailing
+
+Use the regional launch command above. See [the street art sources](Art/Materials/coastal-arcade/README.md)
+for texture reproduction. Run `RegionalArcadeSurfaceTests`, `RegionalArcadeCraftTests`,
+`RegionalMarketFoliageTests`, `RegionalMarketTests`, `SilkDisplayTests` and
+`RegionalGroundWindowTests` in the enabled configuration. Retain the ordinary
+game tests with the regional flags unset.
+
+Compare the arcade, shopfront, market, wet road, mirror-off, drying and dry
+frames plus walk frames 0, 20, 40 and 59. Check the whole row for lettering
+orientation and upper room alignment. Walk through both shop doors and
+inspect the clearance under the brackets. Check tiling at the drain and
+both directions over the sector boundary. A static view cannot establish
+motion or display pacing.
+
+The optional maps use 13,981,008 logical mip bytes. Require a unified device
+and at most 1/256 of its recommended working set for this set. Keep this
+budget separate from room and sign textures, sector geometry and the
+existing mineral tier. For a control run, add `MR_ARCADE_SURFACES=baseline`.
+Lettering and geometry remain in this control. Compare regular Metal GPU
+timings separately from Metal 4 encode-through-completion measurements.
+
+### Regional world benchmarks 154–180
+
+Use the pinned AEGIS checkout in Package.resolved to cook
+`Configuration/landscape.json` twice with `Scripts/cook_landscape.py`.
+Compare both outputs with `Assets/District/Landscape.metal`. The shipping
+resources are self-contained. The Python and Swift cooks run offline.
+
+Run the ordinary game tests with the flags unset. For the landscape use the
+market survey command above with the same camera path and weather sequence.
+Run the release tests in this environment too. Keep all captures local.
+
+```sh
+export MR_LANDSCAPE=1 MR_REGION_CULLING=lod MR_TEA_REALISM=1 MR_DISTRICT_DETAIL=1
+swift test -c release -j 2 --disable-automatic-resolution --build-system native
+out=$(mktemp -d)
+game=.build/arm64-apple-macosx/release/monsoon-republic
+export MR_REGIONAL_VIEWS=1 MR_MARKET_WALK=1
+MR_MARKET_CONTROLS=1 "$game" --regional-survey --output-dir "$out/world"
+MR_DISTRICT_DETAIL=0 MR_MARKET_CONTROLS=1 "$game" --regional-survey --output-dir "$out/ordinary"
+MR_REGIONAL_TRADE_VIEWS=1 "$game" --regional-survey --output-dir "$out/trade"
+MR_ADAPTIVE_RENDERING=1 "$game" --regional-survey --output-dir "$out/adaptive"
+```
+
+| Benchmarks | Inspect at the same time of day | Scope and limits |
+| --- | --- | --- |
+| 154–155 | Market and tower facades, shadow edges and sheltered shopfronts | Short-range and district roof samples for sky visibility and colour return. Existing contact depth. No path-traced GI. |
+| 156–157 | Compare bright cloud edges, distant silhouettes and the valley floor | Sun attenuation and shallow atmospheric scattering share the weather inputs. |
+| 158–159 | Pass and ridge, especially snow on shelves and shaded gullies | Oblique strata, frost masks and surface normals. Walking heights stay fixed. |
+| 160–161 | Forest edge, scrub, palms and near rushes | Layered silhouettes and footprint-filtered shading. Check near and reduced detail. |
+| 162–163 | Upper rapids, offshore water and both breakwaters | 25 authored outcrops, advected foam and depth-dependent wave fronts. No fluid dynamics claim. |
+| 164–165 | Tidal margin and planted terraces | Silt, wrack, wet shoreline and crop bands. The roof field suppresses planting on occupied lots. |
+| 166–167 | Wet and dry asphalt, bay stripes, kerb paint and refuge edges | Filter repairs and aggregate with distance. Check paint against the walking triangles. |
+| 168–170 | Tower glazing, roof profiles, upper rooms and peeling plaster | Inspect window depth and wall repeats during camera movement. Distant housing remains exterior only. |
+| 171–175 | Flyover bearings and lights, fort ornament, station crossing, freight roof, drains and lamps | Static site detail. Check the rail and road clearances and lot ownership. The elevated road remains scenery. |
+| 176–178 | Dusk yard, wet mirror, mirror disabled, drying street and dry street | Rain film, reflections and shallow mist use local approximations. Compare both sector-crossing directions. |
+| 179–180 | Tower cut, moving car, reconstruction refusal, overlap and adaptive recovery | Check the actual output, texture tier and timing domain separately. Physical display checks remain independent. |
+
+Enable the district study with `MR_LANDSCAPE=1 MR_DISTRICT_DETAIL=1` for
+`--full-world` or `--regional-survey`. This adds oblique terrain and surf
+shading, a second local roof gather, detailed window trim, extended plaster,
+road patches, loading apron materials and yard reflections. Without this flag
+the landscape keeps its lighter material path. Both include the new geometry.
+Do not roll out the study based on a still frame. Its walk and traversal times
+must be compared with the earlier build on the same machine.
+
+The existing solid pipeline is restricted to the renderer's known opaque
+finishes. Keep foliage, actors, water, terrain and glass on the ordinary
+shader path. On the standard 1024 × 576 offscreen run, record 38 regional GPU
+samples and 60 walk samples. Flag p50 or p95 increases over 10% against the
+matched previous build. Check the 425 MiB Metal allocation and 8 MiB ground
+batch limits separately. The ground budget covers one sector.
+
+For the Metal 4 comparison, omit market controls and adaptive rendering.
+Select the same texture tier in both runs. The optional `overlap` tier keeps
+complete chains starting at level 2, with 29,709,651 logical bytes across
+four maps. It sacrifices the finest two levels. Scheduling by itself never
+changes this choice. Compare the ordinary `compact` level 1 separately.
+
+```sh
+export MR_METAL4_SCENE=1 MR_RECONSTRUCTION_STUDY=1 MR_VEHICLE_MOTION_STUDY=1
+export MR_MARKET_MIPS=overlap
+MR_SERIAL_SCENE=1 "$game" --regional-survey --output-dir "$out/serial"
+MR_FRAME_OVERLAP=1 "$game" --regional-survey --output-dir "$out/scheduled"
+```
+
+Require the four overlapping pairs to match the drained frames and compare
+the serial and scheduled images. Compare temporal frames 0 and 8 and the
+vehicle reset frames. Keep the encode-through-completion measurement separate
+from ordinary Metal GPU times. These checks cannot establish display cadence,
+stable 4K gameplay or visual parity between texture tiers.

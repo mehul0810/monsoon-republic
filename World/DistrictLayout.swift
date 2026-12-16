@@ -43,8 +43,11 @@ public enum DistrictLayout {
         for shop in RegionalShops.shops { interiors[city.buildings.count + shop.siteIndex] = shop.interior }
         let furniture = RegionalHomes.homes.flatMap(\.furniture)
         let parkedVehicles = try ParkedVehicle.allCases.map { try $0.load().footprint }
+        let train = RegionalAtlas.sangamTrain.map { [$0] } ?? []
         return StreetLayout(footprint: RegionalAtlas.bounds,
-                            buildings: city.buildings + RegionalAtlas.sites.map(\.bounds) + [RegionalAtlas.berthLip] + furniture + SagarWorkShelter.obstacles + parkedVehicles + RegionalAtlas.CoastMarket.obstacles,
+                            buildings: city.buildings + RegionalAtlas.sites.map(\.bounds) + [RegionalAtlas.berthLip] + furniture + SagarWorkShelter.obstacles + parkedVehicles + RegionalAtlas.CoastMarket.obstacles
+                                + (RegionalAtlas.landscape ? RegionalFlyover.obstacles : [])
+                                + train + RegionalAtlas.promenadePalms + RegionalAtlas.infillBlocks.map(\.bounds),
                             playerStart: city.playerStart, carStart: city.carStart, goal: city.goal, interiors: interiors)
     }
 

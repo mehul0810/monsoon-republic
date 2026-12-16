@@ -101,7 +101,7 @@ public enum RegionalAtlas {
       + abs(sin(p.x/127-p.y/185))*0.13
     let originalHills=5+max(0,-p.y)*0.027+5*sin(p.x/167)*cos(p.y/230)
       + north*95 + simd_smoothstep(0,1,(-p.y-1990)/910)*(60+east*1050)*(0.32+ridge)
-    let hills = rebuilt ? RegionalRelief.relief(p,originalHills) : originalHills
+    let hills = rebuilt ? RegionalRelief.relief(p,originalHills,bank:bank) : originalHills
     var hillside=hills
     if p.y < -790 && p.y > -2000 && p.x > -650 && p.x < 1200 {
       let step: Float=3.4, row=floor(hills/step), phase=hills/step-row
@@ -112,7 +112,13 @@ public enum RegionalAtlas {
     // the coastal bank profile into a kilometre-high mountain face.
     let alpine = rebuilt ? simd_smoothstep(2050,2700,-p.y) : 0
     let bankWeight = mix(min(bank/90,1),simd_smoothstep(0,260,bank),alpine)
-    let natural=mix(water,mix(0,hillside,edge/155),bankWeight)
+    var natural=mix(water,mix(0,hillside,edge/155),bankWeight)
+    if landscape && natural > 825 {
+      // Ease the tallest knife edges above the settled world. Keep the river
+      // profile, the road grade and the lower approach to the pass unchanged.
+      let excess = natural-825
+      natural = 825 + excess*(0.48 + 0.52/(1+excess/220))
+    }
     let route=carriageway(p)
     // In the river corridor the carriageway is an independent bridge deck.
     let shaped=mix(route.height-0.16,natural,(route.distance-20)/(north>0.1 ? 115 : 50))
@@ -147,10 +153,12 @@ public enum RegionalAtlas {
     return meshGround(p)
   }
   public static func passable(_ p: Point, radius: Float) -> Bool {
-    guard bounds.contains(p,margin: -radius) else { return false }
+    guard radius.isFinite, radius >= 0, bounds.contains(p,margin: -radius) else { return false }
     if CityPlan.bounds.contains(p) { return true }
     let r=carriageway(p)
     if r.distance<=5.5-radius { return true }
+    if landscape && (sangamTrain?.contains(p,margin:radius) == true
+                     || hitsPalm(p,radius:radius) || insideInfill(p,radius:radius) || RegionalFlyover.blocked(p,radius:radius)) { return false }
     if CoastMarket.blocked(p,radius:radius) { return false }
     if rebuilt && RegionalLandmarkPlan.blocked(p,radius:radius) { return false }
     if bank(p)<radius+1 { return false }

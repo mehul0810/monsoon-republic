@@ -52,7 +52,24 @@ extension QuarterStreetscape {
       }
       for j in -1...1 {
         let u = Float(j)*3.05
-        part([u,5.2,-0.12],[2.28,1.84,0.13],.window,[0.092,0.16,0.17])
+        if RegionalAtlas.landscape {
+          // Each room sits behind its own metal reveal, rail and sill.
+          // Centre divider and shutters remain in front of the glass.
+          let center = origin+V3(u,5.2,-0.083)
+          apartmentPane(center:center,outward:[0,0,1],width:2.21,height:1.77,sill:0.82,
+                        bay:3.05,storey:3.1,building:100+i,floor:1,column:j+1)
+          let half = V3(1.105,0.885,0)
+          let rim = [V3(-half.x,-half.y,0),V3(half.x,-half.y,0),
+                     V3(half.x,half.y,0),V3(-half.x,half.y,0)]
+          for k in 0..<4 {
+            let a = rim[k], b = rim[(k+1)%4]
+            let scale = V3(1.052,1.06,1)
+            let lip = V3(0,0,0.052)
+            quad(center+a*scale+lip,center+b*scale+lip,center+b,center+a,.metal,iron)
+          }
+        } else {
+          part([u,5.2,-0.12],[2.28,1.84,0.13],.window,[0.092,0.16,0.17])
+        }
         part([u,5.2,-0.02],[0.092,1.85,0.04],.wood,iron)
         part([u,4.23,0.09],[2.55,0.14,0.69],.castConcrete,trim)
         if (i+j).isMultiple(of:2) {
@@ -90,7 +107,17 @@ extension QuarterStreetscape {
       let sign = ["TEA","RICE","SILK","BOOKS","ICE","CAKES","MART","TEA"][i]
       let silk = Market.silkStudy && i == 2
       if silk { silkSign(origin) }
-      for (j,letter) in sign.enumerated() where !silk {
+      if RegionalAtlas.landscape && !silk {
+        // A separate enamel face, proud of the fascia. The framed textile
+        // house retains its existing larger bevel and hardware.
+        let center = origin + V3(0,3.64,0.052)
+        func signPoint(_ u: Float, _ v: Float) -> QuarterVertex {
+          QuarterVertex(center+V3((u-0.5)*5.48,(v-0.5)*0.65,0),[0,0,1],[u,v],V3(repeating:1))
+        }
+        let a = signPoint(0,0), b = signPoint(1,0), c = signPoint(1,1), d = signPoint(0,1)
+        batches[.silkFascia,default:[]] += [a,b,c,a,c,d]
+      }
+      for (j,letter) in sign.enumerated() where !silk && !RegionalAtlas.landscape {
         let u = (Float(j)-Float(sign.count-1)*0.5)*0.46
         for (row,bits) in (glyphs[letter] ?? []).enumerated() {
           for col in 0...2 where bits & (4 >> col) != 0 {
@@ -104,6 +131,9 @@ extension QuarterStreetscape {
             }
           }
         }
+      }
+      if RegionalAtlas.landscape && Market.showcase {
+        regionalArcadeCraft(origin, index:i, roof:roof)
       }
       marketPlanter(x,i)
       if Market.detailed {
@@ -145,6 +175,8 @@ extension QuarterStreetscape {
         }
       }
       crown += lean
+      marketPalmCrown(crown, index: index, scatter: scatter)
+      return
     } else {
       for j in 0..<15 {
         let y = Float(j)*height/15
@@ -165,13 +197,7 @@ extension QuarterStreetscape {
         let t = Float(k)*0.1
         let p = at(t), q = at(t+0.1)
         for sign: Float in [-1,1] {
-          var blade = side*(sign*(0.09+0.38*sin(.pi*t)))+ray*0.22-V3(0,0.19,0)
-          if RegionalAtlas.landscape {
-            let sample = scatter.point(at: UInt32(j*20+k*2+(sign > 0 ? 1 : 0)))
-            let spread = (0.085+0.38*sin(.pi*t))*(0.79+sample.x*0.42)
-            let sweep = 0.14 + 0.21*sample.y
-            blade = side*(sign*spread) + ray*sweep - V3(0,0.09+sample.x*0.19,0)
-          }
+          let blade = side*(sign*(0.09+0.38*sin(.pi*t)))+ray*0.22-V3(0,0.19,0)
           // The leaf shader takes normalized rib distance and wind weight.
           let normal = simd_normalize(simd_cross(q-p,blade)) * -sign
           let edge: Float = sign < 0 ? 0 : 1

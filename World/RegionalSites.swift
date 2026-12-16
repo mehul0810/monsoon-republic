@@ -10,6 +10,17 @@ extension RegionalAtlas {
     public var center: Point { (bounds.lower+bounds.upper)/2 }
   }
   public static let sangamShopCenter = Point(777, -1268)
+  /// Both coupled cars occupy one footprint including end lamps and grab rails.
+  /// Their bogies land on odd-metre sleeper centres between two crossing lanes.
+  public static let sangamTrain: Bounds? = {
+    guard landscape else { return nil }
+    let homes = RegionalHomes.homes
+    guard let left = homes.first(where: { $0.id == "regional.sangam.courtyard-03" }),
+          let right = homes.first(where: { $0.id == "regional.sangam.courtyard-04" }) else { return nil }
+    let x = ((left.outside.x+right.outside.x)*0.25).rounded()*2+1
+    let center = Point(x,sangamRailZ), half = Point(11.9,1.60)
+    return Bounds(center-half,center+half)
+  }()
   public static let transitShedCenter = Point(2191,404)
   public static let sites: [Site] = {
     var result = [Site]()
@@ -68,6 +79,7 @@ extension RegionalAtlas {
     let h=UInt32(truncatingIfNeeded:cellX) &* 0x9e3779b9 ^ UInt32(truncatingIfNeeded:cellZ) &* 0x85ebca77
     let seed=(h ^ (h>>14)) &* 0xc2b2ae3d
     let p=Point(Float(cellX*32+5+Int(seed&15)),Float(cellZ*32+6+Int((seed>>12)&15)))
+    if landscape && RegionalFlyover.overlapsDeck(p, radius:6) { return nil }
     let mangrove = p.x < -1250 && p.y > -450
     if enhanced {
       let orchard = (-725 ... -175).contains(p.x) && (-1790 ... -1390).contains(p.y)

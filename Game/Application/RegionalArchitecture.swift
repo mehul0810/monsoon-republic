@@ -20,6 +20,10 @@ extension QuarterStreetscape {
     }
     switch site.kind {
     case .tower:
+      if RegionalAtlas.landscape {
+        coastTower(site,origin:origin)
+        return
+      }
       let trim = Int(p.x).isMultiple(of:4) ? oxide : jade
       let floors = min(16,Int(h/3.3))
       for side: Float in [-1,1] {
@@ -53,14 +57,6 @@ extension QuarterStreetscape {
           }
         }
       }
-      if RegionalAtlas.landscape {
-        let phase = Int((p.x-1010)/58)
-        for i in 0..<3 {
-          let level = 1+(i*(floors-2))/2
-          let x = Float((phase+i)%3-1)*5.6
-          frontage("balcony",at:origin+V3(x,Float(level)*3.2+0.62,half.y))
-        }
-      }
       // Lift overrun, screened condenser bank and a service aerial.
       part([-3,h+1.97,1],[7,3.5,6],.castConcrete,[0.55,0.54,0.49])
       part([-3,h+3.86,1],[7.48,0.28,6.42],.metal,trim)
@@ -75,7 +71,8 @@ extension QuarterStreetscape {
       let paint = Int(p.x).isMultiple(of:2) ? jade : oxide
       if RegionalAtlas.landscape {
         for side: Float in [-1,1] {
-          frontage("vent",at:origin+V3(0,h+1.27,side*(half.y+0.26)),facing:side)
+          frontage("vent",at:origin+V3(0,h+2.06,side*(half.y+0.26)),facing:side)
+          quayBayFittings(at:origin+V3(0,0,side*half.y),side:side,paint:paint)
         }
         // Galvanised ventilator, roof louvres, gutter pipes and shutter warning bands.
         part([0,h+3.32,0],[3.1,0.92,30],.metal,ink)
@@ -108,8 +105,10 @@ extension QuarterStreetscape {
         }
         for x: Float in [-10,0,10] {
           part([x,2.4,front+side*0.17],[6,4.8,0.05],.painted,paint)
-          for j in 1..<12 {
-            part([x,Float(j)*0.4,front+side*0.204],[6,0.045,0.025],.metal,ink)
+          if !RegionalAtlas.landscape {
+            for j in 1..<12 {
+              part([x,Float(j)*0.4,front+side*0.204],[6,0.045,0.025],.metal,ink)
+            }
           }
           for u: Float in [-3.1,3.1] {
             part([x+u,2.52,front+side*0.16],[0.24,5.04,0.15],.metal,cream)
@@ -152,11 +151,7 @@ extension QuarterStreetscape {
           let x = Float(j)*5.6
           let z = half.y
           if j.isMultiple(of:2) { frontage("screen",at:origin+V3(x,5.99,z+0.32)) }
-          part([x,4.48,z+0.08],[5.26,1.98,0.07],.window,ink)
-          for k in -2...2 {
-            part([x+Float(k)*1.04,4.48,z+0.17],[0.062,1.91,0.068],.metal,jade)
-          }
-          part([x,4.37,z+0.2],[5.28,0.085,0.07],.metal,jade)
+          stationLight(at:origin+V3(x,4.48,z),glass:ink,frame:jade)
           let a = origin+V3(x,4.03,z+0.26)
           let b = origin+V3(x,3.34,z+4.37)
           let dx = V3(2.8,0,0)
@@ -178,8 +173,12 @@ extension QuarterStreetscape {
       for bay in -5...5 {
         let x = Float(bay)*5.6
         let entrance = bay.isMultiple(of:3)
-        part([x,1.4,face+0.08],[4.95,2.8,0.075],.firedBrick,[0.43,0.172,0.073])
-        part([x,entrance ? 1.24 : 1.69,face+0.14],[3.35,entrance ? 2.48 : 1.36,0.06],.window,ink)
+        if RegionalAtlas.landscape {
+          stationBay(at:origin+V3(x,0,face),index:bay)
+        } else {
+          part([x,1.4,face+0.08],[4.95,2.8,0.075],.firedBrick,[0.43,0.172,0.073])
+          part([x,entrance ? 1.24 : 1.69,face+0.14],[3.35,entrance ? 2.48 : 1.36,0.06],.window,ink)
+        }
         for s: Float in [-1,1] {
           part([x+s*1.74,1.31,face+0.12],[0.16,2.62,0.16],.limeRender,cream)
           part([x+s*0.55,1.65,face+0.18],[0.08,1.54,0.06],.metal,jade)
@@ -190,6 +189,10 @@ extension QuarterStreetscape {
       }
       part([0,3.10,face+4.42],[66,0.41,0.10],.painted,oxide)
       part([0,5.66,face+0.21],[66,0.23,0.48],.limeRender,cream)
+      if RegionalAtlas.landscape {
+        stationCrown(at:origin+V3(0,h+0.24,0))
+        return
+      }
       part([0,h+1.62,0],[6,2.8,6],.firedBrick,oxide)
       part([0,h+3.18,0],[6.9,0.34,6.9],.metal,jade)
       // Painted clock emblem on the station crown.

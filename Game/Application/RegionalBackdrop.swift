@@ -43,7 +43,15 @@ extension QuarterStreetscape {
     }
     kit.batches[.distantLand] = land
     kit.regionalLandmarks()
+    if RegionalAtlas.landscape { kit.settlementShells() }
     kit.regionalSeafront()
+    if RegionalAtlas.landscape {
+      kit.regionalFlyover()
+      kit.pierYards()
+      kit.fortGallery()
+      kit.districtHillside()
+      kit.riverStones()
+    }
     return kit
   }
 }
@@ -110,23 +118,10 @@ extension QuarterStreetscape {
       for x in -94...93 {
         guard let tree = RegionalAtlas.tree(cellX:x,cellZ:z),
               RegionalAtlas.bounds.contains(tree.center) else { continue }
-        let p = tree.center
-        let base = RegionalAtlas.meshGround(p)
-        let size: Float = (tree.mangrove ? 4 : 9) + Float(tree.seed%5)*0.38
-        let color = V3(0.037,0.091,0.024)*(0.78+Float(tree.seed%8)*0.064)
-        func vertex(_ offset: V3, _ n: V3, _ gain: Float) -> QuarterVertex {
-          return QuarterVertex(V3(p.x,base,p.y)+offset*size,n,[p.x+4000,p.y],color*gain)
-        }
-        let top = vertex([0,1.2,0],[0,1,0],1.34)
-        func rim(_ i: Int) -> QuarterVertex {
-          let theta = Float(i%5)*2*Float.pi/5+Float(tree.seed%31)*0.2
-          let ray = V3(cos(theta),0,sin(theta))
-          return vertex(ray*0.64+[0,0.31,0],simd_normalize(ray+[0,0.45,0]),0.54)
-        }
-        for j in 0..<5 { crowns += [top,rim(j+1),rim(j)] }
+        RegionalCanopy(tree).appendDistant(to: &crowns)
       }
     }
-    // Each candidate cell emits at most 15 vertices.
+    RegionalGroundCover.distantScrub(to: &crowns)
     batches[.distantLand,default:[]] += crowns
   }
 }
