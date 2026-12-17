@@ -1,6 +1,7 @@
 import AegisCore
 import AegisPlatform
 import AppKit
+import Darwin
 import Metal
 import MonsoonWorld
 import QuartzCore
@@ -115,6 +116,47 @@ enum MarketPresentation {
     }
   }
 
+  static func benchmarkDuration(_ value: String?) throws -> Double? {
+    switch value {
+    case nil: return nil
+    case "15": return 15
+    case "1800": return 1800
+    case "7200": return 7200
+    default: throw Failure.unavailable
+    }
+  }
+
+  static func residentBytes() throws -> UInt64 {
+    var info = mach_task_basic_info()
+    let capacity = MemoryLayout<mach_task_basic_info>.size / MemoryLayout<integer_t>.stride
+    var count = mach_msg_type_number_t(capacity)
+    let result = withUnsafeMutablePointer(to: &info) { pointer in
+      pointer.withMemoryRebound(to: integer_t.self, capacity: capacity) {
+        task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+      }
+    }
+    guard result == KERN_SUCCESS, Int(count) == capacity, info.resident_size > 0
+    else { throw Failure.incomplete }
+    return info.resident_size
+  }
+
+  struct Lap: Encodable {
+    let lap: Int
+    let timestamps: [Double]
+    let residentBytes: UInt64
+    let gpuBytes: Int
+
+    func line(after previous: Double) throws -> Data {
+      guard lap > 0, timestamps.count == 22, residentBytes > 0, gpuBytes > 0,
+            previous >= 0, timestamps[0] > previous, timestamps.allSatisfy({ $0.isFinite }),
+            zip(timestamps, timestamps.dropFirst()).allSatisfy({ $0 < $1 })
+      else { throw Failure.incomplete }
+      var bytes = try JSONEncoder().encode(self)
+      bytes.append(10)
+      return bytes
+    }
+  }
+
   static func run(renderer: QuarterPlayRenderer, layout: StreetLayout, output: URL) throws {
     let environment = ProcessInfo.processInfo.environment
     guard environment["MR_MARKET_PRESENTATION"] == "1",
@@ -122,6 +164,7 @@ enum MarketPresentation {
           RegionalAtlas.CoastMarket.detailed, layout.footprint == RegionalAtlas.bounds
     else { throw Failure.unavailable }
 
+    let duration = try benchmarkDuration(environment["MR_MARKET_BENCHMARK_SECONDS"])
     let app = NSApplication.shared
     guard !app.isRunning, app.setActivationPolicy(.accessory),
           let screen = NSScreen.main else { throw Failure.unavailable }
@@ -149,80 +192,112 @@ enum MarketPresentation {
     panel.contentView = view
     layer.drawableSize = CGSize(width: 1024, height: 576)
 
-    let capture = NativePresentationCapture(device: renderer.device)
     let frames = 22
-    var crossing = MarketCrossing(layout, east: true)
-    var completed = 0
-    let deadline = CACurrentMediaTime() + 4.6
+    var deadline = CACurrentMediaTime() + 4.6
+    var attached = false
     func checkWindow() throws {
       guard CACurrentMediaTime() < deadline else { throw Failure.timedOut }
+      if duration != nil, attached, !panel.occlusionState.contains(.visible) { throw Failure.lostWindow }
       guard panel.isVisible, !panel.isKeyWindow, !panel.isMainWindow else { throw Failure.lostWindow }
     }
     func pump() throws {
       try checkWindow()
       RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
     }
-    var startup: Double?
-    let result = Result<Void, Error> {
-      defer { panel.orderOut(nil) }
-      panel.orderFrontRegardless()
-      startup = try prime(layer, queue: renderer.queue, deadline: deadline, pump: pump)
-      for index in 0..<frames {
-        if index == 11 {
-          try crossing.finish()
-          crossing = MarketCrossing(layout, east: false)
-        }
-        try autoreleasepool {
-          try checkWindow()
-          // Leave time for CAMetalLayer's drawable acquisition timeout.
-          guard deadline - CACurrentMediaTime() > 1 else { throw Failure.timedOut }
-          crossing.advance()
-          guard let drawable = layer.nextDrawable(), drawable.texture.width == 1024,
-                drawable.texture.height == 576 else { throw Failure.invalidDrawable }
-          guard let command = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
-          try renderer.encode(crossing.walk, into: drawable.texture, command: command)
-          try crossing.check(anchor: renderer.sectorAnchor, eye: renderer.encodedEye)
-          let frame = renderer.submittedFrame
-          try checkWindow()
-          let stamp = Stamp()
-          drawable.addPresentedHandler { stamp.record($0.presentedTime) }
-          capture.observe(drawable)
-          if frame == nil { command.present(drawable) }
-          command.commit()
-          while command.status != .completed {
-            guard command.status != .error else { throw Failure.gpu }
-            try pump()
+    let log = output.appendingPathComponent("market-sessions.jsonl")
+    if duration != nil { try Data().write(to: log, options: .withoutOverwriting) }
+    let stream = duration == nil ? nil : try FileHandle(forWritingTo: log)
+    defer { panel.orderOut(nil) }
+    panel.orderFrontRegardless()
+    let startup = try prime(layer, queue: renderer.queue, deadline: deadline, pump: pump)
+    attached = true
+    var previous = 0.0
+    var first: Double?
+    var lap = 0
+    func measure() throws {
+      let capture = NativePresentationCapture(device: renderer.device)
+      var times = [Double]()
+      var crossing = MarketCrossing(layout, east: true)
+      let result = Result<Void, Error> {
+        for index in 0..<frames {
+          if index == 11 {
+            try crossing.finish()
+            crossing = MarketCrossing(layout, east: false)
           }
-          if let frame {
-            // The final output alone cannot attest to upstream Metal 4 work.
-            let remaining = deadline - CACurrentMediaTime()
-            guard remaining > 0, frame.waitForCompletion(timeout: .now() + remaining)
-            else { throw Failure.gpu }
+          try autoreleasepool {
             try checkWindow()
-            drawable.present()
+            // Leave time for CAMetalLayer's drawable acquisition timeout.
+            guard deadline - CACurrentMediaTime() > 1 else { throw Failure.timedOut }
+            crossing.advance()
+            guard let drawable = layer.nextDrawable(), drawable.texture.width == 1024,
+                  drawable.texture.height == 576 else { throw Failure.invalidDrawable }
+            guard let command = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
+            try renderer.encode(crossing.walk, into: drawable.texture, command: command)
+            try crossing.check(anchor: renderer.sectorAnchor, eye: renderer.encodedEye)
+            let frame = renderer.submittedFrame
+            try checkWindow()
+            let stamp = Stamp()
+            drawable.addPresentedHandler { stamp.record($0.presentedTime) }
+            capture.observe(drawable)
+            if frame == nil { command.present(drawable) }
+            command.commit()
+            while command.status != .completed {
+              guard command.status != .error else { throw Failure.gpu }
+              try pump()
+            }
+            if let frame {
+              // The final output alone cannot attest to upstream Metal 4 work.
+              let remaining = deadline - CACurrentMediaTime()
+              guard remaining > 0, frame.waitForCompletion(timeout: .now() + remaining)
+              else { throw Failure.gpu }
+              try checkWindow()
+              drawable.present()
+            }
+            while capture.pendingCallbacks > 0 || stamp.value == nil { try pump() }
+            if duration == nil { print("Market presented", index + 1, stamp.value ?? -1) }
+            guard let time = stamp.value else { throw Failure.incomplete }
+            times.append(time)
           }
-          while capture.pendingCallbacks > 0 || stamp.value == nil { try pump() }
-          print("Market presented", index + 1, stamp.value ?? -1)
-          completed += 1
         }
       }
+      guard let report = capture.finish() else { throw Failure.incomplete }
+      if duration == nil {
+        let summary = """
+        Startup clear timestamp (unmeasured): \(String(describing: startup))
+        Coastal market follow camera, two 40-tick sector crossings, \(renderer.device.name).
+        Metal 4 scene \(renderer.useMetal4Scene), scheduled \(renderer.schedulesScene).
+        \(times.count)/\(frames) GPU completions with callback.
+        \(report.summary)
+        """
+        print(summary)
+        try Data(summary.utf8).write(to: output.appendingPathComponent("market-presentation.txt"),
+                                      options: .withoutOverwriting)
+      }
+      try result.get()
+      try crossing.finish()
+      guard times.count == frames, report.isCompleteAtFixedSize,
+            report.intervalCount == frames - 1 else { throw Failure.incomplete }
+      if let stream {
+        try checkWindow()
+        let sample = Lap(lap: lap, timestamps: times, residentBytes: try residentBytes(),
+                         gpuBytes: renderer.device.currentAllocatedSize)
+        try stream.write(contentsOf: sample.line(after: previous))
+        first = first ?? times[0]
+        previous = times[frames - 1]
+      } else {
+        try report.writeIntervals(to: output.appendingPathComponent("market-presentation-ms.txt"))
+      }
     }
-    guard let report = capture.finish() else { throw Failure.incomplete }
-
-    let summary = """
-    Startup clear timestamp (unmeasured): \(String(describing: startup))
-    Coastal market follow camera, two 40-tick sector crossings, \(renderer.device.name).
-    Metal 4 scene \(renderer.useMetal4Scene), scheduled \(renderer.schedulesScene).
-    \(completed)/\(frames) GPU completions with callback.
-    \(report.summary)
-    """
-    print(summary)
-    try Data(summary.utf8).write(to: output.appendingPathComponent("market-presentation.txt"),
-                                  options: .withoutOverwriting)
-    try result.get()
-    try crossing.finish()
-    guard completed == frames, report.isCompleteAtFixedSize,
-          report.intervalCount == frames - 1 else { throw Failure.incomplete }
-    try report.writeIntervals(to: output.appendingPathComponent("market-presentation-ms.txt"))
+    guard let duration, let stream else { return try measure() }
+    print("Market startup clear timestamp (unmeasured)", startup)
+    let watchdog = CACurrentMediaTime() + duration + 20
+    repeat {
+      lap += 1
+      deadline = min(watchdog, CACurrentMediaTime() + 10)
+      try autoreleasepool { try measure() }
+    } while previous - (first ?? previous) < duration
+    try stream.synchronize()
+    try stream.close()
+    print("Market completed laps", lap, "presented seconds", previous - (first ?? previous))
   }
 }

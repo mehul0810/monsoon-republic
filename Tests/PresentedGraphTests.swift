@@ -9,6 +9,33 @@ import XCTest
 import simd
 
 final class PresentedGraphTests: XCTestCase {
+  @MainActor
+  func testMarketSessionBounds() throws {
+    XCTAssertNil(try MarketPresentation.benchmarkDuration(nil))
+    for duration in ["15", "1800", "7200"] {
+      XCTAssertEqual(try MarketPresentation.benchmarkDuration(duration), Double(duration))
+    }
+    for invalid in ["", "0", "16", "-1", "7201", "nan"] {
+      XCTAssertThrowsError(try MarketPresentation.benchmarkDuration(invalid))
+    }
+    let resident = try MarketPresentation.residentBytes()
+    XCTAssertGreaterThan(resident, 0)
+    func encode(_ times: [Double]) throws -> Data {
+      try MarketPresentation.Lap(lap: 2, timestamps: times, residentBytes: resident,
+                                 gpuBytes: 1234).line(after: 1)
+    }
+    let timestamps = (2...23).map { Double($0) }
+    let bytes = try encode(timestamps)
+    XCTAssertEqual(bytes.last, 10)
+    let record = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    XCTAssertEqual(Set(record.keys), ["lap", "residentBytes", "gpuBytes", "timestamps"])
+    XCTAssertEqual(record["timestamps"] as? [Double], timestamps)
+    XCTAssertThrowsError(try encode(Array(timestamps.dropLast())))
+    for value in [0.0, 1.0, 3.0, 4.0, Double.nan, Double.infinity] {
+      XCTAssertThrowsError(try encode([value] + timestamps.dropFirst()))
+    }
+  }
+
   private final class Panel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
