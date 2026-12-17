@@ -4,6 +4,65 @@ import AppKit
 import Metal
 import MonsoonWorld
 import QuartzCore
+import simd
+
+/// One fresh walk per direction. Both the offscreen survey and the optional
+/// presented run check the camera actually used by the renderer.
+struct MarketCrossing {
+  enum Failure: Error { case geometry, motion, incomplete }
+  let east: Bool
+  private(set) var walk: QuarterSession
+  private(set) var anchors: [Int] = []
+  private var previousEye: V3?
+  private var previousX: Float
+  private var samples = 0
+  private(set) var maxEyeStep: Float = 0
+
+  init(_ layout: StreetLayout, east: Bool) {
+    self.east = east
+    previousX = east ? 1199.55 : 1200.45
+    walk = QuarterSession(layout)
+    walk.scene.player.position = [previousX,283]
+    let heading: Float = east ? .pi/2 : -.pi/2
+    walk.look(dx: (heading-walk.yaw)/0.0028, dy: 0)
+    walk.input.key(13, pressed: true)
+  }
+
+  mutating func advance() {
+    let ticks = samples == 0 ? 1 : (samples == 10 ? 3 : 4)
+    for _ in 0..<ticks { walk.advance(StreetSimulation.fixedStep) }
+  }
+
+  mutating func check(anchor: SIMD2<Int>?, eye: V3?) throws {
+    let p = walk.scene.player.position
+    let y = QuarterSession.floor(at: p)
+    guard let anchor, let eye, anchor.y == 16, anchor.x == (p.x < 1200 ? 20 : 21),
+          RegionalAtlas.passable(p, radius: 0.25), y.isFinite,
+          let player = WorldPosition(meters: [Double(p.x),Double(y),Double(p.y)]),
+          let camera = WorldPosition(meters: SIMD3<Double>(eye)),
+          let origin = WorldPosition(meters: [Double(anchor.x*200-3000),0,200])
+    else { throw Failure.geometry }
+    for point in [player,camera] {
+      guard point.relative(to: origin, maximumAxisOffsetMeters: .nan) == nil,
+            let offset = point.relative(to: origin, maximumAxisOffsetMeters: 256),
+            let restored = origin.offset(by: SIMD3<Double>(offset)),
+            simd_distance(restored.meters, point.meters) <= 0.001 else { throw Failure.geometry }
+    }
+    let travel = (p.x - previousX) * (east ? 1 : -1)
+    let delta = simd_distance(previousEye ?? eye,eye)
+    guard (0...0.4).contains(travel), delta <= 0.6 else { throw Failure.motion }
+    maxEyeStep = max(maxEyeStep, delta)
+    previousEye = eye
+    previousX = p.x
+    if anchors.last != anchor.x { anchors.append(anchor.x) }
+    samples += 1
+  }
+
+  func finish() throws {
+    guard samples == 11, anchors == (east ? [20,21] : [21,20]) else { throw Failure.incomplete }
+    print("Market streaming anchors", anchors, "max camera step", maxEyeStep)
+  }
+}
 
 /// Explicit regional survey only. One outstanding frame keeps each callback
 /// attributable to its command and simulation step. This is a presentation
@@ -54,11 +113,8 @@ enum MarketPresentation {
     layer.drawableSize = CGSize(width: 1024, height: 576)
 
     let capture = NativePresentationCapture(device: renderer.device)
-    var walk = QuarterSession(layout)
-    walk.scene.player.position = [1157, 283]
-    walk.look(dx: (Float.pi / 2 - walk.yaw) / 0.0028, dy: 0)
-    walk.input.key(13, pressed: true)
-    let frames = 30
+    let frames = 22
+    var crossing = MarketCrossing(layout, east: true)
     var completed = 0
     let deadline = CACurrentMediaTime() + 4.6
     func checkWindow() throws {
@@ -73,16 +129,21 @@ enum MarketPresentation {
       defer { panel.orderOut(nil) }
       panel.orderFrontRegardless()
       CATransaction.flush()
-      for _ in 0..<frames {
+      for index in 0..<frames {
+        if index == 11 {
+          try crossing.finish()
+          crossing = MarketCrossing(layout, east: false)
+        }
         try autoreleasepool {
           try checkWindow()
           // Leave time for CAMetalLayer's drawable acquisition timeout.
           guard deadline - CACurrentMediaTime() > 1 else { throw Failure.timedOut }
-          for _ in 0..<2 { walk.advance(StreetSimulation.fixedStep) }
+          crossing.advance()
           guard let drawable = layer.nextDrawable(), drawable.texture.width == 1024,
                 drawable.texture.height == 576 else { throw Failure.invalidDrawable }
           guard let command = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
-          try renderer.encode(walk, into: drawable.texture, command: command)
+          try renderer.encode(crossing.walk, into: drawable.texture, command: command)
+          try crossing.check(anchor: renderer.sectorAnchor, eye: renderer.encodedEye)
           let frame = renderer.submittedFrame
           try checkWindow()
           capture.observe(drawable)
@@ -106,18 +167,19 @@ enum MarketPresentation {
       }
     }
     guard let report = capture.finish() else { throw Failure.incomplete }
-    let distance = walk.scene.player.position.x - 1157
+
     let summary = """
-    Coastal market follow camera, two fixed ticks per submission, \(renderer.device.name).
+    Coastal market follow camera, two 40-tick sector crossings, \(renderer.device.name).
     Metal 4 scene \(renderer.useMetal4Scene), scheduled \(renderer.schedulesScene).
-    \(completed)/\(frames) GPU completions with callback, \(distance) metres walked.
+    \(completed)/\(frames) GPU completions with callback.
     \(report.summary)
     """
     print(summary)
     try Data(summary.utf8).write(to: output.appendingPathComponent("market-presentation.txt"),
                                   options: .withoutOverwriting)
     try result.get()
-    guard completed == frames, distance > 0.4, report.isCompleteAtFixedSize,
+    try crossing.finish()
+    guard completed == frames, report.isCompleteAtFixedSize,
           report.intervalCount == frames - 1 else { throw Failure.incomplete }
     try report.writeIntervals(to: output.appendingPathComponent("market-presentation-ms.txt"))
   }

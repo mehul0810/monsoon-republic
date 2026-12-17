@@ -1387,22 +1387,15 @@ enum QuarterMotionQA {
           // Sector 20 ends at the sixth shop. Walk across it
           // in both directions with the same follow camera and ordinary culling.
           for east in [true, false] {
-            var seam = QuarterSession(layout)
-            seam.scene.player.position = [east ? 1199.55 : 1200.45,283]
-            let heading: Float = east ? .pi/2 : -.pi/2
-            seam.look(dx:(heading-seam.yaw)/0.0028,dy:0)
-            seam.input.key(13,pressed:true)
-            var anchors: [Int] = []
-            for tick in 0..<40 {
-              seam.advance(StreetSimulation.fixedStep)
-              if tick % 4 != 0 && tick != 39 { continue }
+            var crossing = MarketCrossing(layout, east: east)
+            for sample in 0..<11 {
+              crossing.advance()
               let direction = east ? "east" : "west"
-              try render(seam, "region-seam-\(direction)-\(tick)", recordTiming:false)
-              guard let anchor = renderer.sectorAnchor, anchor.y == 16 else { throw Failure.route }
-              if anchors.last != anchor.x { anchors.append(anchor.x) }
+              let tick = min(sample * 4, 39)
+              try render(crossing.walk, "region-seam-\(direction)-\(tick)", recordTiming:false)
+              try crossing.check(anchor: renderer.sectorAnchor, eye: renderer.encodedEye)
             }
-            guard anchors == (east ? [20,21] : [21,20]) else { throw Failure.route }
-            print("Market streaming anchors \(anchors)")
+            try crossing.finish()
           }
         }
         if environment["MR_MARKET_PRESENTATION"] == "1" {

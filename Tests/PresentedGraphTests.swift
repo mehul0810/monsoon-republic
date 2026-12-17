@@ -1,0 +1,177 @@
+import AegisCore
+import AegisMetal
+import AppKit
+import Metal
+import MonsoonWorld
+import QuartzCore
+import XCTest
+import simd
+
+final class PresentedGraphTests: XCTestCase {
+  private final class Panel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+  }
+
+  private final class Stamp: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time: Double?
+    func record(_ value: Double) { lock.withLock { time = value } }
+    var value: Double? { lock.withLock { time } }
+  }
+
+  @MainActor
+  func testVehicleGraphAcrossResize() throws {
+    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    let catalog = try ParkedVehicle.ambulance.load()
+    let vehicle = try ParkedVehicle.ambulance.meshes(catalog)
+    func id(_ value: UInt64) -> SceneRenderIdentifier { SceneRenderIdentifier(rawValue: value)! }
+    let renderer = try SceneSnapshotRenderer(device: device, color: .bgra8Unorm_srgb, meshes: [
+      SceneRenderMesh(identifier: id(1), mesh: vehicle.body),
+      SceneRenderMesh(identifier: id(2), mesh: vehicle.wheel)
+    ])
+    let instances = try ([SIMD3<Float>.zero] + catalog.wheels).enumerated().map { i, point in
+      let pose = try XCTUnwrap(SceneRenderPose(position: WorldPosition(meters: SIMD3<Double>(point))!,
+        orientation: point.x < 0 ? SceneRenderOrientation(xyzw: [0,1,0,0])! : .identity, scale: [1,1,1]))
+      return SceneRenderInstance(identifier: id(10 + UInt64(i)), entityIdentifier: id(20 + UInt64(i)),
+        meshIdentifier: id(i == 0 ? 1 : 2), previousPose: pose, currentPose: pose, visibilityMask: .max)
+    }
+    let camera = SceneCameraPose(position: WorldPosition(meters: [0,1.4,9])!, orientation: .identity)
+    let view = try XCTUnwrap(SceneRenderView(identifier: id(1), previousCameraPose: camera,
+      currentCameraPose: camera, projection: ScenePerspectiveProjection(verticalFieldOfViewRadians: 0.6,
+        aspectRatio: 16.0/9, nearPlaneMeters: 0.1, farPlaneMeters: 80)!,
+      worldOrigin: WorldPosition(meters: .zero)!, maximumAxisOffsetMeters: 80, visibilityMask: .max,
+      directionalLight: SceneRenderDirectionalLight(directionTowardLight: simd_normalize([-0.55,0.75,0.38]),
+        linearColor: [1,0.97,0.94], intensity: 2.1)))
+    let budget = try XCTUnwrap(SceneRenderSnapshotBudget(maximumViews: 1, maximumInstances: 16,
+                                                         maximumLogicalBytes: 65536))
+    // A nearby lamp gives planar body panels a visible falloff across each face.
+    let lamp = try XCTUnwrap(SceneLocalLight(identifier: id(200),
+      position: WorldPosition(meters: [2,3,5])!, linearColor: [1,0.68,0.43],
+      intensity: 9, rangeMeters: 9))
+    let lights = try XCTUnwrap(SceneLocalLightSet([lamp]))
+    var panel: Panel?
+    var layer: CAMetalLayer?
+    defer { panel?.orderOut(nil) }
+    if ProcessInfo.processInfo.environment["MR_GRAPH_PREVIEW"] == "1" {
+      _ = NSApplication.shared
+      let area = try XCTUnwrap(NSScreen.main).visibleFrame
+      let bounds = NSRect(x: area.maxX-332, y: area.minY+12, width: 320, height: 180)
+      guard area.contains(bounds) else { throw Failure.unavailable }
+      let window = Panel(contentRect: bounds, styleMask: [.borderless,.nonactivatingPanel],
+                         backing: .buffered, defer: false)
+      window.ignoresMouseEvents = true
+      window.hidesOnDeactivate = false
+      window.level = .floating
+      window.hasShadow = false
+      window.animationBehavior = .none
+      let metal = CAMetalLayer()
+      metal.device = device
+      metal.pixelFormat = .bgra8Unorm_srgb
+      metal.framebufferOnly = false
+      metal.allowsNextDrawableTimeout = true
+      let content = NSView(frame: NSRect(origin: .zero, size: bounds.size))
+      content.layer = metal
+      content.wantsLayer = true
+      window.contentView = content
+      panel = window
+      layer = metal
+    }
+    let deadline = CACurrentMediaTime() + (panel == nil ? 30 : 4.8)
+    panel?.orderFrontRegardless()
+    var lastTime = 0.0
+    func pump() throws {
+      guard CACurrentMediaTime() < deadline else { throw Failure.timeout }
+      if let panel, !panel.isVisible || panel.isKeyWindow || panel.isMainWindow { throw Failure.unavailable }
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
+    }
+    for (index, width) in [640,512,640].enumerated() {
+      let height = width * 9 / 16
+      let limit = try autoreleasepool {
+        let probe = try SceneSnapshotRenderTargetSet(device: device, colorPixelFormat: .bgra8Unorm_srgb,
+                                                     width: width, height: height)
+        return max(probe.plannedHeapByteCount, probe.allocatedByteCount)
+      }
+      let ledger = try SceneSnapshotRenderTargetResidencyBudget(maximumByteCount: limit)
+      try autoreleasepool {
+        let scene = try XCTUnwrap(RenderSceneSnapshot(frameIdentifier: UInt64(index+1), interpolationAlpha: 1,
+          views: [view], instances: instances, budget: budget, localLights: lights))
+        let targets = try SceneSnapshotRenderTargetSet(device: device, colorPixelFormat: .bgra8Unorm_srgb,
+          width: width, height: height, residencyBudget: ledger)
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb,
+          width: width, height: height, mipmapped: false)
+        desc.storageMode = .shared
+        desc.usage = .renderTarget
+        let output = try XCTUnwrap(device.makeTexture(descriptor: desc))
+        func pixels() -> [UInt32] {
+          var data = [UInt32](repeating: 0, count: width*height)
+          data.withUnsafeMutableBytes {
+            output.getBytes($0.baseAddress!, bytesPerRow: width*4, from: MTLRegionMake2D(0,0,width,height), mipmapLevel: 0)
+          }
+          return data
+        }
+        let pass = targets.makeRenderPassDescriptor()
+        pass.colorAttachments[0].texture = output
+        pass.colorAttachments[0].storeAction = .store
+        let direct = try renderer.beginFrame()
+        defer { direct.abandon() }
+        _ = try renderer.encode(snapshot: scene, viewIdentifier: id(1), layerMask: .max, pass: pass, frame: direct)
+        try direct.submit()
+        while direct.status != .completed {
+          guard direct.status != .error else { throw Failure.gpu }
+          try pump()
+        }
+        let reference = pixels()
+        XCTAssertGreaterThan(Set(reference).count, 100)
+        // Erase the reference before resolve so an omitted pass cannot pass parity.
+        let blank = [UInt32](repeating: 0, count: width*height)
+        blank.withUnsafeBytes {
+          output.replace(region: MTLRegionMake2D(0,0,width,height), mipmapLevel: 0,
+                         withBytes: $0.baseAddress!, bytesPerRow: width*4)
+        }
+        let gate = try XCTUnwrap(device.makeSharedEvent())
+        defer { gate.signaledValue = 1 }
+        let frame = try renderer.beginFrame()
+        defer { frame.abandon() }
+        try frame.wait(for: gate, value: 1)
+        try renderer.encodeScheduled(snapshot: scene, viewIdentifier: id(1), renderTargets: targets,
+          pass: targets.makeRenderPassDescriptor(), frame: frame)
+        try renderer.encodeResolve(renderTargets: targets, to: output, frame: frame)
+        let stamp = Stamp()
+        if let layer {
+          layer.drawableSize = CGSize(width: width, height: height)
+          CATransaction.flush()
+          try pump()
+          guard deadline - CACurrentMediaTime() > 1 else { throw Failure.timeout }
+          let drawable = try XCTUnwrap(layer.nextDrawable())
+          guard drawable.texture.width == width, drawable.texture.height == height else { throw Failure.unavailable }
+          try frame.withBlitCommandEncoder { $0.copy(from: output, to: drawable.texture) }
+          drawable.addPresentedHandler { stamp.record($0.presentedTime) }
+          try frame.present(drawable)
+        }
+        try frame.submit()
+        XCTAssertNotEqual(frame.status, .completed)
+        XCTAssertThrowsError(try targets.resized(width: width/2, height: height/2)) {
+          XCTAssertEqual($0 as? SceneSnapshotRenderTargetError, .residencyBudgetExceeded(limit: limit))
+        }
+        XCTAssertEqual(ledger.reservedByteCount, targets.allocatedByteCount)
+        gate.signaledValue = 1
+        while frame.status != .completed || (layer != nil && stamp.value == nil) {
+          guard frame.status != .error else { throw Failure.gpu }
+          try pump()
+        }
+        XCTAssertTrue(reference == pixels())
+        if layer != nil {
+          let time = try XCTUnwrap(stamp.value)
+          XCTAssertTrue(time.isFinite && time > lastTime)
+          lastTime = time
+          print("Graph presented", index+1, width, time)
+        }
+      }
+      XCTAssertEqual(ledger.reservedByteCount, 0)
+      print("Graph parity", index+1, width, ledger.reservedByteCount)
+    }
+    if panel != nil { try pump() }
+  }
+  private enum Failure: Error { case unavailable, timeout, gpu }
+}
