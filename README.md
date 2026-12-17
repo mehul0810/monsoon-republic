@@ -104,7 +104,21 @@ For the private photo-cast playtest, launch the app with `--meet-idris` to start
 on foot at Sagar Harbour facing Idris. Press **E** to greet him, then step to
 one side to watch him walk to his covered work station. Rain wets the actors’
 clothes outside, and a few seconds under the roof lets you see them begin to dry.
-Start the larger region with `--full-world`.
+Start the original 6 × 4 km region with `--full-world`. For a separate
+2 × 2 km coastal playtest at the same physical scale, run
+
+    MR_DENSE_COAST=1 MR_TEA_REALISM=1 MR_REGION_CULLING=lod swift run -c release monsoon-republic --full-world
+
+You start at the silk shop. Press **M** to switch between the 250 m market
+and the full coast. Choose **Your hatchback**, close the map and walk to
+the driver’s door. Press **E** to enter, **W** to drive and **R** to reset.
+The street west of the market joins the road to the harbour. The compact
+version keeps Sangam and Sagar in place. Visit the western heritage quarter
+and Kesar Pass in the original region by launching without `MR_DENSE_COAST`.
+
+The first redesigned neighbourhood includes 41 new residential and trade
+buildings and two existing walk-in shops. New facades have sealed interiors.
+The rest of the coastal area still uses the earlier regional scenery.
 
 Kavya uses baked V14 vertex poses for standing, walking, running, sprinting, crouching, squatting, jumping, landing, sitting, reaching for the door handle and working the tea tap.
 When you change direction on foot, her head turns toward the new path ahead of

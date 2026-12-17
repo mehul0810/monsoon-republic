@@ -28,6 +28,36 @@ struct TravelDestination: Equatable {
           let point = route.points.last else { return nil }
     return Self(id: "footway/" + route.name, name: route.name, kind: "Footpath", point: point, scale: .region)
   }
+
+  static let parkedCarID = "coast/parked-car"
+  static let coast: [Self] = {
+    let shops = RegionalAtlas.CoastMarket.openShops.enumerated().map { index, x in
+      Self(id:"coast/shop-\(index)", name:index == 0 ? "Silk shop" : "Bookshop", kind:"Shop",
+           point:[x, RegionalAtlas.CoastMarket.front + 1.1], scale:.region)
+    }
+    let market = Self(id:"coast/market", name:"Coastal Market", kind:"Promenade",
+                      point:[1184, RegionalAtlas.CoastMarket.front + 4], scale:.region)
+    return ([market] + shops + region).filter {
+      DenseCoast.bounds.contains($0.point, margin:-0.28) && RegionalAtlas.passable($0.point, radius:0.28)
+    }
+  }()
+
+  static func coastLocations(for session: QuarterSession) -> [Self] {
+    // Use the current door position and the same clearance as boarding.
+    var places = coast
+    if let door = session.parkedCarApproach {
+      places.append(Self(id:parkedCarID, name:"Your hatchback", kind:"Driver’s door", point:door, scale:.region))
+    }
+    return places.filter { destination in
+      !session.layout.pedestrianObstacles.contains { $0.contains(destination.point, margin:0.28) }
+    }
+  }
+
+  /// Keep a connected route intact. Dropping individual out-of-bounds turns
+  /// would draw a shortcut across walls. Fall back to a bearing instead.
+  static func coastRoute(_ path: [SIMD2<Float>]) -> [SIMD2<Float>] {
+    path.allSatisfy { DenseCoast.bounds.contains($0, margin:-0.28) } ? path : []
+  }
 }
 
 /// Route geometry doubles as directions in the HUD when the player closes the map.
@@ -68,7 +98,8 @@ struct TravelGuidance {
     // A player may take a shortcut or arrive by car with unvisited waypoints.
     // A regional frontage is only 0.7 m outside its wall; require a closer
     // approach if the walking route still has turns to go.
-    let arrivalRadius: Float = onFoot && destination.scale == .region && distance >= 2 ? 0.55 : 2
+    let door = destination.id == TravelDestination.parkedCarID
+    let arrivalRadius: Float = door || (onFoot && destination.scale == .region && distance >= 2) ? 0.55 : 2
     if directDistance < arrivalRadius { return destination.name + " · Arrived" }
     let octant = (Int((atan2(toward.x, -toward.y) / (.pi / 4)).rounded()) + 8) % 8
     let compass = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"][octant]

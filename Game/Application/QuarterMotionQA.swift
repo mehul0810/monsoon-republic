@@ -746,6 +746,7 @@ enum QuarterMotionQA {
             environment["MR_REGIONAL_VIEWS"] == "1", environment["MR_MARKET_WALK"] == "1"
       else { throw Failure.route }
     }
+    var coastBytes = 0, coastSectors = 0
     var disabledMirror: [UInt32]?
     func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true, verifyWalk: Bool = false,
                 timingOnly: Bool = false, timingTarget: (any MTLTexture)? = nil, recordTiming: Bool = true,
@@ -756,6 +757,14 @@ enum QuarterMotionQA {
         let keepGrip = gripOnly && name?.hasPrefix("driver-grip-") == true
         let keepSteering = steeringOnly && name?.hasPrefix("driver-steer-") == true
         if !keepGrip && !keepSteering { return }
+      }
+      defer {
+        // Completed command samples after the frame pool drains, not an OS
+        // process peak or an estimate of the transient upload reservation.
+        if DenseCoast.enabled && regionalSurvey {
+          coastBytes = max(coastBytes,Int(renderer.device.currentAllocatedSize))
+          coastSectors = max(coastSectors,renderer.regionalBudget.sectors)
+        }
       }
       // A command-line survey has no display run loop draining temporary
       // Metal objects. Release each frame after completion and readback.
@@ -1108,7 +1117,7 @@ enum QuarterMotionQA {
       full.usage = .renderTarget
       full.storageMode = .private
       guard let fullResolution = renderer.device.makeTexture(descriptor: full) else { throw Failure.gpu }
-      try RegionalSurvey.overview(export)
+      if !DenseCoast.enabled { try RegionalSurvey.overview(export) }
       if environment["MR_REGIONAL_VIEWS"] == "1" {
         // Diagnostic cameras use the same streaming window as the nearby actor.
         // Keep their GPU times out of the existing 38-view traversal.
@@ -1148,6 +1157,23 @@ enum QuarterMotionQA {
             ("flyover",[1322,tower+26,325],[1245,tower+16,255])
           ]
         }
+        if DenseCoast.enabled {
+          views.removeAll { !DenseCoast.bounds.contains([$0.1.x,$0.1.z]) }
+        }
+        if DenseCoast.enabled || environment["MR_COAST_VIEWS"] == "1" {
+          let approach = RegionalAtlas.meshGround([1106,189])
+          let porch = RegionalAtlas.meshGround([1165,325])
+          let south = RegionalAtlas.meshGround([1193,369])
+          views += [
+            ("approach",[1106,approach+2,189],[1106,lane+4,279]),
+            ("promenade",[1165,porch+1.66,325],[1177,porch+4,330]),
+            ("rainfront",[1165,porch+1.66,325],[1177,porch+4,330]),
+            ("crossing",[1193,south+1.65,369],[1214,south+5,378]),
+            ("lanes",[1193,south+8,350],[1193,lane+4,277]),
+            ("quarter",[1245,lane+104,433],[1181,lane+1,276]),
+            ("palms",[1156,lane+4,293],[1173,porch+5,330])
+          ]
+        }
         for (name,eye,target) in views {
           var probe = QuarterSession(layout)
           probe.scene.player.position = [eye.x,eye.z]
@@ -1158,7 +1184,7 @@ enum QuarterMotionQA {
             guard simd_length_squared(direction) > 0.001 else { throw Failure.route }
             probe.scene.player.position -= simd_normalize(direction) * 2.5
           }
-          if name == "dusk" || name == "monsoon" {
+          if name == "dusk" || name == "monsoon" || name == "rainfront" {
             probe.weather.advance(60)
             probe.daylightSeconds = 360
           }
@@ -1482,6 +1508,47 @@ enum QuarterMotionQA {
               let gpu = FrameStatistics(milliseconds:samples,budget:1000/30) else { throw Failure.route }
         print(String(format:"Street traversal %.2f m · 60 sampled frames · \(clockLabel) median %.3f ms p95 %.3f ms",
                      travel,gpu.medianMilliseconds,gpu.p95Milliseconds))
+      }
+      if DenseCoast.enabled {
+        // The legacy 38-view drive intentionally leaves this map. Keep the
+        // market controls above and exercise this layout's own native start.
+        var state = QuarterSession(layout)
+        guard state.isDenseCoast, state.scene.player.position == DenseCoast.start,
+              let door = state.parkedCarApproach else { throw Failure.route }
+        try render(state,"coast-start",recordTiming:false)
+        // Begin this leg outside boarding range on the driver's side.
+        state.scene.player.position = door + [0,1.5]
+        state.input.key(13,pressed:true)
+        for _ in 0..<60 {
+          state.advance(StreetSimulation.fixedStep)
+          if simd_distance(state.scene.player.position,door) < 0.16 { break }
+        }
+        state.input.key(13,pressed:false)
+        guard simd_distance(state.scene.player.position,door) < 0.2 else { throw Failure.route }
+        state.input.key(14,pressed:true)
+        state.advance(StreetSimulation.fixedStep)
+        state.input.key(14,pressed:false)
+        for _ in 0..<90 { state.advance(StreetSimulation.fixedStep) }
+        guard state.scene.driving else { throw Failure.route }
+        state.input.key(13,pressed:true)
+        for _ in 0..<150 { state.advance(StreetSimulation.fixedStep) }
+        state.input.key(13,pressed:false)
+        let travel = simd_distance(state.scene.car.position,DenseCoast.vehicle)
+        guard travel > 2 else { throw Failure.route }
+        try render(state,"coast-drive",recordTiming:false)
+        state.input.key(15,pressed:true)
+        state.advance(StreetSimulation.fixedStep)
+        guard !state.scene.driving, state.scene.player.position == DenseCoast.start,
+              state.scene.car.position == DenseCoast.vehicle else { throw Failure.route }
+        try render(state,"coast-restart",recordTiming:false)
+        let budget = renderer.regionalBudget
+        if environment["MR_REGIONAL_VIEWS"] == "1" && coastSectors != 25 { throw Failure.route }
+        let allocated = Double(renderer.device.currentAllocatedSize)/1048576
+        print("Dense Coast · \(DenseCoast.buildings.count) buildings · \(budget.sectors) resident sectors · \(budget.bytes) geometry bytes")
+        print(String(format:"Door, drive %.2f m, restart passed · Metal allocated %.1f MiB",travel,allocated))
+        print(String(format:"Completed frames · up to %d sectors · max sampled Metal %.1f MiB",
+                     coastSectors,Double(coastBytes)/1048576))
+        return
       }
       let passCapture: ((QuarterSession,Int) throws -> Void)? = capturePassMotion ? { state, frame in
         try render(state, String(format: "pass-motion-%04d", frame), recordTiming: false)

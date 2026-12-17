@@ -92,6 +92,10 @@ enum QuarterExpression {
 
 struct QuarterSession {
   let layout: StreetLayout
+  // The renderer and streaming grid keep atlas coordinates. Only the player's
+  // movement, vehicle footprint and map are constrained to the playable coast.
+  let isDenseCoast: Bool
+  var playableBounds: Bounds { isDenseCoast ? DenseCoast.bounds : layout.footprint }
   var scene: SceneSnapshot
   var bungalowDoors = BungalowDoors()
   var bungalowNeighbors = BungalowNeighbors()
@@ -605,11 +609,17 @@ struct QuarterSession {
          ?? (Bundle.main.object(forInfoDictionaryKey: "MonsoonExperimentalPhysics") as? Bool == true),
        hygiene: BungalowHygiene = BungalowHygiene()) {
     self.layout = layout
+    isDenseCoast = layout.footprint == RegionalAtlas.bounds && DenseCoast.enabled
     self.hygiene = hygiene
     self.phoneAvailable = phoneAvailable
     self.experimentalPhysics = experimentalPhysics && !KavyaBungalow.isLayout(layout)
     scene = StreetSimulation(layout: layout).snapshot
-    if KavyaBungalow.isLayout(layout) {
+    if isDenseCoast {
+      // loadRegion supplies both start positions, including on an R restart.
+      yaw = 0
+      facing = 0
+      scene.car.heading = .pi / 2
+    } else if KavyaBungalow.isLayout(layout) {
       wardrobeDisplay = WardrobeDisplay()
       yaw = .pi
       facing = .pi
@@ -762,7 +772,7 @@ struct QuarterSession {
     guard (!KavyaBungalow.isLayout(layout) || !bungalowDoors.blockers.contains(where: { $0.contains(p, margin: radius) })),
       (layout.footprint != RegionalAtlas.bounds || RegionalAtlas.passable(p, radius: radius)),
       (layout.footprint != RegionalAtlas.bounds || !KesarOutcrop.blocksWalk(from: scene.player.position, to: p, radius: radius)),
-      layout.footprint.contains(p, margin: -radius),
+      playableBounds.contains(p, margin: -radius),
       !layout.pedestrianObstacles.contains(where: { $0.contains(p, margin: radius) }),
       InhabitedRooms.at(p)?.furniture.contains(where: { $0.contains(p, margin: radius) }) != true,
       (!devAtWork || simd_distance_squared(p, dev.position) >= (0.59 + clearance) * (0.59 + clearance)),
@@ -814,8 +824,8 @@ struct QuarterSession {
         if !RegionalAtlas.passable(pose.position + side*x + f*z,radius:0.05) { return false }
       }}
     }
-    guard layout.footprint.contains(pose.position - half),
-      layout.footprint.contains(pose.position + half)
+    guard playableBounds.contains(pose.position - half),
+      playableBounds.contains(pose.position + half)
     else { return false }
     for bounds in layout.buildings + QuarterLandmarks.parking {
       let h = (bounds.upper - bounds.lower) * 0.5
@@ -1512,6 +1522,15 @@ struct QuarterSession {
     }.min { simd_distance_squared($0.pose.point, player) < simd_distance_squared($1.pose.point, player) }
   }
 
+  private var driverDoor: SIMD2<Float> {
+    let car = scene.car
+    return car.position + SIMD2(-car.forward.y, car.forward.x) * 1.48
+  }
+  var parkedCarApproach: SIMD2<Float>? {
+    guard !scene.driving, transfer == nil, clearWalk(driverDoor, height:1.66) else { return nil }
+    return driverDoor
+  }
+
   var interaction: Interaction {
     if KavyaBungalow.isLayout(layout) {
       guard stationaryPose.isNeutral, transfer == nil, jumpHeight == 0, homeBasinApproach == nil, homeRoutine == nil else { return .unavailable("") }
@@ -1551,7 +1570,7 @@ struct QuarterSession {
     }
     let car = scene.car
     let side = SIMD2(-car.forward.y, car.forward.x)
-    let door = car.position + side * 1.48
+    let door = driverDoor
     if scene.driving {
       guard abs(scene.speed) < 0.4 else { return .unavailable("Stop before getting out") }
       guard
@@ -2289,6 +2308,6 @@ struct QuarterSession {
     let lookAhead = lead * max(0, cos(heading - yaw))
     upperBody.advance(dt, acceleration: .zero, facing: heading, turnRate: 0, stride: 0,
                       viewYaw: yaw + lookAhead, viewPitch: pitch, reaching: false)
-    if simd_distance(scene.car.position, layout.goal) < 3 { scene.goalReached = true }
+    if !isDenseCoast && simd_distance(scene.car.position, layout.goal) < 3 { scene.goalReached = true }
   }
 }

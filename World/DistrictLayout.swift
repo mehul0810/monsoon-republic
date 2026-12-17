@@ -44,11 +44,14 @@ public enum DistrictLayout {
         let furniture = RegionalHomes.homes.flatMap(\.furniture)
         let parkedVehicles = try ParkedVehicle.allCases.map { try $0.load().footprint }
         let train = RegionalAtlas.sangamTrain.map { [$0] } ?? []
+        let fronts = DenseCoast.shade + DenseCoast.buildings.map { $0.lot.bounds }
         return StreetLayout(footprint: RegionalAtlas.bounds,
                             buildings: city.buildings + RegionalAtlas.sites.map(\.bounds) + [RegionalAtlas.berthLip] + furniture + SagarWorkShelter.obstacles + parkedVehicles + RegionalAtlas.CoastMarket.obstacles
                                 + (RegionalAtlas.landscape ? RegionalFlyover.obstacles : [])
-                                + train + RegionalAtlas.promenadePalms + RegionalAtlas.infillBlocks.map(\.bounds),
-                            playerStart: city.playerStart, carStart: city.carStart, goal: city.goal, interiors: interiors)
+                                + train + RegionalAtlas.promenadePalms + RegionalAtlas.infillBlocks.map(\.bounds) + fronts,
+                            playerStart: DenseCoast.enabled ? DenseCoast.start : city.playerStart,
+                            carStart: DenseCoast.enabled ? DenseCoast.vehicle : city.carStart,
+                            goal: DenseCoast.enabled ? [1178,280.1] : city.goal, interiors: interiors)
     }
 
     private static func load(_ resource: String) throws -> StreetLayout {

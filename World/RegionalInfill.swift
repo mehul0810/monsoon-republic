@@ -35,6 +35,7 @@ extension RegionalAtlas {
         let half = Point(width,depth) * 0.5
         let radius = simd_length(half)
         let parcel = Bounds(p-half,p+half)
+        if DenseCoast.enabled && DenseCoast.approach.contains(p,margin:radius+1) { continue }
         guard carriageway(p).distance > 13 + radius, bank(p) > 19 + radius,
               !RegionalLandmarkPlan.blocked(p,radius:radius+4),
               !CoastMarket.blocked(p,radius:radius+4),

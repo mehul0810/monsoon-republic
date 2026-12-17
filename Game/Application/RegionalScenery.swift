@@ -93,6 +93,9 @@ extension QuarterStreetscape {
     }
     for site in RegionalAtlas.sites where owns(site.center) { regionalSite(site) }
     if RegionalAtlas.landscape { for block in RegionalAtlas.infill(in: sector) { regionalInfill(block) } }
+    for building in DenseCoast.buildings where owns(building.lot.center) {
+      denseBuilding(building)
+    }
     if owns(RegionalAtlas.berthLip.lower) { sagarBerth() }
     if owns(SagarWorkShelter.center) { sagarWorkShelter() }
     let cellsX=Int(floor(origin.x/32))...Int(floor((origin.x+size)/32))

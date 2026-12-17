@@ -21,8 +21,8 @@ enum QuarterShader {
       let prefix = try DistrictDecoration.quarterResource("Landscape", extension: "metal")
       // This study changes shader cost. Leave frame scheduling and
       // texture budgets independent, including on the ordinary path.
-      let detail = ProcessInfo.processInfo.environment["MR_DISTRICT_DETAIL"] == "1"
-      let options = "#define MR_LANDSCAPE 1\n#define MR_DISTRICT_DETAIL \(detail ? 1 : 0)\n"
+      let detail = DenseCoast.enabled || ProcessInfo.processInfo.environment["MR_DISTRICT_DETAIL"] == "1"
+      let options = "#define MR_DENSE_COAST \(DenseCoast.enabled ? 1 : 0)\n#define MR_LANDSCAPE 1\n#define MR_DISTRICT_DETAIL \(detail ? 1 : 0)\n"
       source = options + (try String(contentsOf: prefix, encoding: .utf8)) + "\n" + source
     }
     return try SurfaceShaderLibrary.makeLibrary(device: device, source: source + "\n" + extra)
@@ -124,7 +124,7 @@ private struct PlayDraw {
   let vertices: any MTLBuffer
   var indices: (any MTLBuffer)?
   var offset = 0
-  let count: Int
+  var count: Int
   let color: V3
   let surface: V4
   var texture: (any MTLTexture)?
@@ -492,7 +492,8 @@ final class QuarterPlayRenderer {
   private var ridgeDraws: [PlayDraw] = []
   var regionalBudget: (sectors: Int, bytes: Int, rocks: Int, rockTextureBytes: Int) {
     let rocks = outcrop?.budget
-    let ground = regionalDraws.reduce(0) { $0 + $1.vertices.length } + ridgeDraws.reduce(0) { $0 + $1.vertices.length }
+    let ground = regionalDraws.reduce(0) { $0 + $1.vertices.length } +
+      ridgeDraws.reduce(0) { $0 + $1.vertices.length + ($1.indices?.length ?? 0) }
     return (activeSectors.count, ground + (rocks?.bytes ?? 0), rocks?.instances ?? 0, rocks?.textureBytes ?? 0)
   }
   private let layout: StreetLayout
@@ -1274,18 +1275,25 @@ final class QuarterPlayRenderer {
   // group with the actual pass matrix. The static horizon never participates
   // in sector LOD or the indirect argument table.
   private func uploadHorizon(_ kit: QuarterStreetscape) throws -> [PlayDraw] {
-    guard Self.cullRegion else { return try upload(kit) }
+    guard Self.cullRegion || DenseCoast.enabled else { return try upload(kit) }
     var draws = [PlayDraw]()
     for finish in QuarterStreetscape.Finish.allCases {
       guard let vertices = kit.batches[finish] else { continue }
-      let chunk = 3 * 4096
+      let chunk = HorizonBatch.cap
       for start in stride(from:0,to:vertices.count,by:chunk) {
         let batch = Array(vertices[start..<min(start+chunk,vertices.count)])
         var part = QuarterStreetscape()
-        part.batches[finish] = batch
-        var draw = try upload(part)
-        if !draw.isEmpty { draw[0].clipBounds = sectorBounds(batch,finish) }
-        draws += draw
+        let indexed = DenseCoast.enabled && finish == .distantLand ? HorizonBatch(batch) : nil
+        part.batches[finish] = indexed?.vertices ?? batch
+        guard var draw = try upload(part).first else { throw QuarterDrawError.allocation }
+        if let indexed {
+          guard let buffer = device.makeBuffer(bytes:indexed.indices,
+            length:indexed.indices.count * MemoryLayout<UInt16>.stride) else { throw QuarterDrawError.allocation }
+          draw.indices = buffer
+          draw.count = indexed.indices.count
+        }
+        if Self.cullRegion { draw.clipBounds = sectorBounds(batch,finish) }
+        draws.append(draw)
       }
     }
     return draws
@@ -1621,7 +1629,13 @@ final class QuarterPlayRenderer {
     if RegionalAtlas.rebuilt, let anchor = sectorAnchor {
       let lo = RegionalAtlas.Sector(anchor.x-2,anchor.y-2).lower
       let hi = RegionalAtlas.Sector(anchor.x+3,anchor.y+3).lower
-      u.regionalWindow = [lo.x,lo.y,hi.x,hi.y]
+      if DenseCoast.enabled {
+        let window = DenseCoast.window(anchor.x,anchor.y)
+        let min = window.first.lower, max = window.last.lower + RegionalAtlas.sectorSize
+        u.regionalWindow = [min.x,min.y,max.x,max.y]
+      } else {
+        u.regionalWindow = [lo.x,lo.y,hi.x,hi.y]
+      }
       if RegionalAtlas.enhanced {
         u.living.w = RegionalAtlas.CoastMarket.detailed ? 3 : (RegionalAtlas.CoastMarket.enabled ? 2 : 1)
         u.living.y = s.time

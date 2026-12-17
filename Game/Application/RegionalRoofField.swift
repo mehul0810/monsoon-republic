@@ -38,6 +38,9 @@ struct RegionalRoofField {
 
   static func region() -> Self {
     var map = Self()
+    for building in DenseCoast.buildings {
+      map.stamp(building.lot.bounds,top:building.roof,color:[0.57,0.49,0.38])
+    }
     for lot in RegionalAtlas.infillBlocks {
       map.stamp(lot.bounds,top:lot.roof,color:QuarterStreetscape.renderTint(lot))
     }

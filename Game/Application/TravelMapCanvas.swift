@@ -8,6 +8,15 @@ import simd
 final class TravelMapCanvas: NSView {
   let origin: SIMD2<Float>
   let buildings: [Bounds]
+  private let coastLocations: [TravelDestination]?
+  var isDenseCoast: Bool { coastLocations != nil }
+  var marketView = false
+  var locations: [TravelDestination] {
+    if let coastLocations {
+      return marketView ? coastLocations.filter { DenseCoast.neighborhood.contains($0.point) } : coastLocations
+    }
+    return scale == .region ? TravelDestination.region : TravelDestination.city
+  }
   var scale = TravelMapScale.region
   var destination: TravelDestination?
   var route: [SIMD2<Float>] = [] {
@@ -23,9 +32,10 @@ final class TravelMapCanvas: NSView {
   var regionalOverview = false { didSet { needsDisplay = true } }
   var onSelect: ((TravelDestination) -> Void)?
   override var isFlipped: Bool { true }
-  init(origin: SIMD2<Float>, buildings: [Bounds]) {
+  init(origin: SIMD2<Float>, buildings: [Bounds], coastLocations: [TravelDestination]? = nil) {
     self.origin = origin
     self.buildings = buildings
+    self.coastLocations = coastLocations
     super.init(frame: .zero)
     setAccessibilityElement(true)
     setAccessibilityRole(.image)
@@ -38,15 +48,19 @@ final class TravelMapCanvas: NSView {
 
   private var extent: Bounds {
     guard scale == .region else { return CityPlan.bounds }
-    guard localRegion else { return RegionalAtlas.bounds }
+    if marketView { return DenseCoast.neighborhood }
+    guard localRegion else { return isDenseCoast ? DenseCoast.bounds : RegionalAtlas.bounds }
     // Expand the shorter axis to use the panel while keeping map metres square.
     let area = bounds.insetBy(dx:18,dy:16)
-    guard area.width > 0, area.height > 0 else { return routeBounds }
+    guard area.width > 0, area.height > 0 else { return isDenseCoast ? DenseCoast.bounds : routeBounds }
     let aspect = Float(area.width/area.height)
     let minimum = routeBounds.upper-routeBounds.lower
     let height = max(minimum.y,minimum.x/aspect)
     let half = SIMD2<Float>(height*aspect,height)/2
     let center = (routeBounds.lower+routeBounds.upper)/2
+    if isDenseCoast {
+      return Bounds(simd_max(center-half, DenseCoast.bounds.lower), simd_min(center+half, DenseCoast.bounds.upper))
+    }
     return Bounds(center-half,center+half)
   }
   private var mapRect: CGRect {
@@ -91,12 +105,14 @@ final class TravelMapCanvas: NSView {
   }
 
   // Terrain colour is built once at atlas resolution. Mouse selection only redraws the overlay.
-  private static let terrain: NSImage? = {
-    let w = 360, h = 240
+  private static let terrain = makeTerrain(in:RegionalAtlas.bounds, width:360, height:240)
+  private static let coastTerrain = makeTerrain(in:DenseCoast.bounds, width:240, height:240)
+  private static func makeTerrain(in region: Bounds, width w: Int, height h: Int) -> NSImage? {
+    let step = (region.upper - region.lower) / SIMD2<Float>(Float(w), Float(h))
     var bytes = [UInt8](repeating: 255, count: w*h*4)
     for y in 0..<h {
       for x in 0..<w {
-        let p = RegionalAtlas.bounds.lower + SIMD2(Float(x)+0.5,Float(y)+0.5) * (6000 / Float(w))
+        let p = region.lower + SIMD2(Float(x)+0.5,Float(y)+0.5) * step
         let k = 4*(y*w+x)
         let rgb: SIMD3<Float>
         if RegionalAtlas.bank(p) < 0 { rgb = [52, 102, 113] }
@@ -115,7 +131,7 @@ final class TravelMapCanvas: NSView {
             bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
             provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
     return NSImage(cgImage: image, size: NSSize(width:w,height:h))
-  }()
+  }
 
   override func draw(_ dirtyRect: NSRect) {
     super.draw(dirtyRect)
@@ -126,17 +142,42 @@ final class TravelMapCanvas: NSView {
     NSGraphicsContext.saveGraphicsState()
     NSBezierPath(rect: box).addClip()
     let road = NSColor(calibratedRed:0.92,green:0.84,blue:0.66,alpha:1)
-    let stops: [TravelDestination]
+    let stops = locations
     if scale == .region {
-      if localRegion {
+      if marketView {
+        NSColor(calibratedRed:0.46,green:0.53,blue:0.41,alpha:1).setFill()
+        box.fill()
+        let visible = extent
+        NSColor(calibratedRed:0.75,green:0.65,blue:0.52,alpha:1).setFill()
+        for b in buildings where b.lower.x < visible.upper.x && b.lower.y < visible.upper.y
+            && b.upper.x > visible.lower.x && b.upper.y > visible.lower.y {
+          let a = point(b.lower), e = point(b.upper)
+          NSRect(x:a.x,y:a.y,width:e.x-a.x,height:e.y-a.y).fill()
+        }
+      } else if localRegion {
         NSColor(calibratedRed:0.40,green:0.49,blue:0.39,alpha:1).setFill()
         box.fill()
       } else {
-        Self.terrain?.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        let terrain = isDenseCoast ? Self.coastTerrain : Self.terrain
+        terrain?.draw(in: box, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        if isDenseCoast {
+          let a = point(DenseCoast.neighborhood.lower), b = point(DenseCoast.neighborhood.upper)
+          NSColor.white.withAlphaComponent(0.8).setStroke()
+          NSBezierPath(rect:NSRect(x:a.x,y:a.y,width:b.x-a.x,height:b.y-a.y)).stroke()
+        }
       }
       let pixelsPerMetre = box.width / CGFloat(extent.upper.x - extent.lower.x)
       line(RegionalAtlas.road.map { [$0.x,$0.z] }, color: road,
            width: localRegion ? max(2.4, pixelsPerMetre * 11) : 2.4)
+      if isDenseCoast {
+        let width = max(1, pixelsPerMetre * 8)
+        for x in DenseCoast.lanes {
+          line([[x,x == 1106 ? 98 : 297],[x,369]],color:road,width:width)
+        }
+        for z: Float in [297,369] {
+          line([[1106,z],[1293,z]],color:road,width:width)
+        }
+      }
       for footway in RegionalFootways.routes {
         line(footway.points, color: .white.withAlphaComponent(0.85),
              width: localRegion ? max(1, pixelsPerMetre * 1.6) : 1)
@@ -156,7 +197,6 @@ final class TravelMapCanvas: NSView {
           NSRect(x:a.x,y:a.y,width:b.x-a.x,height:b.y-a.y).fill()
         }
       }
-      stops = TravelDestination.region
     } else {
       NSColor(calibratedRed:0.32,green:0.40,blue:0.35,alpha:1).setFill()
       box.fill()
@@ -188,7 +228,6 @@ final class TravelMapCanvas: NSView {
                                         ("East Gardens",[180,38]), ("South Maidan",[0,178])] {
         label(name,at:point(p),size:10,centered:true)
       }
-      stops = TravelDestination.city
     }
     for stop in stops where extent.contains(stop.point) { mark(stop.point, radius:scale == .region ? 3.0 : 1.6, color:.white) }
     let gold = NSColor(calibratedRed:1,green:0.80,blue:0.32,alpha:1)
@@ -221,11 +260,11 @@ final class TravelMapCanvas: NSView {
       label(selected.name,at:NSPoint(x:p.x+6,y:p.y-16),size:11)
     }
     let distance: Float
-    if localRegion {
+    if localRegion || marketView {
       let width = extent.upper.x - extent.lower.x
       distance = width < 300 ? 25 : width < 600 ? 50 : width < 1200 ? 100 : 250
     } else {
-      distance = scale == .city ? 50 : 1000
+      distance = scale == .city ? 50 : isDenseCoast ? 250 : 1000
     }
     let length = box.width * CGFloat(distance / (extent.upper.x-extent.lower.x))
     let x = box.minX+8, y = box.maxY-8
@@ -240,7 +279,6 @@ final class TravelMapCanvas: NSView {
 
   override func mouseDown(with event: NSEvent) {
     let p = convert(event.locationInWindow, from: nil)
-    let locations = scale == .region ? TravelDestination.region : TravelDestination.city
     guard mapRect.contains(p) else { return }
     let nearest = locations.filter { extent.contains($0.point) }.map { d in
       let q = point(d.point)

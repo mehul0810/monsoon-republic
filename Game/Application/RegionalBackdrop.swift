@@ -125,3 +125,44 @@ extension QuarterStreetscape {
     batches[.distantLand,default:[]] += crowns
   }
 }
+
+/// Each 4,096-triangle horizon batch is independent. Preserve the bit pattern
+/// of every field, including signed zeros, packed flags and sea/land seams.
+struct HorizonBatch {
+  private struct Key: Hashable {
+    let p, n, uv, tint: SIMD4<UInt32>
+    init(_ vertex: QuarterVertex) {
+      func bits(_ v: V4) -> SIMD4<UInt32> {
+        [v.x.bitPattern,v.y.bitPattern,v.z.bitPattern,v.w.bitPattern]
+      }
+      p = bits(vertex.p)
+      n = bits(vertex.n)
+      uv = bits(vertex.uv)
+      tint = bits(vertex.tint)
+    }
+  }
+  static let cap = 3 * 4096
+  let vertices: [QuarterVertex]
+  let indices: [UInt16]
+
+  init?(_ batch: [QuarterVertex]) {
+    guard !batch.isEmpty, batch.count <= Self.cap, batch.count.isMultiple(of:3) else { return nil }
+    var table = [Key:UInt16](), unique = [QuarterVertex](), order = [UInt16]()
+    order.reserveCapacity(batch.count)
+    for vertex in batch {
+      let key = Key(vertex)
+      if let index = table[key] {
+        order.append(index)
+      } else {
+        let index = UInt16(unique.count)
+        order.append(index)
+        table[key] = index
+        unique.append(vertex)
+      }
+    }
+    guard (batch.count-unique.count)*MemoryLayout<QuarterVertex>.stride >
+      batch.count*MemoryLayout<UInt16>.stride else { return nil }
+    vertices = unique
+    indices = order
+  }
+}

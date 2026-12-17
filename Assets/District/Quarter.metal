@@ -2840,6 +2840,60 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             n=normalize(n+float3(xy.x,0,xy.y));
         }
 #if MR_LANDSCAPE
+#if MR_DENSE_COAST
+        // Painted on the exact terrain triangles used by wheels and feet.
+        // One approach from the arterial, three through streets, a back lane
+        // and a continuous sheltered pavement beside the palms.
+        if (p.x>1058. && p.x<1310. && p.y>96. && p.y<395.) {
+            float aa=clamp(footprint,.023,.6);
+            float3 dx=abs(p.x-float3(1106.,1193.,1293.));
+            float cross=max(min(dx.y,dx.z),max(297.-p.y,p.y-369.));
+            float north=min(cross,max(dx.x,p.y-369.));
+            float south=max(abs(p.y-369.),abs(p.x-1199.5)-93.5);
+            float passage=max(abs(p.y-297.),max(abs(p.x-1199.5)-93.5,55.-abs(p.x-1184.)));
+            float road=min(north,min(south,passage));
+            float fringe=min(road-6.25,max(abs(p.y-317.)-13.2,abs(p.x-1185.)-121.));
+            // Recessed arcades run to the shop plinth. The western
+            // forecourt is deeper than the road's ordinary sidewalk.
+            float backs=max(abs(p.y-369.)-9.4,abs(p.x-1174.)-113.);
+            float court=max(abs(p.y-385.)-10.3,abs(p.x-1124.)-63.);
+            fringe=min(fringe,min(backs,court));
+            float cover=1.-smoothstep(-aa,.3+aa,fringe);
+            float stripe=1.-smoothstep(.054,.054+aa,road);
+            stripe*=step(.52,fract((north<south && north<passage?p.y:p.x)*.214))*smoothstep(4.,8.,max(north,min(south,passage)));
+            float kerb=1.-smoothstep(.09,.12+aa,abs(road-3.84));
+            float4 grain=paving.sample(tile,p*.29,gradient2d(pixelX.xz*.29,pixelY.xz*.29));
+            float wear=1.-smoothstep(.06,.44+aa,abs(abs(road-1.93)-.74));
+            float4 tar=aegis_land::patched_surface(float4(grain.rgb*(.5-.14*wear),.78),p,footprint,u.weather.z,wear);
+            float3 ochre=mix(float3(.033),float3(.66,.45,.14),step(.48,fract((p.x+p.y)*.56)));
+            float paint=smoothstep(.13,.62,grain.a)*(1.-smoothstep(.11,.72,aa));
+            tar.rgb=mix(tar.rgb,ochre,kerb*paint);
+            tar.rgb=mix(tar.rgb,float3(.74,.63,.4),stripe*paint);
+            float2 slab=abs(fract(p*float2(.81,1.47))-.5);
+            float joint=smoothstep(.46-aa,.5+aa,max(slab.x,slab.y))*(1.-smoothstep(.04,.28,aa));
+            float paved=1.-smoothstep(4.-aa,4.15+aa,road);
+            if(cover>0.) {
+                float2 span=float2(4.56,3.2);
+                aegis_land::ReliefSurface slate={float3(.27,.24,.21)*(.72+grain.r),float2(0.),.9,.8};
+                if(arcadeMaps) {
+                    slate=aegis_land::sample_relief(arcadeFlagstone,arcadeJoints,p/span,
+                                                     pixelX.xz/span,pixelY.xz/span);
+                }
+                float stains=aegis_land::terrain_signal(p*.42,footprint*.42);
+                float wearEdge=1.-smoothstep(.02,.25+aa,abs(road-4.37));
+                float slats=aegis_land::stripe_coverage((north<south?p.y:p.x)*6.2,.55,footprint*6.2);
+                float3 walk=slate.pigment*mix(float3(.82,.94,.96),float3(1.48,1.25,1.05),stains);
+                walk*=.59+.39*slate.cavity+.36*grain.r-.19*joint;
+                walk=mix(walk,float3(.048+.061*slats),wearEdge);
+                float damp=u.weather.z*smoothstep(.04,.56,stains+.28*wearEdge);
+                float mineral=clamp(slate.roughness-.5*damp,.14,.96);
+                base=mix(base,mix(walk*(1.-.43*damp),tar.rgb,paved),cover);
+                rough=mix(rough,mix(mineral,tar.a,paved),cover);
+                float2 bump=slate.slope*(1.-smoothstep(.045,.31,footprint))*(1.-paved)*cover*(.86-.53*damp);
+                n=normalize(n+float3(bump.x,0.,bump.y));
+            }
+        }
+#endif
         // Both service road ends have a turning circle with flush painted rings.
         float2 bulb=float2(abs(p.x-1184.)-54.,p.y-297.);
         float radial=length(bulb);

@@ -13,6 +13,10 @@ public enum RegionalAtlas {
   }
   public static func nearby(_ p: Point) -> [Sector] {
     let c = (p-bounds.lower)/sectorSize
+    if DenseCoast.enabled {
+      let (a,b) = DenseCoast.window(Int(floor(c.x)),Int(floor(c.y)))
+      return (a.z...b.z).flatMap { z in (a.x...b.x).map { Sector($0,z) } }
+    }
     let x = min(29,max(0,Int(floor(c.x)))), z = min(19,max(0,Int(floor(c.y))))
     return (max(0,z-2)...min(19,z+2)).flatMap { j in
       (max(0,x-2)...min(29,x+2)).map { Sector($0,j) }
@@ -154,6 +158,8 @@ public enum RegionalAtlas {
   }
   public static func passable(_ p: Point, radius: Float) -> Bool {
     guard radius.isFinite, radius >= 0, bounds.contains(p,margin: -radius) else { return false }
+    if DenseCoast.enabled && (!DenseCoast.bounds.contains(p,margin: -radius)
+        || DenseCoast.blocked(p,radius:radius)) { return false }
     if CityPlan.bounds.contains(p) { return true }
     let r=carriageway(p)
     if r.distance<=5.5-radius { return true }

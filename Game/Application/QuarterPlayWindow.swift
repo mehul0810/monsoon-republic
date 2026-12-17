@@ -215,7 +215,8 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       withTitle: "Quit Monsoon Republic", action: #selector(NSApplication.terminate(_:)),
       keyEquivalent: "q")
     NSApp.mainMenu = menu
-    window.title = KavyaBungalow.isLayout(view.session.layout) ? "Monsoon Republic · Kavya’s Bungalow" : "Monsoon Republic · Varsha Quarter"
+    window.title = view.session.isDenseCoast ? "Monsoon Republic · Coastal Market" :
+      KavyaBungalow.isLayout(view.session.layout) ? "Monsoon Republic · Kavya’s Bungalow" : "Monsoon Republic · Varsha Quarter"
     window.minSize = NSSize(width: 660, height: 440)
     window.delegate = self
     window.acceptsMouseMovedEvents = true
@@ -555,7 +556,8 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   private func showTravelMap() {
     guard replay == nil, map == nil else { return }
     view.releaseLook()
-    let panel = TravelMapPanel(session:view.session, guidance:guidance, footways:CityFootways.shared,
+    let panel = TravelMapPanel(session:view.session, guidance:guidance,
+      footways:view.session.isDenseCoast ? nil : CityFootways.shared,
       onClose:{ [weak self] in self?.closeTravelMap() },
       onPin:{ [weak self] target in self?.guidance = target })
     map = panel
@@ -689,7 +691,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
          !KavyaBungalow.isLayout(view.session.layout) {
         teaAudio.update(view.session, active: NSApp.isActive && view.session.physicsFailure == nil)
       }
-      objective.advance(view.session.scene)
+      if !view.session.isDenseCoast { objective.advance(view.session.scene) }
       takePendingBungalowPhoto()
     }
     let s = view.session
@@ -702,7 +704,10 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       refreshHomeKeys(s,controls:controls)
       nextContextRefresh = CACurrentMediaTime() + 0.08
     }
+    let observer = s.scene.controlledPose.position
+    let atMarket = s.isDenseCoast && DenseCoast.neighborhood.contains(observer)
     let title =
+      s.isDenseCoast ? coastHint(s, at: observer) :
       KavyaBungalow.isLayout(s.layout) ? "Explore Kavya’s bungalow and garden" :
       idrisStart && s.restartCount == 0 ? "Meet Idris at Sagar Harbour" :
       objective.stage == .visitRoom && !s.scene.driving
@@ -749,12 +754,13 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       ? "Nira Hospital"
       : s.layout.interiors[QuarterLandmarks.tickets]?.bounds.contains(
         s.scene.player.position, margin: -0.28) == true ? "City Tickets" : RegionalAtlas.name(at: s.scene.driving ? s.scene.car.position : s.scene.player.position)
-    let place = KavyaBungalow.isLayout(s.layout) ? KavyaBungalow.place(at:s.scene.player.position) : (InhabitedRooms.at(s.scene.controlledPose.position)?.name ?? landmark)
+    let place = atMarket ? "Coastal Market" :
+      KavyaBungalow.isLayout(s.layout) ? KavyaBungalow.place(at:s.scene.player.position) : (InhabitedRooms.at(observer)?.name ?? landmark)
     let controls =
       s.cityClock.display + " · " + place + " · "
       + (boarding == nil ? help : "Mouse to look")
       + (view.captured ? " · Esc release" : " · Click street to look") + " · R reset"
-    let observer = s.scene.controlledPose.position
+    if s.scene.driving && guidance?.destination.id == TravelDestination.parkedCarID { guidance = nil }
     if !s.scene.driving { guidance?.update(at:observer) }
     let routeHint = KavyaBungalow.isLayout(s.layout)
       ? (s.visitShot == nil ? (s.teaObjective ?? "") : "")
@@ -924,6 +930,13 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     if let report = capture?.finish() { print(report.summary) }
     FileHandle.standardError.write(Data("4K presentation replay failed: \(reason)\n".utf8))
     exit(1)
+  }
+  private func coastHint(_ session: QuarterSession, at position: SIMD2<Float>) -> String {
+    if !session.playableBounds.contains(position, margin: -5) {
+      return "Coast boundary · Turn back toward the district"
+    }
+    if session.scene.driving { return "Explore the coast · Stop and press E to get out" }
+    return "Explore the coast · M to find the market or your hatchback"
   }
   private func save() {
     guard let recordURL, let report = capture?.finish() else { return }

@@ -6,7 +6,8 @@ extension QuarterStreetscape {
   /// sector rule as the regular groves. No duplicated trees at the seam.
   mutating func regionalPromenade(_ sector: RegionalAtlas.Sector) {
     guard RegionalAtlas.landscape, sector.z == 16, sector.x == 20 || sector.x == 21 else { return }
-    for (index,foot) in RegionalAtlas.promenadePalms.enumerated() {
+    let roots = RegionalAtlas.promenadePalms + DenseCoast.shade
+    for (index,foot) in roots.enumerated() {
       let p = (foot.lower+foot.upper)*0.5
       guard p.x >= sector.lower.x, p.x < sector.lower.x+RegionalAtlas.sectorSize else { continue }
       coconutPalm(at:[p.x,RegionalAtlas.meshGround(p),p.y],index:index)

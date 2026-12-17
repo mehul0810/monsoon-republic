@@ -79,6 +79,8 @@ extension RegionalAtlas {
     let h=UInt32(truncatingIfNeeded:cellX) &* 0x9e3779b9 ^ UInt32(truncatingIfNeeded:cellZ) &* 0x85ebca77
     let seed=(h ^ (h>>14)) &* 0xc2b2ae3d
     let p=Point(Float(cellX*32+5+Int(seed&15)),Float(cellZ*32+6+Int((seed>>12)&15)))
+    if DenseCoast.enabled && (DenseCoast.neighborhood.contains(p,margin:4)
+        || DenseCoast.approach.contains(p,margin:4)) { return nil }
     if landscape && RegionalFlyover.overlapsDeck(p, radius:6) { return nil }
     let mangrove = p.x < -1250 && p.y > -450
     if enhanced {

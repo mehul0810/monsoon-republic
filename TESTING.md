@@ -1815,3 +1815,47 @@ the serial and scheduled images. Compare temporal frames 0 and 8 and the
 vehicle reset frames. Keep the encode-through-completion measurement separate
 from ordinary Metal GPU times. These checks cannot establish display cadence,
 stable 4K gameplay or visual parity between texture tiers.
+
+## Dense Coast playtest
+
+The original region remains the source atlas. `MR_DENSE_COAST=1` selects
+a 2,000 m square from (400, −1400) to (2400, 600) in east/south metres.
+The near window is clipped at the boundary. Distant terrain continues
+beyond it. The new market neighbourhood runs from (1060, 162) to
+(1310, 412). Unset the flag to return to the original regional game.
+The bungalow and Varsha quarter remain separate entry points.
+
+Use a fresh output directory for each run. The camera route is offscreen.
+The playable mode uses the same session, map selection, ground and
+renderer through `--full-world`.
+
+```sh
+swift test -j 2 --disable-automatic-resolution
+MR_DENSE_COAST=1 swift test -j 2 --filter 'DenseCoastTests|RegionalMarketEntryTests|RegionalMarketVergeTests'
+swift build -c release -j 2 --disable-automatic-resolution
+game="$(swift build -c release --show-bin-path)/monsoon-republic"
+out="$(mktemp -d)"
+export MR_LANDSCAPE=1 MR_TEA_REALISM=1 MR_DISTRICT_DETAIL=1 MR_REGION_CULLING=lod
+export MR_REGIONAL_VIEWS=1 MR_MARKET_WALK=1 MR_MARKET_CONTROLS=1
+unset MR_DENSE_COAST
+MR_COAST_VIEWS=1 "$game" --regional-survey --output-dir "$out/original"
+MR_DENSE_COAST=1 "$game" --regional-survey --output-dir "$out/coast"
+MR_DENSE_COAST=1 MR_ARCADE_SURFACES=baseline "$game" --regional-survey --output-dir "$out/fallback"
+```
+
+Compare the same seven cameras in both layouts. Check approach, promenade,
+rainfront, crossing, lanes, quarter and palms. Look for obstructed junctions,
+low floating fittings, duplicated roofs and ground that tilts under fallback
+materials. The north approach must reach 25 sectors and the market must
+use 20. Keep the existing 8 MiB per-sector upload limit and compare the
+highest sampled Metal allocation to 425 MiB. These are completed frames
+after temporary resources drain. They do not measure transient allocations
+or display cadence. Compare the 60-sample market walk separately from the
+original region's 38-sample traversal, which leaves the compact map.
+
+The compact survey tests a new session, a short on-foot approach from
+outside boarding range, car entry, forward travel and an in-session reset.
+Inspect the first and last images for parity. Door access at both old shops,
+the clipped sector union, unique buildings, walking clearance, map controls
+and lot budgets are tested separately. The new shopfronts are closed. A
+bearing can lead past obstacles and does not imply a navigable route.

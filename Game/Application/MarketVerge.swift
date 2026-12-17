@@ -37,11 +37,15 @@ extension QuarterStreetscape {
         strip(drain+offset,drain+offset+0.15,305.63,305.76,0.03,.painted,[0.77,0.51,0.12])
       }
 
+      // The middle through street crosses the old linear verge. Preserve
+      // its flush drain, but stop both planting rows before the paving.
+      let plantingEnd = DenseCoast.enabled && start < 1200 ? min(end,1188) : end
+      guard plantingEnd > start else { continue }
       // Arching sedges in staggered tufts. The root stays fixed in the soil,
       // while UV.y gives the shared leaf shader a continuous wind weight.
       for j in 0..<7 {
         let spin = phase + Float(j)*1.87
-        let x = start + (Float(j)+0.5)*(end-start)/7 + 0.085*sin(spin)
+        let x = start + (Float(j)+0.5)*(plantingEnd-start)/7 + 0.085*sin(spin)
         let root = ground(x,306.79+0.17*cos(spin),-0.013)
         let scale = 0.87+0.25*sin(spin*1.7)
         for k in 0..<9 {
