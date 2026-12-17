@@ -1,9 +1,77 @@
+import AegisCore
 import MonsoonWorld
 @testable import MonsoonApplication
 import XCTest
 import simd
 
 final class RegionalTerrainTests: XCTestCase {
+  func testMountainTileSeamReturn() throws {
+    func build(_ sector: RegionalAtlas.Sector, step: Int, corrupt: Bool = false) throws -> HeightfieldTile {
+      let count = 200 / step
+      let lower = sector.lower
+      let origin = try XCTUnwrap(WorldPosition(meters: [Double(lower.x), 0, Double(lower.y)]))
+      var heights = [Float]()
+      for z in -1...(count+1) {
+        for x in -1...(count+1) {
+          let point = lower + SIMD2<Float>(Float(x*step), Float(z*step))
+          let mismatch: Float = corrupt && x == 0 && z == 17 ? 1 : 0
+          heights.append(RegionalAtlas.meshGround(point) + mismatch)
+        }
+      }
+      return try XCTUnwrap(HeightfieldTile(origin: origin, cellsX: count, cellsZ: count,
+        spacing: .init(repeating: Float(step)), haloHeights: heights))
+    }
+    let west = try build(.init(24,4), step: 5)
+    let invalid = try build(.init(25,4), step: 10, corrupt: true)
+    XCTAssertNil(west.transitioning(edge: .east, toCoarser: invalid))
+    let east = try build(.init(25,4), step: 10)
+    let joined = try XCTUnwrap(west.transitioning(edge: .east, toCoarser: east))
+    let tiles = [joined, east]
+    let meshes = try tiles.map { try XCTUnwrap($0.mesh(linearColor: [0.24,0.30,0.15])) }
+
+    // Independently intersect vertical rays with the render index buffers.
+    func height(_ mesh: SceneMesh, _ x: Double, _ z: Double) -> Double? {
+      func point(_ i: Int) -> SIMD3<Double> {
+        SIMD3<Double>(mesh.vertices[Int(mesh.indices[i])].position)
+      }
+      for i in stride(from: 0, to: mesh.indices.count, by: 3) {
+        let a = point(i), b = point(i+1) - a, c = point(i+2) - a
+        let det = b.x*c.z - b.z*c.x
+        guard abs(det) > 0.000001 else { continue }
+        let u = ((x-a.x)*c.z - (z-a.z)*c.x)/det
+        let v = (b.x*(z-a.z) - b.z*(x-a.x))/det
+        if u >= 0 && v >= 0 && u+v <= 1 { return a.y + u*b.y + v*c.y }
+      }
+      return nil
+    }
+    var worst = 0.0
+    for row in 0...40 {
+      let z = Double(row*5)
+      let reference = Double(RegionalAtlas.meshGround([2000, Float(z)-2200]))
+      for i in tiles.indices {
+        let x: Double = i == 0 ? 200 : 0
+        let surface = try XCTUnwrap(tiles[i].surface(localX: x, localZ: z))
+        let rendered = try XCTUnwrap(height(meshes[i], x, z))
+        worst = max(worst, abs(surface.localHeight-reference), abs(rendered-reference))
+      }
+    }
+    for direction in [1,-1] {
+      for step in -20...20 {
+        let x = Float(2000 + direction*step)
+        let p = SIMD2<Float>(x,-2030)
+        let i = x < 2000 ? 0 : 1
+        let local = Double(x) - tiles[i].origin.meters.x
+        let hit = try XCTUnwrap(tiles[i].surface(localX: local, localZ: 170))
+        let rendered = try XCTUnwrap(height(meshes[i], local, 170))
+        let floor = Double(QuarterSession.floor(at: p))
+        XCTAssertTrue(RegionalAtlas.passable(p, radius: 0.25), "Blocked at x=\(x)")
+        worst = max(worst, abs(hit.localHeight-floor), abs(rendered-floor))
+      }
+    }
+    XCTAssertLessThanOrEqual(worst, 0.003)
+    print("Mountain seam", 41, "visits", 82, "worst metres", worst)
+  }
+
   func testMountainMeshMatchesCollisionAndSharesBoundaryAttributes() throws {
     let sectors = [RegionalAtlas.Sector(24, 4), RegionalAtlas.Sector(25, 4)]
     var attributes = [[SIMD2<Int>: [QuarterVertex]]]()

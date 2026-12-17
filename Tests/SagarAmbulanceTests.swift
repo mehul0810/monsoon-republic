@@ -1,3 +1,5 @@
+import AegisPlatform
+import CryptoKit
 import AegisAssets
 import AegisCore
 import AegisMetal
@@ -180,6 +182,60 @@ final class SagarAmbulanceTests: XCTestCase {
       }
 
       let pixels = try draw([])
+      // Session-only selection. No receipt is persisted or enabled for normal play.
+      try autoreleasepool {
+        let targets = try SceneSnapshotRenderTargetSet(device: device, colorPixelFormat: color.pixelFormat,
+                                                       width: width, height: height)
+        func scheduled() throws -> [UInt32] {
+          let frame = try renderer.beginFrame()
+          defer { frame.abandon() }
+          let pass = targets.makeRenderPassDescriptor(clearColor: MTLClearColorMake(0.27,0.32,0.36,1))
+          try renderer.encodeScheduled(snapshot: XCTUnwrap(makeSnapshot(instances, nil)),
+            viewIdentifier: id(1), renderTargets: targets, pass: pass, frame: frame)
+          try renderer.encodeResolve(renderTargets: targets, to: color, frame: frame)
+          try frame.submit()
+          try frame.waitUntilCompleted()
+          XCTAssertEqual(frame.status, .completed)
+          let output = readPixels()
+          XCTAssertGreaterThan(Set(output).count, 100)
+          return output
+        }
+        func measure(_ render: () throws -> [UInt32]) throws -> Double {
+          let start = DispatchTime.now().uptimeNanoseconds
+          let result = try render()
+          let duration = DispatchTime.now().uptimeNanoseconds - start
+          XCTAssertTrue(result == pixels)
+          XCTAssertGreaterThan(duration, 0)
+          return Double(duration) / 1e6
+        }
+        let directMS = try measure { try draw([]) }
+        let scheduledMS = try measure(scheduled)
+        let revision = "372511fa895abc6aeac4bebdc54c1cd5635c143f"
+        let workload = pixels.withUnsafeBytes {
+          SHA256.hash(data: Data($0)).map { String(format: "%02x", $0) }.joined()
+        }
+        let scope = "metal-\(device.registryID)-\(ProcessInfo.processInfo.operatingSystemVersionString)"
+        let receipt = try XCTUnwrap(TechniqueCatalog.Measurement(engineRevision: revision,
+          workloadID: workload, hardwareScopeID: scope, cost: scheduledMS, benefit: directMS / scheduledMS))
+        for trial in ["missing","stale","workload","device","matched"] {
+          let env = NativeHardwareReport.graphicsEnvironment(device: device,
+            engineRevision: trial == "stale" ? "stale" : revision,
+            workloadID: trial == "workload" ? "other" : workload,
+            hardwareScopeID: trial == "device" ? "other" : scope)
+          let document = TechniqueCatalog.RegistryDocument(techniques: [
+            .init(id: "scheduled", qualification: .qualified,
+                  qualificationEvidence: trial == "missing" ? nil : receipt, fallbackID: "direct"),
+            .init(id: "direct", qualification: .experimental)
+          ])
+          let catalog = try TechniqueCatalog.loadRegistry(from: JSONEncoder().encode(document))
+          let choice = catalog.select(preferences: ["scheduled"], explicitOptIn: ["direct"], environment: env)
+          XCTAssertEqual(choice.selectedID, trial == "matched" ? "scheduled" : "direct")
+          XCTAssertEqual(choice.rejections, trial == "matched" ? [] : [.missingOrStaleEvidence("scheduled")])
+          let rendered = try choice.selectedID == "scheduled" ? scheduled() : draw([])
+          XCTAssertTrue(rendered == pixels)
+          print("Vehicle selector", label, trial, choice.selectedID ?? "none", directMS, scheduledMS)
+        }
+      }
       if label == "front-scale" {
         // Reuse the same material value and mesh-local handle on adjacent deck panels.
         let concrete = floor.materials[0]
