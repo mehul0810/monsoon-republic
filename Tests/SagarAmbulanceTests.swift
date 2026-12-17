@@ -128,31 +128,83 @@ final class SagarAmbulanceTests: XCTestCase {
       let rotation = simd_quatf(simd_float3x3(columns:(right,simd_cross(back,right),back)))
       let camera = SceneCameraPose(position:WorldPosition(meters:SIMD3<Double>(eye))!,
                                    orientation:SceneRenderOrientation(xyzw:rotation.vector)!)
-      let view = try XCTUnwrap(SceneRenderView(identifier:id(1),previousCameraPose:camera,currentCameraPose:camera,
+      func makeView(_ origin: SIMD3<Double>) throws -> SceneRenderView {
+        try XCTUnwrap(SceneRenderView(identifier:id(1),previousCameraPose:camera,currentCameraPose:camera,
         projection:ScenePerspectiveProjection(verticalFieldOfViewRadians:0.60,aspectRatio:Float(width)/Float(height),
-          nearPlaneMeters:0.1,farPlaneMeters:80)!,worldOrigin:WorldPosition(meters:.zero)!,
+          nearPlaneMeters:0.1,farPlaneMeters:80)!,worldOrigin:WorldPosition(meters:origin)!,
         maximumAxisOffsetMeters:80,visibilityMask:.max,
         directionalLight:SceneRenderDirectionalLight(directionTowardLight:simd_normalize(V(-0.55,0.75,-0.38)),linearColor:[1,0.97,0.94],intensity:2.1)))
-      let snapshot = try XCTUnwrap(RenderSceneSnapshot(frameIdentifier:1,interpolationAlpha:1,
-        views:[view],instances:instances,budget:SceneRenderSnapshotBudget(maximumViews:1,maximumInstances:16,maximumLogicalBytes:65536)!))
-      let pass = MTLRenderPassDescriptor()
-      pass.colorAttachments[0].texture=color; pass.colorAttachments[0].loadAction = .clear
-      pass.colorAttachments[0].clearColor=MTLClearColor(red:0.27,green:0.32,blue:0.36,alpha:1)
-      pass.colorAttachments[0].storeAction = .store
-      pass.depthAttachment.texture=depth; pass.depthAttachment.loadAction = .clear
-      pass.depthAttachment.clearDepth=1; pass.depthAttachment.storeAction = .dontCare
-      let frame = try renderer.beginFrame()
-      defer { frame.abandon() }
-      let stats = try renderer.encode(snapshot:snapshot,viewIdentifier:id(1),layerMask:.max,pass:pass,frame:frame)
-      try frame.submit()
-      try frame.waitUntilCompleted()
-      XCTAssertEqual(frame.status,.completed,frame.error?.localizedDescription ?? "")
-      XCTAssertEqual(stats.submittedInstances,instances.count)
-      var pixels=[UInt32](repeating:0,count:width*height)
-      pixels.withUnsafeMutableBytes {
-        color.getBytes($0.baseAddress!,bytesPerRow:width*4,from:MTLRegionMake2D(0,0,width,height),mipmapLevel:0)
       }
-      XCTAssertGreaterThan(Set(pixels).count,100)
+      var view = try makeView(.zero)
+      let budget = try XCTUnwrap(SceneRenderSnapshotBudget(maximumViews: 1, maximumInstances: 16,
+                                                          maximumLogicalBytes: 65536))
+      var sequence: UInt64 = 0
+      func makeSnapshot(_ objects: [SceneRenderInstance], _ lights: SceneLocalLightSet?) -> RenderSceneSnapshot? {
+        sequence += 1
+        return RenderSceneSnapshot(frameIdentifier: sequence, interpolationAlpha: 1, views: [view],
+                                   instances: objects, budget: budget, localLights: lights)
+      }
+      func draw(_ lights: [SceneLocalLight]) throws -> [UInt32] {
+        let set = try XCTUnwrap(SceneLocalLightSet(lights))
+        let snapshot = try XCTUnwrap(makeSnapshot(instances, set))
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture=color; pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor=MTLClearColor(red:0.27,green:0.32,blue:0.36,alpha:1)
+        pass.colorAttachments[0].storeAction = .store
+        pass.depthAttachment.texture=depth; pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.clearDepth=1; pass.depthAttachment.storeAction = .dontCare
+        let frame = try renderer.beginFrame()
+        defer { frame.abandon() }
+        let stats = try renderer.encode(snapshot:snapshot,viewIdentifier:id(1),layerMask:.max,pass:pass,frame:frame)
+        try frame.submit()
+        try frame.waitUntilCompleted()
+        XCTAssertEqual(frame.status,.completed,frame.error?.localizedDescription ?? "")
+        XCTAssertEqual(stats.submittedInstances,instances.count)
+        var pixels=[UInt32](repeating:0,count:width*height)
+        pixels.withUnsafeMutableBytes {
+          color.getBytes($0.baseAddress!,bytesPerRow:width*4,from:MTLRegionMake2D(0,0,width,height),mipmapLevel:0)
+        }
+        XCTAssertGreaterThan(Set(pixels).count,100)
+        XCTAssertEqual(stats.submittedLocalLights, lights.count)
+        return pixels
+      }
+
+      let pixels = try draw([])
+      let cone = try XCTUnwrap(SceneSpotCone(direction: [0,-1,0], innerCosine: 0.9, outerCosine: 0.55))
+      let emitters = try (0...SceneLocalLightSet.maximumLightsPerView).map { index in
+        try XCTUnwrap(SceneLocalLight(identifier: id(200 + index),
+          position: WorldPosition(meters: [-1.72,4,0])!,
+          linearColor: index == 0 ? [1,0,0] : (index == 31 ? [0,0,1] : [0,1,0]), intensity: 8, rangeMeters: 12,
+          spotCone: index == 1 ? cone : nil))
+      }
+      for light in emitters.prefix(2) {
+        let lit = try draw([light])
+        let changed = zip(pixels, lit).reduce(0) { count, pair in
+          count + (pair.0 == pair.1 ? 0 : 1)
+        }
+        XCTAssertGreaterThanOrEqual(changed, 100, label)
+      }
+      let full = Array(emitters.prefix(SceneLocalLightSet.maximumLightsPerView))
+      let partial = try draw(Array(full.dropLast()))
+      let reference = try draw(full)
+      let lastSlot = zip(reference, partial).filter { $0 != $1 }.count
+      print("Final emitter", label, lastSlot)
+      XCTAssertGreaterThanOrEqual(lastSlot, 100)
+      XCTAssertGreaterThanOrEqual(zip(reference, pixels).filter { $0 != $1 }.count, 100)
+      view = try makeView([1,0,-1])
+      let selected = try XCTUnwrap(SceneLocalLightSet(Array(full.reversed()))?.selected(in: view, maximumLights: 32))
+      XCTAssertEqual(selected.map { $0.light.identifier }, full.map { $0.identifier })
+      XCTAssertTrue(selected.allSatisfy { $0.localPosition == V(-2.72,4,1) })
+      let rebased = try draw(Array(full.reversed()))
+      let differences = zip(reference, rebased).filter { $0 != $1 }.count
+      print("Rebase", label, differences)
+      XCTAssertLessThanOrEqual(differences, width * height / 100)
+      view = try makeView(.zero)
+      XCTAssertNil(makeSnapshot(instances + [instances[0]], nil))
+      let overflow = try XCTUnwrap(SceneLocalLightSet(emitters))
+      XCTAssertNil(makeSnapshot(instances, overflow))
+      let recovered = try draw([])
+      XCTAssertTrue(recovered == pixels, "Stale geometry or local light after rejection in \(label)")
       try export.write(pixels,width:width,height:height,name:label + ".png")
     }
   }

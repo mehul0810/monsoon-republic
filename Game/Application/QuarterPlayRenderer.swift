@@ -1347,7 +1347,10 @@ final class QuarterPlayRenderer {
   private func prepareRegion(near p: SIMD2<Float>) throws {
     guard layout.footprint == RegionalAtlas.bounds else { return }
     let coordinate = (p-RegionalAtlas.bounds.lower)/RegionalAtlas.sectorSize
-    let anchor = SIMD2(Int(floor(coordinate.x)),Int(floor(coordinate.y)))
+    guard let x = Int(exactly: floor(coordinate.x)), let z = Int(exactly: floor(coordinate.y)) else {
+      throw QuarterDrawError.resource
+    }
+    let anchor = SIMD2(x,z)
     outcrop?.collectUnusedPrefetch()
     guard anchor != sectorAnchor else { return }
     let order = RegionalAtlas.nearby(p), wanted = Set(order)
@@ -1357,6 +1360,15 @@ final class QuarterPlayRenderer {
       guard vertices <= RegionalGroundWindow<[PlayDraw]>.sectorBytes / MemoryLayout<QuarterVertex>.stride
       else { throw QuarterDrawError.allocation }
       return try upload(kit, sectorBoundsEnabled: Self.cullRegion)
+    }
+    // Validate staged origins before publishing any geometry or outcrop work.
+    let eye = SIMD2<Double>(p)
+    for sector in order {
+      let lower = SIMD2<Double>(sector.lower) - eye
+      guard staged.localCorner(sector, near: eye, limit: Double(Float.greatestFiniteMagnitude))
+              == SIMD3<Float>(Float(lower.x), 0, Float(lower.y)) else {
+        throw QuarterDrawError.resource
+      }
     }
     try outcrop?.prepare(anchor: anchor, active: wanted)
     // Stage the optional cast only with its market sector. Previously submitted
