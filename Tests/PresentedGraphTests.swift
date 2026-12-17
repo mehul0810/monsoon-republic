@@ -2,6 +2,7 @@ import AegisCore
 import AegisMetal
 import AppKit
 import Metal
+@testable import MonsoonApplication
 import MonsoonWorld
 import QuartzCore
 import XCTest
@@ -11,13 +12,6 @@ final class PresentedGraphTests: XCTestCase {
   private final class Panel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
-  }
-
-  private final class Stamp: @unchecked Sendable {
-    private let lock = NSLock()
-    private var time: Double?
-    func record(_ value: Double) { lock.withLock { time = value } }
-    var value: Double? { lock.withLock { time } }
   }
 
   @MainActor
@@ -85,6 +79,12 @@ final class PresentedGraphTests: XCTestCase {
       if let panel, !panel.isVisible || panel.isKeyWindow || panel.isMainWindow { throw Failure.unavailable }
       RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
     }
+    if let layer {
+      layer.drawableSize = CGSize(width: 640, height: 360)
+      let queue = try XCTUnwrap(device.makeCommandQueue())
+      let time = try MarketPresentation.prime(layer, queue: queue, deadline: deadline, pump: pump)
+      print("Graph startup clear timestamp (unmeasured)", time)
+    }
     for (index, width) in [640,512,640].enumerated() {
       let height = width * 9 / 16
       let limit = try autoreleasepool {
@@ -137,7 +137,7 @@ final class PresentedGraphTests: XCTestCase {
         try renderer.encodeScheduled(snapshot: scene, viewIdentifier: id(1), renderTargets: targets,
           pass: targets.makeRenderPassDescriptor(), frame: frame)
         try renderer.encodeResolve(renderTargets: targets, to: output, frame: frame)
-        let stamp = Stamp()
+        let stamp = MarketPresentation.Stamp()
         if let layer {
           layer.drawableSize = CGSize(width: width, height: height)
           CATransaction.flush()

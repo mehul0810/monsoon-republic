@@ -78,6 +78,43 @@ enum MarketPresentation {
     override var canBecomeMain: Bool { false }
   }
 
+  final class Stamp: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time: Double?
+    func record(_ value: Double) { lock.withLock { time = value } }
+    var value: Double? { lock.withLock { time } }
+  }
+
+  // Submit one fixed neutral clear during layer attachment. Its callback can
+  // report zero. Never retry or substitute it for a measured scene drawable.
+  static func prime(_ layer: CAMetalLayer, queue: MTLCommandQueue, deadline: Double,
+                    pump: () throws -> Void) throws -> Double {
+    CATransaction.flush()
+    try pump()
+    guard deadline - CACurrentMediaTime() > 1 else { throw Failure.timedOut }
+    return try autoreleasepool {
+      guard let drawable = layer.nextDrawable() else { throw Failure.invalidDrawable }
+      let pass = MTLRenderPassDescriptor()
+      pass.colorAttachments[0].texture = drawable.texture
+      pass.colorAttachments[0].loadAction = .clear
+      pass.colorAttachments[0].storeAction = .store
+      pass.colorAttachments[0].clearColor = MTLClearColorMake(0.04, 0.05, 0.06, 1)
+      guard let command = queue.makeCommandBuffer(),
+            let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { throw Failure.gpu }
+      encoder.endEncoding()
+      let stamp = Stamp()
+      drawable.addPresentedHandler { stamp.record($0.presentedTime) }
+      command.present(drawable)
+      command.commit()
+      while command.status != .completed || stamp.value == nil {
+        guard command.status != .error else { throw Failure.gpu }
+        try pump()
+      }
+      guard let time = stamp.value, time.isFinite, time >= 0 else { throw Failure.incomplete }
+      return time
+    }
+  }
+
   static func run(renderer: QuarterPlayRenderer, layout: StreetLayout, output: URL) throws {
     let environment = ProcessInfo.processInfo.environment
     guard environment["MR_MARKET_PRESENTATION"] == "1",
@@ -125,10 +162,11 @@ enum MarketPresentation {
       try checkWindow()
       RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
     }
+    var startup: Double?
     let result = Result<Void, Error> {
       defer { panel.orderOut(nil) }
       panel.orderFrontRegardless()
-      CATransaction.flush()
+      startup = try prime(layer, queue: renderer.queue, deadline: deadline, pump: pump)
       for index in 0..<frames {
         if index == 11 {
           try crossing.finish()
@@ -146,6 +184,8 @@ enum MarketPresentation {
           try crossing.check(anchor: renderer.sectorAnchor, eye: renderer.encodedEye)
           let frame = renderer.submittedFrame
           try checkWindow()
+          let stamp = Stamp()
+          drawable.addPresentedHandler { stamp.record($0.presentedTime) }
           capture.observe(drawable)
           if frame == nil { command.present(drawable) }
           command.commit()
@@ -161,7 +201,8 @@ enum MarketPresentation {
             try checkWindow()
             drawable.present()
           }
-          while capture.pendingCallbacks > 0 { try pump() }
+          while capture.pendingCallbacks > 0 || stamp.value == nil { try pump() }
+          print("Market presented", index + 1, stamp.value ?? -1)
           completed += 1
         }
       }
@@ -169,6 +210,7 @@ enum MarketPresentation {
     guard let report = capture.finish() else { throw Failure.incomplete }
 
     let summary = """
+    Startup clear timestamp (unmeasured): \(String(describing: startup))
     Coastal market follow camera, two 40-tick sector crossings, \(renderer.device.name).
     Metal 4 scene \(renderer.useMetal4Scene), scheduled \(renderer.schedulesScene).
     \(completed)/\(frames) GPU completions with callback.
