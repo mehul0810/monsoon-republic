@@ -11,6 +11,13 @@ import simd
 final class PresentedGraphTests: XCTestCase {
   @MainActor
   func testMarketSessionBounds() throws {
+    XCTAssertEqual(try MarketPresentation.presentationDepth(nil, benchmark: true), 1)
+    XCTAssertEqual(try MarketPresentation.presentationDepth("1", benchmark: false), 1)
+    XCTAssertEqual(try MarketPresentation.presentationDepth("2", benchmark: true), 2)
+    XCTAssertThrowsError(try MarketPresentation.presentationDepth("2", benchmark: false))
+    for value in ["", "-1", "0", "3", "02"] {
+      XCTAssertThrowsError(try MarketPresentation.presentationDepth(value, benchmark: true))
+    }
     XCTAssertNil(try MarketPresentation.benchmarkDuration(nil))
     for duration in ["15", "1800", "7200"] {
       XCTAssertEqual(try MarketPresentation.benchmarkDuration(duration), Double(duration))

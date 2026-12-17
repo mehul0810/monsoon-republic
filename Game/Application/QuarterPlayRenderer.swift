@@ -1247,11 +1247,18 @@ final class QuarterPlayRenderer {
     bungalowPhotoTexture = texture
   }
 
+  private static let lateHorizon = RegionalAtlas.landscape
+    && ProcessInfo.processInfo.environment["MR_OCCLUDE_HORIZON"] == "1"
+  private static let planeRegion = RegionalAtlas.landscape
+    && ProcessInfo.processInfo.environment["MR_REGION_CULLING"] == "planes"
+  private(set) var clipRejected = 0
+  private(set) var clipVertices = 0
+  private(set) var clipTested = 0
   private static let lodRegion = RegionalAtlas.landscape
     && ProcessInfo.processInfo.environment["MR_REGION_CULLING"] == "lod"
   private static let gpuRegion = lodRegion || RegionalAtlas.landscape
     && ProcessInfo.processInfo.environment["MR_REGION_CULLING"] == "gpu"
-  private static let cullRegion = gpuRegion || RegionalAtlas.landscape
+  private static let cullRegion = planeRegion || gpuRegion || RegionalAtlas.landscape
     && ProcessInfo.processInfo.environment["MR_REGION_CULLING"] == "1"
 
   // Only static world-space sector batches. Use the actual vertex extent since
@@ -1474,6 +1481,9 @@ final class QuarterPlayRenderer {
     fitTerrainFeet: Bool = true, observation: QuarterViewpoint? = nil, applyHomeFace: Bool = true,
     hidePlayer: Bool = false, accumulateTea: Bool = false
   ) throws -> Bool {
+    clipTested = 0
+    clipRejected = 0
+    clipVertices = 0
     // A completed output alone does not validate upstream scene passes.
     if let previous = submittedFrame, !schedulesScene || !previous.waitForCompletion(timeout: .now()) {
       teaHistory?.reset()
@@ -1936,6 +1946,8 @@ final class QuarterPlayRenderer {
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 12)
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 13)
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 14)
+      let clipMatrix = rockDepth ?? uniforms.vp
+      let clipPlanes = Self.planeRegion ? StaticClipPlanes(worldToClip: clipMatrix) : nil
       var usingSolid = false
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
@@ -1983,15 +1995,24 @@ final class QuarterPlayRenderer {
         material.phase.z = Float(animatedCount)
         material.phase.w = Float(reflectedFacades.count)
         for item in items where (item.surface.w < 1) == transparent {
-          // Shadow and contact depth supply their own matrices. Reflections use the mirror VP.
-          let indirectIndex = arguments == nil ? nil : item.indirectIndex
-          if indirectIndex == nil, let bounds = item.clipBounds, bounds.outside(rockDepth ?? uniforms.vp) { continue }
           // Sprays use a cutout texture in the color pass. The opaque tree
           // branches and understory still contribute depth and cast shadows.
           if depthOnly, ((item.refinement.y == 6 || item.refinement.y == 9 || item.refinement.y == 10) && item.surface.z == 44)
              || item.surface.z == Float(QuarterStreetscape.Finish.treeLeaves.rawValue)
              || item.surface.z == Float(QuarterStreetscape.Finish.gardenSpray.rawValue)
              || item.surface.z == Float(QuarterStreetscape.Finish.gardenUnderstory.rawValue) { continue }
+          // Shadow and contact depth supply their own matrices. Reflections use the mirror VP.
+          let indirectIndex = arguments == nil ? nil : item.indirectIndex
+          if indirectIndex == nil, let bounds = item.clipBounds {
+            clipTested += 1
+            let outside = Self.planeRegion
+              ? (clipPlanes?.excludes(bounds) ?? false) : bounds.outside(clipMatrix)
+            if outside {
+              clipRejected += 1
+              clipVertices += item.count
+              continue
+            }
+          }
           let energized =
             (item.surface.z == 14 && (trafficBrake ?? s.brakeLights)) || (trafficBrake == nil && item.surface.z == 15 && s.scene.speed < -0.03)
           material.color = V4(item.color * tint, energized ? 1 : 0)
@@ -2038,8 +2059,11 @@ final class QuarterPlayRenderer {
       enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
       enc.setVertexBuffer(bodyLegWeights, offset: 0, index: 4)
       enc.setDepthStencilState(depthState)
-      if !depthOnly { draw(ridgeDraws, identity, 0) }
-      else if RegionalAtlas.rebuilt { draw(landmarkCasters, identity, 0) }
+      if depthOnly {
+        if RegionalAtlas.rebuilt { draw(landmarkCasters, identity, 0) }
+      } else if !Self.lateHorizon {
+        draw(ridgeDraws, identity, 0)
+      }
       draw(regionalDraws, identity, 0)
       for vehicle in parkedVehicles where activeSectors.payload(vehicle.sector) != nil {
         draw(vehicle.body, vehicle.transform, 0)
@@ -2437,6 +2461,9 @@ final class QuarterPlayRenderer {
         draw(door, modelDoor, 0)
         for model in wheelModels { draw(wheels, model, 0) }
       }
+      // Let opaque foreground depth reject covered background fragments.
+      // Keep this opt-in because equal-depth fragments depend on draw order.
+      if !depthOnly && Self.lateHorizon { draw(ridgeDraws, identity, 0) }
       outcrop?.draw(enc, uniforms: uniforms, depth: rockDepth)
       if !depthOnly {
         enc.setRenderPipelineState(localGlass)

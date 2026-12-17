@@ -20,7 +20,7 @@ final class RegionalResolution {
     // No portable qualification receipt is bundled. Only the opt-in serial
     // spatial experiment can respond to overload on the baseline queue.
     let environment = NativeHardwareReport.graphicsEnvironment(
-      device:device,engineRevision:"372511fa895abc6aeac4bebdc54c1cd5635c143f",workloadID:"regional-play")
+      device:device,engineRevision:"c7995039c39e6c62698f665e862d76a9a78e1b4f",workloadID:"regional-play")
     let selection = GraphicsRoute.select(environment:environment,available:[.spatial])
     supported = GraphicsRoute.spatial.supported(in:environment)
     let family = environment.deviceSupport["metal4.family"] == .supported

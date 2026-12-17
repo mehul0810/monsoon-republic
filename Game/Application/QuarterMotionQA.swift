@@ -722,7 +722,13 @@ enum QuarterMotionQA {
     var regionalEncodeTimes = [Double]()
     var measureRegionalEncode = false
     let passNames = ["Sun shadow", "Contact depth", "Contact occlusion", "Road reflection", "HDR scene", "SDR resolve"]
-    let profiler = profileRenderPasses
+    let seamProfile = regionalSurvey && environment["MR_SEAM_PROFILE"] == "1"
+    let adaptiveSeams = regionalSurvey && environment["MR_SEAM_ADAPTIVE"] == "1"
+    guard !seamProfile || !profileRenderPasses,
+          !adaptiveSeams || (!seamProfile && environment["MR_METAL4_SCENE"] != "1"),
+          !(adaptiveSeams || seamProfile) || environment["MR_MARKET_CONTROLS"] == "1"
+    else { throw Failure.route }
+    let profiler = profileRenderPasses || seamProfile
       ? try SerialRenderPassProfiler(device: renderer.device, maximumPasses: passNames.count)
       : nil
     var vertexTimings = [[Double]](repeating: [], count: passNames.count)
@@ -731,7 +737,7 @@ enum QuarterMotionQA {
     renderer.useMetal4Scene = regionalSurvey && environment["MR_METAL4_SCENE"] == "1"
     // Separate queues finish before the output command starts. Its GPU timestamps
     // alone cannot drive resolution or represent the complete scene.
-    if renderer.useMetal4Scene && (RegionalResolution.enabled || profileRenderPasses || environment["MR_PROFILE_4K"] == "1") {
+    if renderer.useMetal4Scene && (RegionalResolution.enabled || profileRenderPasses || seamProfile || environment["MR_PROFILE_4K"] == "1") {
       throw Failure.route
     }
     let clockLabel = renderer.useMetal4Scene ? "encode through completion" : "GPU"
@@ -774,7 +780,9 @@ enum QuarterMotionQA {
         let target = timingTarget ?? image
         let selected = adaptive?.select(target) ?? spatial
         guard !requireNative || selected == nil else { throw Failure.gpu }
-        let reflected = try renderer.encode(state, into: target, command: cmd, profiler: profiler, upscale: selected, reconstruction: reconstruction, detail: adaptive?.tier ?? .full,
+        let seam = name?.hasPrefix("region-seam-") == true
+        let frameProfiler = seamProfile && !seam ? nil : profiler
+        let reflected = try renderer.encode(state, into: target, command: cmd, profiler: frameProfiler, upscale: selected, reconstruction: reconstruction, detail: adaptive?.tier ?? .full,
                                             roadReflectionMode: name == "region-no-mirror" ? .disabled : (name == "quay-mirror" ? .fullFrame : .bounded),
                                             fitTerrainFeet: fittedFeet, observation: observation, accumulateTea: accumulate)
         if name == "quay-mirror" && !reflected { throw Failure.gpu }
@@ -809,11 +817,20 @@ enum QuarterMotionQA {
           turnEncodeTimes.append(encodeMilliseconds)
           if ms > 0 && ms.isFinite { turnGPUTimes.append(ms) }
         }
-        if let profiler {
-          let measured = try profiler.readCompletedCommand()
+        if seam, let name {
+          print("Seam timing", name, "encodeMS", encodeMilliseconds, clockLabel, ms,
+                "bounds", renderer.clipTested, "rejected", renderer.clipRejected,
+                "avoidedElements", renderer.clipVertices)
+        }
+        if let frameProfiler {
+          let measured = try frameProfiler.readCompletedCommand()
           let indices = reflected ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 4, 5]
           guard measured.count == indices.count else { throw Failure.gpu }
           for (index, stage) in zip(indices, measured) {
+            if seam, let name {
+              print("Seam stage", name, index, "vertexMS", stage.vertexMilliseconds ?? -1,
+                    "fragmentMS", stage.fragmentMilliseconds ?? -1)
+            }
             expectedPassSamples[index] += 1
             if let value = stage.vertexMilliseconds { vertexTimings[index].append(value) }
             if let value = stage.fragmentMilliseconds { fragmentTimings[index].append(value) }
@@ -1386,13 +1403,15 @@ enum QuarterMotionQA {
         if controls {
           // Sector 20 ends at the sixth shop. Walk across it
           // in both directions with the same follow camera and ordinary culling.
+          let resolution = adaptiveSeams ? RegionalResolution(device: renderer.device) : nil
           for east in [true, false] {
             var crossing = MarketCrossing(layout, east: east)
             for sample in 0..<11 {
               crossing.advance()
               let direction = east ? "east" : "west"
               let tick = min(sample * 4, 39)
-              try render(crossing.walk, "region-seam-\(direction)-\(tick)", recordTiming:false)
+              try render(crossing.walk, "region-seam-\(direction)-\(tick)", recordTiming:false,
+                         adaptive: resolution)
               try crossing.check(anchor: renderer.sectorAnchor, eye: renderer.encodedEye)
             }
             try crossing.finish()

@@ -65,8 +65,8 @@ struct MarketCrossing {
   }
 }
 
-/// Explicit regional survey only. One outstanding frame keeps each callback
-/// attributable to its command and simulation step. This is a presentation
+/// Explicit regional survey only. Renderer submission stays serial. Only the
+/// display callback may overlap the next benchmark draw. This is a presentation
 /// diagnostic, not a measurement of the interactive scheduler's throughput.
 @MainActor
 enum MarketPresentation {
@@ -157,6 +157,21 @@ enum MarketPresentation {
     }
   }
 
+  static func presentationDepth(_ value: String?, benchmark: Bool) throws -> Int {
+    switch value {
+    case nil, "1": return 1
+    case "2" where benchmark: return 2
+    default: throw Failure.unavailable
+    }
+  }
+
+  private struct LegTiming {
+    var encodeSeconds = 0.0
+    var commandGPUSeconds = 0.0
+    var gpuSamples = 0
+    var callbackWaitSeconds = 0.0
+  }
+
   static func run(renderer: QuarterPlayRenderer, layout: StreetLayout, output: URL) throws {
     let environment = ProcessInfo.processInfo.environment
     guard environment["MR_MARKET_PRESENTATION"] == "1",
@@ -165,6 +180,7 @@ enum MarketPresentation {
     else { throw Failure.unavailable }
 
     let duration = try benchmarkDuration(environment["MR_MARKET_BENCHMARK_SECONDS"])
+    let depth = try presentationDepth(environment["MR_MARKET_INFLIGHT"], benchmark: duration != nil)
     let app = NSApplication.shared
     guard !app.isRunning, app.setActivationPolicy(.accessory),
           let screen = NSScreen.main else { throw Failure.unavailable }
@@ -236,6 +252,21 @@ enum MarketPresentation {
       let capture = NativePresentationCapture(device: renderer.device)
       var times = [Double]()
       var crossing = MarketCrossing(layout, east: true)
+      var pending = [Stamp]()
+      var legs = [LegTiming(), LegTiming()]
+      func joinOldest() throws {
+        let start = CACurrentMediaTime()
+        let leg = times.count / 11
+        let stamp = pending.removeFirst()
+        // Keep one identity per submission even when callbacks arrive out of order.
+        // The platform capture registers a second callback per drawable. Bound its
+        // backlog too, and drain both channels before finishing the lap.
+        while capture.pendingCallbacks > pending.count || stamp.value == nil { try pump() }
+        if duration == nil { print("Market presented", times.count + 1, stamp.value ?? -1) }
+        guard let time = stamp.value else { throw Failure.incomplete }
+        times.append(time)
+        legs[leg].callbackWaitSeconds += CACurrentMediaTime() - start
+      }
       let result = Result<Void, Error> {
         for index in 0..<frames {
           if index == 11 {
@@ -250,7 +281,9 @@ enum MarketPresentation {
             guard let drawable = layer.nextDrawable(), drawable.texture.width == 1024,
                   drawable.texture.height == 576 else { throw Failure.invalidDrawable }
             guard let command = renderer.queue.makeCommandBuffer() else { throw Failure.gpu }
+            let encodeStart = CACurrentMediaTime()
             try renderer.encode(crossing.walk, into: drawable.texture, command: command)
+            legs[index / 11].encodeSeconds += CACurrentMediaTime() - encodeStart
             try crossing.check(anchor: renderer.sectorAnchor, eye: renderer.encodedEye)
             let frame = renderer.submittedFrame
             try checkWindow()
@@ -271,12 +304,17 @@ enum MarketPresentation {
               try checkWindow()
               drawable.present()
             }
-            while capture.pendingCallbacks > 0 || stamp.value == nil { try pump() }
-            if duration == nil { print("Market presented", index + 1, stamp.value ?? -1) }
-            guard let time = stamp.value else { throw Failure.incomplete }
-            times.append(time)
+            // No command, renderer target or upload slot is shared across GPU work.
+            // Metal 4 upstream work is excluded from this command-only diagnostic.
+            if duration != nil, command.gpuStartTime > 0, command.gpuEndTime > command.gpuStartTime {
+              legs[index / 11].commandGPUSeconds += command.gpuEndTime - command.gpuStartTime
+              legs[index / 11].gpuSamples += 1
+            }
+            pending.append(stamp)
+            if pending.count == depth { try joinOldest() }
           }
         }
+        while !pending.isEmpty { try joinOldest() }
       }
       guard let report = capture.finish() else { throw Failure.incomplete }
       if duration == nil {
@@ -300,6 +338,12 @@ enum MarketPresentation {
         let sample = Lap(lap: lap, timestamps: times, residentBytes: try residentBytes(),
                          gpuBytes: renderer.device.currentAllocatedSize)
         try stream.write(contentsOf: sample.line(after: previous))
+        for (leg, timing) in legs.enumerated() {
+          print("Market lap", lap, leg == 0 ? "east" : "west", "depth", depth,
+                "encodeWallMS", timing.encodeSeconds * 1000,
+                "commandGPUMS", timing.commandGPUSeconds * 1000, "gpuSamples", timing.gpuSamples,
+                "callbackWaitMS", timing.callbackWaitSeconds * 1000)
+        }
         first = first ?? times[0]
         previous = times[frames - 1]
       } else {
