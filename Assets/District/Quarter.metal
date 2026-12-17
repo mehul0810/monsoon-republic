@@ -1582,6 +1582,7 @@ float3 teaCotton(float3 bind, float slot) {
 }
 
 // Removing all discard sites lets opaque tiles resolve visibility before lighting.
+constant int fixedFinish [[function_constant(4)]];
 constant bool surfaceCutouts [[function_constant(0)]];
 constant bool surfaceStudy [[function_constant(3)]];
 constant bool fiberLighting [[function_constant(2)]];
@@ -1635,7 +1636,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float studyRoom = u.teaStudy.x > .5 ? teaWeight : 0.;
     float3 sun=u.sunlight.xyz, h=normalize(sun+v);
     float3 base=i.color.xyz;
-    int kind=int(u.surface.z);
+    int kind=is_function_constant_defined(fixedFinish) ? fixedFinish : int(u.surface.z);
     if(u.refinement.y==10. && kind==47) base=1.;
     // The solid pipeline is reserved for masonry, glazed tile, shop floors
     // and paving. Keep opaque shaders independent of rig and water work.

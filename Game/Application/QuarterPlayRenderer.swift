@@ -256,8 +256,18 @@ final class QuarterPlayRenderer {
   let device: any MTLDevice
   let queue: any MTLCommandQueue
   let masonryBudget: (textures: Int, logicalBytes: Int)
+  private static func isSolidFinish(_ key: Int) -> Bool {
+    switch QuarterStreetscape.Finish(rawValue: key) {
+    case .plaster, .asphalt, .cement, .glazedTile, .shopFloor, .limeRender, .castConcrete, .firedBrick:
+      return true
+    default: return false
+    }
+  }
+
   var usesSolidShading: Bool { solidShading != nil }
   private let solidShading: (any MTLRenderPipelineState)?
+  private let foregroundDepth: (any MTLRenderPipelineState)?
+  private let marketVariants: MaterialPipelineVariants<any MTLRenderPipelineState>?
   private let opaqueShopShading: (any MTLRenderPipelineState)?
   private let shopShading: (any MTLRenderPipelineState)?
   private let shopGlass: (any MTLRenderPipelineState)?
@@ -555,7 +565,7 @@ final class QuarterPlayRenderer {
     guard let skyKernel = library.makeFunction(name:"quarterReflectedSky") else { throw QuarterDrawError.resource }
     reflectedSky = try HDRLightingLookupPass(queue:queue,kernel:skyKernel,width:512,height:128,
                                              maximumTextureBytes:512 * 1024)
-    func pipeline(_ vertex: String, _ fragment: String?, blend: Bool = false, solid: Bool = false, shops: Bool = false) throws
+    func pipeline(_ vertex: String, _ fragment: String?, blend: Bool = false, solid: Bool = false, shops: Bool = false, finish: Int32? = nil) throws
       -> any MTLRenderPipelineState
     {
       let d = MTLRenderPipelineDescriptor()
@@ -564,6 +574,9 @@ final class QuarterPlayRenderer {
       if let fragment {
         if fragment == "quarterSurface" {
           let values = MTLFunctionConstantValues()
+          if var key = finish {
+            values.setConstantValue(&key, type: .int, index: 4)
+          }
           var localLighting = shops
           values.setConstantValue(&localLighting, type: .bool, index: 1)
           var fibers = shops && RegionalAtlas.CoastMarket.silkStudy
@@ -584,6 +597,10 @@ final class QuarterPlayRenderer {
           c.destinationRGBBlendFactor = .oneMinusSourceAlpha
         }
       }
+      if fragment == nil && vertex == "quarterVertex" && shops {
+        d.colorAttachments[0].pixelFormat = ToneMapPass.sceneFormat
+        d.colorAttachments[0].writeMask = []
+      }
       return try dev.makeRenderPipelineState(descriptor: d)
     }
     if RegionalAtlas.CoastMarket.showcase && layout.footprint == RegionalAtlas.bounds {
@@ -595,7 +612,23 @@ final class QuarterPlayRenderer {
         ProcessInfo.processInfo.environment["MR_REGION_SHADING"] != "unified"
       opaqueShopShading = specialize
         ? try? pipeline("quarterVertex", "quarterSurface", solid: true, shops: true) : nil
+      if specialize && ProcessInfo.processInfo.environment["MR_HDR_VARIANTS"] == "1" {
+        let finishes: [QuarterStreetscape.Finish] = [.asphalt, .limeRender]
+        let variants = try MaterialPipelineVariants<any MTLRenderPipelineState>(
+          keys: finishes.map { Int32($0.rawValue) }
+        ) { key in
+          try pipeline("quarterVertex", "quarterSurface", solid: Self.isSolidFinish(Int(key)), shops: true, finish: key)
+        }
+        print("Market HDR variants ready", finishes.count - variants.unavailable.count, "unavailable", variants.unavailable)
+        foregroundDepth = try? pipeline("quarterVertex", nil, shops: true)
+        marketVariants = variants
+      } else {
+        foregroundDepth = nil
+        marketVariants = nil
+      }
     } else {
+      foregroundDepth = nil
+      marketVariants = nil
       opaqueShopShading = nil
       shopShading = nil
       shopGlass = nil
@@ -1948,10 +1981,11 @@ final class QuarterPlayRenderer {
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 14)
       let clipMatrix = rockDepth ?? uniforms.vp
       let clipPlanes = Self.planeRegion ? StaticClipPlanes(worldToClip: clipMatrix) : nil
-      var usingSolid = false
+      var currentSurface = localShading
+      let activeVariants = marketHistory ? marketVariants : nil
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
-        transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil,
+        primeDepth: Bool = false, transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil,
         scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1], climate: V4 = .zero,
         phone: V4 = .zero, skeletal: Bool = false, homeBlend: Float? = nil,
         neighborExpression: (value: Float, eyeHeight: Float)? = nil, garmentDynamics: V4 = .zero, garmentGrip: V4 = .zero,
@@ -2001,6 +2035,7 @@ final class QuarterPlayRenderer {
              || item.surface.z == Float(QuarterStreetscape.Finish.treeLeaves.rawValue)
              || item.surface.z == Float(QuarterStreetscape.Finish.gardenSpray.rawValue)
              || item.surface.z == Float(QuarterStreetscape.Finish.gardenUnderstory.rawValue) { continue }
+          if primeDepth && !(Int(exactly: item.surface.z).map(Self.isSolidFinish) ?? false) { continue }
           // Shadow and contact depth supply their own matrices. Reflections use the mirror VP.
           let indirectIndex = arguments == nil ? nil : item.indirectIndex
           if indirectIndex == nil, let bounds = item.clipBounds {
@@ -2020,20 +2055,17 @@ final class QuarterPlayRenderer {
           material.refinement = item.refinement
           enc.setVertexBuffer(item.vertices, offset: 0, index: 0)
           enc.setVertexBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
-          if !depthOnly {
-            // Only known opaque finishes. Preserve the ordinary pipeline for
-            // foliage, distant land, hair, new finishes and blended draws.
+          if !depthOnly && !primeDepth {
+            // Variants retain cutouts unless the finish is known solid.
+            // Blended draws always keep their own pipeline.
             if !transparent, let solidShading = opaqueShading {
-              let finish = Int(item.surface.z)
-              let solid: Bool
-              switch QuarterStreetscape.Finish(rawValue: finish) {
-              case .plaster, .asphalt, .cement, .glazedTile, .shopFloor, .limeRender, .castConcrete, .firedBrick:
-                solid = true
-              default: solid = false
-              }
-              if solid != usingSolid {
-                enc.setRenderPipelineState(solid ? solidShading : localShading)
-                usingSolid = solid
+              let tag = item.surface.z
+              let variant = activeVariants?[tag]
+              let solid = Int(exactly: tag).map(Self.isSolidFinish) ?? false
+              let next = variant ?? (solid ? solidShading : localShading)
+              if next !== currentSurface {
+                enc.setRenderPipelineState(next)
+                currentSurface = next
               }
             }
             enc.setFragmentBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
@@ -2059,6 +2091,13 @@ final class QuarterPlayRenderer {
       enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
       enc.setVertexBuffer(bodyLegWeights, offset: 0, index: 4)
       enc.setDepthStencilState(depthState)
+      // Seed depth with the same vertex transform and indirect draws. The
+      // ordinary lessEqual pass retains original ordering for coplanar ties.
+      if !depthOnly, marketHistory, let foregroundDepth {
+        enc.setRenderPipelineState(foregroundDepth)
+        draw(regionalDraws, identity, 0, primeDepth: true)
+        enc.setRenderPipelineState(localShading)
+      }
       if depthOnly {
         if RegionalAtlas.rebuilt { draw(landmarkCasters, identity, 0) }
       } else if !Self.lateHorizon {
