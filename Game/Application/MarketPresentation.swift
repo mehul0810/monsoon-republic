@@ -71,7 +71,7 @@ struct MarketCrossing {
 @MainActor
 enum MarketPresentation {
   private enum Failure: Error {
-    case unavailable, lostWindow, timedOut, invalidDrawable, gpu, incomplete
+    case unavailable, hidden, focusChanged, awaitingVisibility, occluded, timedOut, invalidDrawable, gpu, incomplete
   }
 
   private final class Preview: NSPanel {
@@ -197,10 +197,21 @@ enum MarketPresentation {
     var attached = false
     func checkWindow() throws {
       guard CACurrentMediaTime() < deadline else { throw Failure.timedOut }
-      if duration != nil, attached, !panel.occlusionState.contains(.visible) { throw Failure.lostWindow }
-      guard panel.isVisible, !panel.isKeyWindow, !panel.isMainWindow else { throw Failure.lostWindow }
+      guard panel.isVisible, panel.screen != nil else { throw Failure.hidden }
+      guard !panel.isKeyWindow, !panel.isMainWindow else { throw Failure.focusChanged }
+      if duration != nil, attached, !panel.occlusionState.contains(.visible) { throw Failure.occluded }
     }
     func pump() throws {
+      // This accessory runs without NSApplication.run(). Dispatch only AppKit
+      // notifications so window state can settle without handling input.
+      if duration != nil {
+        for _ in 0..<16 {
+          guard let event = app.nextEvent(matching: .appKitDefined, until: .distantPast,
+                                          inMode: .default, dequeue: true) else { break }
+          app.sendEvent(event)
+          try checkWindow()
+        }
+      }
       try checkWindow()
       RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002))
     }
@@ -210,6 +221,13 @@ enum MarketPresentation {
     defer { panel.orderOut(nil) }
     panel.orderFrontRegardless()
     let startup = try prime(layer, queue: renderer.queue, deadline: deadline, pump: pump)
+    if duration != nil {
+      let visibilityLimit = min(deadline, CACurrentMediaTime() + 1)
+      while !panel.occlusionState.contains(.visible) {
+        guard CACurrentMediaTime() < visibilityLimit else { throw Failure.awaitingVisibility }
+        try pump()
+      }
+    }
     attached = true
     var previous = 0.0
     var first: Double?
