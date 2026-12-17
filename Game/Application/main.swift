@@ -128,7 +128,8 @@ case .spatialComparison(let outputDirectory):
 case .smoke(let outputDirectory):
     do {
         let export = try outputDirectory.map { try SmokeFrameExport(path: $0) }
-        try BootstrapSmoke.draw(layout: layout, decoration: decoration, pointLight: pointLight, cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, export: export)
+        let prepared = try await BootstrapSmoke.prepare(layout: layout)
+        try BootstrapSmoke.draw(prepared: prepared, layout: layout, decoration: decoration, pointLight: pointLight, cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity, export: export)
     } catch {
         print("Monsoon Republic smoke failed: \(error)")
         exit(1)

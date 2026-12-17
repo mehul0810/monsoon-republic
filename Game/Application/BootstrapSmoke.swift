@@ -10,7 +10,47 @@ enum BootstrapSmoke {
         case camera(StreetCameraStatus)
     }
 
-    static func draw(layout: StreetLayout, decoration: SceneMesh, pointLight: ScenePointLight?,
+    struct Prepared: Sendable {
+        let flat: SceneMesh
+        let scenes: [SceneSnapshot]
+    }
+
+    static func makeQueue() throws -> EngineJobSystem {
+        guard let config = EngineJobSystemConfiguration(maximumConcurrentJobs: 1, maximumQueuedJobs: 2,
+                                                        maximumOutstandingMemoryBytes: 64 << 20)
+        else { throw Failure.resources }
+        return EngineJobSystem(configuration: config)
+    }
+
+    static func decode(on jobs: EngineJobSystem) throws -> EngineJobHandle<SceneMesh> {
+        try jobs.submit { try DistrictDecoration.routeDecoration(textured: false) }
+    }
+
+    static func prepare(layout: StreetLayout) async throws -> Prepared {
+        let jobs = try makeQueue()
+        do {
+            let asset = try decode(on: jobs)
+            let route = try jobs.submit {
+                var simulation = StreetSimulation(layout: layout)
+                var scenes = [simulation.snapshot]
+                for tick in 0..<285 {
+                    try Task.checkCancellation()
+                    let controls = tick < 45 ? Controls(steer: 1) : Controls(throttle: 1)
+                    simulation.advance(elapsed: StreetSimulation.fixedStep, controls: controls)
+                    scenes.append(simulation.snapshot)
+                }
+                return scenes
+            }
+            let prepared = try await Prepared(flat: asset.value(), scenes: route.value())
+            _ = await jobs.shutdown()
+            return prepared
+        } catch {
+            _ = await jobs.shutdown()
+            throw error
+        }
+    }
+
+    static func draw(prepared: Prepared, layout: StreetLayout, decoration: SceneMesh, pointLight: ScenePointLight?,
                      cameraOccluders: CameraOccluders, cameraContinuity: StreetCameraContinuityOptions,
                      export: SmokeFrameExport? = nil) throws {
         guard let pointLight else { throw Failure.absentLighting }
@@ -20,7 +60,7 @@ enum BootstrapSmoke {
                                        layout: layout, decoration: decoration, cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity)
         let control = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb, layout: layout, pointLight: pointLight, cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity)
         let flat = try StreetRenderer(device: renderer.device, color: .bgra8Unorm_srgb, layout: layout,
-                                      decoration: DistrictDecoration.routeDecoration(textured: false), pointLight: pointLight,
+                                      decoration: prepared.flat, pointLight: pointLight,
                                       cameraOccluders: cameraOccluders, cameraContinuity: cameraContinuity)
         let width = 256, height = 144
         let colorDescriptor = MTLTextureDescriptor.texture2DDescriptor(
@@ -65,17 +105,16 @@ enum BootstrapSmoke {
         }
 
         guard let room = layout.interiors[DistrictLayout.bootstrapRoomIndex] else { throw Failure.doorway }
-        var simulation = StreetSimulation(layout: layout)
+        guard prepared.scenes.count == 286 else { throw Failure.doorway }
         func frames(_ scene: SceneSnapshot) throws -> [[UInt32]] {
             try [frame(scene, with: renderer), frame(scene, with: unlit),
                  frame(scene, with: control), frame(scene, with: flat)]
         }
-        var views = try frames(simulation.snapshot)
+        var views = try frames(prepared.scenes[0])
         let street = views[0]
         guard street == views[1] else { throw Failure.distantStreetChanged }
-        for _ in 0..<45 {
-            simulation.advance(elapsed: StreetSimulation.fixedStep, controls: Controls(steer: 1))
-            views = try frames(simulation.snapshot)
+        for scene in prepared.scenes[1...45] {
+            views = try frames(scene)
         }
         let outside = views[0]
         guard zip(outside, views[2]).lazy.filter({ $0 != $1 }).prefix(12).count == 12 else {
@@ -84,11 +123,10 @@ enum BootstrapSmoke {
         guard zip(outside, views[3]).lazy.filter({ $0 != $1 }).prefix(12).count == 12 else {
             throw Failure.absentTexture
         }
-        for _ in 0..<240 {
-            simulation.advance(elapsed: StreetSimulation.fixedStep, controls: Controls(throttle: 1))
-            views = try frames(simulation.snapshot)
+        for scene in prepared.scenes[46...285] {
+            views = try frames(scene)
         }
-        guard room.bounds.contains(simulation.snapshot.player.position, margin: -0.4) else { throw Failure.doorway }
+        guard room.bounds.contains(prepared.scenes[285].player.position, margin: -0.4) else { throw Failure.doorway }
         let inside = views[0]
         let insideUnlit = views[1]
         var warmPixelCount = 0

@@ -180,6 +180,73 @@ final class SagarAmbulanceTests: XCTestCase {
       }
 
       let pixels = try draw([])
+      if label == "front-scale" {
+        // Reuse the same material value and mesh-local handle on adjacent deck panels.
+        let concrete = floor.materials[0]
+        let paint = accent.materials[0]
+        XCTAssertEqual(concrete.handle, paint.handle)
+        let stripe = try XCTUnwrap(SceneMesh.Material(handle: .init(rawValue: 7),
+                                                      linearColor: [0.63,0.51,0.15]))
+        func panel(_ x: Float, _ finish: SceneMesh.Material) throws -> SceneMesh {
+          let vertices = [x, x+14, x+15].flatMap { a in
+            [Float(-15), Float(15)].map { z in
+              SceneMesh.Vertex(position: [a,0,z], normal: [0,1,0], uv: .zero)
+            }
+          }
+          let parts = [try XCTUnwrap(SceneMesh.Submesh(indexRange: 0..<6, material: finish.handle)),
+                       try XCTUnwrap(SceneMesh.Submesh(indexRange: 6..<12, material: stripe.handle))]
+          return try XCTUnwrap(SceneMesh(vertices: vertices, indices: [0,1,3,0,3,2,2,3,5,2,5,4],
+                                         materials: [finish, stripe], submeshes: parts))
+        }
+        let left = try panel(-15, concrete), right = try panel(0, concrete)
+        func deck(_ first: SceneMesh, _ second: SceneMesh) throws -> SceneSnapshotRenderer {
+          let list = Array(meshes.prefix(5)) + [first, second]
+          return try SceneSnapshotRenderer(device: device, color: color.pixelFormat,
+            meshes: list.enumerated().map { SceneRenderMesh(identifier: id($0.offset+1), mesh: $0.element) })
+        }
+        place(7,[0,-0.003,0])
+        renderer = try deck(left, right)
+        let baseline = try draw([])
+        renderer = try deck(left, panel(0, paint))
+        let control = try draw([])
+        renderer = try deck(left, right)
+        let next = try deck(panel(-15, paint), right)
+        let fence = try XCTUnwrap(device.makeSharedEvent())
+        defer { fence.signaledValue = 1 }
+        let held = try renderer.beginFrame()
+        defer { held.abandon() }
+        try held.wait(for: fence, value: 1)
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = color
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0.27,0.32,0.36,1)
+        pass.colorAttachments[0].storeAction = .store
+        pass.depthAttachment.texture = depth
+        pass.depthAttachment.loadAction = .clear
+        pass.depthAttachment.storeAction = .dontCare
+        _ = try renderer.encode(snapshot: XCTUnwrap(makeSnapshot(instances, nil)), viewIdentifier: id(1),
+                                layerMask: .max, pass: pass, frame: held)
+        try held.submit()
+        XCTAssertNotEqual(held.status, .completed)
+        XCTAssertNil(SceneMesh(vertices: left.vertices, indices: left.indices,
+                               materials: [concrete], submeshes: left.submeshes))
+        renderer = next
+        fence.signaledValue = 1
+        try held.waitUntilCompleted()
+        XCTAssertEqual(held.status, .completed)
+        XCTAssertTrue(readPixels() == baseline)
+        let updated = try draw([])
+        let firstMask = Set(baseline.indices.filter { baseline[$0] != updated[$0] })
+        let secondMask = Set(baseline.indices.filter { baseline[$0] != control[$0] })
+        XCTAssertGreaterThanOrEqual(firstMask.count, 100)
+        XCTAssertGreaterThanOrEqual(secondMask.count, 100)
+        XCTAssertTrue(firstMask.isDisjoint(with: secondMask))
+        print("Material controls", firstMask.count, secondMask.count, firstMask.intersection(secondMask).count)
+        renderer = try deck(left, right)
+        XCTAssertTrue(try draw([]) == baseline)
+        instances.removeLast()
+        renderer = try makeRenderer(floor)
+      }
       let replacement = try makeRenderer(accent)
       // Fund one device-sized generation. The half-size replacement fits alone.
       let limit = try autoreleasepool {
