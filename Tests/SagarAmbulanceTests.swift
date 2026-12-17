@@ -93,8 +93,14 @@ final class SagarAmbulanceTests: XCTestCase {
       SceneMesh.Vertex(position: $0, normal: [0,1,0], uv: .zero)
     }, indices:[0,1,2,0,2,3],linearColor:[0.20,0.22,0.22]))
     let meshes = [body,wheel]+car+[floor]
-    let renderer = try SceneSnapshotRenderer(device:device,color:.bgra8Unorm_srgb,
-      meshes:meshes.enumerated().map { SceneRenderMesh(identifier:id($0.offset+1),mesh:$0.element) })
+    func makeRenderer(_ floorMesh: SceneMesh, duplicate: Bool = false) throws -> SceneSnapshotRenderer {
+      var table = meshes.enumerated().map { SceneRenderMesh(identifier:id($0.offset+1),mesh:$0.element) }
+      table[5] = SceneRenderMesh(identifier: id(duplicate ? 1 : 6), mesh: floorMesh)
+      return try SceneSnapshotRenderer(device: device, color: .bgra8Unorm_srgb, meshes: table)
+    }
+    let accent = try XCTUnwrap(SceneMesh(vertices: floor.vertices, indices: floor.indices,
+                                         linearColor: [0.55,0.12,0.06]))
+    var renderer = try makeRenderer(floor)
     var instances: [SceneRenderInstance] = []
     func place(_ mesh: Int, _ point: V, flip: Bool = false) {
       let pose = SceneRenderPose(position:WorldPosition(meters:SIMD3<Double>(point))!,
@@ -144,6 +150,13 @@ final class SagarAmbulanceTests: XCTestCase {
         return RenderSceneSnapshot(frameIdentifier: sequence, interpolationAlpha: 1, views: [view],
                                    instances: objects, budget: budget, localLights: lights)
       }
+      func readPixels() -> [UInt32] {
+        var pixels=[UInt32](repeating:0,count:width*height)
+        pixels.withUnsafeMutableBytes {
+          color.getBytes($0.baseAddress!,bytesPerRow:width*4,from:MTLRegionMake2D(0,0,width,height),mipmapLevel:0)
+        }
+        return pixels
+      }
       func draw(_ lights: [SceneLocalLight]) throws -> [UInt32] {
         let set = try XCTUnwrap(SceneLocalLightSet(lights))
         let snapshot = try XCTUnwrap(makeSnapshot(instances, set))
@@ -160,16 +173,75 @@ final class SagarAmbulanceTests: XCTestCase {
         try frame.waitUntilCompleted()
         XCTAssertEqual(frame.status,.completed,frame.error?.localizedDescription ?? "")
         XCTAssertEqual(stats.submittedInstances,instances.count)
-        var pixels=[UInt32](repeating:0,count:width*height)
-        pixels.withUnsafeMutableBytes {
-          color.getBytes($0.baseAddress!,bytesPerRow:width*4,from:MTLRegionMake2D(0,0,width,height),mipmapLevel:0)
-        }
+        let pixels = readPixels()
         XCTAssertGreaterThan(Set(pixels).count,100)
         XCTAssertEqual(stats.submittedLocalLights, lights.count)
         return pixels
       }
 
       let pixels = try draw([])
+      let replacement = try makeRenderer(accent)
+      // Fund one device-sized generation. The half-size replacement fits alone.
+      let limit = try autoreleasepool {
+        let probe = try SceneSnapshotRenderTargetSet(device: device, colorPixelFormat: color.pixelFormat,
+                                                     width: width, height: height)
+        return max(probe.plannedHeapByteCount, probe.allocatedByteCount)
+      }
+      let shared = ResourceResidencyBudget(limits: try XCTUnwrap(.init(
+        maximumDecodePeakEstimatedBytes: 0, maximumStagingEstimatedBytes: 0,
+        maximumResidentEstimatedBytes: limit, maximumInFlightRetirementEstimatedBytes: 0,
+        maximumTotalEstimatedBytes: limit, maximumTotalLogicalBytes: limit,
+        maximumLiveLeaseCount: 8)))
+      let ledger = try SceneSnapshotRenderTargetResidencyBudget(maximumByteCount: 2 * limit,
+                                                               sharedBudget: shared)
+      try autoreleasepool {
+        let old = try SceneSnapshotRenderTargetSet(device: device, colorPixelFormat: color.pixelFormat,
+          width: width, height: height, residencyBudget: ledger)
+        let gate = try XCTUnwrap(device.makeSharedEvent())
+        defer { gate.signaledValue = 1 }
+        for held in [true, false] {
+          if !held {
+            let changed = try draw([])
+            let count = zip(changed, pixels).filter { $0 != $1 }.count
+            print("Replacement", label, count)
+            XCTAssertGreaterThanOrEqual(count, 100)
+            renderer = try makeRenderer(floor)
+          }
+          let frame = try renderer.beginFrame()
+          defer { frame.abandon() }
+          if held { try frame.wait(for: gate, value: 1) }
+          let pass = old.makeRenderPassDescriptor(clearColor: MTLClearColorMake(0.27,0.32,0.36,1))
+          try renderer.encodeScheduled(snapshot: XCTUnwrap(makeSnapshot(instances, nil)),
+            viewIdentifier: id(1), renderTargets: old, pass: pass, frame: frame)
+          try renderer.encodeResolve(renderTargets: old, to: color, frame: frame)
+          try frame.submit()
+          if held {
+            XCTAssertNotEqual(frame.status, .completed)
+            XCTAssertThrowsError(try old.resized(width: width/2, height: height/2)) {
+              XCTAssertEqual($0 as? SceneSnapshotRenderTargetError, .sharedResidencyBudgetExceeded)
+            }
+            XCTAssertEqual(ledger.reservedByteCount, old.allocatedByteCount)
+            XCTAssertEqual(shared.snapshot.currentEstimatedByteCount, old.allocatedByteCount)
+            XCTAssertThrowsError(try makeRenderer(accent, duplicate: true))
+            renderer = replacement
+            gate.signaledValue = 1
+          }
+          try frame.waitUntilCompleted()
+          XCTAssertEqual(frame.status, .completed)
+          XCTAssertTrue(readPixels() == pixels, "Scheduled output mismatch in \(label), held=\(held)")
+        }
+      }
+      XCTAssertEqual(ledger.reservedByteCount, 0)
+      XCTAssertEqual(shared.snapshot.currentEstimatedByteCount, 0)
+      try autoreleasepool {
+        let retry = try SceneSnapshotRenderTargetSet(device: device, colorPixelFormat: color.pixelFormat,
+          width: width/2, height: height/2, residencyBudget: ledger)
+        XCTAssertEqual(ledger.reservedByteCount, retry.allocatedByteCount)
+        XCTAssertGreaterThan(retry.allocatedByteCount, 0)
+      }
+      XCTAssertEqual(ledger.reservedByteCount, 0)
+      XCTAssertEqual(shared.snapshot.currentEstimatedByteCount, 0)
+      print("Target recovery", label, limit, ledger.reservedByteCount)
       let cone = try XCTUnwrap(SceneSpotCone(direction: [0,-1,0], innerCosine: 0.9, outerCosine: 0.55))
       let emitters = try (0...SceneLocalLightSet.maximumLightsPerView).map { index in
         try XCTUnwrap(SceneLocalLight(identifier: id(200 + index),
