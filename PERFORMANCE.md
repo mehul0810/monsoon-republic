@@ -623,3 +623,16 @@ driving replay at 3840 × 2160 on the M1 Max measured GPU command p95 of
 5.824–5.950 ms in build 43 and 5.693–5.831 ms in build 44. The slowest
 command was 14.307 ms in build 43 and 12.864 ms in build 44. These serial
 offscreen timings do not measure presentation.
+
+## Opaque HDR material pipeline variants, 2026-12-18
+
+A single offscreen M1 Max market survey compared the committed two-variant path with eight compile-time material variants. Both packages used the same engine pin, render settings, output sizes and route. The eight-key source specialized the same finishes already admitted by `isSolidFinish`; it did not add new shaders or alter the default path.
+
+| Variants | Market GPU p50 | p95 | Maximum |
+| --- | ---: | ---: | ---: |
+| 2 | 69.370 ms | 76.691 ms | 81.867 ms |
+| 8 | 68.892 ms | 81.068 ms | 85.122 ms |
+
+The eight-variant run compiled all pipelines and matched all 111 survey images byte for byte. Its median changed by -0.478 ms while p95 increased by 4.377 ms. This single run does not show a reliable benefit, so the game keeps the two-variant set. The candidate passed the focused 24-test release suite and release build. Package startup cost and memory were not isolated. The app was run offscreen, so these values do not establish displayed frame rate or issue #5 qualification.
+
+The compared engine revision was `886122ea78449ddb47c6f5d8c1b344eff8e0a054`. The two-variant renderer baseline came from game commit `9a0652d6266755314b4fb4a67242fd3231670ee2`, with its package pin updated to the engine revision above for this matched build. Its renderer source SHA-256 was `7014ba2a3c66a5727206dd70bc3ee62eb178734f1b51e876e7446e998bc00648`. The eight-variant candidate renderer source SHA-256 was `9f9c4aef3abc6884fced0ef434752a7fc7ccd1a7386e650a72a3c4a5e1e54c4f`. Each sorted 111-image manifest had SHA-256 `6bbad90c342c72f234789daeae29890f29fc44012fabf8d314b133c053ef88c4`. Host was MacBook Pro, Apple M1 Max, 32 GB, macOS 27.0.1.
