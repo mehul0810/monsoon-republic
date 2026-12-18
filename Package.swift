@@ -32,6 +32,7 @@ let package = Package(
         .testTarget(name: "MonsoonTests", dependencies: [
             "MonsoonWorld", "MonsoonMissions", "MonsoonAssets", "MonsoonApplication",
             .product(name: "AegisCore", package: "aegis-engine"),
+            .product(name: "AegisPhysics", package: "aegis-engine"),
         ], path: "Tests"),
     ]
 )
