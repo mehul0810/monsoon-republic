@@ -1,3 +1,18 @@
 # Architecture
 
-Game/Application launches the SwiftPM executable through the AEGIS AppKit host. MonsoonWorld loads the bundled district from World/Districts and submits it to the engine's validated scene decoder. AEGIS owns simulation and Metal rendering, while MonsoonMissions owns the visit-room/drive/replay rules. The game passes objective text and reset callbacks to the AppKit host. Game-specific systems, authored world, assets and narrative live in their own folders; currently most are reserved, not implemented.
+`MonsoonApplication` in Game/Application selects the route, owns the play window,
+game state and renderer, and uses AEGIS for simulation, physics, platform and
+Metal primitives. The default route starts at the bungalow. The regional route
+uses `--full-world`. The headless `--smoke` route uses the bootstrap district.
+
+`MonsoonWorld` provides district loading, layouts and regional geometry.
+`MonsoonAssets` loads game decoration and packaged resources.
+`MonsoonMissions` supplies objective logic. The executable owns player saves.
+The social save tests inject temporary storage and check preview isolation.
+
+The [standard package check](README.md) reads the revision used by regional
+graphics through `--engine-revision` before scene or save initialization.
+Its package digest is SHA-256 of a compact, sorted JSON object mapping relative
+file paths to SHA-256 hex digests. It excludes permissions and timestamps.
+The check permits up to 8,192 entries and 2 GiB per tree. Window presentation,
+optional playtest packs and installation require separate verification.

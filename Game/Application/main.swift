@@ -5,6 +5,11 @@ import MonsoonWorld
 import MonsoonMissions
 import MonsoonAssets
 
+if CommandLine.arguments.dropFirst().elementsEqual(["--engine-revision"]) {
+    print(RegionalResolution.engineRevision)
+    exit(0)
+}
+
 let cameraContinuity = try MonsoonCamera.continuity()
 let cameraStatusChanged: @MainActor (StreetCameraStatus) -> Void = { status in
     print("Camera status: \(status)")

@@ -12,6 +12,17 @@ On Apple Silicon with macOS 14+ and Xcode/Swift 6:
 
 Use the [Varsha pin comparison](TESTING.md#varsha-pin-comparison) when updating AEGIS.
 
+For a standard local package, use a trusted clean checkout and a new directory
+outside it. Save the JSON output outside the checkout as well.
+
+    python3 Scripts/package_preflight.py --standard /tmp/monsoon-standard > /tmp/monsoon-receipt.json
+    swift test -c release --filter BungalowSocialTests
+
+The preflight checks the locked build, engine checkout, compiled graphics revision,
+signed package metadata, arm64 deployment target, bundled resources and offscreen
+`--smoke` launch. A receipt with `modifiedCheckout` set describes a local candidate.
+The direct packager alone does not certify the pin. See [architecture](ARCHITECTURE.md).
+
 The engine dependency is pinned to an exact remote revision in Package.swift; no adjacent checkout is necessary. Keep source checkouts adjacent when working on both, and update the checked-in revision and lockfile only after testing the candidate engine. GitHub-hosted CI is not enabled on this private game repository; verify changes locally before pushing.
 
 ## Bungalow development scene

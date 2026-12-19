@@ -186,6 +186,16 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>MonsoonLocalKavyaSkeleton</key><$skeletal/>
 </dict></plist>
 PLIST
+# Only the preflight supplies a pin tied to a checked release executable.
+if [[ -n "${MONSOON_CHECKED_PRODUCT:-}" ]]; then
+    revision=$(python3 "$(dirname "$0")/package_preflight.py" --pin)
+    executable_hash=$(shasum -a 256 "$app/Contents/MacOS/monsoon-republic" | cut -d' ' -f1)
+    [[ "$MONSOON_CHECKED_PRODUCT" == "$revision:$executable_hash" ]] || {
+        echo "Checked engine or product changed during packaging." >&2
+        exit 2
+    }
+    plutil -insert AEGISEngineRevision -string "$revision" "$app/Contents/Info.plist"
+fi
 plutil -lint "$app/Contents/Info.plist"
 codesign --sign - --timestamp=none "$app"
 codesign --verify --strict "$app"

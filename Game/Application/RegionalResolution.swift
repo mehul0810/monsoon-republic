@@ -6,6 +6,7 @@ import Metal
 
 /// Called only on the serial survey or after the previous window submission completes.
 final class RegionalResolution {
+  static let engineRevision = "886122ea78449ddb47c6f5d8c1b344eff8e0a054"
   static let enabled = ProcessInfo.processInfo.environment["MR_ADAPTIVE_RENDERING"] == "1"
   private var feedback = AdaptiveResolution(budgetMilliseconds: 1000.0 / 30)!
   private var previous: (any MTLCommandBuffer)?
@@ -20,7 +21,7 @@ final class RegionalResolution {
     // No portable qualification receipt is bundled. Only the opt-in serial
     // spatial experiment can respond to overload on the baseline queue.
     let environment = NativeHardwareReport.graphicsEnvironment(
-      device:device,engineRevision:"886122ea78449ddb47c6f5d8c1b344eff8e0a054",workloadID:"regional-play")
+      device:device,engineRevision:Self.engineRevision,workloadID:"regional-play")
     let selection = GraphicsRoute.select(environment:environment,available:[.spatial])
     supported = GraphicsRoute.spatial.supported(in:environment)
     let family = environment.deviceSupport["metal4.family"] == .supported
