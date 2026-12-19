@@ -268,6 +268,25 @@ These checks do not measure window presentation, input latency or frame pacing.
 
 ### Resuming a Varsha capture
 
+From a clean, trusted checkout run
+`python3 Scripts/check-varsha-package.py NEW_EXTERNAL_DIRECTORY > EXTERNAL_RECEIPT.json`.
+Both paths must be outside the checkout. This builds the standard package and
+checks its pin and resources. Four separate offscreen processes exercise the
+eight named 1024 × 576 views, exact repeat, damaged newest bookmark fallback
+to chai-ready, and intact exit resume. Each process has 120 seconds. Each PNG
+is capped at 8 MiB. The two complete runs must have the same saved position
+bits and objective stages. Every repeated and resumed PNG must match its
+corresponding original byte for byte. Keep the output private. No frame is
+an approved visual baseline until reviewed.
+
+For a live review use the same package with a disposable profile and record
+the actual display and drawable. Check keyboard and controller movement,
+camera and doorway collision, legible prompts, the tea interaction, vehicle
+entry and exit, goal, focus loss and return, and reset. Check the weather
+transition and inspect motion and lighting against reviewed views. Record
+input devices and failures separately. The offscreen run cannot verify
+those live controls, frame pacing or a physical performance tier.
+
 Append `--save-replay` to the Varsha output command to store bookmarks at
 the finished tea and after leaving the vehicle. The capture folder is
 created exclusively. Resume with a different, new output folder.
