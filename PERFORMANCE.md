@@ -921,8 +921,8 @@ each sampled palette across scene, shadow and reflection passes. Corrected
 the donor's distal fingers being bound to thighs and the captured wrist
 direction being inverted. The shirt/trouser mask now excludes distal hands.
 The wardrobe has fitted separate shells, seams, shoes and cloth PBR maps.
-These are local cooked runtime assets; a public source-only checkout
-intentionally falls back to the last bundled cast until they are installed.
+These are the cooked runtime assets now approved for publication. An asset-free
+checkout intentionally falls back to the last bundled cast until they are installed.
 
 | Serial offscreen output | Build 83 GPU p95 | Build 84 fitted-cast GPU median / p95 / max |
 | --- | ---: | ---: |

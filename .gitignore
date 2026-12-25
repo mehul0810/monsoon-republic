@@ -12,8 +12,4 @@ kavya-home.bin
 kavya-home-layers.json
 kavya-home-skin.bin
 
-# Owner-local fitted regional runtime assets; publication requires explicit approval.
-Assets/District/RegionalCast/
-Assets/District/RegionalMotion.json
-Assets/District/regional-wardrobe-*.rgba
 Scripts/__pycache__/

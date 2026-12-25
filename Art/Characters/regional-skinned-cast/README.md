@@ -2,7 +2,8 @@
 
 The regional gameplay cast is built from the twelve original fitted body rigs
 in the owner's private Blender archive. The editable source, images, BVH
-captures and temporary export files remain outside Git. The bounded runtime
+captures and temporary export files remain outside Git. Only the owner-approved
+compiled game-ready mesh packs, motion library and wardrobe material maps are bundled. The bounded runtime
 chunks preserve distinct bodies, scalp and eyes and use a common semantic
 22-joint skeleton, skinning weights, and separate fitted garments and shoes.
 The outfit builder creates genuine outer cloth shells, protected seams, cuffs,
@@ -60,6 +61,6 @@ photorealistic animation or full-body motion capture for every action.
 Run `swift test -c release --filter RegionalSkeletalCastTests` on Apple Silicon
 for the actual twelve asset admissions, active joint palettes, bone-length
 checks and renderer use. Use `MR_REGIONAL_SKELETAL=0` for matched legacy
-comparisons; the ordinary full-world route uses the fitted skeletal cast when the complete
-optional runtime pack is installed. A source-only checkout without a manifest
+comparisons; the ordinary full-world route uses the fitted skeletal cast using the complete
+bundled runtime pack. A source-only checkout without a manifest
 uses the existing shipped cast; a present but invalid manifest is rejected.

@@ -23,7 +23,7 @@ signed package metadata, arm64 deployment target, bundled resources and offscree
 `--smoke` launch. A receipt with `modifiedCheckout` set describes a local candidate.
 The direct packager alone does not certify the pin. See [architecture](ARCHITECTURE.md).
 
-The engine dependency is pinned to an exact remote revision in Package.swift; no adjacent checkout is necessary. Keep source checkouts adjacent when working on both, and update the checked-in revision and lockfile only after testing the candidate engine. GitHub-hosted CI is not enabled on this private game repository; verify changes locally before pushing.
+The engine dependency is pinned to an exact remote revision in Package.swift; no adjacent checkout is necessary. Keep source checkouts adjacent when working on both, and update the checked-in revision and lockfile only after testing the candidate engine. GitHub-hosted CI is not enabled on this game repository; verify changes locally before pushing.
 
 ## Bungalow development scene
 
@@ -83,13 +83,13 @@ For offscreen room and fixture inspection images, run
 ## Varsha Quarter on Mac
 
 The regional route defaults to the fitted twelve-character skeletal cast
-when its optional runtime packs are installed. Each character has its own
+using the bundled, game-ready runtime packs. Each character has its own
 fitted body, clothing shells, shoes and a common 22-joint semantic rig.
 The game retains the original mapped materials, refined street and canopy
 geometry, and the native-first AEGIS adaptive rendering session. On supported hardware the
 session can choose spatial MetalFX while retaining full output size; it
 continues to use native rendering when reconstruction is unsupported or
-unnecessary. A source-only checkout without the optional manifest uses the
+unnecessary. A deliberately asset-free checkout without the manifest uses the
 previously shipped cast; incomplete or invalid installed packs are rejected.
 For diagnostic comparisons, `MR_REGIONAL_SKELETAL=0` restores the prior
 photo/vertex cast, `MONSOON_PHOTO_CAST=0` restores the legacy
