@@ -186,12 +186,22 @@ def write_actor(actor, source, out, wardrobe):
     bm.from_mesh(skin_mesh)
     bm.faces.ensure_lookup_table()
     bmesh.ops.delete(bm,geom=[f for f in bm.faces if f.index not in retained],context='FACES')
+    bm.verts.index_update()
+    mask_border={v.index for v in bm.verts if v.is_boundary}
+    protected=mask_border | {e.other_vert(v).index for v in bm.verts if v.index in mask_border for e in v.link_edges}
     bm.to_mesh(skin_mesh); bm.free()
     skin_obj=bpy.data.objects.new('cast exposed skin',skin_mesh)
     scene.collection.objects.link(skin_obj)
     skin_obj.matrix_world=body.matrix_world.copy()
     dec=skin_obj.modifiers.new('reduce exposed skin','DECIMATE')
     dec.ratio=.52
+    # Preserve the skin edge and its one-ring so the garment return shares
+    # the same positions and deformation weights after reduction.
+    interior=skin_obj.vertex_groups.new(name='exposed interior')
+    interior_indices=[v.index for v in skin_mesh.vertices if v.index not in protected]
+    if interior_indices: interior.add(interior_indices,1.,'REPLACE')
+    dec.vertex_group=interior.name
+    dec.vertex_group_factor=1000
     bpy.context.view_layer.update()
     skin_eval,skin_reduced=evaluated_mesh(skin_obj)
     merge_tiny_skin_faces(skin_reduced)
@@ -206,12 +216,13 @@ def write_actor(actor, source, out, wardrobe):
         ev,mesh=evaluated_mesh(obj)
         collect(obj,mesh,mode)
         ev.to_mesh_clear()
-    attachments=[(scene.objects[source+' | fitted scalp density'],'hair',1300)]
+    attachments=[(scene.objects[source+' | fitted scalp density'],'hair',650)]
     for side in ('L','R'):
         for mode in ('sclera','iris','pupil'):
             attachments.append((scene.objects[source+' | '+side+' '+mode],mode,{'sclera':80,'iris':30,'pupil':8}[mode]))
     for obj,mode,target in attachments:
         temp,ev,mesh=reduced_mesh(scene,obj,target)
+        if mode=='hair': merge_tiny_skin_faces(mesh)
         collect(temp,mesh,mode)
         ev.to_mesh_clear()
         copy=temp.data
@@ -221,17 +232,17 @@ def write_actor(actor, source, out, wardrobe):
     # opaque strips retain strand direction without evaluating thousands of curves.
     head=positions['head']
     labels=[('side-parted swept hair' if source in FEMALE else 'short wavy hair',120,.0025),
-            ('Reference eyebrow groom',42,.0019),
-            ('Reference clumps and baby hairs',48,.0019)]
+            ('Reference eyebrow groom',22,.0022)]
     if source in FEMALE:
-        labels.extend([('over-shoulder braid detail',80,.003)])
+        labels.extend([('over-shoulder braid detail',32,.0035)])
         braid=scene.objects.get(source+' | braid interwoven core')
         if braid:
             temp,ev,mesh=reduced_mesh(scene,braid,240)
+            merge_tiny_skin_faces(mesh)
             collect(temp,mesh,'hair')
             ev.to_mesh_clear(); copy=temp.data
             bpy.data.objects.remove(temp,do_unlink=True); bpy.data.meshes.remove(copy)
-    else: labels.append(('short reference stubble',36,.0018))
+    else: labels.append(('short reference stubble',12,.0025))
     hair_weights=normalized([(IDS['head'],1)])
     for label,count,width in labels:
         obj=scene.objects.get(source+' | '+label)

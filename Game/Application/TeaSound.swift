@@ -59,10 +59,14 @@ struct TeaSound {
     var a = [Float](), b = [Float]()
     a.reserveCapacity(frames)
     b.reserveCapacity(frames)
+    // Engine consequence includes lingering road/surface hiss after rain;
+    // preserve the historical replay and bungalow lanes exactly.
+    let rainGain = s.regionalMovement && !referenceRoute
+      ? s.weather.consequences.rainAudioGain : s.weather.rain
     for _ in 0..<frames {
       let n = noise()
       rumble = 0.95*rumble + 0.05*n
-      a.append(s.weather.rain*(0.24*n + 0.3*rumble))
+      a.append(rainGain*(0.24*n + 0.3*rumble))
       b.append(s.dispensing ? 0.26*noise() : 0)
     }
     guard let rainMix = rain.render(a,path:roof,sampleRate:Self.rate),

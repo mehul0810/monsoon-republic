@@ -952,3 +952,88 @@ authored refinement. Special vehicle, handset and tea hand contacts retain
 their previous calibrated topology. The actual physical app remained at its
 start for user review. No VoiceOver or narration assessment was performed,
 per owner direction.
+
+## Adaptive cinematic and regional character repair, 1.4.71–1.4.72 (85–86)
+
+The local candidate pins AEGIS
+`54cdec4657260f5ffe05cc6ef0ad763c63780772`. AgX tone mapping replaces
+the default regional color transform; the reference lanes can retain
+the prior transform. Scene-estimated exposure responds gradually to
+interior, cloud and dusk anchors (not measured image luminance). Half-
+resolution bloom is bounded by memory, thermal/detail policy and measured
+GPU headroom, so it is not a compulsory cost of the 4K output. The
+adaptive target is 60 FPS for HD output and 30 FPS for larger output.
+
+All 12 fitted actors retain their skeletal retarget and existing gameplay
+contacts. Build 85 had 134,902 vertices across 48 cooked chunks. The live player
+inspection revealed jagged openings, body/cloth gaps, trim and hair
+triangles, a floating bib and wrist/torso intersection. Build 86
+recooks all 48 chunks (109,903 vertices, 140,262 triangles), closes the
+cloth return at the body boundary, removes coplanar trim and the
+projected bib, simplifies scalp/groom triangles and uses contrasting
+cloth. AEGIS wrist IK constrains ordinary locomotion only, not authored
+contacts. Existing PBR maps remain unchanged.
+
+Regional weather now uses the engine's `WeatherConsequenceState` to
+couple the authored wetness curve to tire grip, longitudinal acceleration,
+braking and lateral steering limits. Rain audio includes residual surface
+wetness; reference replay and bungalow audio retain their prior behavior.
+The existing fixed weather clock, atmospheric color, planar reflections
+and world contacts remain authoritative. The new regression checks dry,
+storm, post-rain and recovered conditions and compares wet/dry braking.
+
+The new AEGIS ProductionForwardV2, screen-space effects, and dedicated
+2x temporal path are not interchangeable with the custom district
+renderer: full adoption needs compatible material/velocity/normal targets,
+motion for the fitted cast, cascades, terrain and water, and physical
+performance/visual comparisons. The game retains its validated native/
+adaptive path rather than silently applying reflections or fog twice.
+
+The exact corrected release candidate on 54cdec4 completed **624
+tests, 35 skipped, zero failures**, including the new weather, dusk exposure
+and bounded bloom tests. The physical M1 Max serial adaptive offscreen tests
+both completed shop, cutting chai, car, marker, exit and reset via the
+playable input mapper.
+
+| Output / usual spatial input | Commands | GPU p50 / p95 / maximum |
+| --- | ---: | ---: |
+| 3840 × 2160 / 2560 × 1440 | 306 | 22.762 / 27.260 / 41.867 ms |
+| 1920 × 1080 / 1280 × 720 | 306 | 15.159 / 17.217 / 19.220 ms |
+
+The 4K GPU p95 meets 30 FPS budget; occasional samples still exceed it.
+HD GPU p95 narrowly misses the 60 FPS target. Neither establishes physical
+display cadence. The adaptive controller rejected optional bloom throughout
+both routes; the separate physical GPU emitter test verified bloom spreads
+highlights and fallback preserves HDR. The signed separate Build 85 app
+passed the packaged renderer smoke and strict code signature verification.
+Build 85 foreground playback was observed at Varsha Tea; actual WASD
+movement reached Dev and the HUD changed. The defects observed there drove
+the Build 86 repair. The first repaired full-cast resource-only suite again executed 624 tests,
+35 skipped, zero failures. Final Build 86 (including the wrist correction)
+executed **625 tests, 35 skipped, zero failures**. The regression compares
+24 run phases on four fitted rigs to the uncorrected retargeted wrist
+positions, asserts improved lateral clearance near the torso, and confirms
+bone lengths are unchanged. Matching rendered run frames show the wrists
+farther away from the torso; this is not a full mesh collision guarantee.
+
+| Build 86 output | Commands | GPU p50 / p95 / maximum |
+| --- | ---: | ---: |
+| 3840 × 2160 adaptive | 306 | 22.320 / 26.404 / 41.548 ms |
+| 1920 × 1080 adaptive | 306 | 14.906 / 17.156 / 20.039 ms |
+
+Both route inputs passed on the physical M1 Max. The separate signed
+1.4.72 (86) package contains all 48 byte-matched fitted meshes and the
+unchanged manifest, passed strict signature and renderer smoke, and
+has executable SHA-256
+`ea36c2ff57e9e6e0d288d5d4a4d865b997e7df61eaa68083415907de8e830c4d`.
+The signed 86 window rendered the regional spawn with all character
+corrections and NPCs present. The user interacted with the window during
+the final check; hands-on input was not continued over their session.
+The full scripted route using the same compiled game did complete. No Mac
+user work or original assets were removed. No VoiceOver or narration assessment is included, per owner
+direction.
+
+Close-up wardrobe and scene renders look more coherent, but skin detail,
+hair, garment drape, architecture and vegetation still need authored
+high-fidelity assets and physical calibration. This is not a claim of
+AAA-grade photorealism or production qualification.

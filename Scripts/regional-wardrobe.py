@@ -19,7 +19,7 @@ _ARM = ("collar.", "upper_arm.", "forearm.", "hand.")
 # Linear pigments: shirt cotton/canvas, trousers/denim, shoes and a low-sheen
 # contrast ribbon. Role, wear and cloth are distinct instead of recolored skin.
 _PALETTES = {
-    "kavya": ((.25,.105,.047),(.045,.083,.112),(.105,.065,.035),(.107,.049,.027),.72),
+    "kavya": ((.075,.175,.182),(.045,.083,.112),(.105,.065,.035),(.032,.084,.092),.72),
     "dev": ((.047,.135,.122),(.051,.062,.072),(.048,.037,.026),(.235,.123,.049),.65),
     "mei": ((.27,.079,.111),(.059,.078,.108),(.054,.049,.043),(.105,.043,.065),.73),
     "amara": ((.38,.225,.066),(.108,.171,.193),(.095,.056,.035),(.18,.105,.031),.68),
@@ -277,7 +277,9 @@ def build_garments(actor, body, rig, scene):
             if mode=="shirt":
                 # Measured ease in metres, with thicker shoulder and lower
                 # hem. Fine folds concentrate near the elbow, waist and edge.
-                ease=(.019 if not arm else .012)+.010*(1-_smooth((p.y-waist+.05)/.16))
+                # Loose cotton has measurable ease under the arm and a
+                # released waist, rather than tracing the skin silhouette.
+                ease=(.030 if not arm else .010)+.017*(1-_smooth((p.y-waist+.05)/.16))
                 offset=n*ease
                 offset.y *= .42
                 q=p+offset
@@ -286,7 +288,7 @@ def build_garments(actor, body, rig, scene):
                     radial=Vector((p.x,0,p.z-mz))
                     if radial.length>.008:
                         direction=radial.normalized()
-                        radius=1/sqrt((direction.x/max(.04,rw+.025))**2+(direction.z/max(.04,rd+.027))**2)
+                        radius=1/sqrt((direction.x/max(.04,rw+.038))**2+(direction.z/max(.04,rd+.036))**2)
                         gap=max(0,radius-radial.length-ease)
                         q += direction*(gap*.54)
                 wrinkle=(.0031*sin(p.y*69+p.x*18)+.0022*sin(p.y*113-p.z*15))*(
@@ -296,12 +298,12 @@ def build_garments(actor, body, rig, scene):
             elif mode=="trousers":
                 knee=joints['shin.L'].y
                 # Relax the thigh and calf; bunch near each knee and cuff.
-                ease=.016+.011*_smooth((p.y-ankle)/.38)
+                ease=.018+.013*_smooth((p.y-ankle)/.38)
                 if p.y>waist-.08: ease=.015
                 q=p+Vector((n.x,n.y*.17,n.z))*ease
                 knee_fold=exp(-((p.y-knee)/.075)**2)*sin(p.y*94+p.x*15)
                 hem_fold=exp(-((p.y-ankle-.09)/.058)**2)*cos(p.y*136-p.z*21)
-                q+=_horizontal(n)*(.0048*knee_fold+.004*hem_fold+.0018*sin(p.y*37+p.z*46))
+                q+=_horizontal(n)*(.0060*knee_fold+.0052*hem_fold+.0018*sin(p.y*37+p.z*46))
             else:
                 q=p+Vector((n.x*.015,n.y*.011,n.z*.020))
                 # Upper leather sits above a real separate sole. Round off
@@ -334,30 +336,96 @@ def build_garments(actor, body, rig, scene):
         # A narrow top surface band follows the fitted shell, sharing weights.
         if mode != "shoes":
             seam=builders["seam"]
-            inner={}
-            top={}
-            for a,b in sorted(edges):
-                if len(edges[(a,b)])!=1: continue
-                a,b,face=edges[(a,b)][0]
+            inner={}; outer={}
+            rim_edges=[refs[0] for refs in edges.values() if len(refs)==1]
+            rim_neighbours=defaultdict(set)
+            inward=defaultdict(lambda: Vector((0,0,0)))
+            for a,b,face in rim_edges:
+                rim_neighbours[a].add(b);rim_neighbours[b].add(a)
+                centre=_center([shaped[i] for i in face])
                 for i in (a,b):
-                    if i not in inner:
-                        pivot=shaped[i]-normals[i]*(.005 if mode=="shirt" else .004)
-                        inner[i]=builder.vertex(pivot,weights[i],_surface_uv(pivot,mode,height,joints,arms[i] is not None))
-                        builder.protected.add(inner[i])
-                    if i not in top:
-                        pos=shaped[i]+normals[i]*.0027
-                        top[i]=seam.vertex(pos,weights[i],_surface_uv(pos,mode,height,joints,arms[i] is not None))
-                builder.face([vertex[b],vertex[a],inner[a],inner[b]])
-                centroid=_center([shaped[i] for i in face])
-                strip=[]
-                for i in (a,b):
-                    direction=centroid-shaped[i]
-                    if direction.length < .0001: direction=normals[i].cross(_UP)
-                    if direction.length < .0001: direction=Vector((1,0,0))
-                    width=min(direction.length*.58,.0058)
-                    pos=shaped[i]+direction.normalized()*width+normals[i]*.0030
-                    strip.append(seam.vertex(pos,weights[i],_surface_uv(pos,mode,height,joints,arms[i] is not None)))
-                seam.face([top[a],top[b],strip[1],strip[0]])
+                    tangent=centre-shaped[i]
+                    tangent-=normals[i]*tangent.dot(normals[i])
+                    if tangent.length>1e-7: inward[i]+=tangent.normalized()
+            # Extend the binding continuously beyond the polygon mask and
+            # smooth its visible edge. This is an actual folded hem/neckband,
+            # not a darker painted zigzag following the source triangle cut.
+            rim={}
+            for i in boundary:
+                direction=inward[i]
+                if direction.length<1e-7: direction=normals[i].cross(_UP)
+                if direction.length<1e-7: direction=Vector((1,0,0))
+                inward[i]=direction.normalized()
+                width=.012 if mode=="shirt" and arms[i] is None else .009
+                rim[i]=shaped[i]-inward[i]*width+normals[i]*.005
+            for _ in range(4):
+                smoothed={}
+                for i,p in rim.items():
+                    adjacent=rim_neighbours[i]
+                    q=p.lerp(_center([rim[j] for j in adjacent]),.40) if len(adjacent)==2 else p
+                    behind=(q-shaped[i]).dot(inward[i])
+                    if behind>-.004: q-=inward[i]*(behind+.004)
+                    delta=q-shaped[i]
+                    if delta.length>.044: q=shaped[i]+delta.normalized()*.044
+                    smoothed[i]=q
+                rim=smoothed
+            # Where the upper opening is a closed simple ring, replace its
+            # jagged triangle-cut contour by an evenly sampled fitted crew
+            # neckline. Preserve original winding and return-to-skin topology.
+            if mode == "shirt":
+                remaining=set(boundary)
+                while remaining:
+                    first=min(remaining); component={first}; queue=[first]
+                    while queue:
+                        a=queue.pop()
+                        for b in rim_neighbours[a]:
+                            if b not in component: component.add(b); queue.append(b)
+                    remaining-=component
+                    if len(component)<10 or any(len(rim_neighbours[i])!=2 for i in component):
+                        continue
+                    centre=_center([rim[i] for i in component])
+                    if centre.y < neck-height*.09 or abs(centre.x)>height*.035:
+                        continue
+                    # Circular ordering follows topology, not sorted angles,
+                    # avoiding crossing strips when the source loop folds.
+                    ordered=[first]; prev=first; cur=min(rim_neighbours[first])
+                    while cur!=first and cur not in ordered:
+                        ordered.append(cur)
+                        nxt=next(j for j in rim_neighbours[cur] if j!=prev)
+                        prev,cur=cur,nxt
+                    if len(ordered)!=len(component) or cur!=first: continue
+                    cx=centre.x; cz=centre.z
+                    rx=max(.05,min(height*.102,max(abs(rim[i].x-cx) for i in component)))
+                    rz=max(.04,min(height*.086,max(abs(rim[i].z-cz) for i in component)))
+                    area=sum((rim[a].x-cx)*(rim[b].z-cz)-(rim[b].x-cx)*(rim[a].z-cz)
+                             for a,b in zip(ordered,ordered[1:]+ordered[:1]))
+                    orient=1 if area<0 else -1
+                    angle=atan2((rim[first].x-cx)/rx,(rim[first].z-cz)/rz)
+                    # Preserve the front/back drop but remove high-frequency
+                    # spikes and make the cloth-covered edge continuous.
+                    for j,i in enumerate(ordered):
+                        t=angle+orient*tau*j/len(ordered)
+                        regular=Vector((cx+rx*sin(t),centre.y-.015*cos(t),cz+rz*cos(t)))
+                        q=rim[i].lerp(regular,.73)
+                        delta=q-shaped[i]
+                        if delta.length>.065: q=shaped[i]+delta.normalized()*.065
+                        rim[i]=q
+            for i,q in rim.items():
+                uv=_surface_uv(q,mode,height,joints,arms[i] is not None)
+                outer[i]=builder.vertex(q,weights[i],uv)
+                # The return surface must close against the exposed body's
+                # actual mask boundary, not just a second offset copy of
+                # the cloth edge. It shares the original vertex weights and
+                # terminates slightly inside skin to avoid open gaps.
+                close=points[i]-normals[i]*.003
+                inner[i]=builder.vertex(close,weights[i],_surface_uv(close,mode,height,joints,arms[i] is not None))
+                builder.protected.update((outer[i],inner[i]))
+            for a,b,face in rim_edges:
+                builder.face([vertex[b],vertex[a],outer[a],outer[b]])
+                builder.face([outer[b],outer[a],inner[a],inner[b]])
+            # Avoid the previous nearly coplanar dark trim overlay: its
+            # independent triangles z-fought and exposed jagged outlines.
+            # Same-material folded binding is a true continuous surface.
 
     # Fitted shoes. These independent lofts replace the tiny source toe
     # triangles entirely. Seven rounded longitudinal sections form an
@@ -478,28 +546,9 @@ def build_garments(actor, body, rig, scene):
                 q=(a+n,b+n,b+n+_UP*.003,a+n+_UP*.003)
                 seam.face([seam.vertex(p,w,_surface_uv(p,"shirt",height,joints,False))
                            for p,w in zip(q,(wa,wb,wb,wa))])
-        if actor=="dev":
-            # Café worker's fitted canvas bib, distinct from the underlying
-            # shirt and existing apron on the calibrated seated/lifting pose.
-            # Sample the shirt itself so the panel hugs the moving torso.
-            bib=[]
-            for iy in range(5):
-                v=iy/4
-                y=waist-height*.031+(neck-height*.111-waist+height*.031)*v
-                half=height*(.093-.048*v)
-                row=[]
-                for ix in range(5):
-                    x=half*(ix/2-1)
-                    p,n,index,_=tree.ray_cast(Vector((x,y,1)),Vector((0,0,-1)),2)
-                    if p is None: row.append(None);continue
-                    nearest=min(original[index],key=lambda i:(shaped[i]-p).length_squared)
-                    q=p+n*(.009+.004*sin(pi*v)*(1-abs(ix/2-1)))
-                    row.append(seam.vertex(q,weights[nearest],(ix/4,v)))
-                bib.append(row)
-            if all(i is not None for row in bib for i in row):
-                for iy in range(4):
-                    for ix in range(4):
-                        seam.face([bib[iy][ix],bib[iy][ix+1],bib[iy+1][ix+1],bib[iy+1][ix]])
+        # Dev retains a plain work shirt. A formerly projected bib patch
+        # had discontinuous nearest-vertex weights and intersected the cloth
+        # in seated and greeting poses; it needs an independently rigged apron.
     return [builder.make(scene) for builder in builders.values() if builder.faces]
 
 

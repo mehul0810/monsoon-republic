@@ -211,10 +211,53 @@ struct RegionalSkeletalMotion: Sendable {
     // Fit terrain only during grounded movement. The root/controller owns
     // airborne and seated placement; IK must not fight those actions.
     result = applyLook(result,input:input)
+    // Captured arm directions alone are not a fitted body contact model:
+    // a narrow donor can put a retargeted wrist through a wider garment.
+    // Correct ordinary locomotion only; preserve authored seated and
+    // interaction poses and the captured leg/root timing.
+    if input.weight > 0.15 && input.gesture < 0.01 && input.seat < 0.01 &&
+       abs(input.jump) < 0.02 && input.crouch < 0.1 && input.squat < 0.1 {
+      result = clearanceFitted(result)
+    }
     if input.model != nil && input.jump < 0.02 && input.seat < 0.02 {
       result = groundFitted(result,input:input)
     }
     return result
+  }
+
+  private func clearanceFitted(_ source:Skeleton.Pose) -> Skeleton.Pose {
+    var fitted=source
+    guard let rest=skeleton.globalMatrices(for:skeleton.restPose) else {return source}
+    // Shoulder span gives each actor an independent conservative torso
+    // clearance radius; the extra margin covers the fitted sleeve/hand.
+    let span=simd_distance(rest[7].columns.3,rest[11].columns.3)
+    let clearance=max(0.11,min(0.27,span*0.41+0.045))
+    func p(_ a:simd_float4x4)->SIMD3<Float> {
+      SIMD3(a.columns.3.x,a.columns.3.y,a.columns.3.z)
+    }
+    for (tip,sign) in [(9,Float(1)),(13,Float(-1))] {
+      guard let m=skeleton.globalMatrices(for:fitted) else {continue}
+      let wrist=p(m[tip]),elbow=p(m[tip-1]),shoulder=p(m[tip-2])
+      let chest=m[3]
+      let local=chest.inverse*SIMD4(wrist,1)
+      // A wrist safely ahead or behind the chest does not require a lateral
+      // correction. Near the torso, preserve the natural swing height/depth
+      // and move only across the minimum clearance plane.
+      guard abs(local.z)<0.24,local.y > -0.56,local.y < 0.22,
+            sign*local.x < clearance else {continue}
+      let target=chest*SIMD4(sign*clearance,local.y,local.z,1)
+      let goal=SIMD3(target.x,target.y,target.z)
+      let axis=simd_normalize(goal-shoulder)
+      guard simd_length_squared(axis)>0.5 else {continue}
+      var pole=elbow-shoulder-axis*simd_dot(elbow-shoulder,axis)
+      if simd_length_squared(pole)<0.000001 {
+        pole=SIMD3(chest.columns.0.x,chest.columns.0.y,chest.columns.0.z)*sign
+      }
+      guard simd_length_squared(pole)>0.000001 else {continue}
+      fitted=skeleton.fitting(fitted,tip:tip,to:goal,bendDirection:simd_normalize(pole),
+        tipOrientation:simd_quatf(m[tip]).vector) ?? fitted
+    }
+    return fitted
   }
 
   private func applyLook(_ pose:Skeleton.Pose,input:Input) -> Skeleton.Pose {

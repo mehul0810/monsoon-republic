@@ -303,6 +303,7 @@ struct QuarterSession {
     return t * t * (3 - 2 * t)
   }
   var weather = QuarterWeather()
+  private(set) var regionalExposure = RegionalExposure()
   private(set) var avenue = AvenueLife()
   private(set) var teaStudy = TeaStudy()
   var time: Float = 0
@@ -2019,6 +2020,12 @@ struct QuarterSession {
     blindPosition += min(dt*1.55,max(-dt*1.55,(blindDown ? 1 : 0) - blindPosition))
     daylightSeconds = (daylightSeconds + dt).truncatingRemainder(dividingBy: 720)
     weather.advance(dt)
+    if regionalMovement {
+      let point=scene.controlledPose.position
+      let enclosed = !scene.driving && (InhabitedRooms.at(point) != nil ||
+        layout.interiors[DistrictLayout.bootstrapRoomIndex]?.bounds.contains(point,margin:-0.08) == true)
+      regionalExposure.update(enclosed:enclosed,cloud:weather.cover,dusk:dusk,dt:dt)
+    }
     if photoCastEnabled || (TeaStudy.enabled && !KavyaBungalow.isLayout(layout)) {
       let p = scene.controlledPose.position
       kavyaClimate.advance(weather: weather, covered: scene.driving || PhotoCastPreview.sheltered(p, layout: layout),
@@ -2339,20 +2346,36 @@ struct QuarterSession {
     linearDrag: 0.24, quadraticDrag: 0.009, directionChangeDelay: 0.22, poweredTaper: 0.54
   )!
 
+  /// All-road deterministic grip adaptation. The engine owns the wetness
+  /// consequence; dry/reference lanes retain the proven handling configuration.
+  static func regionalVehicleDynamics(grip:Float) -> PlanarVehicleMotion.Configuration {
+    let traction = grip.isFinite ? min(1,max(0.55,grip)) : 1
+    let dry=vehicleDynamics
+    return PlanarVehicleMotion.Configuration(
+      forwardSpeedLimit:dry.forwardSpeedLimit,reverseSpeedLimit:dry.reverseSpeedLimit,
+      forwardAcceleration:dry.forwardAcceleration*traction,
+      reverseAcceleration:dry.reverseAcceleration*traction,
+      brakingAcceleration:dry.brakingAcceleration*traction,
+      rollingResistance:dry.rollingResistance,linearDrag:dry.linearDrag,
+      quadraticDrag:dry.quadraticDrag,directionChangeDelay:dry.directionChangeDelay,
+      poweredTaper:dry.poweredTaper) ?? dry
+  }
+
   private mutating func drive(_ dt: Float) {
     let axes = input.axes
     let current = scene.speed
     let brake = current * axes.y < 0
     brakeLights = brake || (axes.y < 0 && current == 0 && directionDelay > 0)
     let vehicleState = PlanarVehicleMotion.State(speed: current, directionDelay: directionDelay)!
+    let grip = regionalMovement ? weather.consequences.tyreGripMultiplier : 1
     let motion = PlanarVehicleMotion.advance(
-      vehicleState, throttle: axes.y, seconds: dt, configuration: Self.vehicleDynamics
+      vehicleState, throttle: axes.y, seconds: dt, configuration: Self.regionalVehicleDynamics(grip:grip)
     ) ?? vehicleState
     var speed = motion.speed
     directionDelay = motion.directionDelay
     // A rear-axle bicycle model makes the nose describe a wider arc in either direction.
     // At road speed the steering lock tapers to bound lateral acceleration.
-    let lock: Float = min(Self.lowSpeedSteeringLock, atan(6.8 * Self.axle / max(1, speed * speed)))
+    let lock: Float = min(Self.lowSpeedSteeringLock, atan(6.8 * grip * Self.axle / max(1, speed * speed)))
     let requested = axes.x * lock
     let steeringRate: Float = axes.x == 0 ? 2.5 : 1.85
     steerAngle += max(-steeringRate * dt, min(steeringRate * dt, requested - steerAngle))

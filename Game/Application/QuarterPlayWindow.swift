@@ -808,7 +808,8 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     do { try renderer.encode(s, into: drawable.texture, command: command, upscale: spatial, reconstruction: driveHistory ?? metal4, detail: resolution?.tier ?? .full, observation:view.homeKeys?.preview.flatMap { preview in
       s.homeAppearanceView(preview,viewportWidth:Float(view.bounds.width),viewportHeight:Float(view.bounds.height),
                            panelWidth:267)
-    }, accumulateTea: replay == nil && recordURL == nil) } catch {
+    }, accumulateTea: replay == nil && recordURL == nil,
+      allowRegionalBloom:resolution?.allowsBloom ?? false) } catch {
       slots.signal()
       if case Metal4FrameScheduler.Failure.busy = error { return }
       if renderer.useMetal4Scene {

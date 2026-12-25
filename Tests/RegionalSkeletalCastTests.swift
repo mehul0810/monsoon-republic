@@ -81,6 +81,35 @@ final class RegionalSkeletalCastTests: XCTestCase {
     }
   }
 
+  func testRunWristClearanceImprovesFittedCastWithoutChangingBoneLength() throws {
+    guard RegionalSkinnedCast.enabled else { throw XCTSkip("Legacy comparison selected") }
+    guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("Optional fitted cast") }
+    var improved=0
+    for identity in ["kavya","idris","dev","mei"] {
+      let actor=try XCTUnwrap(cast.actors[identity])
+      let motion=actor.motion, rig=motion.skeleton
+      let clip=try XCTUnwrap(motion.clips["run"])
+      for sample in 0..<24 {
+        let phase=Float(sample)/24
+        let raw=try XCTUnwrap(clip.sample(at:Double(phase)*clip.durationSeconds,wrap:.loop))
+        let corrected=try XCTUnwrap(motion.pose(input:.init(cycle:phase,weight:1,gait:1)))
+        let before=try XCTUnwrap(rig.globalMatrices(for:raw))
+        let after=try XCTUnwrap(rig.globalMatrices(for:corrected))
+        for (tip,sign) in [(9,Float(1)),(13,Float(-1))] {
+          let p=before[3].inverse*before[tip].columns.3
+          let q=after[3].inverse*after[tip].columns.3
+          if abs(p.z)<0.24 && p.y > -0.56 && p.y < 0.22 {
+            XCTAssertGreaterThanOrEqual(sign*q.x,sign*p.x-0.002,identity)
+            if sign*(q.x-p.x)>0.01 {improved+=1}
+          }
+          XCTAssertEqual(simd_distance(before[tip].columns.3,before[tip-1].columns.3),
+                         simd_distance(after[tip].columns.3,after[tip-1].columns.3),accuracy:0.0001,identity)
+        }
+      }
+    }
+    XCTAssertGreaterThan(improved,0,"Expected actual captured wrist clearance corrections")
+  }
+
   func testBlendedMotionPreservesFittedJointLengthsAcrossClipAndIKTransitions() throws {
     guard RegionalSkinnedCast.enabled else { throw XCTSkip("Legacy comparison selected") }
     guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("Optional fitted character packs not installed") }

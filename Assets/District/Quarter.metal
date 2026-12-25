@@ -1823,6 +1823,12 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float eyeOpening=0.;
     float2 eyeOffset=0.;
     bool skinMaterial=kind==40 || wardrobeSkin(kind,i.uv) || (kind>=70 && kind<=73);
+    // Explicit material slots distinguish the new fitted textile, leather
+    // and skin without changing legacy cast or authored interior studies.
+    bool fittedSurface=u.skeletal.x>1.5 && u.quality.y>.5;
+    bool fittedTextile=fittedSurface && kind==45 && u.refinement.z!=5.;
+    bool fittedLeather=fittedSurface && kind==45 && u.refinement.z==5.;
+    bool fittedSkin=fittedSurface && kind==40;
     if(surfaceCutouts && (kind>=70 && kind<=74)) {
         // Packed source color and bump maps, sampled on stable UVs.
         constexpr sampler skinMap(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(4));
@@ -2315,6 +2321,14 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             pigment=regionalCloth ? albedo.sample(materialSampler,mapUV).rgb : albedo.sample(tile,i.uv).rgb;
         }
         base*=pigment;
+        if(fittedTextile) {
+            // Larger dye variation remains visible after yarn-scale normals
+            // have correctly mip-filtered out, like woven, dyed garment cloth.
+            float dye=noise2(i.uv*float2(11.,23.));
+            base*=mix(.91,1.07,dye);
+        } else if(fittedLeather) {
+            base*=mix(.90,1.06,noise2(i.uv*float2(8.,12.)));
+        }
         float packedRoughness=regionalCloth ? castRoughness.sample(materialSampler,mapUV).g
                                              : castRoughness.sample(tile,i.uv).g;
         rough=clamp(packedRoughness,.32,.9);
@@ -2335,7 +2349,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         if(kind==45) {
             float wet=saturate(u.castClimate.z);
             base*=mix(1.,.57,wet);
-            rough=mix(max(.60,rough),.41,wet);
+            rough=fittedLeather ? mix(clamp(rough,.36,.66),.28,wet)
+                                : mix(max(.60,rough),.41,wet);
             if(u.refinement.y==8. && u.refinement.w==1.) {
                 float2 threads=i.uv*float2(780,590);
                 float2 visible=1.-smoothstep(float2(.18),float2(.5),fwidth(threads));
@@ -3352,7 +3367,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float3 f=f0+(1.-f0)*pow(1.-vdh,5.);
     float a=max(.06,rough*rough), a2=a*a;
     float ggx=a2/(3.14159*pow(1.+(a2-1.)*ndh*ndh,2.));
-    if((u.refinement.y==9. || u.refinement.y==10.) && kind==47)
+    if(((u.refinement.y==9. || u.refinement.y==10.) && kind==47) || fittedSkin)
         ggx=aegis::layered_ggx(ndh,float2(rough*.73,rough*1.22),.74);
     float k=pow(rough+1.,2.)*.125;
     float vis=1./(4.*(ndl*(1.-k)+k)*(ndv*(1.-k)+k));
@@ -3765,9 +3780,15 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float wrapped=max(0.,(dot(n,sun)+wrap)/((1.+wrap)*(1.+wrap)));
         float3 sunlight=mix(float3(1.32,1.27,1.13),float3(.91,.48,.25),u.sunlight.w);
         float3 response=float3(wrapped);
-        if(u.refinement.y==6. || u.refinement.y==7. || (u.refinement.y==9. || u.refinement.y==10.))
+        if(u.refinement.y==6. || u.refinement.y==7. || (u.refinement.y==9. || u.refinement.y==10.) || fittedSkin)
             response=aegis::diffuse_wrap_rgb(dot(n,sun),float3(.43,.25,.16));
         rgb+=base*.8*(response-ndl)*shade*shopSun*(1.-.79*u.weather.x)*sunlight;
+    }
+    if(fittedTextile) {
+        // Woven cloth has a low-energy yarn/fibre lobe at grazing angles.
+        // It borrows incident illumination rather than glowing in a shadow.
+        float4 fabric=aegis::layered_diffuse(dot(n,sun),ndv,float2(0.,.72),u.castClimate.z);
+        rgb+=base*sqrt(saturate(base))*fabric.w*.16*(amb+ndl*shade*shopSun*keyLight);
     }
     if(u.refinement.y==10. && kind==44) {
         float3 t=dfdy(i.world)*dfdx(i.uv.x)-dfdx(i.world)*dfdy(i.uv.x);

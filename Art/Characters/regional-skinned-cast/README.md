@@ -6,9 +6,15 @@ captures and temporary export files remain outside Git. Only the owner-approved
 compiled game-ready mesh packs, motion library and wardrobe material maps are bundled. The bounded runtime
 chunks preserve distinct bodies, scalp and eyes and use a common semantic
 22-joint skeleton, skinning weights, and separate fitted garments and shoes.
-The outfit builder creates genuine outer cloth shells, protected seams, cuffs,
-waist details, footwear and Dev's bib rather than assigning clothing color to
-naked body polygons. Neutral shared fabric and sole PBR maps tile in the game
+The outfit builder creates independent outer cloth shells, protected seams, cuffs,
+waist details and footwear rather than assigning clothing color to naked
+body polygons. Build 86 closes the garment return surfaces against the actual
+skin mask, protects the exposed boundary, regularizes the fitted collar, and
+removes coplanar trim and the uncalibrated projected apron. Kavya has a
+contrasting teal shirt. The scalp and groom tessellation is repaired and
+simplified; cloth and leather use distinct material shading. Ordinary
+locomotion uses the engine's two-bone wrist clearance fitting where captured
+retarget poses enter the torso envelope. Neutral shared fabric and sole PBR maps tile in the game
 shader. Clothing deformation uses the same skeletal palette as the body.
 
 ## Motion provenance

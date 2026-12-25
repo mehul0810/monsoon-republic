@@ -790,7 +790,8 @@ enum QuarterMotionQA {
         let frameProfiler = seamProfile && !seam ? nil : profiler
         let reflected = try renderer.encode(state, into: target, command: cmd, profiler: frameProfiler, upscale: selected, reconstruction: reconstruction, detail: adaptive?.tier ?? .full,
                                             roadReflectionMode: name == "region-no-mirror" ? .disabled : (name == "quay-mirror" ? .fullFrame : .bounded),
-                                            fitTerrainFeet: fittedFeet, observation: observation, accumulateTea: accumulate)
+                                            fitTerrainFeet: fittedFeet, observation: observation, accumulateTea: accumulate,
+                                            allowRegionalBloom:adaptive?.allowsBloom ?? false)
         if name == "quay-mirror" && !reflected { throw Failure.gpu }
         if controls && (name == "region-monsoon" || name == "region-drying") && !reflected { throw Failure.gpu }
         if (name == "region-no-mirror" || name == "region-dry") && reflected { throw Failure.gpu }
@@ -816,7 +817,7 @@ enum QuarterMotionQA {
           : (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
         if let adaptive {
           adaptive.submitted(cmd)
-          print("Adaptive sample input=\(selected?.inputWidth ?? target.width)x\(selected?.inputHeight ?? target.height) output=\(target.width)x\(target.height) gpuMS=\(ms) detail=\(adaptive.tier)")
+          print("Adaptive sample input=\(selected?.inputWidth ?? target.width)x\(selected?.inputHeight ?? target.height) output=\(target.width)x\(target.height) gpuMS=\(ms) detail=\(adaptive.tier) bloom=\(renderer.usedRegionalBloom)")
         }
         if recordTiming && ms > 0 && ms.isFinite { timings.append(ms) }
         if name?.hasPrefix("turn-") == true {

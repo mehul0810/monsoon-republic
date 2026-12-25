@@ -89,7 +89,17 @@ The game retains the original mapped materials, refined street and canopy
 geometry, and the native-first AEGIS adaptive rendering session. On supported hardware the
 session can choose spatial MetalFX while retaining full output size; it
 continues to use native rendering when reconstruction is unsupported or
-unnecessary. A deliberately asset-free checkout without the manifest uses the
+unnecessary. The new engine's AgX scene-referred output and rate-limited
+room/daylight exposure are used on the ordinary regional route. HD output
+(through 1920 × 1080) targets 60 FPS and larger output targets 30 FPS. Subtle
+HDR bloom is admitted only after sustained GPU headroom at full detail;
+it drops immediately on pressure, low power, heating or budget misses.
+Use `MR_REGIONAL_AGX=0`, `MR_REGIONAL_EXPOSURE=0`, or `MR_REGIONAL_BLOOM=0`
+for matched reference captures; `MR_REGIONAL_BLOOM=1` enables its bounded
+diagnostic trial. In the regional route, AEGIS weather consequences reduce
+acceleration, braking and steering grip on wet roads, with a residual
+surface-rain audio bed that follows the same wetness as reflections.
+A deliberately asset-free checkout without the manifest uses the
 previously shipped cast; incomplete or invalid installed packs are rejected.
 For diagnostic comparisons, `MR_REGIONAL_SKELETAL=0` restores the prior
 photo/vertex cast, `MONSOON_PHOTO_CAST=0` restores the legacy

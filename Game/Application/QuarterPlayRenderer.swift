@@ -250,6 +250,8 @@ enum QuarterDrawError: Error { case unavailable, resource, invalidPose, invalidA
 /// Varsha's play pass shares the actor pose, opaque shadows and world depth before AEGIS's HDR resolve.
 final class QuarterPlayRenderer {
   private static let regionalVisualsEnabled = ProcessInfo.processInfo.environment["MR_REGIONAL_VISUALS"] != "0"
+  private static let regionalExposureEnabled = ProcessInfo.processInfo.environment["MR_REGIONAL_EXPOSURE"] != "0"
+  private static let regionalBloomForced = ProcessInfo.processInfo.environment["MR_REGIONAL_BLOOM"] == "1"
   private static func regionalLook(_ layout: StreetLayout) -> Bool {
     layout.footprint == RegionalAtlas.bounds && !RegionalAtlas.landscape
       && !TeaStudy.enabled && !DistrictStudy.enabled && !LivingStudy.enabled
@@ -322,6 +324,8 @@ final class QuarterPlayRenderer {
   private let depthState: any MTLDepthStencilState
   private let readDepth: any MTLDepthStencilState
   private let resolve: ToneMapPass
+  private let postFX: RegionalPostProcessing?
+  private(set) var usedRegionalBloom = false
   private let teaHistory: TeaHistory?
   var teaPaired: Bool { teaHistory?.paired == true }
   private let shadow: any MTLTexture
@@ -607,14 +611,20 @@ final class QuarterPlayRenderer {
     teaDaylight = try TeaDaylightTextures(field: VarshaTeaDaylight.load(layout: layout), device: dev)
     teaDaylightSetupMilliseconds = (ProcessInfo.processInfo.systemUptime - daylightStart) * 1000
     if Self.regionalLook(layout), let exposure = ToneMapPass.Exposure(stops: -0.12) {
-      // AEGIS's energy-preserving neutral shoulder retains material colour
-      // and daylight highlights; the exposure is authored in scene-linear stops.
-      resolve = try ToneMapPass(device: dev, style: .pbrNeutral(exposure: exposure))
+      // Use the new scene-referred AgX display transform for the ordinary
+      // regional game. Keep a matched neutral reference for optical QA.
+      let flags = ProcessInfo.processInfo.environment
+      resolve = try ToneMapPass(device:dev,style:flags["MR_REGIONAL_AGX"] == "0"
+        ? .pbrNeutral(exposure:exposure) : .agx(exposure:exposure))
     } else if LivingStudy.enabled, let exposure = ToneMapPass.Exposure(stops:0) {
       resolve = try ToneMapPass(device:dev,style:.pbrNeutral(exposure:exposure))
     } else {
       resolve = try ToneMapPass(device: dev)
     }
+    if Self.regionalLook(layout), ProcessInfo.processInfo.environment["MR_REGIONAL_BLOOM"] != "0" {
+      do { postFX = try RegionalPostProcessing(device:dev) }
+      catch { postFX = nil; print("Regional HDR bloom unavailable; using normal display resolve.") }
+    } else { postFX = nil }
     let library = try QuarterShader.makeLibrary(dev)
     teaHistory = (TeaHistory.requested || RegionalAtlas.CoastMarket.showcase) ? TeaHistory(library) : nil
     guard let skyKernel = library.makeFunction(name:"quarterReflectedSky") else { throw QuarterDrawError.resource }
@@ -1095,7 +1105,7 @@ final class QuarterPlayRenderer {
             default: finish = 0; materialMaps = nil
             }
             let native = try m.baseColor.map { try texture($0.width,$0.height,$0.rgba,true) }
-            return PlayDraw(vertices:vertices,indices:indexBuffer,
+            return PlayDraw(refinement:V4(0,0,Float(slot),0),vertices:vertices,indices:indexBuffer,
               offset:sub.indexRange.lowerBound * MemoryLayout<UInt16>.stride,
               count:sub.indexRange.count,color:m.linearColor,
               surface:[m.metallicRoughness?.roughness ?? 0.78,
@@ -1752,7 +1762,7 @@ final class QuarterPlayRenderer {
     profiler: SerialRenderPassProfiler? = nil, upscale: HDRSpatialUpscalePass? = nil,
     reconstruction: RegionalReconstruction? = nil, detail: AdaptiveDetail.Tier = .full, roadReflectionMode: RoadReflectionMode = .bounded, contactEnabled: Bool = true,
     fitTerrainFeet: Bool = true, observation: QuarterViewpoint? = nil, applyHomeFace: Bool = true,
-    hidePlayer: Bool = false, accumulateTea: Bool = false
+    hidePlayer: Bool = false, accumulateTea: Bool = false, allowRegionalBloom:Bool = false
   ) throws -> Bool {
     clipTested = 0
     clipRejected = 0
@@ -3209,8 +3219,21 @@ final class QuarterPlayRenderer {
     } else {
       source = history?.resolve(main.hdr,command:finalCommand) ?? main.hdr
     }
-    let exposure = LivingStudy.enabled ? ToneMapPass.Exposure(stops:s.avenue.exposure?.stops ?? 0) : nil
-    guard resolve.encode(source: source, output: output, command: finalCommand, exposureOverride:exposure, profiler: profiler) else {
+    // Profiling retains the original pass boundaries. The adaptive detail
+    // tier and output budget may reject bloom without degrading base shading.
+    // Final commands use one queue; do not share scratch across foreign queues.
+    let displaySource: any MTLTexture
+    if profiler == nil, finalCommand.commandQueue === queue,
+       (allowRegionalBloom || Self.regionalBloomForced), let postFX {
+      displaySource=postFX.apply(source,detail:detail,command:finalCommand)
+      usedRegionalBloom=postFX.applied
+    } else { displaySource=source;usedRegionalBloom=false }
+    let exposure:ToneMapPass.Exposure?
+    if LivingStudy.enabled { exposure=ToneMapPass.Exposure(stops:s.avenue.exposure?.stops ?? 0) }
+    else if Self.regionalLook(layout) && Self.regionalExposureEnabled {
+      exposure=ToneMapPass.Exposure(stops:s.regionalExposure.stops)
+    } else { exposure=nil }
+    guard resolve.encode(source: displaySource, output: output, command: finalCommand, exposureOverride:exposure, profiler: profiler) else {
       throw QuarterDrawError.command
     }
     try frame?.finish(finalCommand)

@@ -37,6 +37,14 @@ struct QuarterWeather {
   var cover: Float { Self.ramp(seconds, 1, 28) * (1 - Self.ramp(seconds, 89, 130)) }
   var wetness: Float { Float(state.weather.wetnessPermille) / 1000 }
 
+  /// Bind the deterministic authored weather clock to the engine's shared
+  /// consequence state. Keep the established wetting/drying curve so fixed
+  /// replay, planar reflections and vehicle contact use the same wetness.
+  var consequences: WeatherConsequenceState {
+    WeatherConsequenceState(rainIntensity: rain, fogDensity: cover * 0.08,
+      windSpeedMPS: 1.5 + 4 * cover, puddleWetness: wetness) ?? .clear
+  }
+
   private static let lowland = SceneAtmosphereProfile(
     clear: .init(dayHazeColor: [0.53,0.59,0.60], nightHazeColor: [0.24,0.21,0.23],
                  extinctionPerMeter: 0.0033)!,
