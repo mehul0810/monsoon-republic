@@ -97,6 +97,18 @@ extension DistrictDecoration {
         return url
     }
 
+    /// Regional cast shares the original 512px skin maps even when a local
+    /// optional high-resolution Kavya preview is installed.
+    public static func bundledQuarterRaster(_ name: String, size: Int) throws -> Data {
+        let url = try quarterResource(name, extension: "rgba", localPack: nil)
+        return try RawRGBA8Raster.read(from: url, width: size, height: size)
+    }
+
+    public static var regionalCastDirectory: URL? {
+        Bundle.module.resourceURL?.appendingPathComponent("District", isDirectory: true)
+            .appendingPathComponent("RegionalCast", isDirectory: true)
+    }
+
     public static func quarterRaster(_ name: String, size: Int) throws -> Data {
         let url = try quarterResource(name, extension: "rgba")
         return try RawRGBA8Raster.read(from: url, width: size, height: size)

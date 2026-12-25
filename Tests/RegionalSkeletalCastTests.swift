@@ -1,0 +1,244 @@
+import AegisAssets
+import AegisCore
+import MonsoonAssets
+import MonsoonWorld
+import Metal
+import XCTest
+import simd
+@testable import MonsoonApplication
+
+final class RegionalSkeletalCastTests: XCTestCase {
+  func testAllTwelveRigsAndCapturedLocomotionAreAdmitted() throws {
+    guard RegionalSkinnedCast.enabled else { throw XCTSkip("Legacy comparison selected") }
+    guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("Optional fitted character packs not installed") }
+    XCTAssertEqual(Set(cast.actors.keys),RegionalSkinnedCast.identities)
+    let skeletons = cast.actors.values.compactMap{$0.parts.first?.binding.skeleton.id}
+    XCTAssertEqual(Set(skeletons).count,12)
+    for (name,actor) in cast.actors {
+      let rig = actor.motion.skeleton
+      XCTAssertEqual(rig.joints.count,22,name)
+      XCTAssertNotNil(actor.motion.clips["walk"],name)
+      XCTAssertNotNil(actor.motion.clips["run"],name)
+      XCTAssertNotNil(actor.motion.clips["sprint"],name)
+      XCTAssertNotNil(actor.motion.clips["idle"],name)
+      let rest = try XCTUnwrap(rig.globalMatrices(for:rig.restPose),name)
+      let bindHeight = try XCTUnwrap(rest.map{$0.columns.3.y}.max()) * 1.10
+      var validatedDistal = 0
+      XCTAssertGreaterThan(actor.motion.cycleDistance(),0.75,name)
+      XCTAssertLessThan(actor.motion.cycleDistance(),2,name)
+      // Exactly one fitted body for all parts; clothes and shoes are distinct
+      // material groups and have actual per-vertex bones.
+      let ids = Set(actor.parts.flatMap{$0.binding.mesh.submeshes.map{$0.material.rawValue}})
+      XCTAssertTrue(ids.isSuperset(of:[0,1,3,4,5]),name)
+      for part in actor.parts {
+        XCTAssertEqual(part.binding.skeleton.joints,rig.joints,name)
+        XCTAssertEqual(part.binding.influences.count,part.binding.mesh.vertices.count,name)
+        // A-pose fingers hang below the waist. Trousers must never include
+        // hand-dominant patches, even if their height overlaps the pelvis.
+        let mesh = part.binding.mesh
+        for sub in mesh.submeshes where sub.material.rawValue == 0 {
+          for index in Set(mesh.indices[sub.indexRange]) {
+            let i = Int(index)
+            let p = mesh.vertices[i].position
+            let hand = p.x >= 0 ? 9 : 13
+            let wrist = rest[hand].columns.3
+            guard abs(p.x) >= abs(wrist.x)*0.84,
+                  p.y >= wrist.y-bindHeight*0.18, p.y <= wrist.y+bindHeight*0.025 else { continue }
+            let influence = part.binding.influences[i]
+            for lane in 0..<4 where influence.weights[lane] > 0.0001 {
+              XCTAssertTrue([hand-1,hand].contains(Int(influence.jointIndices[lane])),
+                            "\(name) fingertip incorrectly bound to another body region")
+            }
+            validatedDistal += 1
+          }
+        }
+        for sub in mesh.submeshes where sub.material.rawValue == 4 {
+          for index in Set(mesh.indices[sub.indexRange]) {
+            let influence = part.binding.influences[Int(index)]
+            let armWeight = (0..<4).reduce(Float.zero) { total,lane in
+              total + ((6...13).contains(Int(influence.jointIndices[lane])) ? influence.weights[lane] : 0)
+            }
+            XCTAssertLessThan(armWeight,0.50,"\(name) trousers bound to an arm")
+          }
+        }
+      }
+      XCTAssertGreaterThan(validatedDistal,100,name)
+      for pace: Float in [0,1,2] {
+        var previous: [simd_float4x4]?
+        var moving = false
+        for sample in 0..<12 {
+          let p = try XCTUnwrap(actor.motion.palette(input:.init(cycle:Float(sample)/12,
+                    weight:1,gait:pace,idlePhase:Float(sample)/12,model:matrix_identity_float4x4)),name)
+          XCTAssertEqual(p.count,22,name)
+          for matrix in p {
+            for column in 0..<4 { XCTAssertTrue((0..<4).allSatisfy{matrix[column][$0].isFinite},name) }
+          }
+          if let before = previous { moving = moving || simd_distance(p[16].columns.3,before[16].columns.3)>0.001 }
+          previous = p
+        }
+        XCTAssertTrue(moving,"\(name) pace \(pace) must drive the rig")
+      }
+    }
+  }
+
+  func testBlendedMotionPreservesFittedJointLengthsAcrossClipAndIKTransitions() throws {
+    guard RegionalSkinnedCast.enabled else { throw XCTSkip("Legacy comparison selected") }
+    guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("Optional fitted character packs not installed") }
+    for identity in ["kavya","idris","elena","mahesh"] {
+      let actor = try XCTUnwrap(cast.actors[identity])
+      let rig = actor.motion.skeleton
+      let rest = try XCTUnwrap(rig.globalMatrices(for:rig.restPose))
+      for i in 0..<30 {
+        let t = Float(i)/29
+        let input = RegionalSkeletalMotion.Input(cycle:t,weight:t,gait:t*2,
+          idlePhase:t,turn:i.isMultiple(of:3) ? 0.3 : 0,
+          crouch:i.isMultiple(of:5) ? 0.3 : 0,
+          jump:i.isMultiple(of:7) ? 0.4 : 0,squat:i.isMultiple(of:11) ? 0.3 : 0,
+          seat:0,gesture:t*0.4,model:matrix_identity_float4x4)
+        let pose = try XCTUnwrap(actor.motion.pose(input:input),identity)
+        let matrices = try XCTUnwrap(rig.globalMatrices(for:pose),identity)
+        for joint in rig.joints.indices {
+          guard let parent = rig.joints[joint].parentIndex else {continue}
+          let expected = simd_distance(rest[joint].columns.3,rest[parent].columns.3)
+          let actual = simd_distance(matrices[joint].columns.3,matrices[parent].columns.3)
+          XCTAssertEqual(actual,expected,accuracy:0.0005,"\(identity) joint \(joint)")
+        }
+      }
+    }
+  }
+
+  func testRetargetedWalkKeepsSupportShoesNearGround() throws {
+    guard RegionalSkinnedCast.enabled else { throw XCTSkip("Legacy comparison selected") }
+    guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("Optional fitted character packs not installed") }
+    var low:Float = 0
+    var airborne:Float = 0
+    var supportSamples = 0
+    var longitudinal:Float = 0
+    for identity in ["kavya","idris","elena","mahesh"] {
+      let actor = try XCTUnwrap(cast.actors[identity])
+      let distance = actor.motion.cycleDistance()
+      struct ShoeVertex { let p:SIMD3<Float>; let influence:SkinBinding.Influences }
+      var points = [[ShoeVertex]](repeating:[],count:2)
+      for part in actor.parts {
+        let mesh = part.binding.mesh
+        let ids = Set(mesh.submeshes.filter{$0.material.rawValue==5}.flatMap{mesh.indices[$0.indexRange]})
+        for id in ids {
+          let p = mesh.vertices[Int(id)].position
+          if p.y < 0.035 {
+            points[p.x >= 0 ? 0 : 1].append(.init(p:p,influence:part.binding.influences[Int(id)]))
+          }
+        }
+      }
+      XCTAssertTrue(points.allSatisfy{!$0.isEmpty})
+      var previous: [SIMD3<Float>]?
+      for i in 0...48 {
+        let phase = Float(i)/48
+        let palette = try XCTUnwrap(actor.motion.palette(input:.init(cycle:phase,weight:1,gait:0,
+                                      idlePhase:0,model:matrix_identity_float4x4)))
+        let contact = points.map { shoe -> SIMD3<Float> in
+          let posed = shoe.map { v -> SIMD3<Float> in
+            let j = v.influence.jointIndices, w = v.influence.weights
+            var projected = SIMD4<Float>.zero
+            for n in 0..<4 where w[n] > 0 { projected += palette[Int(j[n])]*SIMD4(v.p,1)*w[n] }
+            return [projected.x,projected.y,projected.z+distance*phase]
+          }
+          let minimum = posed.map(\.y).min() ?? 0
+          let contact = posed.filter{$0.y < minimum+0.015}
+          return contact.reduce(.zero,+)/Float(max(1,contact.count))
+        }
+        let ground = contact.map(\.y).min() ?? 0
+        low = min(low,ground)
+        airborne = max(airborne,ground)
+        if let before = previous {
+          for (a,b) in zip(before,contact) where abs(a.y)<0.06 && abs(b.y)<0.06 {
+            longitudinal += abs(b.z-a.z)
+            supportSamples += 1
+          }
+        }
+        previous = contact
+      }
+    }
+    print("Skeletal walk | lowest sole-average \(low) m | highest support \(airborne) m | \(supportSamples) near-ground samples | longitudinal \(longitudinal) m")
+    XCTAssertGreaterThan(supportSamples,80)
+    XCTAssertGreaterThan(low,-0.045,"Sole should not sink through ground")
+    XCTAssertLessThan(airborne,0.085,"Walk should retain near-ground support")
+  }
+
+  /// Small matched visual QA (six actual game-rendered views, not a retained
+  /// video or large capture set). Invoked explicitly on the target Mac.
+  @MainActor func testRenderRegionalCastVisualEvidence() throws {
+    guard RegionalSkinnedCast.enabled,
+          let path = ProcessInfo.processInfo.environment["MONSOON_CAST_EVIDENCE"] else {
+      throw XCTSkip("Explicit bounded visual evidence run")
+    }
+    guard try RegionalSkinnedCast.load() != nil else { throw XCTSkip("Optional fitted character packs not installed") }
+    let layout = try DistrictLayout.loadRegion()
+    let renderer = try QuarterPlayRenderer(layout:layout,art:DistrictDecoration.quarterArt(),
+      appearance:QuarterAppearance(),occluders:DistrictDecoration.roomAwningCameraOccluders(for:DistrictDecoration.roomAwning()))
+    let export = try SmokeFrameExport(path:path)
+    let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm_srgb,width:1280,height:720,mipmapped:false)
+    d.usage = .renderTarget; d.storageMode = .shared
+    let target = try XCTUnwrap(renderer.device.makeTexture(descriptor:d))
+    func render(_ s:QuarterSession, _ point:SIMD2<Float>, _ heading:Float, _ name:String,
+                distance:Float = 2.8, crouched:Bool = false) throws {
+      let forward = SIMD2<Float>(sin(heading),-cos(heading))
+      let side = SIMD2<Float>(-forward.y,forward.x)
+      let f = QuarterSession.floor(at:point)
+      let aim = SIMD3<Float>(point.x,f+(crouched ? 0.78 : 0.92),point.y)
+      let delta = forward*distance+side*distance*0.38
+      let view = QuarterViewpoint(eye:aim+SIMD3(delta.x,0.29,delta.y),target:aim)
+      let command = try XCTUnwrap(renderer.queue.makeCommandBuffer())
+      try renderer.encode(s,into:target,command:command,observation:view)
+      command.commit();command.waitUntilCompleted()
+      XCTAssertEqual(command.status,.completed)
+      XCTAssertGreaterThan(renderer.sampledRegionalActorCount,0)
+      XCTAssertEqual(renderer.rejectedRegionalActorCount,0)
+      var pixels=[UInt32](repeating:0,count:d.width*d.height)
+      pixels.withUnsafeMutableBytes { bytes in
+        target.getBytes(bytes.baseAddress!,bytesPerRow:d.width*4,
+                        from:MTLRegionMake2D(0,0,d.width,d.height),mipmapLevel:0)
+      }
+      try export.write(pixels,width:d.width,height:d.height,name:name+".png")
+    }
+    var player=QuarterSession(layout)
+    player.scene.player.position=[-1,34];player.yaw=0;player.facing=0
+    try render(player,player.scene.player.position,player.facing,"01-player-idle")
+    player.input.key(13,pressed:true)
+    for _ in 0..<38 { player.advance(1/60) }
+    try render(player,player.scene.player.position,player.facing,"02-player-walk")
+    player.input.option=true
+    for _ in 0..<45 { player.advance(1/60) }
+    try render(player,player.scene.player.position,player.facing,"03-player-run")
+    player.input.clear();player.input.control=true;player.input.key(13,pressed:true)
+    for _ in 0..<55 { player.advance(1/60) }
+    try render(player,player.scene.player.position,player.facing,"04-player-crouch",crouched:true)
+    var street=QuarterSession(layout)
+    for _ in 0..<60 { street.advance(1/60) }
+    let walker=try XCTUnwrap(street.walkers.first)
+    try render(street,walker.position,walker.heading,"05-pedestrian")
+    try render(street,street.dev.position,street.dev.heading,"06-dev-seat",crouched:true)
+  }
+
+  @MainActor func testDefaultRegionalRendererActuallySamplesNewCast() throws {
+    guard RegionalSkinnedCast.enabled else { throw XCTSkip("Legacy comparison selected") }
+    guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("Requires Metal") }
+    guard try RegionalSkinnedCast.load() != nil else { throw XCTSkip("Optional fitted character packs not installed") }
+    let layout = try DistrictLayout.loadRegion()
+    let renderer = try QuarterPlayRenderer(layout:layout,art:DistrictDecoration.quarterArt(),
+       appearance:QuarterAppearance(),occluders:DistrictDecoration.roomAwningCameraOccluders(for:DistrictDecoration.roomAwning()))
+    var session = QuarterSession(layout)
+    session.input.key(13,pressed:true)
+    for _ in 0..<12 { session.advance(1/60) }
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm_srgb,
+      width:640,height:360,mipmapped:false)
+    descriptor.usage = .renderTarget; descriptor.storageMode = .private
+    let target = try XCTUnwrap(renderer.device.makeTexture(descriptor:descriptor))
+    let command = try XCTUnwrap(renderer.queue.makeCommandBuffer())
+    try renderer.encode(session,into:target,command:command)
+    command.commit(); command.waitUntilCompleted()
+    XCTAssertEqual(command.status,.completed)
+    XCTAssertGreaterThanOrEqual(renderer.sampledRegionalActorCount,2)
+    XCTAssertEqual(renderer.rejectedRegionalActorCount,0)
+    XCTAssertEqual(renderer.sampledSkeletalJointCount,22)
+  }
+}

@@ -910,3 +910,45 @@ The existing photo and legacy vertex clips remain the art ceiling: close
 movement still exhibits stylized limb poses. A complete calibrated skeletal
 motion library, retargeted onto all character rigs with full-body transitions
 and per-NPC contact IK, is not shipped by this controller pass.
+
+## Regional skeletal cast and wardrobe, 1.4.70 (84)
+
+Verified locally on the M1 Max against AEGIS
+`350e13f4162b8802ce4ccdb3a3b70c35362826cc`. All twelve fitted actors
+were admitted (48 chunks, 135,206 vertices), with a 22-joint skin palette
+per actor. Captured locomotion is retargeted at load; rendering shares
+each sampled palette across scene, shadow and reflection passes. Corrected
+the donor's distal fingers being bound to thighs and the captured wrist
+direction being inverted. The shirt/trouser mask now excludes distal hands.
+The wardrobe has fitted separate shells, seams, shoes and cloth PBR maps.
+These are local cooked runtime assets; a public source-only checkout
+intentionally falls back to the last bundled cast until they are installed.
+
+| Serial offscreen output | Build 83 GPU p95 | Build 84 fitted-cast GPU median / p95 / max |
+| --- | ---: | ---: |
+| 3840 × 2160 adaptive, 303 measured commands | 24.172 ms | 20.534 / 24.785 / 34.964 ms |
+| 1920 × 1080 native, 303 measured commands | 13.690 ms | 16.256 / 18.872 / 20.350 ms |
+
+The 4K route achieved its 33.33 ms GPU p95 budget with two individual
+commands over that budget. The 1080p GPU p95 misses a 60 FPS frame budget;
+129 commands took longer than 16.67 ms. Both routes finished the same
+shop, chai, car, marker, exit and reset input sequence. No physical 4K
+display cadence or sustained thermal claim follows from these serial tests.
+
+The final full release suite executed 619 tests, 35 skipped and zero
+failures, including five new fitted-cast checks. Visual renders of idle,
+walk, run, crouch, pedestrian and seated Dev were inspected. Shoe-contact
+sample maximum supporting sole height was 45.5 mm; persistent world-space
+foot locking is not yet qualified. The signed separate local app passed
+strict code signature validation and packaged smoke. A native foreground
+playtest observed the regional cast at Sagar Harbour and in Varsha Quarter,
+walking pedestrians, player walk/run and successful entry into Varsha Tea
+with the objective advancing. A separate 640 × 360 replay with the fitted
+manifest temporarily absent completed the same route on the fallback cast.
+
+The sample close-ups are not photorealistic at this stage: neckline/hem
+topology, garment drape and fine skin/hair/finger detail still require
+authored refinement. Special vehicle, handset and tea hand contacts retain
+their previous calibrated topology. The actual physical app remained at its
+start for user review. No VoiceOver or narration assessment was performed,
+per owner direction.

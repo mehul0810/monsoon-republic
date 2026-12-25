@@ -322,6 +322,7 @@ struct QuarterSession {
   static let shelfHeight: Float = 1.38
   private var lastWalkVelocity = SIMD2<Float>.zero
   private var regionalGaitResponse = DampedResponse3()
+  private(set) var regionalTurnWeight: Float = 0
   var regionalMovement: Bool { layout.footprint == RegionalAtlas.bounds }
   private static let walkSpeed: Float = 1.58
   private static let runSpeed: Float = 3.35
@@ -364,20 +365,28 @@ struct QuarterSession {
     }
     for actor in householdLife.local {
       let p = actor.pose
-      ingest("home." + actor.routine.person.id, p.point, p.heading, actor.routine.walkCycleDistance, p.cycle, p.speed)
+      let identity = actor.routine.person.usesTeaPerformance ? "dev" :
+        RegionalResident.roster[actor.routine.person.appearance.rawValue].name.lowercased()
+      let length = RegionalSkinnedCast.cycleDistance(identity) ?? actor.routine.walkCycleDistance
+      ingest("home." + actor.routine.person.id, p.point, p.heading, length, p.cycle, p.speed)
     }
     for actor in regionalLife.market.walkers {
       let p = actor.pose
-      ingest("market.\(actor.index)", p.position, p.heading, RegionalResident.roster[actor.index].walkCycleDistance, p.cycle, p.pace)
+      let resident = RegionalResident.roster[actor.index]
+      let length = RegionalSkinnedCast.cycleDistance(resident.name.lowercased()) ?? resident.walkCycleDistance
+      ingest("market.\(actor.index)", p.position, p.heading, length, p.cycle, p.pace)
     }
     for actor in regionalLife.local {
       let p = actor.pose
-      let distance: Float = actor.index == 0 && photoCastEnabled ? 1.22 * 0.86 : RegionalResident.roster[actor.index].walkCycleDistance
+      let resident = RegionalResident.roster[actor.index]
+      let fallback: Float = actor.index == 0 && photoCastEnabled ? 1.22 * 0.86 : resident.walkCycleDistance
+      let distance = RegionalSkinnedCast.cycleDistance(resident.name.lowercased()) ?? fallback
       let seedCycle = p.cycle * RegionalResident.roster[actor.index].walkCycleDistance / distance
       ingest("resident.\(actor.index)", p.position, p.heading, distance, seedCycle, p.pace)
     }
     for walker in walkers {
-      ingest("street." + walker.name, walker.position, walker.heading, walker.adult.walkingStrideLength, walker.cycle, walker.pace)
+      let length = RegionalSkinnedCast.cycleDistance(walker.name) ?? walker.adult.walkingStrideLength
+      ingest("street." + walker.name, walker.position, walker.heading, length, walker.cycle, walker.pace)
     }
     regionalMotionActors = regionalMotionActors.filter { active.contains($0.key) }
   }
@@ -781,7 +790,7 @@ struct QuarterSession {
     rightPlant = nil
     lastWalkVelocity = .zero
     regionalGaitResponse = DampedResponse3()
-    if regionalMovement { stride = 0; gaitBlend = 0 }
+    if regionalMovement { stride = 0; gaitBlend = 0; regionalTurnWeight = 0 }
     aligningToTap = false
     dispensing = false
     teaReach = 0
@@ -1768,7 +1777,7 @@ struct QuarterSession {
       scene.driving = false
       scene.speed = 0
       lastWalkVelocity = .zero
-      if regionalMovement { regionalGaitResponse = DampedResponse3(); stride = 0; gaitBlend = 0 }
+      if regionalMovement { regionalGaitResponse = DampedResponse3(); stride = 0; gaitBlend = 0; regionalTurnWeight = 0 }
       facing = scene.car.heading
       yaw = facing
       input.clear()
@@ -1788,7 +1797,7 @@ struct QuarterSession {
       scene.driving = true
       scene.speed = 0
       lastWalkVelocity = .zero
-      if regionalMovement { regionalGaitResponse = DampedResponse3(); stride = 0; gaitBlend = 0 }
+      if regionalMovement { regionalGaitResponse = DampedResponse3(); stride = 0; gaitBlend = 0; regionalTurnWeight = 0 }
       crouch = 0
       upperBody = QuarterUpperBody()
       greetingLook = nil
@@ -2239,7 +2248,9 @@ struct QuarterSession {
     let uprightCycleDistance = gaitBlend <= 1
       ? sizes.x + (sizes.y-sizes.x)*gaitBlend
       : sizes.y + (sizes.z-sizes.y)*(gaitBlend-1)
-    let strideLength: Float = crouch > 0.1 ? (photoCastEnabled ? 1.10*0.86 : 1.10) : uprightCycleDistance
+    let fallbackDistance: Float = crouch > 0.1 ? (photoCastEnabled ? 1.10*0.86 : 1.10) : uprightCycleDistance
+    let strideLength = (regionalMovement ? RegionalSkinnedCast.cycleDistance("kavya",gait:gaitBlend,crouch:crouch) : nil)
+      ?? fallbackDistance
     if !regionalMovement {
       gait = (gait + travelDistance * 2 * .pi / strideLength).remainder(dividingBy: 2 * .pi)
     }
@@ -2256,6 +2267,8 @@ struct QuarterSession {
     }
     if regionalMovement {
       let turn = atan2(sin(facing - previousFacing), cos(facing - previousFacing))
+      let targetTurn = min(1,abs(turn)/max(0.001,dt)/5) * max(0,1-velocity/1.25)
+      regionalTurnWeight += (targetTurn-regionalTurnWeight)*min(1,dt*14)
       let step = RegionalLocomotion.phaseAdvance(distance: travelDistance, turnRadians: turn,
         cycleDistance: strideLength, weight: stride, seconds: dt)
       gait = (gait + step * 2 * .pi).remainder(dividingBy: 2 * .pi)

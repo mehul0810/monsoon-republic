@@ -1,0 +1,322 @@
+import AegisAssets
+import AegisCore
+import Foundation
+import simd
+
+/// One immutable retargeted animation set shared by every actor using a fitted
+/// rig. Source mocap is cooked offline; simulation owns travel and timing.
+/// AEGIS owns interpolation, full semantic retarget and two-bone fitting.
+struct RegionalSkeletalMotion: Sendable {
+  struct Input {
+    var cycle: Float = 0
+    var weight: Float = 0
+    var gait: Float = 0
+    var idlePhase: Float = 0
+    var turn: Float = 0
+    var crouch: Float = 0
+    var jump: Float = 0
+    var squat: Float = 0
+    var seat: Float = 0
+    var gesture: Float = 0
+    var model: simd_float4x4? = nil
+    // Preserve the existing critically-damped camera/anticipation response
+    // on the actual bones rather than old mesh-specific vertex overlays.
+    var bodyAngles: SIMD4<Float> = .zero
+    var headAngles: SIMD3<Float> = .zero
+    var neckRoll: Float = 0
+    var ribYaw: Float = 0
+  }
+
+  struct Library: Sendable {
+    private struct File: Decodable {
+      struct Joint: Decodable {
+        let id: UInt32
+        let parent: Int?
+        let rest: [Float]
+      }
+      struct Clip: Decodable {
+        struct Track: Decodable {
+          struct Key: Decodable { let time: Double; let local: [Float] }
+          let joint: Int
+          let keys: [Key]
+        }
+        let name: String
+        let duration: Double
+        let metresPerCycle: Float
+        let tracks: [Track]
+      }
+      let version: Int
+      let joints: [Joint]
+      let clips: [Clip]
+    }
+    let skeleton: Skeleton
+    let clips: [String: SkeletalClip]
+    let distances: [String: Float]
+
+    init(data: Data) throws {
+      let file = try JSONDecoder().decode(File.self, from: data)
+      guard file.version == 1, file.joints.count == 22,
+            file.joints.enumerated().allSatisfy({$0.element.id == UInt32($0.offset)}),
+            (2...24).contains(file.clips.count) else { throw RegionalSkinnedCast.Failure.invalidMotion }
+      func transform(_ values: [Float]) throws -> Skeleton.Transform {
+        guard values.count == 10,
+              let t = Skeleton.Transform(translation: [values[0],values[1],values[2]],
+                                         rotationXYZW: [values[3],values[4],values[5],values[6]],
+                                         scale: [values[7],values[8],values[9]]) else {
+          throw RegionalSkinnedCast.Failure.invalidMotion
+        }
+        return t
+      }
+      let joints = try file.joints.map { Skeleton.Joint(id:$0.id, parentIndex:$0.parent,
+                                                       restLocal:try transform($0.rest)) }
+      guard let source = Skeleton(id: 90001, joints: joints, maximumJoints: 22) else {
+        throw RegionalSkinnedCast.Failure.invalidMotion
+      }
+      let validNames = Set(["idle","walk","run","sprint","turn","crouch","crouchIdle","crouchWalk",
+                            "jump","squat","seat","gesture","greet","rise","stop"])
+      var bank: [String: SkeletalClip] = [:]
+      var travel: [String: Float] = [:]
+      for record in file.clips {
+        guard validNames.contains(record.name), bank[record.name] == nil,
+              (0.1...12).contains(record.duration), (0...8).contains(record.metresPerCycle),
+              (1...22).contains(record.tracks.count) else { throw RegionalSkinnedCast.Failure.invalidMotion }
+        let tracks = try record.tracks.map { track throws -> SkeletalClip.Track in
+          guard (1...181).contains(track.keys.count) else { throw RegionalSkinnedCast.Failure.invalidMotion }
+          return SkeletalClip.Track(jointIndex:track.joint, keyframes:try track.keys.map {
+            SkeletalClip.Keyframe(timeSeconds:$0.time, transform:try transform($0.local))
+          })
+        }
+        guard let clip = SkeletalClip(skeleton:source, durationSeconds:record.duration,
+                                      tracks:tracks, maximumKeyframes:4096) else {
+          throw RegionalSkinnedCast.Failure.invalidMotion
+        }
+        bank[record.name] = clip
+        travel[record.name] = record.metresPerCycle
+      }
+      guard bank["idle"] != nil, bank["walk"] != nil, bank["run"] != nil,
+            let distance = travel["walk"], (0.5...2.5).contains(distance) else {
+        throw RegionalSkinnedCast.Failure.invalidMotion
+      }
+      skeleton = source; clips = bank; distances = travel
+    }
+  }
+
+  let skeleton: Skeleton
+  let clips: [String: SkeletalClip]
+  let distances: [String: Float]
+  /// Two sole sample points for each side, measured from the actual boot mesh
+  /// in bind space. Do not assume every character's ankle clearance is equal.
+  private let soles: [[SIMD3<Float>]]
+  private let footIndices = [16,20]
+  private let toeIndices = [17,21]
+
+  init(rig: Skeleton, parts: [SkinnedMeshPack.Asset], library: Library) throws {
+    self.skeleton = rig
+    let mapping = rig.joints.map { SkeletalClip.RetargetJoint(sourceID:$0.id, targetID:$0.id) }
+    var bank: [String: SkeletalClip] = [:]
+    for (name, source) in library.clips {
+      guard let clip = source.retargeted(to:rig, mapping:mapping,
+        maximumJoints:22, maximumSourceKeyframes:4096, maximumOutputKeyframes:8192) else {
+        throw RegionalSkinnedCast.Failure.invalidMotion
+      }
+      bank[name] = clip
+    }
+    self.clips = bank
+    // Retargeting preserves target limb lengths. Scale measured ground
+    // travel by the ratio of real joint-chain lengths rather than changing
+    // playback rate arbitrarily for every height and body type.
+    func legLength(_ rig: Skeleton) -> Float {
+      simd_length(rig.joints[15].restLocal.translation) + simd_length(rig.joints[16].restLocal.translation)
+    }
+    let scale = min(1.3,max(0.75,legLength(rig) / max(0.01,legLength(library.skeleton))))
+    self.distances = library.distances.mapValues { $0 * scale }
+    guard let rest = rig.globalMatrices(for:rig.restPose) else {
+      throw RegionalSkinnedCast.Failure.invalidMotion
+    }
+    var shoePoints = [[SIMD3<Float>]](repeating:[], count:2)
+    for part in parts {
+      let mesh = part.binding.mesh
+      for sub in mesh.submeshes where sub.material.rawValue == 5 {
+        for index in Set(mesh.indices[sub.indexRange]) {
+          let p = mesh.vertices[Int(index)].position
+          shoePoints[p.x >= 0 ? 0 : 1].append(p)
+        }
+      }
+    }
+    self.soles = (0..<2).map { side in
+      let ankle = rest[side == 0 ? 16 : 20].columns.3
+      let foot = SIMD3<Float>(ankle.x,ankle.y,ankle.z)
+      let points = shoePoints[side]
+      let minY = points.map(\.y).min() ?? 0.012
+      let bottom = points.filter { $0.y <= minY + 0.022 }
+      let back = bottom.min(by: {$0.z < $1.z}) ?? SIMD3(foot.x,minY,foot.z-0.055)
+      let front = bottom.max(by: {$0.z < $1.z}) ?? SIMD3(foot.x,minY,foot.z+0.13)
+      return [back-foot,front-foot]
+    }
+  }
+
+  func cycleDistance(gait: Float = 0, crouch: Float = 0) -> Float {
+    let walk = max(0.5,distances["walk"] ?? 1.25)
+    let run = max(0.7,distances["run"] ?? 1.65)
+    let sprint = max(0.8,distances["sprint"] ?? run)
+    let speed = min(2,max(0,gait))
+    let upright = speed <= 1 ? walk+(run-walk)*speed : run+(sprint-run)*(speed-1)
+    let low = max(0.5,distances["crouchWalk"] ?? (walk*0.72))
+    return upright+(low-upright)*min(1,max(0,crouch))
+  }
+
+  func pose(input: Input) -> Skeleton.Pose? {
+    let values = [input.cycle,input.weight,input.gait,input.idlePhase,input.turn,
+                  input.crouch,input.jump,input.squat,input.seat,input.gesture]
+    guard values.allSatisfy(\.isFinite) else { return nil }
+    func clamp(_ value:Float) -> Float { min(1, max(0,value)) }
+    func cycle(_ value:Float) -> Double { Double(value - floor(value)) }
+    func sample(_ name:String, _ phase:Float, loop:Bool = true) -> Skeleton.Pose? {
+      guard let clip = clips[name] else { return nil }
+      return clip.sample(at:(loop ? cycle(phase) : Double(clamp(phase))) * clip.durationSeconds,
+                         wrap:loop ? .loop : .clamp)
+    }
+    func blend(_ a:Skeleton.Pose, _ b:Skeleton.Pose?, _ weight:Float) -> Skeleton.Pose {
+      guard let b else { return a }
+      return skeleton.blendedPose(from:a,to:b,weight:clamp(weight)) ?? a
+    }
+    guard let idle = sample("idle",input.idlePhase), let walk = sample("walk",input.cycle),
+          let run = sample("run",input.cycle) else { return nil }
+    let gait = min(2,max(0,input.gait))
+    let travel = gait <= 1 ? blend(walk,run,gait)
+      : blend(run,sample("sprint",input.cycle) ?? run,gait - 1)
+    var result = blend(idle,travel,input.weight)
+    if input.turn > 0 { result = blend(result,sample("turn",input.cycle),input.turn) }
+    if input.crouch > 0 {
+      let still = sample("crouchIdle",input.idlePhase) ?? sample("crouch",0,loop:false)
+      let low = still.map { blend($0,sample("crouchWalk",input.cycle) ?? sample("crouch",input.cycle),input.weight) }
+      result = blend(result,low,input.crouch)
+    }
+    if input.squat > 0 {
+      let low = sample("squat",1,loop:false) ?? sample("crouchIdle",input.idlePhase)
+      result = blend(result,low,input.squat)
+      if clips["squat"] == nil { result = deepSquat(result, amount:clamp(input.squat)*0.14) }
+    }
+    if input.seat > 0 { result = blend(result,sample("seat",1,loop:false),input.seat) }
+    if input.jump > 0 {
+      let phase = clamp(input.jump)
+      let envelope = min(1,min(phase/0.12,(1-phase)/0.12))
+      result = blend(result,sample("jump",phase,loop:false),envelope)
+    } else if input.jump < 0 {
+      result = blend(result,sample("crouchIdle",0),(-input.jump)*0.45)
+    }
+    if input.gesture > 0, let gesture = sample("gesture",0.5,loop:false) ?? sample("greet",0.5,loop:false) {
+      result = skeleton.blendedPose(from:result,to:gesture,subtreeRoot:10,weight:clamp(input.gesture)) ?? result
+    }
+    // Fit terrain only during grounded movement. The root/controller owns
+    // airborne and seated placement; IK must not fight those actions.
+    result = applyLook(result,input:input)
+    if input.model != nil && input.jump < 0.02 && input.seat < 0.02 {
+      result = groundFitted(result,input:input)
+    }
+    return result
+  }
+
+  private func applyLook(_ pose:Skeleton.Pose,input:Input) -> Skeleton.Pose {
+    let b=input.bodyAngles, h=input.headAngles
+    guard [b.x,b.y,b.z,b.w,h.x,h.y,h.z,input.neckRoll,input.ribYaw].allSatisfy(\.isFinite),
+          simd_length_squared(b)+simd_length_squared(h)+abs(input.neckRoll)+abs(input.ribYaw)>0.000001 else {
+      return pose
+    }
+    var locals=pose.locals
+    func rotation(_ yaw:Float,_ pitch:Float,_ roll:Float) -> simd_quatf {
+      simd_quatf(angle:max(-0.9,min(0.9,yaw)),axis:[0,1,0]) *
+      simd_quatf(angle:max(-0.35,min(0.35,pitch)),axis:[1,0,0]) *
+      simd_quatf(angle:max(-0.18,min(0.18,-roll)),axis:[0,0,1])
+    }
+    func add(_ index:Int,_ extra:simd_quatf) {
+      let old=locals[index]
+      if let t=Skeleton.Transform(translation:old.translation,
+          rotationXYZW:simd_normalize(extra*simd_quatf(vector:old.rotationXYZW)).vector,scale:old.scale) {
+        locals[index]=t
+      }
+    }
+    add(2,rotation(0,b.y,b.x))
+    add(3,rotation(input.ribYaw,0,0))
+    add(4,rotation(0.55*b.z,0.45*b.w,input.neckRoll))
+    add(5,rotation(h.x,h.y,h.z))
+    return skeleton.pose(localTransforms:locals) ?? pose
+  }
+
+  /// Supplemental deep stance: lower the pelvis while preserving the ankle
+  /// positions of the low posture through AEGIS's two-bone fit.
+  private func deepSquat(_ pose:Skeleton.Pose, amount:Float) -> Skeleton.Pose {
+    guard let before = skeleton.globalMatrices(for:pose) else { return pose }
+    var locals = pose.locals
+    let root = locals[0]
+    guard let lowered = Skeleton.Transform(translation:root.translation-SIMD3(0,amount,0),
+                                          rotationXYZW:root.rotationXYZW,scale:root.scale) else { return pose }
+    locals[0] = lowered
+    var value = skeleton.pose(localTransforms:locals) ?? pose
+    for tip in footIndices {
+      let p = before[tip].columns.3
+      value = skeleton.fitting(value,tip:tip,to:[p.x,p.y,p.z],bendDirection:[0,0,1],
+                                tipOrientation:simd_quatf(before[tip]).vector) ?? value
+    }
+    return value
+  }
+
+  func palette(input: Input) -> [simd_float4x4]? {
+    guard let pose = pose(input:input) else { return nil }
+    return skeleton.skinningMatrices(for:pose)
+  }
+
+  private func groundFitted(_ source: Skeleton.Pose, input: Input) -> Skeleton.Pose {
+    var pose = source
+    // The current fitted shoe is predicted in actor space. Hold a stance
+    // against the actual local floor, not a single y=0 flat plane.
+    func footGap(_ leg:Int, _ matrices:[simd_float4x4]) -> Float {
+      let ankle = matrices[footIndices[leg]]
+      let toe = matrices[toeIndices[leg]]
+      let restToeMatrix = skeleton.inverseBindMatrices[toeIndices[leg]]
+      let restFoot = skeleton.inverseBindMatrices[footIndices[leg]].inverse.columns.3
+      let rest = SIMD3<Float>(restFoot.x,restFoot.y,restFoot.z)
+      var gaps:[Float] = []
+      for (index, point) in soles[leg].enumerated() {
+        // Toe phalanx has its own roll through the captured strike.
+        let local = index == 0 ? ankle * SIMD4(point,1)
+          : toe * restToeMatrix * SIMD4(rest+point,1)
+        let world = input.model.map { $0 * local } ?? local
+        let nominal = input.model?.columns.3.y ?? 0
+        let height = input.model == nil ? 0 : QuarterSession.floor(at:[world.x,world.z])
+        let floorHeight = abs(height-nominal) < 0.32 ? height : nominal
+        gaps.append(world.y-floorHeight)
+      }
+      return gaps.min() ?? 0
+    }
+    guard let first = skeleton.globalMatrices(for:pose) else { return source }
+    let gaps = (0..<2).map { footGap($0,first) }
+    // Flight in run/sprint and leg recovery must remain airborne; correct only
+    // contact or penetration. At idle/slow walk at least one foot supports.
+    let minimum = gaps.min() ?? 0
+    let slow = input.gait < 0.55 || input.weight < 0.55
+    if slow && minimum > 0.015 && minimum < 0.18 {
+      var locals = pose.locals
+      let root = locals[0]
+      if let lower = Skeleton.Transform(translation:root.translation-SIMD3(0,minimum,0),
+                                        rotationXYZW:root.rotationXYZW,scale:root.scale) {
+        locals[0] = lower
+        pose = skeleton.pose(localTransforms:locals) ?? pose
+      }
+    }
+    for leg in 0..<2 {
+      guard let matrices = skeleton.globalMatrices(for:pose) else { continue }
+      let gap = footGap(leg,matrices)
+      // Do not pull a naturally swinging foot toward a distant floor.
+      guard gap < 0.045, abs(gap) <= 0.24 else { continue }
+      let tip = footIndices[leg]
+      let p = matrices[tip].columns.3
+      let amount = max(-0.18,min(0.18,-gap))
+      guard abs(amount) > 0.002 else { continue }
+      let orientation = simd_quatf(matrices[tip]).vector
+      if let fitted = skeleton.fitting(pose,tip:tip,to:[p.x,p.y+amount,p.z],
+        bendDirection:[0,0,1],tipOrientation:orientation) { pose = fitted }
+    }
+    return pose
+  }
+}

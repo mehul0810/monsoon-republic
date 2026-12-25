@@ -245,7 +245,10 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
             +palette[influence.joints.z]*influence.weights.z
             +palette[influence.joints.w]*influence.weights.w;
         p=(matrix*float4(p,1.)).xyz;
-        n=normalize((matrix*float4(n,0.)).xyz);
+        float3 skinnedNormal=(matrix*float4(n,0.)).xyz;
+        // Linear blends can cancel an interpolated direction at a joint.
+        // Retain a finite geometric normal rather than shading NaNs.
+        if(dot(skinnedNormal,skinnedNormal)>1.e-10) n=normalize(skinnedNormal);
     } else if(u.interaction.w>0) {
         int count=int(u.phase.z);
         float3x2 pose=poseSample(poses,id,count,0,u.phase.x);
@@ -455,7 +458,7 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
         float relief=.0018*exp(-dot(cheek,cheek))+.0012*exp(-dot(lip,lip));
         p.z+=relief*smoothstep(-.01,.016,a.p.z)*(1.-smoothstep(1.524,1.534,a.p.y));
     }
-    if((u.phase.z>0. && u.interaction.w==0. || u.phonePose.y>.5) && joints.neckPivot.w>0.) {
+    if(u.skeletal.x<1.5 && (u.phase.z>0. && u.interaction.w==0. || u.phonePose.y>.5) && joints.neckPivot.w>0.) {
         float2 weights = float2(0.);
         if(u.phonePose.y<.5) weights = float2(legWeights[id*8+6],legWeights[id*8+7])/255.;
         upperBody(p,n,weights,joints.bodyMotion,joints.waistAndTurn,joints.neckPivot.xyz,joints.headPivot.xyz,joints.headAngles,
@@ -2272,6 +2275,12 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         // supplies the neighbourhood and the footprint fades the gain at distance.
         float3 pigment;
         float4 grain=0.;
+        // The new regional garments store normalized cylindrical UVs. Repeat
+        // a physically scaled neutral fabric/shoe surface rather than
+        // stretching the tile over the actor. The older wardrobe/skin
+        // atlases keep their authored UV semantics.
+        bool regionalCloth=kind==45 && u.skeletal.x>1.5;
+        float2 mapUV=regionalCloth ? i.uv*float2(12.,16.) : i.uv;
         if(skinMaterial) {
             float3 fine = albedo.sample(materialSampler,i.uv).rgb;
             float3 broad = albedo.sample(materialSampler,i.uv,bias(2.)).rgb;
@@ -2303,10 +2312,11 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 pigment=max(pigment,0.);
             }
         } else {
-            pigment=albedo.sample(tile,i.uv).rgb;
+            pigment=regionalCloth ? albedo.sample(materialSampler,mapUV).rgb : albedo.sample(tile,i.uv).rgb;
         }
         base*=pigment;
-        float packedRoughness=castRoughness.sample(tile,i.uv).g;
+        float packedRoughness=regionalCloth ? castRoughness.sample(materialSampler,mapUV).g
+                                             : castRoughness.sample(tile,i.uv).g;
         rough=clamp(packedRoughness,.32,.9);
         if(kind==40) {
             // Bundled body/head maps carry true roughness, not the wardrobe
@@ -2335,7 +2345,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             }
         }
         float3 dx=dfdx(i.world), dy=dfdy(i.world);
-        float2 ux=dfdx(i.uv), uy=dfdy(i.uv);
+        float2 ux=dfdx(mapUV), uy=dfdy(mapUV);
         float det=ux.x*uy.y-ux.y*uy.x;
         if(abs(det)>1.e-10) {
             float3 projected=(dx*uy.y-dy*ux.y)*sign(det);
@@ -2346,7 +2356,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 float3 b=cross(n,t);
                 float3 bitangent=(dy*ux.x-dx*uy.x)*sign(det);
                 if(dot(b,bitangent)<0.) b=-b;
-                float3 detail=castNormal.sample(tile,i.uv).xyz*2.-1.;
+                float3 detail=(regionalCloth ? castNormal.sample(materialSampler,mapUV).xyz
+                                             : castNormal.sample(tile,i.uv).xyz)*2.-1.;
                 if((u.refinement.y==9. || u.refinement.y==10.)) {
                     float2 texel=float2(1./1024.,0);
                     float2 slope=float2(castRoughness.sample(tile,i.uv+texel).r-castRoughness.sample(tile,i.uv-texel).r,

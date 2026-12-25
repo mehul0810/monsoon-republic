@@ -82,13 +82,17 @@ For offscreen room and fixture inspection images, run
 
 ## Varsha Quarter on Mac
 
-The regional route now defaults to the bundled photo-cast Kavya and Idris,
-original mapped materials, refined street and canopy geometry, and the
-native-first AEGIS adaptive rendering session. On supported hardware the
+The regional route defaults to the fitted twelve-character skeletal cast
+when its optional runtime packs are installed. Each character has its own
+fitted body, clothing shells, shoes and a common 22-joint semantic rig.
+The game retains the original mapped materials, refined street and canopy
+geometry, and the native-first AEGIS adaptive rendering session. On supported hardware the
 session can choose spatial MetalFX while retaining full output size; it
 continues to use native rendering when reconstruction is unsupported or
-unnecessary. Other actors still use the previously authored cast.
-For diagnostic comparisons, `MONSOON_PHOTO_CAST=0` restores the legacy
+unnecessary. A source-only checkout without the optional manifest uses the
+previously shipped cast; incomplete or invalid installed packs are rejected.
+For diagnostic comparisons, `MR_REGIONAL_SKELETAL=0` restores the prior
+photo/vertex cast, `MONSOON_PHOTO_CAST=0` restores the legacy
 regional cast, `MR_REGIONAL_VISUALS=0` restores the reference daylight grade,
 `MR_ADAPTIVE_RENDERING=0` disables adaptive play, and `MR_REGION_CULLING=0`
 disables the ordinary route's conservative world culling. Offscreen adaptive
@@ -102,11 +106,14 @@ gait transitions and individual NPC pose clocks, and the existing
 advance a bounded gait phase; a stopped actor no longer advances its walking
 clock, while its individual idle motion continues. Walk/run/sprint speeds are
 1.25/2.75/4.20 m/s, with a slower 0.85 m/s crouch in the regional game.
-The optional private skeletal rig and a complete authored motion library are
-still separate work: the standard bundled character assets are vertex clips,
-not a universal joint rig, so this pass does not claim full-body skeletal
-motion matching or NPC foot IK. Optional market performer contacts and the
-existing bungalow motion paths are preserved.
+The fitted regional cast retargets captured walk and run/jog motions through
+AEGIS SkeletalClip, blends joint-local transitions and fits the ground-facing
+ankles with AEGIS two-bone IK. The supplemental turn, crouch, jump, seat and
+gesture clips are authored or derived, not claimed as captured motion. Fitted
+clothing has independent shells, seams, shoe geometry and shared textile/leather
+PBR maps. Vehicle, handset and precise tea-hand contacts retain their calibrated
+reference lane until independently retargeted; the bungalow is unchanged.
+See [cast asset provenance and limitations](Art/Characters/regional-skinned-cast/README.md).
 
 
 Play as Kavya in the 500 × 500 metre Varsha district. From spawn, walk toward Varsha Tea
@@ -158,7 +165,9 @@ The first redesigned neighbourhood includes 41 new residential and trade
 buildings and two existing walk-in shops. New facades have sealed interiors.
 The rest of the coastal area still uses the earlier regional scenery.
 
-Kavya uses baked V14 vertex poses for standing, walking, running, sprinting, crouching, squatting, jumping, landing, sitting, reaching for the door handle and working the tea tap.
+The previous V14 reference route uses baked vertex poses. The fitted regional
+cast replaces ordinary locomotion with retargeted skeletal motion while retaining
+the calibrated reference lane for door handles, vehicle and tea-tap contacts.
 When you change direction on foot, her head turns toward the new path ahead of
 her shoulders. You can also look sideways, up or down with the mouse. On a
 sustained side glance, the neck tilts slightly and the upper body follows.
@@ -168,7 +177,9 @@ from the seated pose while her elbows stay bent and her fingers curl around
 the sides of the wheel. While parked or driving, A and D turn the cabin wheel
 and both arms together. The elbows bend as each hand rises or falls, and
 releasing the control unwinds the wheel.
-A separate original canvas overshirt, twill trousers and shoes follow the same baked motion. Dev gets up from his stool to meet an arriving visitor, yields in the doorway and returns to his seat. Mei makes deliveries on the east pavement and usually has time for only a quick reply. Amara takes longer breaks by the tea frontage. Across the road, Ritu walks from her waiting spot to City Tickets to check the queue. Their pauses follow the district clock. Passing normally leaves them to their errands. If someone asks for room, back off a few steps and let them continue. Kavya’s tea-and-driving route stays under your control. The car has an articulated right-hand
+The fitted regional wardrobe follows the same skeletal palette as its body.
+The earlier canvas overshirt, twill trousers and shoes remain on the calibrated
+reference lane. Dev gets up from his stool to meet an arriving visitor, yields in the doorway and returns to his seat. Mei makes deliveries on the east pavement and usually has time for only a quick reply. Amara takes longer breaks by the tea frontage. Across the road, Ritu walks from her waiting spot to City Tickets to check the queue. Their pauses follow the district clock. Passing normally leaves them to their errands. If someone asks for room, back off a few steps and let them continue. Kavya’s tea-and-driving route stays under your control. The car has an articulated right-hand
 door, curved shell, laminated glazing, wrapped lamps, steered front wheels and a fitted driver seat. On entry Kavya walks to the driver’s door, grips the handle as the door cracks open, releases it and takes her seat. Mouse look stays available throughout.
 The unbranded body, rims and fictional VQ 204 plates are authored locally with
 `python3 Scripts/build-quarter-car.py`. Varsha Tea has two divided display cabinets and

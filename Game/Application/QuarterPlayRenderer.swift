@@ -358,6 +358,22 @@ final class QuarterPlayRenderer {
     let count: Int
   }
   private let regionalPeople: [WalkingMesh]
+  /// Each skin stream is local to its validated part's index buffer.
+  /// The shared actor palette is sampled once for that actor's world pose,
+  /// then reused by every part and render pass.
+  private struct RegionalRigPart {
+    let draws: [PlayDraw]
+    let influences: any MTLBuffer
+  }
+  private struct RegionalRigActor {
+    let parts: [RegionalRigPart]
+    let motion: RegionalSkeletalMotion
+    let jointCount: Int
+    let seatOffset: V3?
+  }
+  private var regionalRigDraws: [String:RegionalRigActor] = [:]
+  private(set) var sampledRegionalActorCount = 0
+  private(set) var rejectedRegionalActorCount = 0
   private(set) var encodedEye: V3?
   private(set) var sampledSoles = false
   private var performerPack: VertexAnimationPack?
@@ -969,6 +985,130 @@ final class QuarterPlayRenderer {
           texture: photoMaps[sub.material.rawValue]?.0 ?? tex,
           detailNormal: photoMaps[sub.material.rawValue]?.1,detailRoughness:photoMaps[sub.material.rawValue]?.2)
       }
+    }
+    let calibration = ProcessInfo.processInfo.environment
+    // Deliberate legacy calibration requests must keep their old topology,
+    // including private packs and explicit photo/phone/performer probes.
+    let legacyCalibration = calibration["MONSOON_PHOTO_CAST_QA"] == "1"
+      || calibration["MONSOON_PHONE_QA"] == "1" || calibration["MR_PERFORMER_STUDY"] == "1"
+      || calibration["MONSOON_PHOTO_CAST"] != nil || DistrictDecoration.localKavyaPack != nil
+    // A clean checkout without the optional cooked private assets still runs
+    // the previously shipped cast. If a manifest is present but invalid, load
+    // throws rather than silently accepting a broken or partially copied pack.
+    if layout.footprint == RegionalAtlas.bounds && RegionalSkinnedCast.enabled && !legacyCalibration,
+       let cast = try RegionalSkinnedCast.load() {
+      // New rig UVs use the shipped surface maps, not the optional private
+      // wardrobe's different-resolution atlas. Share maps across actors.
+      typealias MapSet = (any MTLTexture, any MTLTexture, any MTLTexture)
+      func maps(_ prefix: String) throws -> MapSet {
+        try (texture(512,512,DistrictDecoration.bundledQuarterRaster(prefix+"base",size:512),true),
+             texture(512,512,DistrictDecoration.bundledQuarterRaster(prefix+"normal",size:512),false),
+             texture(512,512,DistrictDecoration.bundledQuarterRaster(prefix+"roughness",size:512),false))
+      }
+      var skins = [String:SurfaceMaps]()
+      let fabric = try maps("regional-wardrobe-fabric-")
+      let shoe = try maps("regional-wardrobe-shoe-")
+      guard MemoryLayout<KavyaSkeletalPlayer.Influence>.stride == 32 else { throw QuarterDrawError.invalidPose }
+      // Fit the captured seated pelvis to the actual stool, using the low
+      // posterior trouser vertices rather than an arbitrary root translation.
+      // Unsupported geometry stays on the existing validated seated lane.
+      func calibratedTeaSeat(_ actor: RegionalSkinnedCast.Actor) -> V3? {
+        let rig = actor.motion.skeleton
+        guard actor.motion.clips["seat"] != nil,
+              let rest = rig.globalMatrices(for:rig.restPose),
+              let pose = actor.motion.pose(input:.init(seat:1)),
+              let seated = rig.globalMatrices(for:pose),
+              let palette = rig.skinningMatrices(for:pose), rest.count == 22, seated.count == 22
+        else { return nil }
+        let bind = rest[1].columns.3, hip = seated[1].columns.3
+        var contact = [V3]()
+        for part in actor.parts {
+          let binding = part.binding, mesh = binding.mesh
+          for sub in mesh.submeshes where sub.material.rawValue == 4 {
+            for index in Set(mesh.indices[sub.indexRange]) {
+              let i = Int(index), p = mesh.vertices[i].position
+              guard abs(p.x-bind.x) < 0.23, p.y >= bind.y-0.22,
+                    p.y <= bind.y+0.10, p.z <= bind.z+0.02 else { continue }
+              let influence = binding.influences[i]
+              var q = V4.zero
+              for lane in 0..<4 {
+                let joint = Int(influence.jointIndices[lane])
+                guard palette.indices.contains(joint) else { return nil }
+                q += palette[joint] * V4(p,1) * influence.weights[lane]
+              }
+              if q.x.isFinite && q.y.isFinite && q.z.isFinite,
+                 abs(q.x-hip.x) < 0.25, q.y < hip.y+0.03, q.z <= hip.z+0.04 {
+                contact.append([q.x,q.y,q.z])
+              }
+            }
+          }
+        }
+        guard contact.count >= 8, let low = contact.map(\.y).min() else { return nil }
+        let base = contact.filter { $0.y <= low+0.025 }
+        guard !base.isEmpty else { return nil }
+        let center = base.reduce(Float.zero) { $0+$1.z } / Float(base.count)
+        // Standing Dev faces the aisle (local +Z toward -X), and the stool
+        // center is 43.75 cm behind his floor-space controller anchor.
+        let offset = V3(0,TeaResident.seatHeight+0.008-low,-0.4375-center)
+        guard abs(offset.y) <= 0.22, (-0.65...0.10).contains(offset.z) else { return nil }
+        return offset
+      }
+      var rigVertexCount = 0
+      // Sorting is for repeatable admission and diagnostics, not draw order.
+      for name in cast.actors.keys.sorted() {
+        guard let actor = cast.actors[name], let first = actor.parts.first else {
+          throw QuarterDrawError.invalidPose
+        }
+        let joints = first.binding.skeleton.joints.count
+        // Metal setVertexBytes has a bounded inline allocation. This lane
+        // deliberately admits the canonical ordered 22-joint cast only.
+        guard joints == 22 else { throw QuarterDrawError.invalidPose }
+        if skins[actor.skin] == nil {
+          skins[actor.skin] = try [0: maps(actor.skin+"-body-"), 1: maps(actor.skin+"-head-")]
+        }
+        guard let skinMaps = skins[actor.skin] else { throw QuarterDrawError.resource }
+        let parts = try actor.parts.map { part -> RegionalRigPart in
+          let binding = part.binding, mesh = binding.mesh
+          guard binding.skeleton.joints.count == joints, binding.influences.count == mesh.vertices.count
+          else { throw QuarterDrawError.invalidPose }
+          let influences = binding.influences.map {
+            KavyaSkeletalPlayer.Influence(joints: $0.jointIndices, weights: $0.weights)
+          }
+          guard let influenceBuffer = dev.makeBuffer(bytes: influences,
+                  length: influences.count * MemoryLayout<KavyaSkeletalPlayer.Influence>.stride),
+                let indexBuffer = dev.makeBuffer(bytes: mesh.indices,
+                  length: mesh.indices.count * MemoryLayout<UInt16>.stride)
+          else { throw QuarterDrawError.allocation }
+          let vertices = try vertexBuffer(mesh.vertices)
+          let materials = Dictionary(uniqueKeysWithValues: mesh.materials.map { ($0.handle,$0) })
+          rigVertexCount += mesh.vertices.count
+          let surfaces = try mesh.submeshes.map { sub -> PlayDraw in
+            guard let m = materials[sub.material] else { throw QuarterDrawError.invalidPose }
+            let slot = sub.material.rawValue
+            let finish: Float
+            let materialMaps: MapSet?
+            switch slot {
+            case 0,1: finish = 40; materialMaps = skinMaps[slot]
+            case 2: finish = 38; materialMaps = nil
+            case 3,4,9: finish = 45; materialMaps = fabric
+            case 5: finish = 45; materialMaps = shoe
+            default: finish = 0; materialMaps = nil
+            }
+            let native = try m.baseColor.map { try texture($0.width,$0.height,$0.rgba,true) }
+            return PlayDraw(vertices:vertices,indices:indexBuffer,
+              offset:sub.indexRange.lowerBound * MemoryLayout<UInt16>.stride,
+              count:sub.indexRange.count,color:m.linearColor,
+              surface:[m.metallicRoughness?.roughness ?? 0.78,
+                       m.metallicRoughness?.metallic ?? 0,finish,1],
+              texture:materialMaps?.0 ?? native,detailNormal:materialMaps?.1,detailRoughness:materialMaps?.2)
+          }
+          return RegionalRigPart(draws:surfaces,influences:influenceBuffer)
+        }
+        let seatFit = name == "dev" ? calibratedTeaSeat(actor) : nil
+        if name == "dev" { print("Regional tea seat contact · \(String(describing:seatFit))") }
+        regionalRigDraws[name] = RegionalRigActor(parts:parts,motion:actor.motion,jointCount:joints,seatOffset:seatFit)
+      }
+      print("Regional skeletal cast ready · \(regionalRigDraws.count) actors · \(rigVertexCount) vertices")
     }
     let preview = homePlayer == nil && PhotoCastPreview.isEnabled(in: layout)
     // The survey and the playable route share the same default cast and clothing.
@@ -2003,17 +2143,51 @@ final class QuarterPlayRenderer {
     var joints = PlayerJointUniform(session: s, lookRig: lookRig, seatedBlend: seatBlend, steering: steering)
     var inactiveFit = QuarterFootFit()
     var activeFit = QuarterFootFit()
-    let footResult = fitTerrainFeet && homePlayer == nil ? footContact.solve(s, model: modelPlayer, floorHeight: playerFloor) : nil
-    let useSkeletal = skeletalPlayer != nil && footResult?.fit.enabled.x != 1 &&
+    // Each active identity owns one palette per encoded frame. Reflection,
+    // shadows and the scene consume the same sample, even when several
+    // actors share the immutable mesh asset. Never cache across frames.
+    var regionalSamples: [String:(RegionalRigActor,[simd_float4x4])] = [:]
+    var rejectedRegionalSamples = Set<String>()
+    sampledRegionalActorCount = 0
+    rejectedRegionalActorCount = 0
+    func sampleRegional(_ name: String, id: String, _ input: RegionalSkeletalMotion.Input)
+      -> (RegionalRigActor,[simd_float4x4])? {
+      if let cached = regionalSamples[id] { return cached }
+      guard let actor = regionalRigDraws[name], !rejectedRegionalSamples.contains(id) else { return nil }
+      guard let palette = actor.motion.palette(input:input), palette.count == actor.jointCount else {
+        rejectedRegionalSamples.insert(id)
+        rejectedRegionalActorCount += 1
+        return nil
+      }
+      regionalSamples[id] = (actor,palette)
+      sampledRegionalActorCount += 1
+      return (actor,palette)
+    }
+    // Cabin entry, steering, the handset and the exact tea grip remain
+    // the calibrated actor topology until their sockets are requalified.
+    // The explicit imported-performer study retains its legacy sole probe.
+    let regionalPlayerEligible = !hidePlayer && !s.scene.driving && s.transfer == nil
+      && s.teaReach <= 0.001 && s.phonePoseWeight <= 0.001
+      && ProcessInfo.processInfo.environment["MR_PERFORMER_STUDY"] != "1"
+    let newPlayer = regionalPlayerEligible ? sampleRegional("kavya",id:"player",
+      .init(cycle:s.gait/(2 * .pi),weight:s.stride,gait:s.gaitBlend,idlePhase:s.time/3.4,
+            turn:s.regionalTurnWeight,crouch:s.crouch,jump:s.legPosePhase,
+            squat:s.squat,gesture:s.kavyaGreetingWeight,model:fitTerrainFeet ? modelPlayer : nil,
+            bodyAngles:s.upperBody.angles,headAngles:s.upperBody.headAngles,
+            neckRoll:s.upperBody.neckRoll,ribYaw:s.upperBody.ribYaw)) : nil
+    let useRegionalPlayer = newPlayer != nil
+    let footResult = !useRegionalPlayer && fitTerrainFeet && homePlayer == nil
+      ? footContact.solve(s,model:modelPlayer,floorHeight:playerFloor) : nil
+    let useSkeletal = !useRegionalPlayer && skeletalPlayer != nil && footResult?.fit.enabled.x != 1 &&
       KavyaSkeletalPlayer.supported(
         stridePace: s.gaitBlend, seated: seatBlend, gesture: s.kavyaGreetingWeight,
         tea: s.teaReach, jump: s.jumpHeight, legPose: s.legPosePhase, squat: s.squat)
-    if !useSkeletal, let footResult {
+    if !useSkeletal && !useRegionalPlayer, let footResult {
       activeFit = footResult.fit
       modelPlayer.columns.3.y += footResult.hipOffset
     }
     if u.shopFloors.z > 0, !hidePlayer, !s.scene.driving, s.transfer == nil, homePlayer == nil, !useSkeletal,
-       s.jumpHeight == 0, s.legPosePhase <= 0, s.teaReach == 0 {
+       !useRegionalPlayer, s.jumpHeight == 0, s.legPosePhase <= 0, s.teaReach == 0 {
       for leg in 0..<2 {
         let stance = footContact.stance(leg,s)
         let shoe = modelPlayer * (leg == 0 ? activeFit.leftShoe : activeFit.rightShoe)
@@ -2033,7 +2207,7 @@ final class QuarterPlayRenderer {
     } else {
       skeletalFrame = nil
     }
-    sampledSkeletalJointCount = skeletalFrame?.palette.count ?? 0
+    sampledSkeletalJointCount = newPlayer?.1.count ?? skeletalFrame?.palette.count ?? 0
     let head = modelPlayer * V4(0,1.65,0,1)
     let usePortrait = !nearActor.isEmpty && simd_distance_squared(V4(eye,1),head) < 16
     // Use the same four transforms for every color, depth and motion draw.
@@ -2098,7 +2272,7 @@ final class QuarterPlayRenderer {
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
         primeDepth: Bool = false, transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil,
         scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1], climate: V4 = .zero,
-        phone: V4 = .zero, skeletal: Bool = false, homeBlend: Float? = nil,
+        phone: V4 = .zero, skeletal: Bool = false, regionalSkin: Bool = false, homeBlend: Float? = nil,
         neighborExpression: (value: Float, eyeHeight: Float)? = nil, garmentDynamics: V4 = .zero, garmentGrip: V4 = .zero,
         face: (blend: Float, strength: Float)? = nil, gait: (blend: Float, weight: Float)? = nil,
         neighborMotion: V4 = .zero, neighborPosture: V4 = .zero, photoCastPosture: V4 = .zero,
@@ -2142,7 +2316,15 @@ final class QuarterPlayRenderer {
         material.castClimate = climate
         material.phonePose = phone
         if let expression = neighborExpression { material.phonePose.z = expression.eyeHeight }
-        material.skeletal.x = skeletal ? 1 : 0
+        // The regional palette already drives all actor motion. No old
+        // player's arm overlays, clip offsets or per-vertex weights may
+        // address the independently packed vertex/influence IDs.
+        if regionalSkin {
+          material.interaction = .zero
+          material.motion = .zero
+          material.posture = .zero
+        }
+        material.skeletal.x = regionalSkin ? 2 : skeletal ? 1 : 0
         material.skeletal.y = homeBlend == nil ? 0 : 1
         material.skeletal.z = homeBlend ?? 0
         material.skeletal.w = neighborExpression?.value ?? 0
@@ -2225,6 +2407,33 @@ final class QuarterPlayRenderer {
             enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: item.count)
           }
         }
+      }
+      func drawRegional(_ sample: (RegionalRigActor,[simd_float4x4]),
+                        model: simd_float4x4, tint: V3 = [1,1,1], climate: V4 = .zero) {
+        // The largest canonical palette is 22 * 64 bytes (< inline Metal
+        // bound). Each new indexed draw binds the matching part influence
+        // buffer. Index offsets remain local to that, never to another rig.
+        sample.1.withUnsafeBytes { palette in
+          if let bytes = palette.baseAddress {
+            enc.setVertexBytes(bytes,length:palette.count,index:9)
+          }
+        }
+        for part in sample.0.parts {
+          enc.setVertexBuffer(part.influences,offset:0,index:8)
+          // Zero animatedCount switches off the legacy pose/leg/upper-body
+          // sampling; all runtime motion is already in the skin palette.
+          draw(part.draws,model,0,tint:tint,climate:climate,regionalSkin:true)
+        }
+        enc.setVertexBuffer(bodyLegWeights,offset:0,index:8)
+        enc.setVertexBytes(&defaultPalette,length:MemoryLayout<simd_float4x4>.stride,index:9)
+      }
+
+      func regionalWalkInput(_ presentation: RegionalLocomotion.Sample?, pace: Float, cycle: Float,
+                             model: simd_float4x4, gait: Float = 0, turn: Float = 0,
+                             seat: Float = 0, gesture: Float = 0) -> RegionalSkeletalMotion.Input {
+        .init(cycle:presentation?.cycle ?? cycle,weight:presentation?.weight ?? pace,
+              gait:gait,idlePhase:presentation?.idlePhase ?? s.time/3.8,
+              turn:presentation?.turn ?? turn,seat:seat,gesture:gesture,model:model)
       }
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 2)
       enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
@@ -2492,6 +2701,8 @@ final class QuarterPlayRenderer {
                face:part.faceEligible ? homeFace.map { ($0.sample.blend,$0.strength) } : nil,
                gait:homeGait.map { ($0.sample.blend,$0.weight) })
         }
+      } else if !hidePlayer, let newPlayer {
+        drawRegional(newPlayer,model:modelPlayer,climate:s.kavyaClimate.uniforms)
       } else if !hidePlayer {
         var playerClimate = s.kavyaClimate.uniforms
         if let greeting = photoKavyaGreeting {
@@ -2536,9 +2747,18 @@ final class QuarterPlayRenderer {
         let pos = s.dev.position
         let model = translate([pos.x, QuarterSession.floor(at: pos), pos.y])
           * rotate(.pi - s.dev.heading, [0, 1, 0])
-        draw(resident, model, devCount, residentPose: true)
-        enc.setVertexBuffer(apron.poses, offset: 0, index: 2)
-        draw(apron.parts, model, apron.count, residentPose: true)
+        let seatFit = regionalRigDraws["dev"]?.seatOffset
+        let rigModel = model * translate((seatFit ?? .zero) * s.dev.seated)
+        if s.dev.seated <= 0.001 || seatFit != nil,
+           let rig = sampleRegional("dev",id:"tea.dev",
+             regionalWalkInput(nil,pace:s.dev.stride,cycle:s.dev.cycle,model:rigModel,
+                               seat:s.dev.seated,gesture:s.dev.gesture)) {
+          drawRegional(rig,model:rigModel)
+        } else {
+          draw(resident, model, devCount, residentPose: true)
+          enc.setVertexBuffer(apron.poses, offset: 0, index: 2)
+          draw(apron.parts, model, apron.count, residentPose: true)
+        }
       }
       for actor in s.householdLife.local {
         let person = actor.routine.person
@@ -2547,7 +2767,10 @@ final class QuarterPlayRenderer {
         let presentation = s.actorMotion("home." + person.id)
         let model = translate([p.x, QuarterSession.floor(at: p), p.y])
           * rotate(.pi - (presentation?.heading ?? pose.heading), [0, 1, 0])
-        if person.usesTeaPerformance {
+        if person.usesTeaPerformance, let rig = sampleRegional("dev",id:"home."+person.id,
+          regionalWalkInput(presentation,pace:pose.speed,cycle:pose.cycle,model:model)) {
+          drawRegional(rig,model:model)
+        } else if person.usesTeaPerformance {
           enc.setVertexBuffer(devPoses, offset: 0, index: 2)
           draw(resident, model, devCount, scheduledDev: (pose.speed, pose.cycle), actorMotion: presentation)
           enc.setVertexBuffer(apron.poses, offset: 0, index: 2)
@@ -2557,8 +2780,14 @@ final class QuarterPlayRenderer {
           // Stable, subtle clothing/skin variation using existing draw materials.
           let variant = person.id.utf8.reduce(UInt32(0)) { ($0 &* 31) &+ UInt32($1) } % 3
           let tint: V3 = variant == 0 ? [1, 1, 1] : variant == 1 ? [1, 0.98, 0.96] : [0.97, 1, 0.98]
-          enc.setVertexBuffer(mesh.poses, offset: 0, index: 2)
-          draw(mesh.parts, model, mesh.count, walker: (pose.speed, pose.cycle), tint: tint, actorMotion: presentation)
+          let name = RegionalResident.roster[person.appearance.rawValue].name.lowercased()
+          if let rig = sampleRegional(name,id:"home."+person.id,
+              regionalWalkInput(presentation,pace:pose.speed,cycle:pose.cycle,model:model)) {
+            drawRegional(rig,model:model,tint:tint)
+          } else {
+            enc.setVertexBuffer(mesh.poses, offset: 0, index: 2)
+            draw(mesh.parts, model, mesh.count, walker: (pose.speed, pose.cycle), tint: tint, actorMotion: presentation)
+          }
         }
       }
       for (walker, meshes) in zip(s.walkers, pedestrians) {
@@ -2567,9 +2796,14 @@ final class QuarterPlayRenderer {
         let model =
           translate([pos.x, QuarterSession.floor(at: pos), pos.y])
           * rotate(.pi - (presentation?.heading ?? walker.heading), [0, 1, 0])
-        for mesh in meshes {
-          enc.setVertexBuffer(mesh.poses, offset: 0, index: 2)
-          draw(mesh.parts, model, mesh.count, walker: (walker.pace,walker.cycle), actorMotion: presentation)
+        if let rig = sampleRegional(walker.name,id:"street."+walker.name,
+            regionalWalkInput(presentation,pace:walker.pace,cycle:walker.cycle,model:model)) {
+          drawRegional(rig,model:model)
+        } else {
+          for mesh in meshes {
+            enc.setVertexBuffer(mesh.poses, offset: 0, index: 2)
+            draw(mesh.parts, model, mesh.count, walker: (walker.pace,walker.cycle), actorMotion: presentation)
+          }
         }
       }
       if KavyaBungalow.isLayout(layout) {
@@ -2617,8 +2851,16 @@ final class QuarterPlayRenderer {
           }
           continue
         }
-        enc.setVertexBuffer(mesh.poses,offset:0,index:2)
-        draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,actor.pose.cycle), actorMotion: presentation)
+        let name = RegionalResident.roster[actor.index].name.lowercased()
+        let gait = RegionalLocomotion.gait(for:simd_length(actor.pose.velocity))
+        if let rig = sampleRegional(name,id:"market.\(actor.index)",
+            regionalWalkInput(presentation,pace:actor.pose.pace,cycle:actor.pose.cycle,model:model,
+                              gait:gait,turn:actor.pose.turn)) {
+          drawRegional(rig,model:model)
+        } else {
+          enc.setVertexBuffer(mesh.poses,offset:0,index:2)
+          draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,actor.pose.cycle), actorMotion: presentation)
+        }
       }
       for actor in s.regionalLife.local {
         let p=actor.pose.position
@@ -2626,6 +2868,15 @@ final class QuarterPlayRenderer {
         let mesh = experimental ?? regionalPeople[actor.index]
         let actorMotion = actor.surveyOverride ? nil : s.actorMotion("resident.\(actor.index)")
         let model=translate([p.x,QuarterSession.floor(at:p),p.y])*rotate(.pi-(actorMotion?.heading ?? actor.pose.heading),[0,1,0])
+        let name = RegionalResident.roster[actor.index].name.lowercased()
+        let gait = RegionalLocomotion.gait(for:simd_length(actor.pose.velocity))
+        let gesture: Float = actor.index == 0 ? s.idrisGreetingWeight : 0
+        if let rig = sampleRegional(name,id:"resident.\(actor.index)",
+            regionalWalkInput(actorMotion,pace:actor.pose.pace,cycle:actor.pose.cycle,model:model,
+                              gait:gait,turn:actor.pose.turn,gesture:gesture)) {
+          drawRegional(rig,model:model,climate:actor.index==0 ? s.idrisClimate.uniforms : .zero)
+          continue
+        }
         enc.setVertexBuffer(mesh.poses,offset:0,index:2)
         let cycle = experimental == nil ? actor.pose.cycle : actor.pose.cycle * (RegionalResident.roster[actor.index].walkCycleDistance / (1.22 * 0.86))
         var climate = experimental == nil ? V4.zero : s.idrisClimate.uniforms
