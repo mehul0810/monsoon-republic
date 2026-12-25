@@ -63,7 +63,14 @@ final class QuarterAtmosphereTests: XCTestCase {
         out[20+i]=float4(aegis::strip_direct(float3(.5),0,.6,.04,n,v,center,float3(0),-n,.017),1);
       }
       """)
-    let pipeline = try device.makeComputePipelineState(function: XCTUnwrap(library.makeFunction(name:"airStripProbe")))
+    // Aerial perspective shares the regional material specialization.
+    // Probe the full reference path rather than passing an unspecialized
+    // function to Metal (which the validator rejects before dispatch).
+    let constants = MTLFunctionConstantValues()
+    var ordinary = false
+    constants.setConstantValue(&ordinary, type: .bool, index: 5)
+    let function = try library.makeFunction(name: "airStripProbe", constantValues: constants)
+    let pipeline = try device.makeComputePipelineState(function: function)
     let queue = try XCTUnwrap(device.makeCommandQueue())
     let output = try XCTUnwrap(device.makeBuffer(length: 24*16, options: .storageModeShared))
     var weather = QuarterWeather()

@@ -58,7 +58,7 @@ enum PhotoCastSurvey {
     guard PhotoCastPreview.sheltered(shelter, layout: layout) else { throw QuarterMotionQA.Failure.route }
     kavya.scene.player.position = shelter
     tick(&kavya, count: 720)
-    if PhotoCastPreview.enabled {
+    if PhotoCastPreview.isEnabled(in: layout) {
       guard wet.kavyaClimate.moisture > 0.75,
             kavya.kavyaClimate.moisture < wet.kavyaClimate.moisture * 0.55,
             simd_length(kavya.kavyaClimate.wind) < simd_length(wet.kavyaClimate.wind) * 0.20 else {
@@ -162,7 +162,7 @@ enum PhotoCastSurvey {
     calmIdris.idrisClimate = CastClimate(windFrom: CastClimate(), moistureFrom: harbour.idrisClimate)
     try sample(calmIdris, "idris-rain-calm-hair", idrisGroom)
     try sample(harbour, "idris-rain-wind-hair", idrisGroom)
-    if PhotoCastPreview.enabled && harbour.idrisClimate.moisture <= 0.75 {
+    if PhotoCastPreview.isEnabled(in: layout) && harbour.idrisClimate.moisture <= 0.75 {
       throw QuarterMotionQA.Failure.route
     }
     let idrisWetness = harbour.idrisClimate.moisture
@@ -196,7 +196,7 @@ enum PhotoCastSurvey {
           PhotoCastPreview.sheltered(sheltered.pose.position,layout:layout) else {
       throw QuarterMotionQA.Failure.route
     }
-    if PhotoCastPreview.enabled {
+    if PhotoCastPreview.isEnabled(in: layout) {
       guard harbour.idrisClimate.moisture < rainWetness * 0.85,
             simd_length(harbour.idrisClimate.wind) < uncoveredWind * 0.25 else {
         throw QuarterMotionQA.Failure.route
@@ -229,11 +229,11 @@ enum PhotoCastSurvey {
     // Clothes continue to dry when the rain breaks, even outside.
     harbour.weather.advance(67)
     tick(&harbour, count: 720)
-    if PhotoCastPreview.enabled && harbour.idrisClimate.moisture >= 0.60 {
+    if PhotoCastPreview.isEnabled(in: layout) && harbour.idrisClimate.moisture >= 0.60 {
       throw QuarterMotionQA.Failure.route
     }
     print(String(format: "Idris · wet %.3f · after rain %.3f · cast %@",
                  idrisWetness,
-                 harbour.idrisClimate.moisture, PhotoCastPreview.enabled ? "photo rigs" : "baseline"))
+                 harbour.idrisClimate.moisture, PhotoCastPreview.isEnabled(in: layout) ? "photo rigs" : "baseline"))
   }
 }

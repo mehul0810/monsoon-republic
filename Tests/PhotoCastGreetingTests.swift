@@ -110,7 +110,8 @@ final class PhotoCastGreetingTests: XCTestCase {
     var headings = [Float]()
     var uncoveredWind: Float?
     var shelteredWind: Float?
-    try PhotoCastSurvey.run(DistrictLayout.loadRegion()) { state, name, _ in
+    let layout = try DistrictLayout.loadRegion()
+    try PhotoCastSurvey.run(layout) { state, name, _ in
       frames.append(name)
       if name == "idris-rain-wet-cloth" {
         let actor = try XCTUnwrap(state.regionalLife.local.first(where: { $0.index == 0 }))
@@ -130,7 +131,7 @@ final class PhotoCastGreetingTests: XCTestCase {
     XCTAssertTrue(frames.contains("greeting-after"))
     XCTAssertEqual(headings.count,3)
     XCTAssertGreaterThan(abs(try XCTUnwrap(headings.last)-headings[0]),1.0)
-    if PhotoCastPreview.enabled {
+    if PhotoCastPreview.isEnabled(in: layout) {
       XCTAssertLessThan(try XCTUnwrap(shelteredWind),try XCTUnwrap(uncoveredWind)*0.25)
     }
   }

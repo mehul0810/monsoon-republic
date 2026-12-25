@@ -1,4 +1,5 @@
 import AegisCore
+import MonsoonWorld
 import simd
 
 extension QuarterStreetscape {
@@ -132,6 +133,57 @@ extension QuarterStreetscape {
           quad(a,b,b+vertical,a+vertical,.metal,iron)
           quad(a,a+cross,b+cross,b,.metal,iron)
         }
+      }
+    }
+  }
+
+  /// Thin surface detail on Varsha's existing road/kerb. Reuse the exact
+  /// pedestrian floor for joint geometry, retain the central lane and
+  /// objective markings, and keep all fittings below the visual tyre track.
+  mutating func ordinaryStreetSurfaces(_ layout: StreetLayout) {
+    guard layout.buildings.count > 25,
+          layout.interiors[4]?.bounds == Bounds([9.5,0],[22,11]) else { return }
+    func clearOfCrossings(_ lo: Float, _ hi: Float) -> Bool {
+      !CityPlan.avenueCrossings.contains { $0 + 4.15 > lo && $0 - 4.15 < hi }
+    }
+    let seam = V3(0.23,0.215,0.19)
+    let roadEdge = V3(0.63,0.61,0.53)
+    // Ordinary play gets the same shallow drain gratings already used in
+    // the detailed district. The study's renderer owns its own submission.
+    if !DistrictStudy.enabled { districtDrainage() }
+    for side: Float in [-1,1] {
+      for z in stride(from: -116, through: 116, by: 2) {
+        let lo = Float(z) - 0.014, hi = Float(z) + 0.014
+        guard clearOfCrossings(lo, hi) else { continue }
+        // Expansion cuts stop at both transitions in the bevelled kerb.
+        // The 6 mm offset clears overlapping outer footway quads.
+        let left = min(side * 7.78, side * 9.22)
+        let right = max(side * 7.78, side * 9.22)
+        func at(_ x: Float, _ z: Float) -> V3 {
+          [x,QuarterSession.floor(at: [x,z]) + 0.006,z]
+        }
+        quad(at(left,lo),at(left,hi),at(right,hi),at(right,lo),.cement,seam)
+      }
+      // Muted edge paint is broken before the crossing approaches and is
+      // separated from the gutter, parked-car path and turquoise goal cue.
+      for k in stride(from: -116, through: 108, by: 8) {
+        let lo = Float(k), hi = lo + 7.72
+        guard clearOfCrossings(lo, hi) else { continue }
+        let x = side * 6.97
+        let tone = roadEdge * (0.88 + Float(abs(k / 8) % 4) * 0.035)
+        quad([x-0.051,0.04,lo],[x-0.051,0.04,hi],
+             [x+0.051,0.04,hi],[x+0.051,0.04,lo],.marking,tone)
+      }
+      // A handful of resurfaced utility patches share the road's existing
+      // metric scan. Slightly skewed edges avoid the perfectly tiled look.
+      // They are planes, not holes, road obstacles or simulation inputs.
+      for z: Float in [-44,-22,19,47] {
+        let lo = z-0.85, hi = z+0.95
+        guard clearOfCrossings(lo, hi) else { continue }
+        let x = side * 3.65
+        quad([x-0.66,0.0374,lo+0.16],[x-0.56,0.0374,hi],
+             [x+0.58,0.0374,hi-0.12],[x+0.65,0.0374,lo],
+             .asphalt,[0.067,0.074,0.074])
       }
     }
   }

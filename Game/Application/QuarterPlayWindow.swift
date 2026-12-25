@@ -175,7 +175,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   private var replayFinished = false
   init(_ renderer: QuarterPlayRenderer, layout: StreetLayout, room: StreetInterior, output: URL?,
        replay: QuarterPresentationReplay?, initialSession: QuarterSession?) {
-    let adaptive = RegionalResolution.enabled && RegionalAtlas.landscape
+    let adaptive = RegionalResolution.enabledForPlay
       && layout.footprint == RegionalAtlas.bounds && replay == nil && output == nil
     let spatial4 = RegionalAtlas.landscape && layout.footprint == RegionalAtlas.bounds
       && replay == nil && output == nil && ProcessInfo.processInfo.environment["MR_METAL4_SPATIAL"] == "1"
@@ -721,7 +721,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       ? "\(s.scene.speed < -0.03 ? "R · " : "")\(Int((abs(s.scene.speed)*3.6).rounded())) km/h · W accelerate · S brake / reverse · A D steer"
       : "WASD move · " + (KavyaBungalow.isLayout(s.layout) ? "Hold L to jog · " : "") + "Option run · Shift sprint · C / Ctrl crouch · Z squat · "
         + (KavyaBungalow.isLayout(s.layout) ? "Space hop · Shift+Space high jump · J stretch · 6 bend · 7 backbend · 8 hands/knees" : "Space jump") + " · V view"
-        + (PhotoCastPreview.enabled ? " · Hold P phone" : "")
+        + (s.photoCastEnabled ? " · Hold P phone" : "")
     let visitingCounter =
       !s.scene.driving && objective.stage == .driveToMarker
       && s.layout.interiors[DistrictLayout.bootstrapRoomIndex]?.bounds.contains(
@@ -738,7 +738,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       $0.entering ? "Boarding the hatchback" : "Stepping out of the hatchback"
     }
     let spoken = s.eventTime > 0 && s.spokenLine ? s.event : nil
-    let phone = PhotoCastPreview.enabled && s.phoneIsHeld ? s.phoneReadout : nil
+    let phone = s.photoCastEnabled && s.phoneIsHeld ? s.phoneReadout : nil
     let fallback = (s.eventTime > 0 ? s.event + "   ·   " : "")
       + (visitingCounter && s.teaFill < 1 ? "Try the copper tea urn, or return to the car" : title)
     let homeEvent = KavyaBungalow.isLayout(s.layout) && s.eventTime > 0 && !s.event.isEmpty ? s.event : nil
@@ -850,7 +850,6 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       capture.observe(drawable, startsSegment: startsPresentationSegment)
       startsPresentationSegment = false
     }
-    resolution?.submitted(command)
     let semaphore = slots
     if let frame = renderer.submittedFrame {
       submissionNumber &+= 1
@@ -868,6 +867,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         }
       }
       command.commit()
+      resolution?.submitted(command)
       return
     }
     if replay != nil {
@@ -884,11 +884,13 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     }
     if timedByDisplayLink {
       command.commit()
+      resolution?.submitted(command)
       command.waitUntilScheduled()
       drawable.present()
     } else {
       command.present(drawable)
       command.commit()
+      resolution?.submitted(command)
     }
     if let replay {
       replaySubmitted += 1

@@ -249,6 +249,13 @@ enum QuarterDrawError: Error { case unavailable, resource, invalidPose, invalidA
 
 /// Varsha's play pass shares the actor pose, opaque shadows and world depth before AEGIS's HDR resolve.
 final class QuarterPlayRenderer {
+  private static let regionalVisualsEnabled = ProcessInfo.processInfo.environment["MR_REGIONAL_VISUALS"] != "0"
+  private static func regionalLook(_ layout: StreetLayout) -> Bool {
+    layout.footprint == RegionalAtlas.bounds && !RegionalAtlas.landscape
+      && !TeaStudy.enabled && !DistrictStudy.enabled && !LivingStudy.enabled
+      && regionalVisualsEnabled
+  }
+
   enum RoadReflectionMode {
     case bounded, fullFrame, disabled
   }
@@ -264,10 +271,37 @@ final class QuarterPlayRenderer {
     }
   }
 
+  // Only authored world draw lists can opt in. Foliage shares its bounded
+  // wind warp across cheap color/depth and general paths; characters, liquids
+  // and unknown tags keep the original transform.
+  private static func isRigidWorldFinish(_ tag: Float) -> Bool {
+    guard let key = Int(exactly: tag) else { return false }
+    switch key {
+    case 0...16, 20...22, 25...35, 41...43, 48, 51...57, 59...61, 63, 80, 81, 83, 87, 91:
+      return true
+    default: return false
+    }
+  }
+
   var usesSolidShading: Bool { solidShading != nil }
   private let solidShading: (any MTLRenderPipelineState)?
   private let foregroundDepth: (any MTLRenderPipelineState)?
   private let marketVariants: MaterialPipelineVariants<any MTLRenderPipelineState>?
+  private let districtVariants: MaterialPipelineVariants<any MTLRenderPipelineState>?
+  private let districtExtraVariants: MaterialPipelineVariants<any MTLRenderPipelineState>?
+  private struct RigidColorPipelines {
+    let ordinary: any MTLRenderPipelineState
+    let primary: MaterialPipelineVariants<any MTLRenderPipelineState>
+    let extra: MaterialPipelineVariants<any MTLRenderPipelineState>?
+  }
+  private let rigidColorPasses: RigidColorPipelines?
+  private static let districtKeys: [Int32] = [
+    QuarterStreetscape.Finish.distantLand, .regionalGround, .asphalt, .limeRender,
+    .plaster, .cement, .painted, .shopFloor,
+  ].map { Int32($0.rawValue) }
+  // 0 = generic asset, 83 = textured asset, 94 = layered cast.
+  private static let districtExtraKeys: [Int32] = [0, 4, 6, 7, 8, 9, 83, 94]
+
   private let opaqueShopShading: (any MTLRenderPipelineState)?
   private let shopShading: (any MTLRenderPipelineState)?
   private let shopGlass: (any MTLRenderPipelineState)?
@@ -283,6 +317,7 @@ final class QuarterPlayRenderer {
   private let reflectedSky: HDRLightingLookupPass
   private let shadowPass: any MTLRenderPipelineState
   private let contactDepthPass: any MTLRenderPipelineState
+  private let rigidDepthPasses: (shadow: any MTLRenderPipelineState, contact: any MTLRenderPipelineState)?
   private let contactOcclusion: ScreenSpaceContactOcclusionPass
   private let depthState: any MTLDepthStencilState
   private let readDepth: any MTLDepthStencilState
@@ -555,7 +590,11 @@ final class QuarterPlayRenderer {
     let daylightStart = ProcessInfo.processInfo.systemUptime
     teaDaylight = try TeaDaylightTextures(field: VarshaTeaDaylight.load(layout: layout), device: dev)
     teaDaylightSetupMilliseconds = (ProcessInfo.processInfo.systemUptime - daylightStart) * 1000
-    if LivingStudy.enabled, let exposure = ToneMapPass.Exposure(stops:0) {
+    if Self.regionalLook(layout), let exposure = ToneMapPass.Exposure(stops: -0.12) {
+      // AEGIS's energy-preserving neutral shoulder retains material colour
+      // and daylight highlights; the exposure is authored in scene-linear stops.
+      resolve = try ToneMapPass(device: dev, style: .pbrNeutral(exposure: exposure))
+    } else if LivingStudy.enabled, let exposure = ToneMapPass.Exposure(stops:0) {
       resolve = try ToneMapPass(device:dev,style:.pbrNeutral(exposure:exposure))
     } else {
       resolve = try ToneMapPass(device: dev)
@@ -585,6 +624,12 @@ final class QuarterPlayRenderer {
           values.setConstantValue(&surfaces, type: .bool, index: 3)
           var cutouts = !solid
           values.setConstantValue(&cutouts, type: .bool, index: 0)
+          // Only the ordinary regional route guarantees these optional study
+          // flags off. Keep alternate layouts and study modes fully general.
+          var plain = layout.footprint == RegionalAtlas.bounds && !RegionalAtlas.rebuilt
+            && !RegionalAtlas.landscape && !TeaStudy.enabled && !DistrictStudy.enabled
+            && !LivingStudy.enabled && ProcessInfo.processInfo.environment["MR_ORDINARY_SHADER"] != "0"
+          values.setConstantValue(&plain, type: .bool, index: 5)
           d.fragmentFunction = try library.makeFunction(name: fragment, constantValues: values)
         } else {
           d.fragmentFunction = library.makeFunction(name: fragment)
@@ -633,6 +678,42 @@ final class QuarterPlayRenderer {
       shopShading = nil
       shopGlass = nil
     }
+    // The district's large opaque surfaces cover most pixels. A fixed material
+    // tag lets Metal eliminate unrelated branches and discard sites without
+    // changing material equations, visibility, draw order, or resolution.
+    // Unknown tags, failures and the market's distinct shader keep their
+    // established pipelines. Disable only for matched performance comparisons.
+    if layout.footprint == RegionalAtlas.bounds && !RegionalAtlas.landscape
+       && ProcessInfo.processInfo.environment["MR_DISTRICT_VARIANTS"] != "0" {
+      let keys = Self.districtKeys
+      districtVariants = try MaterialPipelineVariants(keys: keys) { key in
+        try pipeline("quarterVertex", "quarterSurface", finish: key)
+      }
+      print("District HDR variants ready", keys.count - (districtVariants?.unavailable.count ?? keys.count))
+      if ProcessInfo.processInfo.environment["MR_DISTRICT_EXTRA_VARIANTS"] != "0" {
+        // A second bounded set covers the common imported material tags.
+        let tags = Self.districtExtraKeys
+        districtExtraVariants = try MaterialPipelineVariants(keys: tags) { key in
+          try pipeline("quarterVertex", "quarterSurface", finish: key)
+        }
+        print("Extra district HDR variants ready", tags.count - (districtExtraVariants?.unavailable.count ?? tags.count))
+      } else { districtExtraVariants = nil }
+    } else { districtVariants = nil; districtExtraVariants = nil }
+    if districtVariants != nil, ProcessInfo.processInfo.environment["MR_RIGID_COLOR"] != "0",
+       let ordinary = try? pipeline("quarterRigidVertex", "quarterSurface") {
+      // Use the same fragment specialization keys and equations. An unavailable
+      // rigid pipeline falls back to its already qualified skinned variant.
+      let primary = try MaterialPipelineVariants(keys: Self.districtKeys) { key in
+        try pipeline("quarterRigidVertex", "quarterSurface", finish: key)
+      }
+      let extraKeys = Self.districtExtraKeys.filter { Self.isRigidWorldFinish(Float($0)) }
+      let extra = districtExtraVariants != nil
+        ? try MaterialPipelineVariants<any MTLRenderPipelineState>(keys: extraKeys) { key in
+          try pipeline("quarterRigidVertex", "quarterSurface", finish: key)
+        } : nil
+      rigidColorPasses = RigidColorPipelines(ordinary:ordinary,primary:primary,extra:extra)
+      print("Rigid world HDR variants ready", Self.districtKeys.count - primary.unavailable.count + (extra.map { extraKeys.count - $0.unavailable.count } ?? 0))
+    } else { rigidColorPasses = nil }
     showers = try pipeline("quarterRain", "rainDrop", blend: true)
     solidShading = TeaStudy.enabled ? try? pipeline("quarterVertex", "quarterSurface", solid: true) : nil
     shading = try pipeline("quarterVertex", "quarterSurface")
@@ -640,6 +721,13 @@ final class QuarterPlayRenderer {
     air = try pipeline("quarterSky", "quarterAir")
     shadowPass = try pipeline("quarterShadow", nil)
     contactDepthPass = try pipeline("quarterContactDepth", nil)
+    if layout.footprint == RegionalAtlas.bounds && !RegionalAtlas.landscape
+       && ProcessInfo.processInfo.environment["MR_RIGID_DEPTH"] != "0",
+       let rigidShadow = try? pipeline("quarterRigidShadow", nil),
+       let rigidContact = try? pipeline("quarterRigidContactDepth", nil) {
+      rigidDepthPasses = (rigidShadow, rigidContact)
+    } else { rigidDepthPasses = nil }
+
     if layout.footprint == RegionalAtlas.bounds {
       passOccluders = try KesarRockRenderer.cameraOccluders()
       outcrop = try KesarRockRenderer(device: dev, color: pipeline("quarterRockVertex", "quarterSurface"),
@@ -722,7 +810,14 @@ final class QuarterPlayRenderer {
       sangamTerrazzoNormal = white
     } else {
       gardenHorizon = nil
-      bungalowLawnNormal = nil
+      // The public field uses the same original metric turf maps as the
+      // garden, with its own colour tint. Keep small fixtures map-free.
+      if layout.footprint == RegionalAtlas.bounds || layout.buildings.count > 25 {
+        materials[.bungalowLawn] = try texture(1024,1024,
+          DistrictDecoration.quarterRaster("bungalow-lawn-color-ao", size:1024), true)
+        bungalowLawnNormal = try texture(1024,1024,
+          DistrictDecoration.quarterRaster("bungalow-lawn-normal-roughness", size:1024), false)
+      } else { bungalowLawnNormal = nil }
       bedroomDetail = white
       materials[.regionalGround] = try texture(1024, 1024, DistrictDecoration.quarterRaster("terrain-rock-color-roughness", size: 1024), true)
       terrainNormal = try texture(1024, 1024, DistrictDecoration.quarterRaster("terrain-rock-normal", size: 1024), false)
@@ -774,7 +869,7 @@ final class QuarterPlayRenderer {
       homeIndices = indexBuffer
       homeVertices = vertexBuffer
     }
-    let localWardrobe = homePlayer == nil && PhotoCastPreview.enabled && DistrictDecoration.localKavyaPack != nil
+    let localWardrobe = homePlayer == nil && PhotoCastPreview.isEnabled(in: layout) && DistrictDecoration.localKavyaPack != nil
     let detailName = "kavya-photo-skin-detail"
     if localWardrobe, let directory = DistrictDecoration.localKavyaPack,
        FileManager.default.fileExists(atPath: directory.appendingPathComponent(detailName + ".rgba").path) {
@@ -875,7 +970,7 @@ final class QuarterPlayRenderer {
           detailNormal: photoMaps[sub.material.rawValue]?.1,detailRoughness:photoMaps[sub.material.rawValue]?.2)
       }
     }
-    let preview = homePlayer == nil && PhotoCastPreview.enabled
+    let preview = homePlayer == nil && PhotoCastPreview.isEnabled(in: layout)
     // The survey and the playable route share the same default cast and clothing.
     let detailedCast = TeaStudy.enabled && !preview && homePlayer == nil && !KavyaBungalow.isLayout(layout)
       && layout.footprint != RegionalAtlas.bounds
@@ -1293,12 +1388,14 @@ final class QuarterPlayRenderer {
     && ProcessInfo.processInfo.environment["MR_REGION_CULLING"] == "gpu"
   private static let cullRegion = planeRegion || gpuRegion || RegionalAtlas.landscape
     && ProcessInfo.processInfo.environment["MR_REGION_CULLING"] == "1"
+    || !RegionalAtlas.landscape && ProcessInfo.processInfo.environment["MR_REGION_CULLING"] != "0"
 
   // Only static world-space sector batches. Use the actual vertex extent since
   // road joins and buildings can extend beyond their owning sector.
   private func sectorBounds(_ vertices: [QuarterVertex], _ finish: QuarterStreetscape.Finish) -> StaticClipBounds? {
     switch finish {
-    case .districtLeaf, .tea, .stream, .tapLever: return nil
+    case .tea, .stream, .tapLever: return nil
+    case .districtLeaf where RegionalAtlas.landscape: return nil
     default: break
     }
     var low = V3(repeating: .infinity), high = -low
@@ -1308,7 +1405,10 @@ final class QuarterPlayRenderer {
       low = simd_min(low, point)
       high = simd_max(high, point)
     }
-    return StaticClipBounds(minimum:low, maximum:high)
+    // The ordinary foliage warp is at most a few centimetres; include
+    // generous padding for the full study wind and cancellation margins.
+    let pad = finish == .districtLeaf ? V3(repeating: 0.3) : .zero
+    return StaticClipBounds(minimum:low-pad, maximum:high+pad)
   }
 
   // Keep triangle order, preserve each finish, and test each consecutive
@@ -1681,6 +1781,7 @@ final class QuarterPlayRenderer {
     sampledSoles = false
     var u = PlayUniform()
     u.quality.x = Float(detail.rawValue)
+    u.quality.y = Self.regionalLook(layout) ? 1 : 0
     if RegionalAtlas.rebuilt, let anchor = sectorAnchor {
       let lo = RegionalAtlas.Sector(anchor.x-2,anchor.y-2).lower
       let hi = RegionalAtlas.Sector(anchor.x+3,anchor.y+3).lower
@@ -1798,6 +1899,11 @@ final class QuarterPlayRenderer {
     let rain = s.weather.rain
     guard let climate = s.weather.atmosphere(dusk: s.dusk) else { throw QuarterDrawError.invalidAtmosphere }
     u.lowlandAir = V4(climate.linearHazeColor, climate.extinctionPerMeter)
+    if u.quality.y > 0 {
+      // Ordinary lowland days retain contrast in the street; rain still
+      // approaches the authored storm extinction. Same field for all geometry.
+      u.lowlandAir *= V4(0.84, 0.95, 1.12, 0.52 + 0.42 * cover)
+    }
     let wetness = climate.wetness
     if LivingStudy.enabled {
       u.living = [1,s.time,0,RegionalAtlas.landscape ? u.living.w : 0]
@@ -1966,7 +2072,8 @@ final class QuarterPlayRenderer {
       return args
     }
     func scene(_ enc: SceneDrawEncoder, depthOnly: Bool, uniforms: PlayUniform,
-               arguments: (any MTLBuffer)?, rockDepth: simd_float4x4? = nil) {
+               arguments: (any MTLBuffer)?, rockDepth: simd_float4x4? = nil,
+               depthPipelines: (ordinary: any MTLRenderPipelineState, rigid: any MTLRenderPipelineState)? = nil) {
       enc.setVertexBytes(&joints, length: MemoryLayout<PlayerJointUniform>.stride, index: 5)
       var defaultPalette = identity
       enc.setVertexBuffer(bodyLegWeights, offset: 0, index: 8)
@@ -1982,7 +2089,11 @@ final class QuarterPlayRenderer {
       let clipMatrix = rockDepth ?? uniforms.vp
       let clipPlanes = Self.planeRegion ? StaticClipPlanes(worldToClip: clipMatrix) : nil
       var currentSurface = localShading
-      let activeVariants = marketHistory ? marketVariants : nil
+      var currentDepth = depthPipelines?.ordinary
+      let rigidColor = rigidColorPasses
+      let activeVariants = uniforms.shopFloors.z > 0
+        ? (marketHistory ? marketVariants : nil) : districtVariants
+      let extraVariants = uniforms.shopFloors.z > 0 ? nil : districtExtraVariants
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
         primeDepth: Bool = false, transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil,
@@ -1991,7 +2102,7 @@ final class QuarterPlayRenderer {
         neighborExpression: (value: Float, eyeHeight: Float)? = nil, garmentDynamics: V4 = .zero, garmentGrip: V4 = .zero,
         face: (blend: Float, strength: Float)? = nil, gait: (blend: Float, weight: Float)? = nil,
         neighborMotion: V4 = .zero, neighborPosture: V4 = .zero, photoCastPosture: V4 = .zero,
-        trafficBrake: Bool? = nil
+        trafficBrake: Bool? = nil, rigidWorld: Bool = false
       ) {
         var material = uniforms
         if trafficBrake != nil { material.living.z = 1 }
@@ -2055,14 +2166,33 @@ final class QuarterPlayRenderer {
           material.refinement = item.refinement
           enc.setVertexBuffer(item.vertices, offset: 0, index: 0)
           enc.setVertexBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
+          if depthOnly, let depthPipelines {
+            let rigid = rigidWorld && animatedCount == 0 && item.refinement == .zero
+              && Self.isRigidWorldFinish(item.surface.z)
+            let next = rigid ? depthPipelines.rigid : depthPipelines.ordinary
+            if next !== currentDepth {
+              enc.setRenderPipelineState(next)
+              currentDepth = next
+            }
+          }
           if !depthOnly && !primeDepth {
             // Variants retain cutouts unless the finish is known solid.
             // Blended draws always keep their own pipeline.
-            if !transparent, let solidShading = opaqueShading {
+            if !transparent {
               let tag = item.surface.z
-              let variant = activeVariants?[tag]
+              let variant = activeVariants?[tag] ?? extraVariants?[tag]
               let solid = Int(exactly: tag).map(Self.isSolidFinish) ?? false
-              let next = variant ?? (solid ? solidShading : localShading)
+              let fallback = solid ? opaqueShading ?? localShading : localShading
+              let admitted = rigidWorld && animatedCount == 0 && item.refinement == .zero
+                && Self.isRigidWorldFinish(tag) && uniforms.shopFloors.z == 0
+              var next = variant ?? fallback
+              if admitted, let rigidColor {
+                if let specialized = rigidColor.primary[tag] ?? rigidColor.extra?[tag] {
+                  next = specialized
+                } else if variant == nil && !(solid && opaqueShading != nil) {
+                  next = rigidColor.ordinary
+                }
+              }
               if next !== currentSurface {
                 enc.setRenderPipelineState(next)
                 currentSurface = next
@@ -2099,11 +2229,11 @@ final class QuarterPlayRenderer {
         enc.setRenderPipelineState(localShading)
       }
       if depthOnly {
-        if RegionalAtlas.rebuilt { draw(landmarkCasters, identity, 0) }
+        if RegionalAtlas.rebuilt { draw(landmarkCasters, identity, 0, rigidWorld: true) }
       } else if !Self.lateHorizon {
-        draw(ridgeDraws, identity, 0)
+        draw(ridgeDraws, identity, 0, rigidWorld: true)
       }
-      draw(regionalDraws, identity, 0)
+      draw(regionalDraws, identity, 0, rigidWorld: true)
       for vehicle in parkedVehicles where activeSectors.payload(vehicle.sector) != nil {
         draw(vehicle.body, vehicle.transform, 0)
         for transform in vehicle.wheelTransforms { draw(vehicle.wheel, transform, 0) }
@@ -2141,8 +2271,8 @@ final class QuarterPlayRenderer {
         }
       }
       drawAvenue(false)
-      if CityPlan.bounds.contains(s.scene.controlledPose.position,margin:400) { draw(district, identity, 0) }
-      draw(nearbyFurnishings, identity, 0)
+      if CityPlan.bounds.contains(s.scene.controlledPose.position,margin:400) { draw(district, identity, 0, rigidWorld: true) }
+      draw(nearbyFurnishings, identity, 0, rigidWorld: true)
       if KavyaBungalow.isLayout(layout) {
         let treeVP = rockDepth ?? uniforms.vp
         for tree in bungalowTreeInstances {
@@ -2502,7 +2632,7 @@ final class QuarterPlayRenderer {
       }
       // Let opaque foreground depth reject covered background fragments.
       // Keep this opt-in because equal-depth fragments depend on draw order.
-      if !depthOnly && Self.lateHorizon { draw(ridgeDraws, identity, 0) }
+      if !depthOnly && Self.lateHorizon { draw(ridgeDraws, identity, 0, rigidWorld: true) }
       outcrop?.draw(enc, uniforms: uniforms, depth: rockDepth)
       if !depthOnly {
         enc.setRenderPipelineState(localGlass)
@@ -2583,7 +2713,9 @@ final class QuarterPlayRenderer {
       }
       encoder.label = label
       encoder.setRenderPipelineState(pipeline)
-      scene(SceneDrawEncoder(encoder), depthOnly: true, uniforms: u, arguments: args, rockDepth: matrix)
+      let depthPipelines = rigidDepthPasses.map { (pipeline, pipeline === shadowPass ? $0.shadow : $0.contact) }
+      scene(SceneDrawEncoder(encoder), depthOnly: true, uniforms: u, arguments: args, rockDepth: matrix,
+            depthPipelines: depthPipelines)
       encoder.endEncoding()
     }
     // Dedicated Metal 4 targets cannot alias work on a different queue after a timeout.
@@ -2621,7 +2753,7 @@ final class QuarterPlayRenderer {
     }
     if contact == nil { try frame?.prepare(command) }
     // Both the mirrored view and the main view use this one sky field.
-    guard let lookup = reflectedSky.encode(parameters:[u.weather.x,u.sunlight.w,u.weather.w,0],
+    guard let lookup = reflectedSky.encode(parameters:[u.weather.x,u.sunlight.w,u.weather.w,u.quality.y],
                                             command:command) else { throw QuarterDrawError.command }
     let skyLight: any MTLTexture
     if useMetal4Scene {

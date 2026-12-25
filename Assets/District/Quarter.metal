@@ -23,6 +23,27 @@ struct SkeletalInfluence { ushort4 joints; float4 weights; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
 struct FootFit { float4x4 joints[6]; float4 enabled; };
 struct VertexOut { float4 position [[position]]; float clip [[clip_distance]]; float3 world, normal; float2 uv; float4 color; float4 light; float3 backsplash [[flat]]; };
+// The ordinary regional game has no optional landscape, market, bungalow,
+// tea-study or district-study modes. Callers leave this undefined or false
+// unless all corresponding uniform flags are guaranteed to be inactive.
+constant bool ordinaryDistrict [[function_constant(5)]];
+inline bool isOrdinaryDistrict() { return is_function_constant_defined(ordinaryDistrict) ? ordinaryDistrict : false; }
+
+inline float3 districtLeafPosition(float3 p,float mobility,constant Uniforms &u) {
+    if(u.living.x>0. || u.living.w>0.) {
+        float phase=u.living.y*2.4+dot(p.xz,float2(.49,.3));
+        float2 wind=aegis::wind_offset(float2(.07,.028)*(1.+u.weather.y),mobility,phase);
+        if(u.shopFloors.w>0. && abs(p.x-1184.)<58. && abs(p.z-288.)<23.)
+            p+=aegis::wet_branch(wind,mobility,u.weather.z,.034);
+        else p.xz+=wind;
+    } else if(u.quality.y>.5) {
+        float phase=u.weather.w*1.7+dot(p.xz,float2(.49,.3));
+        p.xz+=aegis::wind_offset(float2(.025,.012)*(1.+u.weather.y),saturate(mobility),phase);
+    }
+    return p;
+}
+
+
 
 float hash2(float2 p) { return fract(sin(dot(p,float2(127.1,311.7)))*4375.5453); }
 float noise2(float2 p) {
@@ -700,13 +721,7 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
     }
     VertexOut o;
     o.backsplash=0;
-    if(finish==91 && (u.living.x>0. || u.living.w>0.)) {
-        float phase=u.living.y*2.4+dot(p.xz,float2(.49,.3));
-        float2 wind=aegis::wind_offset(float2(.07,.028)*(1.+u.weather.y),a.uv.y,phase);
-        if(u.shopFloors.w>0. && abs(p.x-1184.)<58. && abs(p.z-288.)<23.)
-            p+=aegis::wet_branch(wind,a.uv.y,u.weather.z,.034);
-        else p.xz+=wind;
-    }
+    if(finish==91) p=districtLeafPosition(p,a.uv.y,u);
     o.world=(u.model*float4(p,1)).xyz;
     if(u.teaStudy.x>.5 && finish==37) {
         // The lower, raised locks travel with the head. Only the free ends
@@ -911,6 +926,40 @@ VertexOut placed(uint id,device const Vtx *v,constant Uniforms &u,device const P
     a.light=u.light*point;
     return a;
 }
+inline void quarterPatchLight(thread VertexOut &o,constant Uniforms &u) {
+    // The incident light at this fixed patch is uniform across the draw.
+    if(u.teaStudy.x>.5) {
+        float3 daylight=mix(float3(.77,.86,.96),float3(.61,.67,.72),u.weather.x)
+                       *mix(float3(1.),float3(.32,.36,.49),u.sunlight.w);
+        float3 patch=float3(21.71,1.42,5.4);
+        float3 opening=float3(9.75,1.65,5.5)-patch;
+        float block=aegis::sphere_shadow(opening,.88,float3(u.teaPeople.x,1.,u.teaPeople.y)-patch,.28);
+        o.backsplash=aegis::patch_incident(opening,float3(-1,0,0),daylight*81.,1.,1.-block);
+    }
+}
+// The caller uses this only for already uploaded rigid world lists, zero
+// refinement and an explicit finish allowlist. Keep shading attributes and
+// projection identical to the non-animated originalVertex path.
+vertex VertexOut quarterRigidVertex(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
+                                   constant Uniforms &u [[buffer(1)]]) {
+    Vtx a=v[id]; int finish=int(u.surface.z);
+    VertexOut o;
+    float3 p=finish==91 ? districtLeafPosition(a.p.xyz,a.uv.y,u) : a.p.xyz;
+    o.world=(u.model*float4(p,1)).xyz;
+    float4 point=float4(o.world,1);
+    o.position=districtProject(u.vp,point,finish);
+    o.clip=dot(u.clipPlane,point);
+    o.light=u.light*point;
+    o.normal=normalize((u.model*float4(a.n.xyz,0)).xyz);
+    o.uv=a.uv.xy;
+    o.color=float4(a.tint.xyz*u.color.xyz,1.);
+    if(u.living.w>0. && (finish==28 || finish==32)) o.color.w=a.tint.w;
+    if(finish==7) o.color.w=a.tint.w;
+    if(finish==34) o.color=a.tint;
+    o.backsplash=0.;
+    quarterPatchLight(o,u);
+    return o;
+}
 vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
                                constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]],
                                constant FootFit &fit [[buffer(3)]],device const uchar *legWeights [[buffer(4)]],
@@ -922,15 +971,7 @@ vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffe
                             device const PackedPose *homeA [[buffer(10)]],device const PackedPose *homeB [[buffer(11)]],
                             device const PackedPose *faceA [[buffer(12)]],device const PackedPose *faceB [[buffer(13)]],device const PackedPose *faceRest [[buffer(14)]]) {
     VertexOut o=placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette,homeA,homeB,faceA,faceB,faceRest);
-    // The incident light at this fixed patch is uniform across the draw.
-    if(u.teaStudy.x>.5) {
-        float3 daylight=mix(float3(.77,.86,.96),float3(.61,.67,.72),u.weather.x)
-                       *mix(float3(1.),float3(.32,.36,.49),u.sunlight.w);
-        float3 patch=float3(21.71,1.42,5.4);
-        float3 opening=float3(9.75,1.65,5.5)-patch;
-        float block=aegis::sphere_shadow(opening,.88,float3(u.teaPeople.x,1.,u.teaPeople.y)-patch,.28);
-        o.backsplash=aegis::patch_incident(opening,float3(-1,0,0),daylight*81.,1.,1.-block);
-    }
+    quarterPatchLight(o,u);
     return o;
 }
 vertex float4 quarterShadow(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
@@ -957,6 +998,23 @@ vertex float4 quarterContactDepth(uint id [[vertex_id]], device const Vtx *v [[b
                             device const PackedPose *faceA [[buffer(12)]],device const PackedPose *faceB [[buffer(13)]],device const PackedPose *faceRest [[buffer(14)]]) {
     return placed(id,v,u,poses,fit,legWeights,joints,greeting,phoneSkin,skin,palette,homeA,homeB,faceA,faceB,faceRest).position;
 }
+// World meshes admitted by the renderer's rigid-depth allowlist have no
+// animation, subdivision or vertex displacement. Keep the transform math
+// identical to originalVertex while avoiding its character rig paths.
+vertex float4 quarterRigidShadow(uint id [[vertex_id]], device const Vtx *v [[buffer(0)]],
+                                  constant Uniforms &u [[buffer(1)]]) {
+    Vtx a=v[id];
+    float3 p=int(u.surface.z)==91 ? districtLeafPosition(a.p.xyz,a.uv.y,u) : a.p.xyz;
+    float3 world=(u.model*float4(p,1)).xyz;
+    return u.light*float4(world,1);
+}
+vertex float4 quarterRigidContactDepth(uint id [[vertex_id]], device const Vtx *v [[buffer(0)]],
+                                        constant Uniforms &u [[buffer(1)]]) {
+    Vtx a=v[id];
+    float3 p=int(u.surface.z)==91 ? districtLeafPosition(a.p.xyz,a.uv.y,u) : a.p.xyz;
+    float3 world=(u.model*float4(p,1)).xyz;
+    return districtProject(u.vp,float4(world,1),int(u.surface.z));
+}
 // Static scan geometry shares one vertex/index pair for all placements of each rock.
 vertex VertexOut quarterRockVertex(uint id [[vertex_id]], uint instance [[instance_id]],
         device const Vtx *v [[buffer(0)]], constant Uniforms &u [[buffer(1)]],
@@ -978,8 +1036,19 @@ vertex float4 quarterRockDepth(uint id [[vertex_id]], uint instance [[instance_i
     return districtProject(viewProjection,placements[instance]*v[id].p);
 }
 vertex float4 quarterSky(uint id [[vertex_id]]) {return float4(id==1?3.:-1.,id==2?3.:-1.,.99999,1.);}
-float3 weatherSky(float3 dir, float4 weather, float dusk) {
+float3 weatherSky(float3 dir, float4 weather, float dusk, bool regionalLook=false) {
     float3 fair = atmosphere(dir);
+    if(regionalLook) {
+        // Clear air is bluer overhead; bright billowing clouds sit above the
+        // warmer boundary layer. Visible and reflected skies use this field.
+        float h=saturate(dir.y);
+        float2 uv=dir.xz/(.17+h)*1.23+weather.w*float2(.002,.001);
+        float mass=cloud(uv+float2(2,6));
+        float edge=smoothstep(.47,.68,mass)*smoothstep(.015,.17,h);
+        float3 blue=mix(float3(.45,.61,.75),float3(.08,.27,.58),sqrt(h));
+        float3 vapour=mix(float3(.46,.56,.65),float3(.91,.91,.84),smoothstep(.40,.76,mass));
+        fair=mix(blue,vapour,edge);
+    }
     fair=mix(fair,float3(.22,.14,.11)+float3(-.155,-.048,.047)*smoothstep(0.,.7,max(0.,dir.y)),dusk);
     if(weather.x<=0.)return fair;
     float h=max(.0,dir.y);
@@ -1000,7 +1069,7 @@ kernel void quarterReflectedSky(texture2d<half,access::write> target [[texture(0
     float3 dir=float3(cos(angle)*radius,y,sin(angle)*radius);
     // Cloud cover, dusk blend and weather seconds are supplied by the game.
     float4 weather=float4(parameters.x,0.,0.,parameters.z);
-    target.write(half4(half3(weatherSky(dir,weather,parameters.y)),1.),id);
+    target.write(half4(half3(weatherSky(dir,weather,parameters.y,parameters.w>.5)),1.),id);
 }
 float3 reflectedSky(texture2d<half> sky, float3 dir) {
     constexpr sampler lookup(coord::normalized,s_address::repeat,t_address::clamp_to_edge,filter::linear);
@@ -1073,7 +1142,7 @@ float regionalCloud(float3 origin, float3 ray, float clock) {
     return smoothstep(.38,.74,.68*noise2(uv)+.32*noise2(uv*2.1+19.));
 }
 float3 regionalSky(float3 origin, float3 ray, constant Uniforms &u) {
-    if(u.living.w<=0.) return weatherSky(ray,u.weather,u.sunlight.w);
+    if(u.living.w<=0.) return weatherSky(ray,u.weather,u.sunlight.w,u.quality.y>.5);
 #if MR_LANDSCAPE
     // Share the cooked cloud field with ground shadows. Sample erosion
     // above and below the centre at displaced world-space ray intersections.
@@ -1400,29 +1469,36 @@ float3 apartmentLight(float2 pane, float4 room, float3 normal, float3 view,
 }
 
 float3 quarterAerialPerspective(float3 rgb,float3 world,constant Uniforms &u) {
+    const bool plain=isOrdinaryDistrict();
     // A tree, a streamed slope and the coarse ridge behind it share the same air.
     float highlands=smoothstep(760.,1500.,-u.eye.z);
     float extinction=mix(u.lowlandAir.w,mix(.00063,.00145,u.weather.x),highlands);
-    if(u.living.x>0.) {
+    if(u.quality.y>.5) {
+        // Distant ridge rays spend less distance inside the low atmospheric
+        // layer. Keep storm haze, but retain elevations in a clear-day view.
+        float elevated=smoothstep(65.,420.,max(world.y,u.eye.y));
+        extinction*=mix(1.,.32,elevated*(1.-.70*u.weather.x));
+    }
+    if(!plain && u.living.x>0.) {
         float density=aegis::layer_density(float2(u.eye.y,world.y),3.8);
         float bank=noise2((world.xz+u.eye.xz)*.016-u.living.y*float2(.028,.011));
         extinction+=density*(.00042+u.weather.y*(.002+.004*bank))*(1.-highlands);
     }
-    if(u.regionalWindow.z>u.regionalWindow.x) {
+    if(!plain && u.regionalWindow.z>u.regionalWindow.x) {
         // The lowland profile describes street-level air. A long sight line
         // above the mist traverses much less of the dense boundary layer.
         float density=aegis::layer_density(float2(u.eye.y,world.y),62.);
         float clear=.00022+.00084*density;
         extinction=mix(clear,extinction,u.weather.y*.86);
     }
-    if(u.living.w>0.) extinction*=mix(.58,1.,u.weather.x);
+    if(!plain && u.living.w>0.) extinction*=mix(.58,1.,u.weather.x);
     float fog=1.-exp(-length(world-u.eye.xyz)*extinction);
     float3 air=u.lowlandAir.xyz;
-    if(u.districtStudy.x>0.) air*=mix(float3(1),float3(.095,.16,.23),smoothstep(.64,1.,u.sunlight.w));
+    if(!plain && u.districtStudy.x>0.) air*=mix(float3(1),float3(.095,.16,.23),smoothstep(.64,1.,u.sunlight.w));
     air=mix(air,float3(.295,.34,.367)*(1.-.64*u.sunlight.w),highlands*u.weather.x*.90);
-    if(u.living.w>0.) air*=mix(float3(.8,.95,1.12),float3(1),u.weather.x);
+    if(!plain && u.living.w>0.) air*=mix(float3(.8,.95,1.12),float3(1),u.weather.x);
 #if MR_LANDSCAPE
-    if(u.living.w>0.) {
+    if(!plain && u.living.w>0.) {
         float distanceMetres=length(world-u.eye.xyz);
         // Integrate the dense part of the lowland bank along the sight
         // line, including foreground mist seen against high ridges.
@@ -1455,7 +1531,7 @@ float3 quarterAerialPerspective(float3 rgb,float3 world,constant Uniforms &u) {
 #endif
     float3 result=mix(rgb,air,fog);
 #if MR_LANDSCAPE
-    if(u.living.w>0.) result=aegis_land::daylight(result,u.sunlight.w);
+    if(!plain && u.living.w>0.) result=aegis_land::daylight(result,u.sunlight.w);
 #endif
     return result;
 }
@@ -1617,6 +1693,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
 #endif
                              constant RouteFace *faces [[buffer(2)]]) {
     constexpr sampler tile(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
+    const bool plain=isOrdinaryDistrict();
     float3 normal=i.normal;
     if(u.surface.z==94. && dot(normal,normal)<1e-8) normal=float3(0,1,0);
     float3 n=normalize(normal),v=normalize(u.eye.xyz-i.world);
@@ -1633,7 +1710,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     bool hasRoofs=roofField.get_width()==1500 && roofField.get_height()==1000;
 #endif
     float teaWeight = teaRoomWeight(i.world,u.teaMinimum,u.teaMaximum);
-    float studyRoom = u.teaStudy.x > .5 ? teaWeight : 0.;
+    float studyRoom = !plain && u.teaStudy.x > .5 ? teaWeight : 0.;
     float3 sun=u.sunlight.xyz, h=normalize(sun+v);
     float3 base=i.color.xyz;
     int kind=is_function_constant_defined(fixedFinish) ? fixedFinish : int(u.surface.z);
@@ -1668,7 +1745,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float density=(!bowl && i.world.x>58.) ? .12+.75*glint*glint : .38+.62*glint;
         return half4(half3(base*(.72+.28*glint)),half(u.surface.w*density));
     }
-    bool inBedroom = u.bungalowLighting.x>=0. && i.world.x>=41.19 && i.world.x<=48.71
+    bool inBedroom = !plain && u.bungalowLighting.x>=0. && i.world.x>=41.19 && i.world.x<=48.71
                   && i.world.z>=.095 && i.world.z<=7.81 && i.world.y<=3.01;
     if(surfaceCutouts && (kind==58 || kind==62 || kind==82)) {
         float4 leaf=albedo.sample(tile,i.uv);
@@ -1678,9 +1755,9 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float exposure=mix(1.,.36,u.sunlight.w)*mix(1.,.80,u.weather.x);
         return half4(half3(quarterAerialPerspective(leaf.rgb*base*exposure,i.world,u)),1.);
     }
-    bool region=u.regionalWindow.z>u.regionalWindow.x;
-    bool enhanced=u.living.w>0.;
-    bool market=u.living.w>2. && abs(i.world.x-1184.)<58. && abs(i.world.z-288.)<21.;
+    bool region=!plain && u.regionalWindow.z>u.regionalWindow.x;
+    bool enhanced=!plain && u.living.w>0.;
+    bool market=!plain && u.living.w>2. && abs(i.world.x-1184.)<58. && abs(i.world.z-288.)<21.;
     bool showcase=marketLighting && market && u.shopFloors.z>0.;
     bool silk=i.world.x<1172.5;
     float3 room=i.world-float3(silk?1167.:1178.,silk?u.shopFloors.x:u.shopFloors.y,279.);
@@ -1717,6 +1794,16 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             if(all(i.world.xz>=u.regionalWindow.xy) && all(i.world.xz<u.regionalWindow.zw)) discard_fragment();
         } else if(distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
     }
+    if(kind==28 && u.quality.y>.5) {
+        // Broad rock bands and vegetation on the horizon. The underlying
+        // terrain geometry, collision, and streamed edge remain unchanged.
+        float2 strata=i.world.xz*.022+float2(.018,-.013)*i.world.y;
+        float mineral=noise2(strata);
+        float exposure=smoothstep(.20,.66,1.-geometricNormal.y);
+        float3 soil=mix(float3(.11,.19,.085),float3(.285,.24,.16),mineral);
+        float3 rock=mix(float3(.16,.145,.13),float3(.40,.35,.30),mineral);
+        base=mix(base,mix(soil,rock,exposure),.42);
+    }
     if(kind==83) base=albedo.sample(tile,i.uv).rgb*base;
     // Distant water shares the terrain draw for sector masking. Shade
     // it through the near water path after clipping the resident window.
@@ -1732,7 +1819,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     float dielectricF0=layeredCast ? mix(.04,.028,saturate(i.uv.y)) : .04;
     float eyeOpening=0.;
     float2 eyeOffset=0.;
-    bool skinMaterial=wardrobeSkin(kind,i.uv) || (kind>=70 && kind<=73);
+    bool skinMaterial=kind==40 || wardrobeSkin(kind,i.uv) || (kind>=70 && kind<=73);
     if(surfaceCutouts && (kind>=70 && kind<=74)) {
         // Packed source color and bump maps, sampled on stable UVs.
         constexpr sampler skinMap(coord::normalized,address::clamp_to_edge,filter::linear,mip_filter::linear,max_anisotropy(4));
@@ -1928,7 +2015,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         }
         rough=.21+.09*u.weather.x;
     } else if(kind==1) {
-        if(u.bungalowLighting.x>=0. && i.world.x>=41.19 && i.world.x<=58.81 && abs(i.world.z)<=7.81) {
+        if(!plain && u.bungalowLighting.x>=0. && i.world.x>=41.19 && i.world.x<=58.81 && abs(i.world.z)<=7.81) {
             // Smooth painted interior plaster. Wall-scale variation is subtle,
             // and the roller grain falls away before it can alias.
             float grainScale=1.-smoothstep(.20,.75,length(fwidth(i.uv*153.)));
@@ -2221,7 +2308,12 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         base*=pigment;
         float packedRoughness=castRoughness.sample(tile,i.uv).g;
         rough=clamp(packedRoughness,.32,.9);
-        if(skinMaterial) {
+        if(kind==40) {
+            // Bundled body/head maps carry true roughness, not the wardrobe
+            // atlas's legacy gloss convention.
+            dielectricF0=.0337;
+            rough=clamp(packedRoughness,.40,.80);
+        } else if(skinMaterial) {
             dielectricF0=wardrobeSkinF0(packedRoughness,kind==47);
             rough=clamp(.504587+.07*grain.a,.36,.68);
             if((u.refinement.y==9. || u.refinement.y==10.)) {
@@ -2268,8 +2360,11 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         }
     } else if(surfaceCutouts && (kind==39)) {
         float wet=saturate(u.castClimate.z);
-        float roughCloth=noise2(i.uv*512.)*.045;
-        base*=mix(1.,.57,wet)*(.93+roughCloth);
+        float2 threads=i.uv*float2(380.,460.);
+        float2 visible=1.-smoothstep(float2(.15),float2(.5),fwidth(threads));
+        float weave=.035*sin(threads.x*6.283185)*sin(threads.y*6.283185)*visible.x*visible.y;
+        float roughCloth=noise2(i.uv*512.)*.045*min(visible.x,visible.y);
+        base*=mix(1.,.57,wet)*(.95+roughCloth+weave);
         rough=mix(max(.6,rough),.41,wet);
     } else if(surfaceCutouts && (kind==13)) {
         if(u.refinement.y>0.) {
@@ -2284,7 +2379,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             }
         }
         base*=albedo.sample(tile,i.uv*14.).rgb;
-        if(u.teaStudy.x>.5) {
+        if(!plain && u.teaStudy.x>.5) {
             float absorbed=saturate(u.castClimate.z);
             // Fabric weave fades when the projected thread pitch is subpixel.
             float threads=i.uv.y*216.;
@@ -2302,7 +2397,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         if(kind==23) {
             float mask=smoothstep(1.422,1.449,bind.y)*smoothstep(-.044,-.004,bind.z);
             base*=mix(float3(1.),2.*pigment.rgb,mask);
-            if(u.teaStudy.x>.5) {
+            if(!plain && u.teaStudy.x>.5) {
                 float hands=saturate(i.color.w);
                 skinMaterial=true;
                 float fingertips=hands*(1.-smoothstep(.70,.78,bind.y));
@@ -2350,7 +2445,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             base=mix(base,float3(.285,.146,.086)*2.*pigment.rgb,lid);
             base*=1.-.43*lash;
             rough=mix(.25,.59,lid);
-            if(u.teaStudy.x>.5) {
+            if(!plain && u.teaStudy.x>.5) {
                 float tear=(1.-lid)*(1.-smoothstep(.0003,.0012+aa,abs(bind.y-bottom)));
                 rough=mix(.12,.59,lid)*(1.-.26*tear);
                 base*=1.-.2*lash;
@@ -2421,7 +2516,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             base*=1.-.19*(1.-smoothstep(1.05,1.42,wall.y+.12*patina));
         }
     }
-    bool district=u.districtStudy.x>0.;
+    bool district=!plain && u.districtStudy.x>0.;
     bool carriageway=kind==2 || kind==8;
     float2 roadPoint=i.world.xz;
     float span=max(surfaceWidth.x,surfaceWidth.z);
@@ -2467,7 +2562,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         base*=1.-rain*(.13+.37*smoothstep(.52,.84,streak));
         rough=mix(rough,.45,rain);
     }
-    if(u.living.w>1. && kind==25 && abs(i.world.x-1183.5)<45. && abs(i.world.z-275.)<4.2) {
+    if(!plain && u.living.w>1. && kind==25 && abs(i.world.x-1183.5)<45. && abs(i.world.z-275.)<4.2) {
         float2 stucco=float2(i.world.x+i.world.z,i.world.y);
         float streak=noise2(stucco*float2(3.7,.37));
         float aggregate=noise2(stucco*34.)-.5;
@@ -2694,7 +2789,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             }
         }
 #endif
-        if(u.living.w>1. && abs(p.x-1183.5)<48. && abs(p.y-280.)<14.) {
+        if(!plain && u.living.w>1. && abs(p.x-1183.5)<48. && abs(p.y-280.)<14.) {
             // Contact falloff around the eight masonry plinths and planted seats.
             float local=p.x-clamp(round((p.x-1145.)/11.),0.,7.)*11.-1145.;
             float2 wall=max(abs(float2(local,p.y-275.))-float2(4.95,4.),0.);
@@ -3241,6 +3336,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rough=mix(rough,max(.22,rough*.64),wet);
         base*=1.-.075*wet;
     }
+    if(kind==38) rough=mix(.62,.40,saturate(u.castClimate.z));
     float3 f0=mix(float3(dielectricF0),base,metal);
     float3 f=f0+(1.-f0)*pow(1.-vdh,5.);
     float a=max(.06,rough*rough), a2=a*a;
@@ -3259,6 +3355,11 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         } else shade=quarterShadowVisibility(shadow,uv,q.z-bias);
     }
     float3 amb=mix(float3(.23,.214,.18),float3(.51,.56,.58),n.y*.5+.5);
+    if(u.quality.y>.5) {
+        float3 skyFill=mix(float3(.43,.50,.60),float3(.47,.51,.55),u.weather.x);
+        float3 groundFill=mix(float3(.22,.19,.16),float3(.20,.20,.18),u.weather.x);
+        amb=aegis::hemisphere_diffuse(n.y,1.,skyFill,groundFill);
+    }
     if(enhanced) {
 #if MR_LANDSCAPE
         float2 mass=aegis_land::deck(i.world,sun,u.living.y,u.weather.x);
@@ -3375,7 +3476,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float2 rel=roadPoint-u.carLamps.xy;
             float2 local=float2(dot(rel,float2(-f.y,f.x)),dot(rel,f));
             float contact=1.-smoothstep(.72,1.18,length(local/float2(1.24,2.65)));
-            if(u.living.x>0.) {
+            if(!plain && u.living.x>0.) {
                 float2 cars[4]={u.trafficA.xy,u.trafficA.zw,u.trafficB.xy,u.trafficB.zw};
                 for(int j=0;j<4;++j)
                     contact=max(contact,1.-smoothstep(.72,1.18,length((roadPoint-cars[j])/float2(1.24,2.65))));
@@ -3387,7 +3488,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                   float3(.32,.29,.24),(1.-.58*u.weather.z)*(1.-u.sunlight.w));
         }
     }
-    bool homeOutside=u.bungalowLighting.x>=0. &&
+    bool homeOutside=!plain && u.bungalowLighting.x>=0. &&
         (abs(i.world.x-50.)>9. || abs(i.world.z)>8. || i.world.y>3.38);
     if(homeOutside) {
         // Cool skylight in shade, warmer sun on dry stone and vegetation.
@@ -3530,7 +3631,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             shopSun = throughDoor && !canopyBlocks ? 1. : 0.;
         }
     }
-    if(u.bungalowLighting.x>=0. && i.world.x>=41.2 && i.world.x<=58.8 &&
+    if(!plain && u.bungalowLighting.x>=0. && i.world.x>=41.2 && i.world.x<=58.8 &&
        abs(i.world.z)<=7.8 && i.world.y<=3. && (i.world.x<=48.7 || i.world.x>=51.3)) {
         bool west=i.world.x<50., front=i.world.z<0.;
         float enabled=u.bungalowLighting[(front ? 0 : 2)+(west ? 0 : 1)];
@@ -3619,8 +3720,9 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         base=mix(base,sqrt(saturate(base)),.38*layers.w);
     }
     float3 keyLight=mix(float3(1.32,1.27,1.13),float3(.91,.48,.25),u.sunlight.w);
+    if(u.quality.y>.5) keyLight*=mix(1.16,1.02,u.weather.x);
     float3 rgb=base*(1.-metal)*amb+(base*(1.-metal)*.8+f*ggx*vis)*ndl*shade*shopSun*(1.-.79*u.weather.x)*keyLight;
-    if(kind==91 && showcase) {
+    if(kind==91 && (showcase || u.quality.y>.5)) {
         // Thin fronds scatter some of the backlight through their edges.
         float thickness=smoothstep(.015,.37,abs(i.uv.x-.5));
         float back=saturate(-dot(n,sun))*(.28+.72*powr(saturate(-dot(v,sun)),4.));
@@ -3682,7 +3784,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rgb+=base*float3(.64,.83,.26)*(.29+.94*scatter)*shade*(1.-u.sunlight.w);
     }
 #endif
-    if(kind==36 || kind==37) {
+    if(kind==36 || kind==37 || kind==38) {
         // Opaque shell and locks share one response. Infer the strand axis
         // from each mesh's actual UV flow. Bound degenerate projections at
         // seams by blending back to the smooth dielectric lobe.
@@ -3759,7 +3861,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rgb=mix(rgb,film,saturate(sheen));
     }
     if(kind==4) {
-        bool marketPane=u.living.w>1. && geometricNormal.z>.99 && abs(i.world.z-278.89)<.012 && abs(i.world.x-1183.5)<44.;
+        bool marketPane=!plain && u.living.w>1. && geometricNormal.z>.99 && abs(i.world.z-278.89)<.012 && abs(i.world.x-1183.5)<44.;
         if(marketPane) {
             // A recessed display. The central door opens visually onto a dark aisle.
             float2 shelf=i.uv-.32*v.xy/max(.12,v.z);
@@ -3922,7 +4024,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 float3 host=float3(u.teaPeople.z,.88,u.teaPeople.w)-i.world;
                 mask=max(mask,aegis::sphere_shadow(arm,.43,body,.26));
                 float nearFoot=length(body.xz);
-                if(u.teaStudy.x>1.5) {
+                if(!plain && u.teaStudy.x>1.5) {
                     mask=max(mask,aegis::sphere_shadow(arm,.43,host,.25));
                     nearFoot=min(nearFoot,length(host.xz));
                 }
@@ -4071,7 +4173,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(district && kind==14) rgb+=float3(1.04,.032,.006)*max(.38*u.weather.y,u.sunlight.w);
     if(kind==14 && u.color.w>.5) rgb+=float3(1.68,.035,.013);
     if(kind==15 && u.color.w>.5) rgb+=float3(1.22,1.17,.97);
-    if(u.teaStudy.y>.001 && alpha>.99 && u.eye.x>14. && u.eye.x<21.) {
+    if(!plain && u.teaStudy.y>.001 && alpha>.99 && u.eye.x>14. && u.eye.x<21.) {
         // One soft plume above the liquid. Only integrate up to the opaque surface.
         float3 origin=float3(19.676,1.018+.076*u.interaction.y,4.25);
         float3 ray=-v;
@@ -4135,7 +4237,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rgb=mix(rgb,float3(.38,.44,.49)*(1.-.72*u.sunlight.w),haze);
     }
     // Planar radiance is exposed by the receiving camera exactly once.
-    if(u.living.w>2. && u.clipPlane.y==0.) {
+    if(!plain && u.living.w>2. && u.clipPlane.y==0.) {
         float nearMarket=1.-smoothstep(56.,111.,distance(u.eye.xz,float2(1184.,286.)));
         float adapted=exp2(mix(-.16,.36,u.weather.x)*nearMarket);
         if(marketLighting && u.shopFloors.z>0. && nearMarket>0.) {

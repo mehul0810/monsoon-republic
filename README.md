@@ -82,6 +82,20 @@ For offscreen room and fixture inspection images, run
 
 ## Varsha Quarter on Mac
 
+The regional route now defaults to the bundled photo-cast Kavya and Idris,
+original mapped materials, refined street and canopy geometry, and the
+native-first AEGIS adaptive rendering session. On supported hardware the
+session can choose spatial MetalFX while retaining full output size; it
+continues to use native rendering when reconstruction is unsupported or
+unnecessary. Other actors still use the previously authored cast.
+For diagnostic comparisons, `MONSOON_PHOTO_CAST=0` restores the legacy
+regional cast, `MR_REGIONAL_VISUALS=0` restores the reference daylight grade,
+`MR_ADAPTIVE_RENDERING=0` disables adaptive play, and `MR_REGION_CULLING=0`
+disables the ordinary route's conservative world culling. Offscreen adaptive
+benchmarks remain explicitly enabled with `MR_ADAPTIVE_RENDERING=1`.
+The default bungalow scene and its save profile are unchanged.
+
+
 Play as Kavya in the 500 × 500 metre Varsha district. From spawn, walk toward Varsha Tea
 under the teal awning, enter the shop and return to the hatchback. Approach the driver's
 side or rear, press E and drive north to the turquoise road markings. Stop with room at

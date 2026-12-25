@@ -26,8 +26,8 @@ extension QuarterStreetscape {
   mutating func districtCanopy() {
     let up = V3(0,1,0)
     let bark = V3(0.138,0.084,0.043)
-    let jade = V3(0.049,0.172,0.035)
-    let lime = V3(0.184,0.325,0.052)
+    let jade = V3(0.055,0.148,0.034)
+    let lime = V3(0.147,0.267,0.052)
     func radial(_ angle: Float) -> V3 { [cos(angle),0,sin(angle)] }
 
     // Tapered branch, stalk or pot section. Cap only the exposed soil.
@@ -58,8 +58,13 @@ extension QuarterStreetscape {
       let vein = QuarterVertex(ridge,aim,[0.5,0.47],color)
       let end = QuarterVertex(tip,aim,[0.5,1],color*1.12)
       let tilt = across*(0.38/width)
-      let left = QuarterVertex(middle-across,simd_normalize(aim-tilt),[0,0.47],color*0.87)
-      let right = QuarterVertex(middle+across,simd_normalize(aim+tilt),[1,0.47],color*0.93)
+      // Stagger shoulders and fold their edges a little below the stem;
+      // each leaf catches two different lobes of sky instead of a flat facet.
+      let bias = 0.55*sin(span.x*7+span.z*9)
+      let l = middle - across*(1+0.12*bias) + span*(0.046*bias) - up*(width*0.18)
+      let r = middle + across*(1-0.12*bias) - span*(0.046*bias) - up*(width*0.25)
+      let left = QuarterVertex(l,simd_normalize(aim-tilt),[0,0.43],color*0.82)
+      let right = QuarterVertex(r,simd_normalize(aim+tilt),[1,0.51],color*0.95)
       batches[.districtLeaf,default:[]] += [base,left,vein, vein,left,end, base,vein,right, vein,end,right]
     }
 
@@ -82,10 +87,15 @@ extension QuarterStreetscape {
           stem(branch,twig,0.054,0.022,bark,sides:3)
           let sun = (twig.y-site.y)/3.1
           for i in 0..<14 {
-            let t = angle + Float(i)*2.40
-            let span = radial(t)*(0.72+0.21*cos(t*3)) + up*(0.29*sin(t*5)-0.18)
-            let pigment = simd_mix(jade,lime,V3(repeating:0.32*sun+0.09*cos(t)))
-            leaf(twig,span,0.155+0.041*sin(t),0.16,pigment*(0.63+0.38*sun))
+            // A spray alternates foliage along its twig, not around one
+            // point. The shaded inner leaves overlap the outer silhouette.
+            let t = angle + Float(i)*2.39996 + Float(k)*0.62 + Float(index)*0.21
+            let root = twig+(branch-twig)*(Float(i%5)*0.045)
+            let vigor = 0.5+0.5*cos(t*3+Float(j))
+            let span = radial(t)*(0.61+0.27*vigor) + up*(0.22*sin(t*5)-0.11)
+            let amount = max(0,min(1,0.20+0.46*sun+0.13*cos(t)))
+            let pigment = simd_mix(jade,lime,V3(repeating:amount))
+            leaf(root,span,0.166+0.052*sin(t),0.135+0.058*vigor,pigment*(0.66+0.38*sun))
           }
         }
       }
@@ -103,24 +113,36 @@ extension QuarterStreetscape {
         stem(trunk(t),trunk(t+0.1),radius+0.009,radius-0.006,bark*(j%2 == 0 ? 1.58 : 1.24),sides:7)
       }
       for j in 0..<12 {
-        let direction = radial(Float(j)*2.4+Float(i))
+        let direction = radial(Float(j)*2.39996+Float(i))
         let side = simd_cross(up,direction)
-        let reach = 3.23-Float(j)*0.106
+        let age = Float(j)/11
+        let young = 1-simd_smoothstep(0,0.38,age), old = simd_smoothstep(0.64,1,age)
+        let reach = 3.15-1.24*young-0.48*old+0.11*sin(Float(j+i))
+        let end = 1.21*young-1.16*old
+        let arch = 0.73-0.30*young
         func rib(_ t: Float) -> V3 {
-          trunk(1) + direction*(reach*t) + up*(t*(2.57+Float(j)*0.22-3.48*t))
+          trunk(1) + direction*(reach*t) + up*(end*t+4*arch*t*(1-t))
+               + side*(0.21*sin(Float(j)+Float(i))*t*t)
         }
-        for k in 0..<7 {
-          let t = Float(k)/7
-          let a = rib(t), b = rib(Float(k+1)/7)
-          let w = side*(0.043-0.024*t)
+        // Finer, tapered leaflets on a shared curved spine. Their smaller
+        // spacing avoids the broad sawtooth outline of the previous frond.
+        for k in 0..<12 {
+          let t = Float(k)/12
+          let a = rib(t), b = rib(Float(k+1)/12)
+          let w = side*(0.040-0.026*t)
           quad(a-w,b-w,b+w,a+w,.wood,[0.225,0.223,0.057])
           for hand: Float in [-1,1] {
-            let tail = a + direction*0.62 + side*(hand*(0.49-0.32*t)) - up*(0.39-0.16*t)
+            let fan = sin(Float.pi*(Float(k)+0.5)/12)
+            let grain = 0.5+0.5*sin(Float(i*7+j*5+k)*1.79+hand)
+            let span = 0.06+fan*(0.51+0.08*grain)*(1-0.36*young)
+            let tail = (a+b)*0.5 + direction*(0.18+0.24*fan)
+                     + side*(hand*span) - up*(span*(0.39+0.46*old+0.16*grain))
             let n = simd_normalize(up + direction*(t-0.42) + side*(hand*0.55))
-            let tint = jade*(0.87+Float(j)*0.036)+lime*(0.18+0.11*t)
-            let root = QuarterVertex(a,n,[0,0],tint*0.68)
-            let edge = QuarterVertex(a+(b-a)*0.88,n,[1,0],tint)
-            let tip = QuarterVertex(tail,n,[0.5,1],tint*1.11)
+            var tint = jade*(0.86+0.23*grain)+lime*(0.17+0.13*young)
+            tint += V3(0.049,0.024,-0.006)*(old*grain*t)
+            let root = QuarterVertex(a,n,[0.5,t],tint*0.78)
+            let edge = QuarterVertex(a+(b-a)*0.88,n,[0.5,t+0.073],tint)
+            let tip = QuarterVertex(tail,n,[hand>0 ? 1 : 0,min(1,t+0.08)],tint*1.07)
             batches[.districtLeaf,default:[]] += hand > 0 ? [root,edge,tip] : [edge,root,tip]
           }
         }

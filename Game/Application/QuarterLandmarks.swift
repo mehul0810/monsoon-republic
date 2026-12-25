@@ -74,6 +74,33 @@ extension QuarterStreetscape {
         box([edge + side * 0.18, 1.60, z], [0.056, 1.17, 0.054], .metal, [0.20, 0.23, 0.21])
       }
     }
+    // Closed return walls have a durable painted plinth, coping and
+    // high-level ventilation panels, rather than a featureless continuation
+    // of the street facade. All projections are shallow/non-interactive;
+    // the authored street entrance and interior wall hulls stay untouched.
+    let spanX = b.upper.x - b.lower.x
+    let centerX = (b.upper.x + b.lower.x) * 0.5
+    for end: Float in [-1,1] {
+      let z = end < 0 ? b.lower.y : b.upper.y
+      box([centerX,0.39,z+end*0.018],[spanX-0.10,0.74,0.055],
+          .glazedTile,accent*0.70)
+      box([centerX,0.79,z+end*0.039],[spanX-0.1,0.06,0.11],
+          .cement,paper*0.66)
+      box([centerX,3.23,z+end*0.07],[spanX-0.10,0.14,0.23],
+          .cement,paper*0.72)
+      guard spanX > 5 else { continue }
+      for offset: Float in [-0.27,0.0,0.27] {
+        let x = centerX+offset*spanX
+        let y: Float = 2.23
+        box([x,y,z+end*0.038],[1.23,0.87,0.086],.metal,[0.22,0.24,0.23])
+        box([x,y,z+end*0.092],[1.08,0.73,0.032],.painted,[0.10,0.13,0.13])
+        for slat in 0..<5 {
+          box([x,y-0.28+Float(slat)*0.14,z+end*0.120],
+              [1.09,0.042,0.035],.metal,paper*0.68)
+        }
+        box([x,y+0.46,z+end*0.12],[1.46,0.075,0.30],.cement,paper*0.70)
+      }
+    }
     box([edge + side * 0.46, 2.73, doorZ], [1.18, 0.115, 3.48], .metal, accent)
     box(
       [edge + side * 1.01, 3.035, doorZ], [0.17, 0.61, hospital ? 5.58 : 5.16], .painted, accent)

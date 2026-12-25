@@ -208,9 +208,16 @@ struct QuarterStreetscape {
         }
         let edges: [Float] = [7.54, 7.76, 9.24, 9.46]
         for (x1, x2) in zip(edges, edges.dropFirst()) {
-          quad(
-            corner(x1, lo), corner(x1, hi), corner(x2, hi), corner(x2, lo),
-            .cement, x1 == 7.54 ? curb * 1.09 : curb)
+          // West and east kerbs mirror in x, but their top normals must
+          // both face up. Keep the exact walking surface and grade cuts.
+          let shade = x1 == 7.54 ? curb * 1.09 : curb
+          if side > 0 {
+            quad(corner(x1, lo), corner(x1, hi), corner(x2, hi), corner(x2, lo),
+                 .cement, shade)
+          } else {
+            quad(corner(x2, lo), corner(x2, hi), corner(x1, hi), corner(x1, lo),
+                 .cement, shade)
+          }
         }
       }
     }
@@ -223,8 +230,11 @@ struct QuarterStreetscape {
         [0.21, 0.56, 0.46])
     }
     let colors: [V3] = [
-      [0.58, 0.476, 0.35], [0.43, 0.49, 0.47], [0.58, 0.37, 0.281], [0.49, 0.481, 0.408],
-      [0.54, 0.53, 0.45],
+      // Sun-faded limewash, muted sea green, terracotta render, cream
+      // aggregate and pale yellow distemper. These are linear pigments;
+      // variation is architectural, not a different colour per triangle.
+      [0.58, 0.476, 0.35], [0.31, 0.45, 0.40], [0.59, 0.325, 0.225],
+      [0.57, 0.53, 0.43], [0.62, 0.545, 0.37],
     ]
     let expanded = layout.footprint == CityPlan.bounds
     if expanded { outerDistrict() }
@@ -379,9 +389,16 @@ struct QuarterStreetscape {
       for level in 0..<levels {
         let base = Float(level) * 2.96
         if level != 0 || galleryRoom == nil {
-          box([face, base + 0.46, c.y], [0.24, 0.92, d.y], .plaster, tint)
+          let apronColor = level == 0 ? tint * 0.72 : tint * (level.isMultiple(of: 2) ? 0.95 : 1.04)
+          box([face, base + 0.46, c.y], [0.24, 0.92, d.y], .plaster, apronColor)
         }
         box([face, base + 2.64, c.y], [0.24, 0.68, d.y], .plaster, tint)
+        if level > 0 && !galleries {
+          // A projecting drip edge behind the render separates slab and
+          // masonry. It casts real shadow without entering the walking hull.
+          box([edge + side * 0.05, base + 0.045, c.y],
+              [0.23, 0.09, d.y - 0.10], .cement, curb * 0.83)
+        }
         for j in 0..<bays {
           let z = b.lower.y + (Float(j) + 0.5) * bay
           if level == 0, let room = galleryRoom,
@@ -456,6 +473,20 @@ struct QuarterStreetscape {
             box([x + offset, y, z + end * 0.083], [0.045, 0.72, 0.04], .metal, iron)
           }
           box([x, y + 0.50, z + end * 0.17], [1.91, 0.105, 0.40], .cement, curb)
+          if floor > 0 && d.x > 6 && (i + floor) % 3 != 1 {
+            // Service windows/shutters on the quieter return elevation,
+            // offset from the existing stairwell and kept above door height.
+            let serviceX = c.x - side * d.x * 0.23
+            let casing = tint * 0.71
+            box([serviceX, y - 0.22, z + end * 0.018],
+                [1.42, 1.32, 0.055], .plaster, casing)
+            box([serviceX, y - 0.22, z + end * 0.064],
+                [1.22, 1.12, 0.042], .window, [0.095, 0.14, 0.155])
+            box([serviceX, y - 0.81, z + end * 0.105],
+                [1.59, 0.09, 0.23], .cement, curb)
+            box([serviceX, y - 0.22, z + end * 0.092],
+                [0.048, 1.12, 0.04], .metal, iron)
+          }
         }
       }
       // Raised parapet, weather cap, drain downpipe, roof tank and shop shutter.
@@ -476,7 +507,11 @@ struct QuarterStreetscape {
         box([c.x, h + 1.51, c.y - 1.5], [2.2, 0.095, 1.84], .metal, iron)
       }
     }
-    if DistrictStudy.enabled { districtFacades(layout) }
+    // The authored facade kit is collision-free and its exact-layout guard
+    // keeps the old fixture unchanged. Use it in regular Varsha play too,
+    // rather than requiring a separate realism command-line study.
+    districtFacades(layout)
+    ordinaryStreetSurfaces(layout)
     parkedVehicles()
     for z in [-94, -63, -35, -19, -3, 12, 33, 79, 111] {
       for side: Float in [-1, 1] {

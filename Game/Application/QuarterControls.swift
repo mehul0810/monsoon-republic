@@ -92,6 +92,7 @@ enum QuarterExpression {
 
 struct QuarterSession {
   let layout: StreetLayout
+  let photoCastEnabled: Bool
   // The renderer and streaming grid keep atlas coordinates. Only the player's
   // movement, vehicle footprint and map are constrained to the playable coast.
   let isDenseCoast: Bool
@@ -604,14 +605,16 @@ struct QuarterSession {
   static let lowSpeedSteeringLock: Float = 0.57
   static let axle: Float = 2.52
   static let tire: Float = 0.318
-  init(_ layout: StreetLayout, phoneAvailable: Bool = PhotoCastPreview.enabled,
+  init(_ layout: StreetLayout, phoneAvailable: Bool? = nil,
        experimentalPhysics: Bool = ProcessInfo.processInfo.environment["MONSOON_EXPERIMENTAL_PHYSICS"].map { $0 == "1" }
          ?? (Bundle.main.object(forInfoDictionaryKey: "MonsoonExperimentalPhysics") as? Bool == true),
        hygiene: BungalowHygiene = BungalowHygiene()) {
     self.layout = layout
     isDenseCoast = layout.footprint == RegionalAtlas.bounds && DenseCoast.enabled
     self.hygiene = hygiene
-    self.phoneAvailable = phoneAvailable
+    let usePhotoCast = PhotoCastPreview.isEnabled(in: layout)
+    photoCastEnabled = usePhotoCast
+    self.phoneAvailable = phoneAvailable ?? usePhotoCast
     self.experimentalPhysics = experimentalPhysics && !KavyaBungalow.isLayout(layout)
     scene = StreetSimulation(layout: layout).snapshot
     if isDenseCoast {
@@ -1968,7 +1971,7 @@ struct QuarterSession {
     blindPosition += min(dt*1.55,max(-dt*1.55,(blindDown ? 1 : 0) - blindPosition))
     daylightSeconds = (daylightSeconds + dt).truncatingRemainder(dividingBy: 720)
     weather.advance(dt)
-    if PhotoCastPreview.enabled || (TeaStudy.enabled && !KavyaBungalow.isLayout(layout)) {
+    if photoCastEnabled || (TeaStudy.enabled && !KavyaBungalow.isLayout(layout)) {
       let p = scene.controlledPose.position
       kavyaClimate.advance(weather: weather, covered: scene.driving || PhotoCastPreview.sheltered(p, layout: layout),
                            dt: dt, velocity: scene.driving || transfer != nil ? .zero : lastWalkVelocity)
@@ -2179,12 +2182,12 @@ struct QuarterSession {
     let sprintWeight = (velocity - Self.runSpeed) / (Self.sprintSpeed - Self.runSpeed)
     let targetGait = max(0, min(1, runWeight)) + max(0, min(1, sprintWeight))
     gaitBlend += min(dt * 8, max(-dt * 8, targetGait - gaitBlend))
-    let sizes: SIMD3<Float> = PhotoCastPreview.enabled
+    let sizes: SIMD3<Float> = photoCastEnabled
       ? [1.22*0.86,2.06*0.76,2.60*0.72] : [1.22,2.06,2.60]
     let uprightCycleDistance = gaitBlend <= 1
       ? sizes.x + (sizes.y-sizes.x)*gaitBlend
       : sizes.y + (sizes.z-sizes.y)*(gaitBlend-1)
-    let strideLength: Float = crouch > 0.1 ? (PhotoCastPreview.enabled ? 1.10*0.86 : 1.10) : uprightCycleDistance
+    let strideLength: Float = crouch > 0.1 ? (photoCastEnabled ? 1.10*0.86 : 1.10) : uprightCycleDistance
     gait = (gait + travelDistance * 2 * .pi / strideLength).remainder(dividingBy: 2 * .pi)
     stride += (min(1, velocity / 1.2) - stride) * min(1, dt * 13)
     let previousFacing = facing

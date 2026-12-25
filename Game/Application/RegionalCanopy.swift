@@ -29,31 +29,33 @@ struct RegionalCanopy {
       form = .mangrove
       height = 5.6 * scale
       spread = (6.4 + 3.4*lush) * scale
-      green = [0.066,0.159,0.035]
+      green = [0.075,0.177,0.039]
     } else if root.y > 260 || (root.x < -1250 && root.y > -450) {
       form = .fig
       height = 12.5 * scale
       spread = (8.8 + 2.3*lush) * scale
-      green = [0.057,0.124,0.026]
+      green = [0.070,0.151,0.034]
     } else if root.x >= 0 {
       form = .cedar
       height = 16 * scale
       spread = (4.1 + 1.7*lush) * (0.74 + age.y * 0.48)
-      green = [0.033,0.083,0.057]
+      green = [0.041,0.102,0.059]
     } else if root.x < -1250 {
       form = .sal
       height = 16.8 * scale
       spread = (8.7 + 3.6*lush) * scale
-      green = [0.052,0.118,0.036]
+      green = [0.060,0.143,0.039]
     } else {
       form = .orchard
       height = 9.4 * scale
       spread = (6.3 + 2.4*lush) * (0.72 + vigour * 0.56)
-      green = [0.095,0.161,0.032]
+      green = [0.092,0.180,0.039]
     }
     bearing = grain.y * (2 * .pi)
-    let blush = V3(0.062,0.033,-0.011) * (grain.x * grain.x)
-    pigment = (green + blush) * (0.63 + 0.46 * stand + 0.28 * age.y)
+    // Drier sites lean toward olive; shaded wet sites stay green. Both
+    // meshes inherit this pigment, so a streamed crown never jumps hue.
+    let blush = V3(0.043,0.021,-0.006) * (grain.x * grain.x)
+    pigment = (green + blush) * (0.70 + 0.39 * stand + 0.22 * age.y)
   }
 
   private func ray(_ angle: Float) -> V3 { [cos(angle),0,sin(angle)] }
@@ -156,7 +158,8 @@ struct RegionalCanopy {
 
     let cedar = form == .cedar
     let top = cedar ? p + lean + up * (height * 0.94) : fork
-    let flare = cedar ? Float(0.34) : 0.43 + spread * 0.018
+    let flare = cedar ? Float(0.34)
+      : (form == .mangrove ? 0.43 + spread * 0.018 : min(0.41,0.32+0.02*spread))
     branch(p - up * 0.62, top, flare, cedar ? 0.05 : 0.28, sides: 8)
     if form == .mangrove {
       for i in 0..<4 {
@@ -179,9 +182,15 @@ struct RegionalCanopy {
         // Keep low limbs above head height, even on short, wide trees.
         let drop = min(reach * (0.61 + sample.y * 0.34), max(0,at.y-p.y-2.1))
         let tip = at + dir * reach - up * drop
-        let shade = pigment * (0.62 + 0.63 * t)
+        // Needle sprays are darker close to the trunk and catch lighter
+        // green at the growing tip. Each folded vane has its own normal.
+        let shade = pigment * (0.71 + 0.45 * t + 0.12 * sample.x)
+        let across = simd_cross(up,dir)
         func leaf(_ v: V3, _ u: Float, _ weight: Float) -> QuarterVertex {
-          QuarterVertex(v, simd_normalize(up + dir + simd_cross(up,dir) * (u-0.5)), [u,weight],shade)
+          let n = simd_normalize(up+dir*(0.44+0.56*weight)+across*((u-0.5)*0.89))
+          let sun = 0.82+0.29*weight+0.10*sample.y
+          let tint = shade*sun+V3(0.016,0.021,0.003)*(weight*t)
+          return QuarterVertex(v,n,[u,weight],tint)
         }
         let root = leaf(at,0.5,0)
         let end = leaf(tip,0.5,1)
@@ -216,10 +225,16 @@ struct RegionalCanopy {
         let depth = height * aspect * (j == 0 ? 0.17 + 0.07 * shape.y : 0.12 + 0.05 * shape.x)
         let spill = dir * (span * (0.4 + 0.26*seed.y)) - up * (depth * (0.14 + shape.x * 0.3))
         let center = j == 0 ? tip : tip + spill
-        let color = pigment * (0.75 + 0.54 * shape.x + 0.18 * seed.y)
+        let color = pigment * (0.79 + 0.41 * shape.x + 0.16 * seed.y)
+                    + V3(0.012,0.022,0.001)*(shape.y*shape.y)
         func leaf(_ offset: V3, _ normal: V3, _ gain: Float, _ weight: Float) -> QuarterVertex {
-          let uv = SIMD2<Float>(0.5 + 0.39 * simd_dot(side,normal),weight)
-          return QuarterVertex(center + offset,simd_normalize(normal),uv,color * gain)
+          let n = simd_normalize(normal)
+          let uv = SIMD2<Float>(0.5 + 0.39 * simd_dot(side,n),weight)
+          // The upward shoulder is a lighter, younger layer. It and the
+          // shadowed heart are sampled consistently in the shader.
+          let growth = max(0,n.y)*weight
+          let tint = (color+V3(0.014,0.025,0.003)*growth)*gain
+          return QuarterVertex(center+offset,n,uv,tint)
         }
         let cap = leaf(up * depth + side * (width * (shape.y-0.5) * 0.59),up,1.24,0.29)
         let base = leaf(-up * depth - dir * (span * 0.19),-up,0.37,0.22)

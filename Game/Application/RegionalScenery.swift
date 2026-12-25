@@ -191,82 +191,11 @@ extension QuarterStreetscape {
     }
   }
   private mutating func nativeTree(_ g:RegionalAtlas.Grove) {
-    if RegionalAtlas.landscape {
-      RegionalCanopy(g).appendNear(to: &self)
-      return
-    }
-    let root=V3(g.center.x,RegionalAtlas.meshGround(g.center),g.center.y)
-    let height:Float=(g.mangrove ? 4.0 : 9.0)+Float(g.seed%5)*0.38
-    let fork=root+V3(0.2,height*0.36,-0.08)
-    func taper(_ a:V3,_ b:V3,_ r:Float,_ top:Float,_ finish:Finish,_ tint:V3) {
-      for i in 0..<8 {
-        let t=Float(i)*Float.pi/4,u=Float(i+1)*Float.pi/4
-        let f=V3(cos(t),0,sin(t)),n=V3(cos(u),0,sin(u))
-        quad(a+f*r,b+f*top,b+n*top,a+n*r,finish,tint)
-      }
-    }
-    let bark=V3(0.25,0.21,0.16)
-    taper(root,fork,0.28,0.20,.wood,bark)
-    if RegionalAtlas.enhanced && (g.center.y > 260 || g.center.x < 0) {
-      let up = V3(0,1,0)
-      let spin = Float(g.seed%523)*0.012
-      func radial(_ a: Float) -> V3 { [cos(a),0,sin(a)] }
-      if g.mangrove {
-        for j in 0..<4 {
-          let r = radial(spin+Float(j)*1.57)
-          let p = g.center + SIMD2(r.x,r.z)*1.39
-          taper([p.x,RegionalAtlas.meshGround(p)-0.22,p.y],fork,0.094,0.15,.wood,bark)
-        }
-      }
-      // Six staggered, overlapping crowns. The outer rim breaks up the
-      // silhouette with drooping sprays, while the inner canopy stays anchored.
-      let pigment = V3(0.043,0.124,0.028) + V3(0.007,0.014,0.002)*Float(g.seed%6)
-      for j in 0..<6 {
-        let azimuth = spin + Float(j)*2.39996
-        let span: Float = j == 5 ? 0.04 : 0.36 + 0.068*cos(azimuth*3)
-        let tip = fork + height*(radial(azimuth)*span + up*(0.34+0.055*Float(j)))
-        taper(fork,tip,0.14,0.055,.wood,bark)
-        let radius = height * (0.254+0.034*sin(azimuth))
-        let crown = tip + up*(radius*0.43)
-        let hue = pigment * (0.82+0.075*Float(j))
-        func point(_ dir: V3, _ lift: Float, _ scale: Float, _ mobility: Float) -> QuarterVertex {
-          let p = crown + radius*(dir*scale + up*lift)
-          let n = simd_normalize(dir*scale + up*(lift+0.21))
-          return QuarterVertex(p,n,[0.5,mobility],hue*(0.82+0.46*lift))
-        }
-        let peak = point(.zero,0.88,0,0)
-        let low = point(.zero,-0.69,0,0)
-        for k in 0..<8 {
-          func sector(_ i: Int) -> (top:QuarterVertex,edge:QuarterVertex) {
-            let a = azimuth+Float(i%8)*(.pi/4)
-            let r = radial(a)
-            return (point(r,0.54+0.1*sin(a*3),0.76,0.25),
-                    point(r,-0.09+0.16*cos(a*5),1+0.13*sin(a*3),0.53))
-          }
-          let a = sector(k), b = sector(k+1)
-          let spray = point(radial(azimuth+(Float(k)+0.5)*(.pi/4)),-0.39,1.22,1)
-          batches[.districtLeaf,default:[]] += [
-            peak,b.top,a.top, a.top,b.top,b.edge, a.top,b.edge,a.edge,
-            low,a.edge,b.edge, a.edge,b.edge,spray
-          ]
-        }
-      }
-    } else if g.mangrove {
-      for i in 0..<7 {
-        let t=Float(i)*2*Float.pi/7+Float(g.seed%7)
-        let radial=V3(cos(t),0,sin(t))
-        taper(root+radial*1.43,fork,0.08,0.15,.wood,bark)
-        let tip=fork+radial*1.37+V3(0,height*0.42,0)
-        taper(fork,tip,0.16,0.09,.wood,bark)
-        taper(tip-[0,0.42,0],tip+[0,0.69,0],1.67,0.68,.painted,[0.16,0.28,0.14])
-      }
-    } else {
-      for tier in 0..<4 {
-        let h=height*(0.20+Float(tier)*0.15)
-        taper(root+[0,h,0],root+[0,h+height*0.37,0],height*(0.24-Float(tier)*0.039),0.09,.painted,
-              [0.13+Float(tier)*0.008,0.23+Float(tier)*0.01,0.15])
-      }
-    }
+    // Both ordinary and enhanced routes use the same grounded, deterministic
+    // canopy profile. In the ordinary route its cedar and mangrove budgets
+    // remain comparable to the previous conical/solid crown geometry.
+    // Landscape-only distant masking still uses that exact rooted profile.
+    RegionalCanopy(g).appendNear(to:&self)
   }
   private mutating func regionalSite(_ site: RegionalAtlas.Site) {
     let p=site.center, size=site.bounds.upper-site.bounds.lower, h=site.height

@@ -5,8 +5,10 @@ import MonsoonWorld
 import simd
 
 enum PhotoCastPreview {
-  static func isEnabled(environment: [String:String], bundled: Bool) -> Bool {
-    environment["MONSOON_PHOTO_CAST"].map { $0 == "1" } ?? bundled
+  /// The bundled photo cast is now the ordinary regional character lane.
+  /// Preserve explicit preview overrides and all nonregional defaults.
+  static func isEnabled(environment: [String:String], bundled: Bool, regional: Bool = false) -> Bool {
+    environment["MONSOON_PHOTO_CAST"].map { $0 == "1" } ?? (bundled || regional)
   }
 
   static func isolatesPlayerSaves(environment: [String:String], bundled: Bool) -> Bool {
@@ -15,7 +17,9 @@ enum PhotoCastPreview {
 
   private static let processEnvironment = ProcessInfo.processInfo.environment
   private static let bundled = Bundle.main.object(forInfoDictionaryKey:"MonsoonPhotoCast") as? Bool == true
-  static let enabled = isEnabled(environment: processEnvironment, bundled: bundled)
+  static func isEnabled(in layout: StreetLayout) -> Bool {
+    isEnabled(environment: processEnvironment, bundled: bundled, regional: layout.footprint == RegionalAtlas.bounds)
+  }
   static let isolatesPlayerSaves = isolatesPlayerSaves(environment: processEnvironment, bundled: bundled)
 
   private static let teaAwning: Bounds? = {

@@ -45,9 +45,12 @@ groom's roots stay pinned while free lengths respond to world wind and the
 wearer's velocity. Wet hair has less flutter. These are real-time approximations
 on the preview meshes.
 
-Use `MONSOON_PHOTO_CAST=1` to opt in with a SwiftPM build. The signed private
-preview package enables the same feature by default. The existing capture entry
-point supports the A/B survey on a Metal-capable Mac.
+The bundled photo cast is enabled by default in the full regional world. Use
+`MONSOON_PHOTO_CAST=0` to compare the original cast. An explicit
+`MONSOON_PHOTO_CAST=1` also enables this lane outside the regional world as
+before; the signed private preview package retains its existing default and
+relationship-save isolation. The existing capture entry point supports the
+A/B survey on a Metal-capable Mac.
 
 ```sh
 MONSOON_PHOTO_CAST=1 MONSOON_PHOTO_CAST_QA=1 .build/release/monsoon-republic \

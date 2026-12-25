@@ -7,7 +7,7 @@ enum IdrisPlaytestStart {
   enum Failure: Error { case unavailable }
 
   static func session(_ layout: StreetLayout,
-                      phoneAvailable: Bool = PhotoCastPreview.enabled) throws -> QuarterSession {
+                      phoneAvailable: Bool? = nil) throws -> QuarterSession {
     guard layout.footprint == RegionalAtlas.bounds else { throw Failure.unavailable }
     var state = QuarterSession(layout,phoneAvailable:phoneAvailable)
     let actor = RegionalResident.roster[0].scheduled(0)

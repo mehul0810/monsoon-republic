@@ -644,3 +644,224 @@ The packaged regional survey exercised `RegionalResolution` with the 30 FPS GPU 
 This was one offscreen policy diagnostic, not a 4K presentation run. The 1920 × 1080 tower view remained above the 33.34 ms budget, the adaptive-only views have no frozen quality floor comparison, and the repeated physical session gate has not passed. It is useful integration evidence for issue #130, while issues #5, #70 and #130 remain open.
 
 The consumer was `3a786fd0f5eea112e3d95e34f212edcfbe05ec2e`, pinned to AEGIS `886122ea78449ddb47c6f5d8c1b344eff8e0a054`. Host was MacBook Pro, Apple M1 Max, 32 GB, macOS 27.0.1.
+
+## District fixed material pipeline specialization, 2026-12-25
+
+At game base `7660f7a3e4b476b5c1c8980a768ec6d90d07c4c6`, a separate
+release built with the committed AEGIS pin `886122ea78449ddb47c6f5d8c1b344eff8e0a054`
+reproduced the same 265-command offscreen route as the updated pin
+`f246764fb934b94c64cfc964a4ca89044eeb449b`. On the Apple M1 Max (32 GB),
+the earlier pin measured GPU p95 79.061 ms at 1080p and 229.906 ms at 4K;
+the updated pin's original render path measured 79.098 and 230.020 ms.
+These matched measurements do not implicate the AEGIS pin change.
+
+The game now specializes 16 common opaque draw material tags in two bounded
+AEGIS `MaterialPipelineVariants` sets for the non-landscape regional renderer.
+The fixed tag allows the Metal compiler to eliminate unrelated shader paths;
+cutout semantics, resolution, lighting, reflections, geometry, draw ordering,
+market and transparent pipelines remain unchanged. Unsupported or unavailable
+variants fall back to the existing unified pipeline. `MR_DISTRICT_VARIANTS=0`
+restores the original path, and `MR_DISTRICT_EXTRA_VARIANTS=0` uses the first
+set only. Conservative frustum culling was tested separately but did not improve
+1080p p95, so its normal behavior is unchanged.
+
+| Route | Original GPU p95 | Final GPU p95 (3 runs) | Final maximum |
+| --- | ---: | ---: | ---: |
+| 1920 × 1080 native | 79.098 ms | 41.816–42.314 ms | 65.112–67.516 ms |
+| 3840 × 2160 native | 230.020 ms | 61.741–62.279 ms | 68.555–68.664 ms |
+
+The instrumented native 4K run measured HDR scene fragment p95 28.687 ms
+(previously 205.483), road reflection fragment 9.809 ms (previously 28.120),
+HDR vertex 13.195 ms, contact-depth vertex 9.064 ms and shadow vertex 7.084 ms.
+Stage intervals may overlap and are not additive. The final command p95 of
+61.639 ms still misses the 33.33 ms budget. 1080p also misses the p95 budget.
+
+The 257 matched 1024 × 576 district PNGs from the final default build and
+its earlier 16-variant candidate were byte-identical. Compared with the
+original unified route, decoded RGB averaged 0.0002494 per 8-bit channel;
+no frame changed more than 0.0972% of pixels, and no frame had more than
+0.0063% of pixels change by over 3 levels (isolated maximum 33). Selected
+street, doorway, rain and shop images were also inspected. These are not
+exact original pixel parity or proof of every game scene. All six final
+benchmark runs completed the script's shop, chai, car, marker, exit and reset.
+
+Final release executable SHA-256:
+`02686da411de7b9c1e285be6477eb29de580a0a205f107a2fa2726e1469aed58`.
+Renderer source SHA-256:
+`7b279061ebd1d1e120c4c84738471cafd9b568fbcff419d8fc9fdd9ad766ff1b`.
+The local source and pin diff are uncommitted; no engine repository change,
+app installation, release, presentation or actual physical controller input
+was performed. There were no active displays. The next priority is to isolate
+shadow/contact/reflection geometry cost and HDR fragment tail on the same route
+before changing the resolution or visual-quality floor.
+
+## Ordinary regional rigid geometry and pass specialization, 2026-12-25
+
+Starting from the exact 16-material-variant candidate above (`f246764`
+AEGIS), the ordinary regional scene now uses a position-only vertex shader
+for known rigid world draws in the sun-shadow and contact-depth passes, and
+an equivalent rigid vertex shader with the existing fragment variants in
+opaque district, horizon and reflected views. Explicit draw-list admission,
+zero refinement and a bounded finish allowlist retain the full vertex path
+for animated, uncertain and unsupported materials. The specialized sky
+experiment was inconclusive and removed; eight extra architecture-only
+fragment variants likewise did not reliably improve p95 and were removed.
+The non-landscape, non-study, non-rebuilt ordinary scene also supplies a
+function constant to remove proven-inactive optional study and landscape
+branches. `MR_RIGID_DEPTH=0`, `MR_RIGID_COLOR=0` and `MR_ORDINARY_SHADER=0`
+remain diagnostic controls, not reduced-quality settings.
+
+| Native GPU p95 | 16-variant previous candidate | Final ordinary renderer (3 runs) |
+| --- | ---: | ---: |
+| 1920 × 1080 | 41.816–42.314 ms | 15.199–16.212 ms |
+| 3840 × 2160 | 61.741–62.279 ms | 35.577–35.801 ms |
+
+The rigid-only 4K profile measured shadow vertex p95 1.702 ms (was 7.084),
+contact depth vertex 2.624 ms (was 9.064), reflection vertex 3.083 ms
+(was 11.345), HDR scene vertex 4.945 ms (was 13.195), and HDR scene fragment
+28.796 ms. These stage windows can overlap. The ordinary scene specialization
+further reduced median fragment work; 4K native still misses the 33.33 ms p95
+budget (highest native p95 35.801 ms in three warm runs), while the native
+1080p serial GPU p95 is below 16.67 ms.
+
+Using the existing AEGIS HDR spatial upscaler, the paired 265-command replay
+at 3840 × 2160 output with 2560 × 1440 internal rendering measured:
+
+| Path | GPU p50 | GPU p95 | GPU p99 | GPU max |
+| --- | ---: | ---: | ---: | ---: |
+| Native 4K | 26.190 | 36.169 | 41.007 | 51.506 ms |
+| MetalFX spatial 4K output | 18.262 | 23.867 | 27.432 | 30.642 ms |
+
+All commands on the spatial path were within 33.33 ms for this replay; 195 of
+265 remained above 16.67 ms. This qualifies the GPU budget for a 4K output
+30 FPS mode on the tested route, not native 4K or presented 30/60 FPS.
+Both paired target sets are resident; the benchmark is not a peak-memory
+measurement. The interactive window still requires separate verified cadence,
+actual display and physical input; do not cap the existing 60 FPS replay
+without preserving simulation timeline and watchdog semantics.
+
+Both rigid depth and color changes matched all 257 previous 1024 × 576 PNGs
+byte for byte. The optional-study specialization compared with the rigid-only
+reference had 42 exact images; average RGB error 0.0000508 per 8-bit channel,
+maximum changed pixel fraction 0.01984%, maximum fraction over 3 levels
+0.00204%, isolated maximum channel difference 34. The renderer keeps the
+original full behavior for configurations that may activate those branches.
+No resolution or effect quality was lowered on the native comparison. The
+MetalFX comparison uses a lower internal resolution explicitly, and captures
+were exported separately; it is not a native pixel-parity claim.
+
+Renderer source SHA-256 `cdce85408579815ddb5a2af73956595b19ab483ad39a7b58b371d532336074c7`;
+shader source SHA-256 `75e308588438f1635b2b52961a342d2645868855214547488fe63576cdc9271a`.
+Local Monsoon changes only. Engine checkout clean and still pinned to latest
+`f246764`; no engine push, installed app, save, deployment or release change.
+
+After removing the experimental variants, the release was rebuilt from the
+same source hashes. Final executable SHA-256
+`2b9c9e6365e2ff79c182f35cc605d4f435b71106405ddc41530952ed9827a51f`.
+A fresh 265-command native replay measured 16.142 ms p95 at 1080p and
+36.698 ms p95 at 4K. The final paired MetalFX replay measured 23.572 ms p95,
+26.450 ms p99 and 30.289 ms maximum at 4K output; all 265 commands were
+within the 30 FPS GPU budget. The rebuilt 257-image export matched 254 PNGs
+exactly against the prior same-source candidate, and the other three
+changed at most 0.00085% of pixels per frame and at most 3 RGB levels.
+Eight paired 4K spatial/native stills measured RGB SSIM 0.9317–0.9855;
+the spatial path is a quality/performance tradeoff, not native parity.
+
+## AEGIS shared native-first policy — physical M1 Max retest (2026-12-25)
+
+AEGIS [PR #289](https://github.com/mehul0810/aegis-engine/pull/289) was merged
+by the owner at `4cacd45a5dad09611c8b0e1c5057066ae3868bce`. The exact merge
+tree matches reviewed head `72ed685bd35f1686b3e86b1db8015beafbcb871f`.
+The resolved AEGIS checkout and built executable both report the merged SHA.
+The shared serial adapter queries actual MetalFX support; the regional owner
+opts in with `MR_ADAPTIVE_RENDERING=1`, begins native and uses a 30 FPS target
+with a 28.33 ms GPU controller budget. The owner retains simulation, target
+allocation, detail mapping and presentation. Unsupported or refused scaling
+falls back to native. Existing replay presentation cadence remains unchanged.
+
+Physical Apple M1 Max, release executable SHA-256
+`7771bc7528a736157d0951b1c80754cf676bcc320830af00450dd9f2c4533de8`.
+Same ordinary shop-to-car route, 265 measured completed commands per run;
+adaptive runs use 8 separately logged initial warm commands.
+
+| Mode and output | GPU p50 | GPU p95 | GPU max | Samples over 33.33 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Adaptive 3840 × 2160 run 1 | 16.656 | 25.223 | 30.608 | 0 / 265 |
+| Adaptive 3840 × 2160 run 2 | 16.652 | 25.115 | 32.188 | 0 / 265 |
+| Adaptive 3840 × 2160 run 3 | 16.627 | 25.067 | 32.233 | 0 / 265 |
+| Adaptive 1920 × 1080 | 11.776 | 13.530 | 16.485 | 0 / 265 |
+| Explicit native 3840 × 2160 | 22.637 | 31.485 | 43.752 | tail exceeds budget |
+
+All adaptive 4K runs began native and switched once to spatial MetalFX
+(2560 × 1440 input, 3840 × 2160 output). Native/spatial counts were
+75/190, 76/189 and 76/189 respectively. All 795 measured 4K samples were
+within 33.33 ms, and all 265 1080p samples stayed native and below 16.67 ms.
+Full optional detail was retained in each run. The 4K route is a measured
+30 FPS GPU budget, not native 4K or verified presented FPS. The 1080p run
+does not establish a physical 60 FPS display cadence. Startup commands are
+excluded from the measured replay but logged; the policy intentionally
+requires repeated misses before reducing resolution. No asset, shader,
+simulation, installed app, saved game, or remote Monsoon changes in this
+integration. Actual physical display/input, additional hardware tiers and
+temporal history qualification remain independent work.
+
+Final validation: the AEGIS hosted Swift, Release and Address Sanitizer jobs
+all succeeded on the reviewed head (workflow run 51768142671). Final local
+AEGIS suite: 1,621 tests, 17 skipped, no failures. The focused physical-device
+Monsoon `RegionalResolutionTests` pressure/refusal/resize test also passed.
+
+## Regional visual upgrade — 1.4.68 / build 82 (2026-12-25)
+
+Engine stays pinned to latest AEGIS main `4cacd45a5dad09611c8b0e1c5057066ae3868bce`.
+The regional player and Idris now use the original bundled photo cast and
+its authored pose/PBR maps; other NPCs retain their legacy meshes. Matched
+images show richer daylight and material response, articulated facades,
+drainage and road shoulder markings, more varied broadleaf and palm geometry,
+textured turf, and more defined distant terrain. The goal is photorealism;
+close NPC faces, vehicle silhouettes, terrain, interiors and architecture
+still show simplified art and are not photorealistic sign-off.
+
+The first upgraded version increased 1080p GPU p95 from ~13.5 ms to 27.1 ms;
+stage timing identified world vertex work (contact depth 6.861 ms p95,
+reflection vertex 10.075 ms p95). We retained the authored foliage and
+introduced a shared, bounded foliage transform in the lightweight depth
+and color paths, plus conservative static sector/horizon culling on the
+ordinary regional route. We retained weather, collisions, rooted crowns,
+and the same GPU resources and original view composition. Culling on/off
+matched 256 of 257 captured PNGs byte for byte. Decoded idle differed
+by one pixel, one RGB level, consistent with tiny numerical variation.
+No dropped visible geometry was observed in that matched route.
+
+Physical M1 Max release executable before signing SHA-256
+`c148315520713cd186eff5d217f95699dd8c5787eb93339a8d8ea148be96c118`.
+
+| Same 265-command replay | p50 GPU | p95 GPU | max GPU |
+| --- | ---: | ---: | ---: |
+| 4K adaptive 1 | 18.464 ms | 24.646 ms | 30.014 ms |
+| 4K adaptive 2 | 17.323 ms | 24.263 ms | 29.139 ms |
+| 1080p native 1 | 11.868 ms | 13.812 ms | 16.634 ms |
+| 1080p native 2 | 12.307 ms | 14.685 ms | 16.375 ms |
+
+All 530 measured 4K-output commands were within 33.33 ms. Both runs
+started native and selected 2560 × 1440 spatial reconstruction after
+77/76 native commands respectively. All 530 1080p commands stayed native
+and within 16.67 ms. Full optional detail was retained across all four
+runs. Initial warm commands are logged separately; these are serial GPU
+duration measurements, not presented FPS or universal device qualification.
+
+Full local Release suite: 609 tests, 35 skipped, zero failures. The
+previously unspecialized atmosphere probe is now specialized explicitly
+without changing the reference assertions. Standard local versioned
+bundle 1.4.68/build 82 verified arm64/macOS 14 minimum, matching engine
+metadata and four resource-bundle digests, strict ad hoc signature and
+headless smoke. Signed executable SHA-256
+`f389fb06c6f2d780c14731e1383509909e960edf5d98c445b1978ff8630df7e9`.
+
+Actual native foreground playtest of the exact installed bundle
+(`--full-world`): walked from spawn across the road into Varsha Tea,
+confirmed the objective advanced; walked further inside, opened the city
+map, closed the map and reset the route. Observed rendered scenes and HUD
+response. The packaged app was left ready at spawn; earlier installation
+and bungalow save remain unchanged. Driving and full route exercised by
+the scripted input mapper, not manually driven in this interactive check.
+Actual display pacing remains unmeasured. No public release.

@@ -1658,6 +1658,19 @@ enum QuarterMotionQA {
       }
       return
     }
+    // Opt-in ordinary route exercises the same shared AEGIS serial policy as
+    // the interactive host. Warm the governor on the initial view before the
+    // measured scripted route; record startup transitions in the separate log.
+    let adaptiveRoute = RegionalResolution.enabled && export == nil && !profileRenderPasses
+      && !regionalSurvey && layout.footprint == RegionalAtlas.bounds
+      ? RegionalResolution(device: renderer.device) : nil
+    if let adaptiveRoute {
+      print("Adaptive startup · 8 unmeasured warm commands")
+      for _ in 0..<8 {
+        try render(QuarterSession(layout), nil, recordTiming: false, adaptive: adaptiveRoute)
+      }
+      print("Adaptive measured route begins")
+    }
     try replay(layout: layout, route: export == nil ? .through : .captureStudies,
                driverSample: !driverStudies ? nil : { state, frame, observer in
       try render(state, String(format: "driver-glance-normal-%04d", frame), recordTiming: false)
@@ -1686,7 +1699,7 @@ enum QuarterMotionQA {
     }, steeringSample: !steeringOnly ? nil : { state, name, observer in
       try render(state, name, recordTiming: false, observation: observer)
     }) { state, name in
-      try render(state, name)
+      try render(state, name, adaptive: adaptiveRoute)
       if export != nil, let name, ["walk-b", "threshold", "pour", "drive"].contains(name) {
         var day = state
         day.weather = QuarterWeather()

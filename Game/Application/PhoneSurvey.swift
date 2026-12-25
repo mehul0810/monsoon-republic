@@ -8,7 +8,7 @@ import simd
 enum PhoneSurvey {
   static func run(_ layout: StreetLayout,
                   sample: (QuarterSession, String, QuarterViewpoint?) throws -> Void) throws {
-    guard PhotoCastPreview.enabled else {
+    guard PhotoCastPreview.isEnabled(in: layout) else {
       throw HouseholdSurvey.Failure(description: "Phone survey requires the photo cast")
     }
     let p = SIMD2<Float>(-1, 34)
