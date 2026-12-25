@@ -3,19 +3,19 @@
 The regional gameplay cast is built from the twelve original fitted body rigs
 in the owner's private Blender archive. The editable source, images, BVH
 captures and temporary export files remain outside Git. Only the owner-approved
-compiled game-ready mesh packs, motion library and wardrobe material maps are bundled. The bounded runtime
+compiled game-ready mesh packs, motion library, skin and wardrobe material maps are bundled. The bounded runtime
 chunks preserve distinct bodies, scalp and eyes and use a common semantic
-22-joint skeleton, skinning weights, and separate fitted garments and shoes.
+52-joint skeleton, skinning weights, and separate fitted garments and shoes. The original 22 body joint indices remain stable; each actor adds 30 measured three-joint digit chains fitted to the separated finger topology. A validated legacy 22-joint rig remains supported.
 The outfit builder creates independent outer cloth shells, protected seams, cuffs,
 waist details and footwear rather than assigning clothing color to naked
 body polygons. Build 86 closes the garment return surfaces against the actual
 skin mask, protects the exposed boundary, regularizes the fitted collar, and
-removes coplanar trim and the uncalibrated projected apron. Kavya has a
+removes coplanar trim and the uncalibrated projected apron. Build 87 further relaxes the chest and waist fabric envelope, regularizes cross-sections vertically, softens repetitive creases and increases garment ease while retaining the original protected neck and cuff seams. Kavya has a
 contrasting teal shirt. The scalp and groom tessellation is repaired and
 simplified; cloth and leather use distinct material shading. Ordinary
 locomotion uses the engine's two-bone wrist clearance fitting where captured
 retarget poses enter the torso envelope. Neutral shared fabric and sole PBR maps tile in the game
-shader. Clothing deformation uses the same skeletal palette as the body.
+shader. Clothing deformation uses the same skeletal palette as the body. The articulated cast preserves more exposed facial and hand geometry, textured iris disks and a 1024-pixel skin PBR atlas for each of the two existing texture families.
 
 ## Motion provenance
 
@@ -43,16 +43,17 @@ blender --background --factory-startup --disable-autoexec "$SOURCE_BLEND" \
   --python-exit-code 1 --python Scripts/export-regional-skinned-cast.py -- "$STAGE/RegionalCast"
 blender --background --factory-startup --disable-autoexec "$SOURCE_BLEND" \
   --python-exit-code 1 --python Scripts/cook-regional-motion.py -- "$BVH_DIRECTORY" "$STAGE/RegionalMotion.json"
+python3 Scripts/cook-regional-skin.py "$PRIVATE_SOURCE_DIRECTORY" "$STAGE"
 ```
 
 The exporter verifies the exact original source digest before reading geometry.
-Review the complete manifest and PBR maps, then copy only its verified
+The skin cooker makes bounded 1024-pixel derivatives using the matching original UV orientation and leaves the original media private. Review the complete manifest and PBR maps, then copy only its verified
 runtime packs, maps and compiled motion library into Assets/District. Keep
 source files and private reference media out of the repository. Map keys are
 the existing game character identities; the source fitting donor is documented
 in the exporter.
 
-AEGIS SkeletalClip.retargeted retargeting is applied once to each fitted rig;
+AEGIS SkeletalClip.retargeted retargeting is applied once to the original 22-joint body subset, and the captured body tracks are lifted into each full articulated rig. Bounded procedural finger flexion is applied to ordinary locomotion; it is not finger motion capture. The established calibrated contacts are not overwritten.
 joint-local blending and Skeleton.fitting drive runtime palettes. Each actor's
 palette is evaluated once per rendered frame and shared by color/depth/
 reflection passes. The game simulation retains authority over collision and

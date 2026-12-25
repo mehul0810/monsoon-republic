@@ -23,6 +23,11 @@ ACTORS = {'kavya':'Kavya','idris':'Idris','dev':'Aman','mei':'Avni','amara':'Rhe
           'elena':'Leena','mahesh':'Neel','lin':'Kabir','bisi':'Arjun','omar':'Zain','sofia':'Tara'}
 FEMALE = {'Kavya','Avni','Rhea','Mira','Leena','Tara'}
 IDS = {name:i for i,name in enumerate(NAMES)}
+DIGITS = ('thumb','index','middle','ring','little')
+DIGIT_NAMES = tuple(f'{digit}.{part}{side}' for side in ('.L','.R')
+                    for digit in DIGITS for part in range(1,4))
+DIGIT_IDS = {name:len(NAMES)+i for i,name in enumerate(DIGIT_NAMES)}
+RUNTIME_JOINT_COUNT = len(NAMES)+len(DIGIT_NAMES)
 CONVERT = Matrix.Rotation(-math.pi / 2,4,'X')
 SOURCE_HASH = 'abc47223c594271421a5df083a9ab0f815731be1ce49205f361be7c540885160'
 MAX_VERTICES = 3200
@@ -127,6 +132,41 @@ def write_actor(actor, source, out, wardrobe):
         lookup.insert(body.matrix_world @ v.co,v.index)
         body_weights.append(normalized(group_weights(body,v)))
     lookup.balance()
+    anatomy_spec=importlib.util.spec_from_file_location('regional_hand_anatomy',Path(__file__).with_name('regional-hand-anatomy.py'))
+    anatomy=importlib.util.module_from_spec(anatomy_spec);anatomy_spec.loader.exec_module(anatomy)
+    hand_points=[skin_point(body.matrix_world@v.co,origin) for v in body_mesh.vertices]
+    hand_edges=[tuple(edge.vertices) for edge in body_mesh.edges]
+    hand_rigs={}
+    digit_centres={}
+    for side,sign in (('.L',1),('.R',-1)):
+        wrist=positions['hand'+side];elbow=positions['forearm'+side]
+        axis=(wrist-elbow).normalized()
+        cross=axis.cross(Vector((0,0,1))).normalized()
+        normal=cross.cross(axis).normalized()
+        rows=[]
+        for i,p in enumerate(hand_points):
+            d=p-wrist;a=d.dot(axis);x=d.dot(cross);z=d.dot(normal)
+            if sign*p.x>0 and abs(p.x)>abs(wrist.x)*.73 and -.035<=a<.33 and abs(x)<.14 and abs(z)<.19:
+                rows.append([i,a,x,z])
+        ids={row[0] for row in rows}
+        edges=[(a,b) for a,b in hand_edges if a in ids and b in ids]
+        landmarks=anatomy.fit_hand_landmarks(rows,edges)
+        # Store canonical actor-space centers. The existing parent/child
+        # bind rotations remain world-aligned, matching the cooked rig.
+        for digit in DIGITS:
+            for part,p in enumerate(landmarks[digit][:3],1):
+                digit_centres[f'{digit}.{part}{side}']=wrist+axis*p[0]+cross*p[1]+normal*p[2]
+        hand_rigs[side]=(wrist,axis,cross,normal,landmarks)
+    def anatomical_hand_weights(p,weights):
+        side='.L' if p.x>=0 else '.R'
+        wrist,axis,cross,normal,landmarks=hand_rigs[side]
+        d=p-wrist;a=d.dot(axis);x=d.dot(cross);z=d.dot(normal)
+        if abs(p.x)<abs(wrist.x)*.73 or not (-.035<=a<.33 and abs(x)<.14 and abs(z)<.19):
+            return weights
+        weighted=anatomy.finger_influence((a,x,z),landmarks)
+        if not any(name!='palm' for name in weighted): return weights
+        return normalized([(IDS['hand'+side] if name=='palm' else DIGIT_IDS[name+side],value)
+                           for name,value in weighted.items()])
     triangles=[]
     materials=dict(MATERIALS)
     for label,mid in [('fitted scalp density',2),('L sclera',6),('L iris',7),('L pupil',8)]:
@@ -170,6 +210,8 @@ def write_actor(actor, source, out, wardrobe):
                     else:
                         _,nearest,_=lookup.find(obj.matrix_world @ v.co)
                         weights=body_weights[nearest]
+                if mode in ('body','exposed') and mid==0:
+                    weights=anatomical_hand_weights(p,weights)
                 rows.append(([number(x) for x in (*p,*n,*uv)],weights))
             triangles.append((mid,rows))
 
@@ -194,7 +236,7 @@ def write_actor(actor, source, out, wardrobe):
     scene.collection.objects.link(skin_obj)
     skin_obj.matrix_world=body.matrix_world.copy()
     dec=skin_obj.modifiers.new('reduce exposed skin','DECIMATE')
-    dec.ratio=.52
+    dec.ratio=.78
     # Preserve the skin edge and its one-ring so the garment return shares
     # the same positions and deformation weights after reduction.
     interior=skin_obj.vertex_groups.new(name='exposed interior')
@@ -218,8 +260,36 @@ def write_actor(actor, source, out, wardrobe):
         ev.to_mesh_clear()
     attachments=[(scene.objects[source+' | fitted scalp density'],'hair',650)]
     for side in ('L','R'):
-        for mode in ('sclera','iris','pupil'):
-            attachments.append((scene.objects[source+' | '+side+' '+mode],mode,{'sclera':80,'iris':30,'pupil':8}[mode]))
+        attachments.append((scene.objects[source+' | '+side+' sclera'],'sclera',80))
+    # Use the actual fitted eyeball positions but a bounded iris disk with
+    # a continuous radial pupil/iris texture. The previous tiny independent
+    # pupil triangles were rejected by the engine's minimum-area contract,
+    # leaving conspicuous white or anatomically empty eyes.
+    def eye_points(label,mode):
+        obj=scene.objects[source+' | '+label+' '+mode]
+        return [skin_point(obj.matrix_world@v.co,origin) for v in obj.data.vertices]
+    for label in ('L','R'):
+        iris=eye_points(label,'iris');sclera=eye_points(label,'sclera')
+        centre=sum(iris,Vector())/len(iris)
+        ball=sum(sclera,Vector())/len(sclera)
+        axis=(centre-ball).normalized()
+        if axis.length<.5:axis=Vector((0,0,1))
+        right=Vector((0,1,0)).cross(axis).normalized()
+        up=axis.cross(right).normalized()
+        if right.length<.5 or up.length<.5:raise ValueError('Invalid eye orientation')
+        delta=[p-centre for p in iris]
+        radius=max(.0048,min(.0072,max((d-axis*d.dot(axis)).length for d in delta)))
+        centre+=axis*(max(d.dot(axis) for d in delta)+.00015)
+        weights=normalized([(IDS['head'],1)])
+        def point(angle):
+            x=math.cos(angle);y=math.sin(angle)
+            p=centre+(right*x+up*y)*radius
+            return ([number(v) for v in (*p,*axis,(x+1)/2,(y+1)/2)],weights)
+        core=([number(v) for v in (*centre,*axis,.5,.5)],weights)
+        for i in range(8):
+            a,b=point(i*math.tau/8),point((i+1)*math.tau/8)
+            triangles.append((7,[core,a,b]))
+    materials[7]=((1,1,1),.28)
     for obj,mode,target in attachments:
         temp,ev,mesh=reduced_mesh(scene,obj,target)
         if mode=='hair': merge_tiny_skin_faces(mesh)
@@ -283,10 +353,21 @@ def write_actor(actor, source, out, wardrobe):
             j['parent']=IDS[parent.name]
             assert j['parent'] < j['id']
         joints.append(j)
+    digit_centres={n:p-Vector((0,floor,0)) for n,p in digit_centres.items()}
+    for name in DIGIT_NAMES:
+        digit,part_side=name.split('.',1)
+        part=int(part_side[0]);side=part_side[1:]
+        parent='hand'+side if part==1 else f'{digit}.{part-1}{side}'
+        parent_id=IDS[parent] if part==1 else DIGIT_IDS[parent]
+        parent_pos=positions[parent] if part==1 else digit_centres[parent]
+        base=digit_centres[name]-parent_pos
+        joints.append({'id':DIGIT_IDS[name],'parent':parent_id,
+                       'rest':[number(x) for x in base]+[0,0,0,1,1,1,1]})
+    assert len(joints)==RUNTIME_JOINT_COUNT
     root=joints[0]['rest']
     clip={'duration':1,'tracks':[{'joint':0,'keys':[{'time':0,'local':root},{'time':1,'local':root}]}]}
     materials_used={mid for mid,_ in triangles}
-    if not {0,1,2,3,4,5,6,7,8}.issubset(materials_used):
+    if not {0,1,2,3,4,5,6,7}.issubset(materials_used):
         raise ValueError(f'Missing required geometry: {actor}: {materials_used}')
     parts=[]
     skin_spec=importlib.util.spec_from_file_location('regional_skin_binding',Path(__file__).with_name('regional-skin-binding.py'))
@@ -305,7 +386,8 @@ def write_actor(actor, source, out, wardrobe):
         remap={old:new for new,old in enumerate(sorted(set(flat)))}
         used=sorted(remap)
         packed_vertices=[vertices[i] for i in used]
-        packed_influences=[skin_binding.corrected_distal_weights(vertices[i],influences[i],centres) for i in used]
+        packed_influences=[influences[i] if any(j>=len(NAMES) and w>0 for j,w in zip(influences[i]['joints'],influences[i]['weights']))
+                           else skin_binding.corrected_distal_weights(vertices[i],influences[i],centres[:len(NAMES)]) for i in used]
         flat=[remap[i] for i in flat]
         mesh=compact({'version':5,'vertices':packed_vertices,'indices':flat,
                       'materials':[material_row(i,materials[i]) for i in sorted(indices)],
@@ -355,7 +437,7 @@ def verify_actor(out, actor, entry):
         assert mesh['version']==5 and 3<=len(rows)<=4096 and len(idx)%3==0
         assert 1<=len(idx)//3<=4096 and max(idx)<len(rows) and min(idx)>=0
         assert len(pack['influences'])==len(rows)
-        assert [j['id'] for j in pack['joints']]==list(range(22))
+        assert [j['id'] for j in pack['joints']]==list(range(RUNTIME_JOINT_COUNT))
         assert all(j.get('parent',-1)<j['id'] for j in pack['joints'])
         current=(pack['skeletonID'],pack['joints'])
         if skeleton is not None: assert current==skeleton
@@ -364,7 +446,7 @@ def verify_actor(out, actor, entry):
             assert len(v)==8 and all(math.isfinite(x) for x in v)
             assert .98<=sum(x*x for x in v[3:6])<=1.02
             assert all(0<=x<=1 for x in v[6:8])
-            assert all(0<=j<22 for j in w['joints']) and len(w['weights'])==4
+            assert all(0<=j<RUNTIME_JOINT_COUNT for j in w['joints']) and len(w['weights'])==4
             assert all(0<=x<=1 for x in w['weights']) and abs(sum(w['weights'])-1)<.00001
             minimum_y=min(minimum_y,v[1])
         for i in range(0,len(idx),3):
@@ -389,10 +471,27 @@ def verify_actor(out, actor, entry):
             offset+=sub['indexCount']; used.add(sub['material'])
         assert offset==len(idx)
         vertex_count+=len(rows); tri_count+=len(idx)//3
-    assert {0,1,2,3,4,5,6,7,8}.issubset(used)
+    assert {0,1,2,3,4,5,6,7}.issubset(used)
     assert minimum_y>=-.00001 and minimum_y<=.001
     assert vertex_count<=64000
     print('VERIFIED',actor,'vertices',vertex_count,'triangles',tri_count,'parts',len(entry['parts']),flush=True)
+
+def write_iris_map(directory):
+    # Fictional procedural brown iris, limbal ring and pupil, 128^2 linear
+    # detail encoded as sRGB. No external image or identity data is embedded.
+    data=bytearray()
+    for y in range(128):
+        for x in range(128):
+            u=(x+.5)/64-1;v=(y+.5)/64-1;r=math.hypot(u,v)
+            angle=math.atan2(v,u)
+            rings=.50+.14*math.sin(angle*53+4*math.sin(r*23))+.08*math.cos(angle*103-r*17)
+            if r<.35:rgb=(9,8,7)
+            elif r>.86:rgb=(31,23,15)
+            else:
+                shade=.64+.36*math.sin(math.pi*(r-.35)/.51)
+                rgb=tuple(int(max(0,min(255,z*shade*rings))) for z in (156,113,78))
+            data.extend((*rgb,255))
+    (directory/'regional-eye-iris.rgba').write_bytes(data)
 
 def main():
     args=sys.argv[sys.argv.index('--')+1:]
@@ -412,6 +511,7 @@ def main():
         manifest['actors'][actor]=entry
         manifest_path.write_bytes(compact(manifest)+b'\n')
     if hasattr(wardrobe,'write_fabric_maps'): wardrobe.write_fabric_maps(out.parent)
+    write_iris_map(out.parent)
     print('CAST EXPORT COMPLETE',len(manifest['actors']),flush=True)
 if __name__=='__main__':
     main()

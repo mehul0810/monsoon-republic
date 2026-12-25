@@ -1037,3 +1037,41 @@ Close-up wardrobe and scene renders look more coherent, but skin detail,
 hair, garment drape, architecture and vegetation still need authored
 high-fidelity assets and physical calibration. This is not a claim of
 AAA-grade photorealism or production qualification.
+
+### Build 87: fitted hands, retained skin geometry and relaxed clothing
+
+All twelve actor rigs retain the original 22 body joint indices and add
+30 individually fitted digit joints (52 total). The exporter derives the
+five digit chains per hand from connected source geometry, bounds influences
+to four normalized lanes, retains more exposed face/hand topology, and
+produces textured iris disks and 1024-pixel head/body PBR map families.
+The garment fit relaxes adjacent cross-sections, reduces repetitive folds,
+and retains the protected collar/cuff borders. The physical Metal renderer
+admitted all twelve actors (131,912 vertices). The underlying source remains
+artist-fitted and stylized: facial topology, individual skin detail, hair,
+garment tailoring and realistic cloth motion require further authoring.
+Finger motion is procedural, not captured, and calibrated seat/gesture
+contacts are intentionally retained.
+
+Physical Apple M1 Max verification: 627 tests, zero failures, 36 optional
+checks skipped in the final full run; the separately enabled bounded
+character suite passed all 8 tests including six rendered views. The
+package is 1.4.73 (87), signed, and all 71 changed/new mesh, manifest and
+texture files were byte-matched with source. Executable SHA-256:
+`d7c8435d2dcf2e18ffad9751ed7115ac3d1c8de0ee7ddad6f798383309453a05`.
+
+| Revision (same evening, other workloads running) | Adaptive output | GPU p50 / p95 / max |
+| --- | --- | ---: |
+| 86 (repeat baseline) | 3840 × 2160 | 29.717 / 52.174 / 72.848 ms |
+| 87 | 3840 × 2160 | 46.764 / 66.485 / 82.026 ms |
+| 86 (repeat baseline) | 1920 × 1080 | 20.204 / 33.121 / 45.890 ms |
+| 87 | 1920 × 1080 | 23.031 / 35.213 / 61.623 ms |
+
+Each measurement covers 306 command samples and completed the scripted
+shop, chai, car, marker, exit and reset route. The repeat baseline also
+misses the earlier recorded budget. These non-isolated offscreen samples
+do not establish the cost of the upgrade alone; both revisions miss the
+target 4K 30 FPS p95 threshold under this load, and build 87 needs a
+controlled performance comparison before any production claim. A live
+display playthrough is not represented by these offscreen route results.
+VoiceOver and narration checks excluded per owner direction.

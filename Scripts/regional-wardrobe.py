@@ -251,6 +251,16 @@ def build_garments(actor, body, rig, scene):
             zs = sorted(p.z for p in band)
             left,right = zs[int(len(zs)*.06)],zs[min(len(zs)-1,int(len(zs)*.94))]
             torso_profile.append((y,xs[min(len(xs)-1,int(len(xs)*.92))],(right-left)*.5,(right+left)*.5))
+    # Smooth measured cross-sections vertically before sampling cloth. A
+    # cotton panel bridges adjacent body landmarks instead of inheriting
+    # every chest/waist indentation from the underlying anatomical mesh.
+    if len(torso_profile)>2:
+        raw=torso_profile
+        torso_profile=[]
+        for k,row in enumerate(raw):
+            nearby=raw[max(0,k-2):min(len(raw),k+3)]
+            dims=tuple(sum(v[d] for v in nearby)/len(nearby) for d in range(1,4))
+            torso_profile.append((row[0],*dims))
     builders = {mode:_Mesh(actor,mode,color,roughness,origin) for mode,color,roughness in
                 (("shirt",colors[0],.78),("trousers",colors[1],.83),("shoes",colors[2],.58),("seam",colors[3],.72))}
 
@@ -279,7 +289,7 @@ def build_garments(actor, body, rig, scene):
                 # hem. Fine folds concentrate near the elbow, waist and edge.
                 # Loose cotton has measurable ease under the arm and a
                 # released waist, rather than tracing the skin silhouette.
-                ease=(.030 if not arm else .010)+.017*(1-_smooth((p.y-waist+.05)/.16))
+                ease=(.037 if not arm else .012)+.019*(1-_smooth((p.y-waist+.05)/.16))
                 offset=n*ease
                 offset.y *= .42
                 q=p+offset
@@ -290,20 +300,20 @@ def build_garments(actor, body, rig, scene):
                         direction=radial.normalized()
                         radius=1/sqrt((direction.x/max(.04,rw+.038))**2+(direction.z/max(.04,rd+.036))**2)
                         gap=max(0,radius-radial.length-ease)
-                        q += direction*(gap*.54)
-                wrinkle=(.0031*sin(p.y*69+p.x*18)+.0022*sin(p.y*113-p.z*15))*(
+                        q += direction*(gap*.78)
+                wrinkle=(.0020*sin(p.y*47+p.x*13)+.0014*sin(p.y*81-p.z*12))*(
                     .34+.66*(1-_smooth((p.y-waist+.05)/.17)))
-                if arm: wrinkle+=.0023*cos(p.y*97+p.z*28)
+                if arm: wrinkle+=.0018*cos(p.y*76+p.z*22)
                 q+=_horizontal(n)*wrinkle
             elif mode=="trousers":
                 knee=joints['shin.L'].y
                 # Relax the thigh and calf; bunch near each knee and cuff.
-                ease=.018+.013*_smooth((p.y-ankle)/.38)
-                if p.y>waist-.08: ease=.015
+                ease=.022+.014*_smooth((p.y-ankle)/.38)
+                if p.y>waist-.08: ease=.019
                 q=p+Vector((n.x,n.y*.17,n.z))*ease
                 knee_fold=exp(-((p.y-knee)/.075)**2)*sin(p.y*94+p.x*15)
                 hem_fold=exp(-((p.y-ankle-.09)/.058)**2)*cos(p.y*136-p.z*21)
-                q+=_horizontal(n)*(.0060*knee_fold+.0052*hem_fold+.0018*sin(p.y*37+p.z*46))
+                q+=_horizontal(n)*(.0047*knee_fold+.0041*hem_fold+.0012*sin(p.y*31+p.z*37))
             else:
                 q=p+Vector((n.x*.015,n.y*.011,n.z*.020))
                 # Upper leather sits above a real separate sole. Round off
@@ -312,7 +322,7 @@ def build_garments(actor, body, rig, scene):
             shaped[i]=q
         # Relax high-frequency body-vertex contours without altering hems.
         # The independent mesh no longer copies anatomical surface detail.
-        for _ in range(2):
+        for _ in range(4):
             next_shape={}
             for i,p in shaped.items():
                 adjacent=neighbors[i]

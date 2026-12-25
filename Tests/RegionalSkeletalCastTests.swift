@@ -16,7 +16,7 @@ final class RegionalSkeletalCastTests: XCTestCase {
     XCTAssertEqual(Set(skeletons).count,12)
     for (name,actor) in cast.actors {
       let rig = actor.motion.skeleton
-      XCTAssertEqual(rig.joints.count,22,name)
+      XCTAssertTrue(RegionalSkinnedCast.supportedJointCount(rig.joints.count),name)
       XCTAssertNotNil(actor.motion.clips["walk"],name)
       XCTAssertNotNil(actor.motion.clips["run"],name)
       XCTAssertNotNil(actor.motion.clips["sprint"],name)
@@ -46,7 +46,9 @@ final class RegionalSkeletalCastTests: XCTestCase {
                   p.y >= wrist.y-bindHeight*0.18, p.y <= wrist.y+bindHeight*0.025 else { continue }
             let influence = part.binding.influences[i]
             for lane in 0..<4 where influence.weights[lane] > 0.0001 {
-              XCTAssertTrue([hand-1,hand].contains(Int(influence.jointIndices[lane])),
+              let joint=Int(influence.jointIndices[lane])
+              let firstDigit=hand==9 ? 22 : 37
+              XCTAssertTrue([hand-1,hand].contains(joint) || (firstDigit..<(firstDigit+15)).contains(joint),
                             "\(name) fingertip incorrectly bound to another body region")
             }
             validatedDistal += 1
@@ -56,7 +58,7 @@ final class RegionalSkeletalCastTests: XCTestCase {
           for index in Set(mesh.indices[sub.indexRange]) {
             let influence = part.binding.influences[Int(index)]
             let armWeight = (0..<4).reduce(Float.zero) { total,lane in
-              total + ((6...13).contains(Int(influence.jointIndices[lane])) ? influence.weights[lane] : 0)
+              total + ((6...13).contains(Int(influence.jointIndices[lane])) || influence.jointIndices[lane]>=22 ? influence.weights[lane] : 0)
             }
             XCTAssertLessThan(armWeight,0.50,"\(name) trousers bound to an arm")
           }
@@ -69,7 +71,7 @@ final class RegionalSkeletalCastTests: XCTestCase {
         for sample in 0..<12 {
           let p = try XCTUnwrap(actor.motion.palette(input:.init(cycle:Float(sample)/12,
                     weight:1,gait:pace,idlePhase:Float(sample)/12,model:matrix_identity_float4x4)),name)
-          XCTAssertEqual(p.count,22,name)
+          XCTAssertEqual(p.count,rig.joints.count,name)
           for matrix in p {
             for column in 0..<4 { XCTAssertTrue((0..<4).allSatisfy{matrix[column][$0].isFinite},name) }
           }
@@ -79,6 +81,51 @@ final class RegionalSkeletalCastTests: XCTestCase {
         XCTAssertTrue(moving,"\(name) pace \(pace) must drive the rig")
       }
     }
+  }
+
+  func testArticulatedHandsPreserveFittedDigitLengthsAndChangePose() throws {
+    guard RegionalSkinnedCast.enabled else {throw XCTSkip("Legacy comparison selected")}
+    guard let cast=try RegionalSkinnedCast.load() else {throw XCTSkip("Optional fitted cast")}
+    var articulated=0
+    for actor in cast.actors.values where actor.motion.skeleton.joints.count==52 {
+      articulated+=1
+      let motion=actor.motion,rig=motion.skeleton
+      let rest=try XCTUnwrap(rig.globalMatrices(for:rig.restPose))
+      let idle=try XCTUnwrap(motion.pose(input:.init()))
+      let run=try XCTUnwrap(motion.pose(input:.init(cycle:0.35,weight:1,gait:1)))
+      let m=try XCTUnwrap(rig.globalMatrices(for:run))
+      var used=Set<Int>()
+      for part in actor.parts {
+        for influence in part.binding.influences {
+          for i in 0..<4 where influence.weights[i]>0.1 && influence.jointIndices[i]>=22 {
+            used.insert(Int(influence.jointIndices[i]))
+          }
+        }
+      }
+      XCTAssertEqual(used,Set(22..<52))
+      for i in 22..<52 {
+        let parent=try XCTUnwrap(rig.joints[i].parentIndex)
+        XCTAssertEqual(simd_distance(m[i].columns.3,m[parent].columns.3),
+                       simd_distance(rest[i].columns.3,rest[parent].columns.3),accuracy:0.0001)
+        XCTAssertNotEqual(idle.locals[i].rotationXYZW,run.locals[i].rotationXYZW)
+      }
+    }
+    XCTAssertEqual(articulated,12)
+  }
+
+  func testHigherFidelitySkinAndEyeMapsAreExactSized() throws {
+    guard RegionalSkinnedCast.enabled,try RegionalSkinnedCast.load() != nil else {
+      throw XCTSkip("Optional fitted cast")
+    }
+    for donor in ["kavya","idris"] {
+      for region in ["head","body"] {
+        for channel in ["base","normal","roughness"] {
+          let name="regional-"+donor+"-skin-"+region+"-"+channel
+          XCTAssertEqual(try DistrictDecoration.bundledQuarterRaster(name,size:1024).count,1024*1024*4)
+        }
+      }
+    }
+    XCTAssertEqual(try DistrictDecoration.bundledQuarterRaster("regional-eye-iris",size:128).count,128*128*4)
   }
 
   func testRunWristClearanceImprovesFittedCastWithoutChangingBoneLength() throws {
@@ -268,6 +315,6 @@ final class RegionalSkeletalCastTests: XCTestCase {
     XCTAssertEqual(command.status,.completed)
     XCTAssertGreaterThanOrEqual(renderer.sampledRegionalActorCount,2)
     XCTAssertEqual(renderer.rejectedRegionalActorCount,0)
-    XCTAssertEqual(renderer.sampledSkeletalJointCount,22)
+    XCTAssertTrue(RegionalSkinnedCast.supportedJointCount(renderer.sampledSkeletalJointCount))
   }
 }

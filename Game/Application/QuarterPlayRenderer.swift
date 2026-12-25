@@ -1010,11 +1010,26 @@ final class QuarterPlayRenderer {
       // New rig UVs use the shipped surface maps, not the optional private
       // wardrobe's different-resolution atlas. Share maps across actors.
       typealias MapSet = (any MTLTexture, any MTLTexture, any MTLTexture)
-      func maps(_ prefix: String) throws -> MapSet {
-        try (texture(512,512,DistrictDecoration.bundledQuarterRaster(prefix+"base",size:512),true),
-             texture(512,512,DistrictDecoration.bundledQuarterRaster(prefix+"normal",size:512),false),
-             texture(512,512,DistrictDecoration.bundledQuarterRaster(prefix+"roughness",size:512),false))
+      func maps(_ prefix: String,size:Int=512) throws -> MapSet {
+        try (texture(size,size,DistrictDecoration.bundledQuarterRaster(prefix+"base",size:size),true),
+             texture(size,size,DistrictDecoration.bundledQuarterRaster(prefix+"normal",size:size),false),
+             texture(size,size,DistrictDecoration.bundledQuarterRaster(prefix+"roughness",size:size),false))
       }
+      func improvedMaps(_ skin:String,region:String) throws -> MapSet {
+        let prefix="regional-"+(skin=="kavya-photo" ? "kavya" : "idris")+"-skin-"+region+"-"
+        let available=["base","normal","roughness"].map {
+          (try? DistrictDecoration.quarterResource(prefix+$0,extension:"rgba")) != nil
+        }
+        if available.contains(true) {
+          guard available.allSatisfy({$0}) else {throw QuarterDrawError.resource}
+          return try maps(prefix,size:1024)
+        }
+        return try maps(skin+"-"+region+"-")
+      }
+      let irisMap: (any MTLTexture)?
+      if let _=try? DistrictDecoration.quarterResource("regional-eye-iris",extension:"rgba") {
+        irisMap=try texture(128,128,DistrictDecoration.bundledQuarterRaster("regional-eye-iris",size:128),true)
+      } else {irisMap=nil}
       var skins = [String:SurfaceMaps]()
       let fabric = try maps("regional-wardrobe-fabric-")
       let shoe = try maps("regional-wardrobe-shoe-")
@@ -1028,7 +1043,7 @@ final class QuarterPlayRenderer {
               let rest = rig.globalMatrices(for:rig.restPose),
               let pose = actor.motion.pose(input:.init(seat:1)),
               let seated = rig.globalMatrices(for:pose),
-              let palette = rig.skinningMatrices(for:pose), rest.count == 22, seated.count == 22
+              let palette = rig.skinningMatrices(for:pose), rest.count == rig.joints.count, seated.count == rig.joints.count
         else { return nil }
         let bind = rest[1].columns.3, hip = seated[1].columns.3
         var contact = [V3]()
@@ -1070,11 +1085,13 @@ final class QuarterPlayRenderer {
           throw QuarterDrawError.invalidPose
         }
         let joints = first.binding.skeleton.joints.count
-        // Metal setVertexBytes has a bounded inline allocation. This lane
-        // deliberately admits the canonical ordered 22-joint cast only.
-        guard joints == 22 else { throw QuarterDrawError.invalidPose }
+        // 52 * 64 = 3,328 bytes stays within Metal's 4 KiB inline
+        // vertex data limit. Accept the prior body-only cast as a fallback.
+        guard RegionalSkinnedCast.supportedJointCount(joints),
+              joints * MemoryLayout<simd_float4x4>.stride <= 4096
+        else { throw QuarterDrawError.invalidPose }
         if skins[actor.skin] == nil {
-          skins[actor.skin] = try [0: maps(actor.skin+"-body-"), 1: maps(actor.skin+"-head-")]
+          skins[actor.skin] = try [0: improvedMaps(actor.skin,region:"body"), 1: improvedMaps(actor.skin,region:"head")]
         }
         guard let skinMaps = skins[actor.skin] else { throw QuarterDrawError.resource }
         let parts = try actor.parts.map { part -> RegionalRigPart in
@@ -1102,6 +1119,8 @@ final class QuarterPlayRenderer {
             case 2: finish = 38; materialMaps = nil
             case 3,4,9: finish = 45; materialMaps = fabric
             case 5: finish = 45; materialMaps = shoe
+            case 7 where actor.motion.skeleton.joints.count==52 && irisMap != nil:
+              finish = 83; materialMaps = nil
             default: finish = 0; materialMaps = nil
             }
             let native = try m.baseColor.map { try texture($0.width,$0.height,$0.rgba,true) }
@@ -1110,7 +1129,7 @@ final class QuarterPlayRenderer {
               count:sub.indexRange.count,color:m.linearColor,
               surface:[m.metallicRoughness?.roughness ?? 0.78,
                        m.metallicRoughness?.metallic ?? 0,finish,1],
-              texture:materialMaps?.0 ?? native,detailNormal:materialMaps?.1,detailRoughness:materialMaps?.2)
+              texture:materialMaps?.0 ?? (finish==83 && slot==7 ? irisMap : native),detailNormal:materialMaps?.1,detailRoughness:materialMaps?.2)
           }
           return RegionalRigPart(draws:surfaces,influences:influenceBuffer)
         }
@@ -2420,7 +2439,7 @@ final class QuarterPlayRenderer {
       }
       func drawRegional(_ sample: (RegionalRigActor,[simd_float4x4]),
                         model: simd_float4x4, tint: V3 = [1,1,1], climate: V4 = .zero) {
-        // The largest canonical palette is 22 * 64 bytes (< inline Metal
+        // The largest canonical palette is 52 * 64 bytes (< inline Metal
         // bound). Each new indexed draw binds the matching part influence
         // buffer. Index offsets remain local to that, never to another rig.
         sample.1.withUnsafeBytes { palette in

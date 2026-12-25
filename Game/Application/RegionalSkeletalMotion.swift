@@ -52,6 +52,7 @@ struct RegionalSkeletalMotion: Sendable {
     let skeleton: Skeleton
     let clips: [String: SkeletalClip]
     let distances: [String: Float]
+    let sampleTimes: [String:[Double]]
 
     init(data: Data) throws {
       let file = try JSONDecoder().decode(File.self, from: data)
@@ -76,6 +77,7 @@ struct RegionalSkeletalMotion: Sendable {
                             "jump","squat","seat","gesture","greet","rise","stop"])
       var bank: [String: SkeletalClip] = [:]
       var travel: [String: Float] = [:]
+      var times: [String:[Double]] = [:]
       for record in file.clips {
         guard validNames.contains(record.name), bank[record.name] == nil,
               (0.1...12).contains(record.duration), (0...8).contains(record.metresPerCycle),
@@ -92,12 +94,13 @@ struct RegionalSkeletalMotion: Sendable {
         }
         bank[record.name] = clip
         travel[record.name] = record.metresPerCycle
+        times[record.name] = Set(record.tracks.flatMap { $0.keys.map(\.time) } + [0,record.duration]).sorted()
       }
       guard bank["idle"] != nil, bank["walk"] != nil, bank["run"] != nil,
             let distance = travel["walk"], (0.5...2.5).contains(distance) else {
         throw RegionalSkinnedCast.Failure.invalidMotion
       }
-      skeleton = source; clips = bank; distances = travel
+      skeleton = source; clips = bank; distances = travel; sampleTimes = times
     }
   }
 
@@ -112,14 +115,43 @@ struct RegionalSkeletalMotion: Sendable {
 
   init(rig: Skeleton, parts: [SkinnedMeshPack.Asset], library: Library) throws {
     self.skeleton = rig
-    let mapping = rig.joints.map { SkeletalClip.RetargetJoint(sourceID:$0.id, targetID:$0.id) }
+    guard RegionalSkinnedCast.validHierarchy(rig) else {
+      throw RegionalSkinnedCast.Failure.invalidMotion
+    }
+    // The approved legacy captured clips have 22 semantic body joints.
+    // Retarget on that exact hierarchy, then lift the resulting key times
+    // to the complete actor rig; fingers stay at bind pose until the
+    // individually fitted, bounded hand animation layer below.
+    let targetBody:Skeleton
+    if rig.joints.count==RegionalSkinnedCast.bodyJointCount {targetBody=rig}
+    else {
+      guard let body=Skeleton(id:rig.id+1_000_000,
+        joints:Array(rig.joints.prefix(RegionalSkinnedCast.bodyJointCount)),maximumJoints:22)
+      else {throw RegionalSkinnedCast.Failure.invalidMotion}
+      targetBody=body
+    }
+    let mapping = targetBody.joints.map { SkeletalClip.RetargetJoint(sourceID:$0.id, targetID:$0.id) }
     var bank: [String: SkeletalClip] = [:]
     for (name, source) in library.clips {
-      guard let clip = source.retargeted(to:rig, mapping:mapping,
+      guard let clip = source.retargeted(to:targetBody, mapping:mapping,
         maximumJoints:22, maximumSourceKeyframes:4096, maximumOutputKeyframes:8192) else {
         throw RegionalSkinnedCast.Failure.invalidMotion
       }
-      bank[name] = clip
+      if rig.joints.count==RegionalSkinnedCast.bodyJointCount {bank[name]=clip;continue}
+      guard let times=library.sampleTimes[name],(2...372).contains(times.count) else {
+        throw RegionalSkinnedCast.Failure.invalidMotion
+      }
+      var tracks=Array(repeating:[SkeletalClip.Keyframe](),count:RegionalSkinnedCast.bodyJointCount)
+      for time in times {
+        guard let pose=clip.sample(at:time),pose.locals.count==tracks.count else {
+          throw RegionalSkinnedCast.Failure.invalidMotion
+        }
+        for i in tracks.indices {tracks[i].append(.init(timeSeconds:time,transform:pose.locals[i]))}
+      }
+      guard let extended=SkeletalClip(skeleton:rig,durationSeconds:clip.durationSeconds,
+        tracks:tracks.enumerated().map{.init(jointIndex:$0.offset,keyframes:$0.element)},
+        maximumKeyframes:8192) else {throw RegionalSkinnedCast.Failure.invalidMotion}
+      bank[name]=extended
     }
     self.clips = bank
     // Retargeting preserves target limb lengths. Scale measured ground
@@ -222,7 +254,49 @@ struct RegionalSkeletalMotion: Sendable {
     if input.model != nil && input.jump < 0.02 && input.seat < 0.02 {
       result = groundFitted(result,input:input)
     }
-    return result
+    return articulateHands(result,input:input)
+  }
+
+  private func articulateHands(_ pose:Skeleton.Pose,input:Input)->Skeleton.Pose {
+    guard skeleton.joints.count==RegionalSkinnedCast.articulatedJointCount else {return pose}
+    // No invented captured finger data: apply a documented gentle procedural
+    // curl in ordinary idle/walk/run, while deliberate contact gestures,
+    // seated vehicle, airborne and crouched/squat lanes preserve bind digits.
+    let activity=min(1,max(0,input.weight))
+    let gait=min(1,max(0,input.gait))
+    let unlocked=1-max(max(min(1,max(0,input.gesture)),min(1,max(0,input.seat))),
+      min(1,max(abs(input.jump),max(input.squat,input.crouch))))
+    let phase=input.cycle*2*Float.pi
+    var locals=pose.locals
+    let baseCurl:[Float]=[0.21,0.33,0.17]
+    let activeCurl:[Float]=[0.32,0.38,0.22]
+    for side in 0..<2 {
+      let sign:Float=side==0 ? 1 : -1
+      for digit in 0..<5 {
+        let first=RegionalSkinnedCast.bodyJointCount+side*15+digit*3
+        let natural:Float=digit==0 ? 0.60 : 1
+        for part in 0..<3 {
+          let index=first+part
+          let direction=skeleton.joints[part==2 ? index : index+1].restLocal.translation
+          guard simd_length_squared(direction)>0.00001 else {continue}
+          let axis=simd_normalize(direction)
+          // In the owner's measured A-pose the palm thickness axis points
+          // inward on the left, outward on the right. Mirror at the wrist.
+          let normal=simd_cross(axis,SIMD3<Float>(0,0,1))*sign
+          guard simd_length_squared(normal)>0.00001 else {continue}
+          let hinge=simd_cross(axis,simd_normalize(normal))
+          let amplitude=baseCurl[part]+activity*gait*activeCurl[part]
+          let rhythm=1+0.10*sin(phase+Float(side)*Float.pi+Float(digit)*0.5)
+          let old=locals[index]
+          let rotation=simd_quatf(angle:amplitude*natural*rhythm*unlocked,
+                                 axis:simd_normalize(hinge))
+          if let t=Skeleton.Transform(translation:old.translation,
+             rotationXYZW:simd_normalize(simd_quatf(vector:old.rotationXYZW)*rotation).vector,
+             scale:old.scale) {locals[index]=t}
+        }
+      }
+    }
+    return skeleton.pose(localTransforms:locals) ?? pose
   }
 
   private func clearanceFitted(_ source:Skeleton.Pose) -> Skeleton.Pose {

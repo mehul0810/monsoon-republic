@@ -9,11 +9,34 @@ import simd
 struct RegionalSkinnedCast: Sendable {
   static let identities = Set(["kavya", "idris", "dev", "mei", "amara", "ritu",
                               "elena", "mahesh", "lin", "bisi", "omar", "sofia"])
-  static let jointNames = ["root", "pelvis", "lumbar", "chest", "neck", "head",
+  static let bodyJointNames = ["root", "pelvis", "lumbar", "chest", "neck", "head",
                            "collar.L", "upper_arm.L", "forearm.L", "hand.L",
                            "collar.R", "upper_arm.R", "forearm.R", "hand.R",
                            "thigh.L", "shin.L", "foot.L", "toe.L",
                            "thigh.R", "shin.R", "foot.R", "toe.R"]
+  static let digits = ["thumb","index","middle","ring","little"]
+  static let digitJointNames = [".L",".R"].flatMap { side in
+    digits.flatMap { digit in (1...3).map { part in "\(digit).\(part)"+side } }
+  }
+  static let jointNames = bodyJointNames + digitJointNames
+  static let bodyJointCount = 22
+  static let articulatedJointCount = 52
+  static func supportedJointCount(_ count:Int)->Bool {
+    count == bodyJointCount || count == articulatedJointCount
+  }
+  static func validHierarchy(_ rig:Skeleton)->Bool {
+    guard supportedJointCount(rig.joints.count) else {return false}
+    if rig.joints.count==bodyJointCount {return true}
+    for (side,wrist) in [(0,9),(1,13)] {
+      for digit in 0..<5 {
+        let index=bodyJointCount+side*15+digit*3
+        for i in 0..<3 where rig.joints[index+i].parentIndex != (i==0 ? wrist : index+i-1) {
+          return false
+        }
+      }
+    }
+    return true
+  }
   // Launch-time flags are immutable; never rebuild Foundation's environment
   // dictionary for every resident on every simulation tick.
   static let enabled: Bool = {
@@ -36,7 +59,7 @@ struct RegionalSkinnedCast: Sendable {
     let actors: [String: Entry]
   }
   private static let limits = SkinnedMeshPack.Limits(
-    maximumBytes: 2 * 1024 * 1024, maximumJoints: 22,
+    maximumBytes: 2 * 1024 * 1024, maximumJoints: articulatedJointCount,
     maximumKeyframes: 4096, maximumJSONTokens: 400_000)!
   private static let cached: Result<Self?, Error> = Result {
     guard let directory = DistrictDecoration.regionalCastDirectory,
@@ -88,7 +111,7 @@ struct RegionalSkinnedCast: Sendable {
               completeFiles.insert(filename).inserted else { throw Failure.invalidActor(identity) }
         let asset = try SkinnedMeshPack.read(from: directory.appendingPathComponent(filename), limits: Self.limits)
         let skin = asset.binding
-        guard skin.skeleton.joints.count == Self.jointNames.count,
+        guard Self.validHierarchy(skin.skeleton),
               skin.skeleton.joints.enumerated().allSatisfy({$0.element.id == UInt32($0.offset)}),
               skin.mesh.materials.allSatisfy({$0.handle.rawValue <= 9}),
               skin.skeleton.joints.allSatisfy({$0.restLocal.scale == SIMD3<Float>(repeating:1)}) else {
