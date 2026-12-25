@@ -18,6 +18,7 @@ struct TeaResident {
   private(set) var acknowledged = false
   private var phaseTime: Float = 0
   private var ready = true
+  private var walkVelocity: Float = 0
 
   func canGreet(_ player: SIMD2<Float>) -> Bool {
     (phase == .approaching || phase == .waiting) && simd_distance(player, position) < 1.85
@@ -32,6 +33,7 @@ struct TeaResident {
   private mutating func change(to next: Phase) {
     phase = next
     phaseTime = 0
+    walkVelocity = 0
   }
   private mutating func face(_ desired: Float, dt: Float) -> Bool {
     let delta = atan2(sin(desired - heading), cos(desired - heading))
@@ -40,7 +42,7 @@ struct TeaResident {
   }
   mutating func advance(
     _ dt: Float, player: SIMD2<Float>, onFoot: Bool, checkDoor: Bool = false,
-    bodyPresent: Bool? = nil
+    bodyPresent: Bool? = nil, smoothLocomotion: Bool = false
   ) {
     phaseTime += dt
     let nearby =
@@ -70,16 +72,23 @@ struct TeaResident {
       let aligned = face(outward || backing ? -.pi / 2 : .pi / 2, dt: dt)
       let pace = backing ? Float(0.58) : 1.12
       if aligned {
-        let distance = min(remaining, pace * dt)
+        if smoothLocomotion {
+          let target = min(pace, sqrt(2 * 4.0 * remaining))
+          walkVelocity = PlanarVelocity.advance(current: [walkVelocity, 0], target: [target, 0],
+            acceleration: 4.0, duration: dt)?.x ?? 0
+        } else { walkVelocity = pace }
+        let distance = min(remaining, walkVelocity * dt)
         let next = position + SIMD2(outward ? -distance : distance, 0)
         if !(bodyPresent ?? onFoot) || simd_distance(next, player) >= 0.59 {
           position = next
           moved = distance
           cycle = (cycle + distance / QuarterAdult.dev.walkingStrideLength * (backing ? -1 : 1)).remainder(dividingBy: 1)
-        } else if outward {
-          change(to: .waiting)
+        } else {
+          walkVelocity = 0
+          if outward { change(to: .waiting) }
         }
       }
+      if !aligned { walkVelocity = 0 }
       if aligned && remaining < 0.001 { change(to: outward ? .waiting : .sitting) }
     case .waiting, .greeting:
       let offset = player - position

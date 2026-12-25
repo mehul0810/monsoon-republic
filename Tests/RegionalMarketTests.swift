@@ -45,7 +45,10 @@ final class RegionalMarketTests: XCTestCase {
     for x: Float in [1228,1140] {
       let target = SIMD2<Float>(x,283)
       session.input.key(13,pressed:true)
-      for _ in 0..<4000 {
+      // Budget for the actual regional walking pace and acceleration, while
+      // retaining the same start, target, collision path and arrival tolerance.
+      let tickBudget = Int(ceil(simd_distance(target, session.scene.player.position) / RegionalLocomotion.walkSpeed * 60)) + 120
+      for _ in 0..<tickBudget {
         let delta = target-session.scene.player.position
         if simd_length(delta) < 0.13 { break }
         let angle = atan2(delta.x,-delta.y)-session.yaw

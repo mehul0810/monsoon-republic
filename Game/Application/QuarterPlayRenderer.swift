@@ -2102,7 +2102,7 @@ final class QuarterPlayRenderer {
         neighborExpression: (value: Float, eyeHeight: Float)? = nil, garmentDynamics: V4 = .zero, garmentGrip: V4 = .zero,
         face: (blend: Float, strength: Float)? = nil, gait: (blend: Float, weight: Float)? = nil,
         neighborMotion: V4 = .zero, neighborPosture: V4 = .zero, photoCastPosture: V4 = .zero,
-        trafficBrake: Bool? = nil, rigidWorld: Bool = false
+        trafficBrake: Bool? = nil, rigidWorld: Bool = false, actorMotion: RegionalLocomotion.Sample? = nil
       ) {
         var material = uniforms
         if trafficBrake != nil { material.living.z = 1 }
@@ -2121,6 +2121,15 @@ final class QuarterPlayRenderer {
           material.interaction = [0, 0, 0, 2]
           material.motion = [0, walker.pace, 0, 0]
           material.phase.y = walker.cycle
+        }
+        if let actorMotion {
+          material.motion.y = actorMotion.weight
+          material.phase.x = actorMotion.idlePhase
+          material.phase.y = actorMotion.cycle
+          // Fractional mode marks a runtime-driven gait without changing the
+          // existing resident (<1.5) and walker (>1.5) interaction groups.
+          material.interaction.w += 0.25
+          // Interaction/greeting layers and world transforms remain unchanged.
         }
         material.model = model
         material.garmentDynamics = garmentDynamics
@@ -2535,30 +2544,32 @@ final class QuarterPlayRenderer {
         let person = actor.routine.person
         if person.usesTeaPerformance && s.devAtWork { continue }
         let pose = actor.pose, p = pose.point
+        let presentation = s.actorMotion("home." + person.id)
         let model = translate([p.x, QuarterSession.floor(at: p), p.y])
-          * rotate(.pi - pose.heading, [0, 1, 0])
+          * rotate(.pi - (presentation?.heading ?? pose.heading), [0, 1, 0])
         if person.usesTeaPerformance {
           enc.setVertexBuffer(devPoses, offset: 0, index: 2)
-          draw(resident, model, devCount, scheduledDev: (pose.speed, pose.cycle))
+          draw(resident, model, devCount, scheduledDev: (pose.speed, pose.cycle), actorMotion: presentation)
           enc.setVertexBuffer(apron.poses, offset: 0, index: 2)
-          draw(apron.parts, model, apron.count, scheduledDev: (pose.speed, pose.cycle))
+          draw(apron.parts, model, apron.count, scheduledDev: (pose.speed, pose.cycle), actorMotion: presentation)
         } else if regionalPeople.indices.contains(person.appearance.rawValue) {
           let mesh = regionalPeople[person.appearance.rawValue]
           // Stable, subtle clothing/skin variation using existing draw materials.
           let variant = person.id.utf8.reduce(UInt32(0)) { ($0 &* 31) &+ UInt32($1) } % 3
           let tint: V3 = variant == 0 ? [1, 1, 1] : variant == 1 ? [1, 0.98, 0.96] : [0.97, 1, 0.98]
           enc.setVertexBuffer(mesh.poses, offset: 0, index: 2)
-          draw(mesh.parts, model, mesh.count, walker: (pose.speed, pose.cycle), tint: tint)
+          draw(mesh.parts, model, mesh.count, walker: (pose.speed, pose.cycle), tint: tint, actorMotion: presentation)
         }
       }
       for (walker, meshes) in zip(s.walkers, pedestrians) {
         let pos = walker.position
+        let presentation = s.actorMotion("street." + walker.name)
         let model =
           translate([pos.x, QuarterSession.floor(at: pos), pos.y])
-          * rotate(.pi - walker.heading, [0, 1, 0])
+          * rotate(.pi - (presentation?.heading ?? walker.heading), [0, 1, 0])
         for mesh in meshes {
           enc.setVertexBuffer(mesh.poses, offset: 0, index: 2)
-          draw(mesh.parts, model, mesh.count, walker: (walker.pace,walker.cycle))
+          draw(mesh.parts, model, mesh.count, walker: (walker.pace,walker.cycle), actorMotion: presentation)
         }
       }
       if KavyaBungalow.isLayout(layout) {
@@ -2594,22 +2605,27 @@ final class QuarterPlayRenderer {
       for actor in s.regionalLife.market.walkers where regionalPeople.indices.contains(actor.index) {
         let p = actor.pose.position
         let mesh = regionalPeople[actor.index]
-        let model = translate([p.x,QuarterSession.floor(at:p),p.y])*rotate(.pi-actor.pose.heading,[0,1,0])
+        let presentation = s.actorMotion("market.\(actor.index)")
+        let model = translate([p.x,QuarterSession.floor(at:p),p.y])*rotate(.pi-(presentation?.heading ?? actor.pose.heading),[0,1,0])
         if actor.index == 1 && !performer.isEmpty {
           for part in performer {
             enc.setVertexBuffer(part.poses,offset:0,index:2)
-            draw(part.parts,model,part.count,walker:(actor.pose.pace,actor.pose.cycle))
+            // The optional imported performer has a separate CPU shoe-contact
+            // receiver; retain its exact original linear phase and heading.
+            let contactModel = translate([p.x,QuarterSession.floor(at:p),p.y])*rotate(.pi-actor.pose.heading,[0,1,0])
+            draw(part.parts,contactModel,part.count,walker:(actor.pose.pace,actor.pose.cycle))
           }
           continue
         }
         enc.setVertexBuffer(mesh.poses,offset:0,index:2)
-        draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,actor.pose.cycle))
+        draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,actor.pose.cycle), actorMotion: presentation)
       }
       for actor in s.regionalLife.local {
         let p=actor.pose.position
         let experimental = actor.index == 0 ? photoIdris : nil
         let mesh = experimental ?? regionalPeople[actor.index]
-        let model=translate([p.x,QuarterSession.floor(at:p),p.y])*rotate(.pi-actor.pose.heading,[0,1,0])
+        let actorMotion = actor.surveyOverride ? nil : s.actorMotion("resident.\(actor.index)")
+        let model=translate([p.x,QuarterSession.floor(at:p),p.y])*rotate(.pi-(actorMotion?.heading ?? actor.pose.heading),[0,1,0])
         enc.setVertexBuffer(mesh.poses,offset:0,index:2)
         let cycle = experimental == nil ? actor.pose.cycle : actor.pose.cycle * (RegionalResident.roster[actor.index].walkCycleDistance / (1.22 * 0.86))
         var climate = experimental == nil ? V4.zero : s.idrisClimate.uniforms
@@ -2617,11 +2633,11 @@ final class QuarterPlayRenderer {
         if let greeting = photoIdrisGreeting, experimental != nil {
           enc.setVertexBuffer(greeting,offset:0,index:6)
           climate.w = 0
-          regionalPhotoPosture = PhotoCastPosture(turn: actor.pose.turn,
+          regionalPhotoPosture = PhotoCastPosture(turn: actorMotion?.turn ?? actor.pose.turn,
             speed: simd_length(actor.pose.velocity), greeting: s.idrisGreetingWeight).uniform
         }
         draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,cycle),climate:climate,
-             photoCastPosture:regionalPhotoPosture)
+             photoCastPosture:regionalPhotoPosture, actorMotion: actorMotion)
         enc.setVertexBuffer(bodyLegWeights,offset:0,index:6)
       }
       if !KavyaBungalow.isLayout(layout) {

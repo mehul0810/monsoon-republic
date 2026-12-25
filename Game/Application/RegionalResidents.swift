@@ -73,7 +73,7 @@ struct RegionalLife {
     var delay:Float=0, pause:Float=0, cooldown:Float=0, crowded:Float=0
     var facing: Float?
   }
-  struct Local { let index:Int; var pose:RegionalResident.Pose }
+  struct Local { let index:Int; var pose:RegionalResident.Pose; var surveyOverride = false }
   private(set) var local: [Local] = []
   private(set) var encounters=Array(repeating:Encounter(),count:RegionalResident.roster.count)
   var eligible: Int?
@@ -90,6 +90,7 @@ struct RegionalLife {
     pose.turn = turn
     pose.cycle = cycle
     local[item].pose = pose
+    local[item].surveyOverride = true
     return true
   }
   mutating func tick(_ dt:Float, time:Float, observer:SIMD2<Float>, onFoot:Bool, blockers:[Bounds]) -> String? {

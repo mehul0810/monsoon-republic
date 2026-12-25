@@ -63,12 +63,16 @@ struct QuarterFootPlant {
     return Self(root: root, gait: gait, lastPhase: phase)
   }
 
-  func weight(at root: Pose, gait: QuarterGaitSample) -> Float {
+  func weight(at root: Pose, gait: QuarterGaitSample, regional: Bool = false) -> Float {
     // Straight travel already matches the authored stance. Ease the correction
     // in as the pelvis turns and release the ground reference during toe-off.
     let angle = abs((root.heading - self.root.heading).remainder(dividingBy: 2 * .pi))
     let turn = min(1, angle / 0.24)
     let release = min(1, max(0, (gait.support + 0.12 - lastPhase) / 0.15))
-    return turn * turn * (3 - 2 * turn) * release * release * (3 - 2 * release) * gait.stride
+    let turning = turn * turn * (3 - 2 * turn)
+    // The blended short first/last steps need contact correction even when
+    // the pelvis has not turned. Keep full-speed straight gait on its source curve.
+    let shortStep = regional ? 0.65 * max(0, 1 - gait.stride) : 0
+    return max(turning, shortStep) * release * release * (3 - 2 * release) * gait.stride
   }
 }

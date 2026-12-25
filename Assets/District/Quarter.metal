@@ -249,11 +249,11 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
     } else if(u.interaction.w>0) {
         int count=int(u.phase.z);
         float3x2 pose=poseSample(poses,id,count,0,u.phase.x);
-        float3x2 stride=poseSample(poses,id,count,1,u.phase.y);
+        float3x2 stride=poseSample(poses,id,count,1,u.phase.y,fract(u.interaction.w)>.1);
         float2 regionalBlend = regionalRunSprintBlend(u);
         if(regionalBlend.x>0.) {
-            float3x2 faster=poseSample(poses,id,count,4,u.phase.y);
-            faster+=(poseSample(poses,id,count,5,u.phase.y)-faster)*regionalBlend.y;
+            float3x2 faster=poseSample(poses,id,count,4,u.phase.y,fract(u.interaction.w)>.1);
+            faster+=(poseSample(poses,id,count,5,u.phase.y,fract(u.interaction.w)>.1)-faster)*regionalBlend.y;
             stride+=(faster-stride)*regionalBlend.x;
         }
         pose+=(stride-pose)*u.motion.y;

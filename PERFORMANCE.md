@@ -865,3 +865,48 @@ response. The packaged app was left ready at spawn; earlier installation
 and bungalow save remain unchanged. Driving and full route exercised by
 the scripted input mapper, not manually driven in this interactive check.
 Actual display pacing remains unmeasured. No public release.
+
+## Regional locomotion upgrade — 1.4.69 / build 83 (2026-12-25)
+
+Pinned reviewed AEGIS main `350e13f4162b8802ce4ccdb3a3b70c35362826cc`.
+Player acceleration, braking, gait weights, short-stride travel and foot plants
+are evaluated at the fixed simulation step. Local regional actor presentation
+uses per-identity travel phase, bounded heading response and asynchronous idle
+phases powered by AEGIS's damped response. The existing optional market
+performer retains its calibrated linear shoe-contact lane. Existing bungalow
+and quarter fixture mechanics remain intact.
+
+Full native Release regression suite: 614 tests, 35 skipped, zero failures.
+On the bundled photorig, over 198 consecutive support-foot intervals through
+starts, stops and turns, the AEGIS two-bone correction reduced accumulated
+world-space sole travel from 3.802 m raw to 3.168 m fitted (16.7%). This compares
+corrected versus uncorrected samples of the same candidate, not build 82
+versus 83. The complete regional input route, market both directions, and
+anticipatory reversal gaze all passed.
+
+Physical M1 Max, exact unsigned release executable SHA-256
+`0eaeb930a9d6849748c029a39628bf4cb05f2436d9fa0ad68040ed7d387e756e`:
+
+| Regional replay (303 measured commands each) | p50 GPU | p95 GPU | max GPU |
+| --- | ---: | ---: | ---: |
+| 4K output, native-first adaptive | 17.125 ms | 24.172 ms | 28.881 ms |
+| 1080p output, native | 11.614 ms | 13.690 ms | 15.396 ms |
+
+All measured commands met the respective 30/60 FPS GPU budget. The longer
+route allows the reduced walking pace but retains the same objective and
+collision checks; it is not an identical frame-position benchmark against
+build 82. Neither test represents actual presented FPS.
+
+The same deterministic locomotion inputs produced 705 offscreen frames
+each in build 82 and build 83. Inspected matching walk and reversal
+observations. An actual foreground session of the signed build started at
+Sagar Harbour, observed Idris, walked/turned, reset to Varsha, observed two
+legacy pavement pedestrians moving, entered the tea shop and saw the objective
+advance, then reset to spawn. Standard local bundle version/build and strict
+signature verified; packaged smoke passed. Signed executable SHA-256
+`92841cb82d93411f2f93e77b9b8e5e777bb8a9d7d1c3997f58f253b8463ed95a`.
+
+The existing photo and legacy vertex clips remain the art ceiling: close
+movement still exhibits stylized limb poses. A complete calibrated skeletal
+motion library, retargeted onto all character rigs with full-body transitions
+and per-NPC contact IK, is not shipped by this controller pass.

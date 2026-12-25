@@ -95,6 +95,19 @@ disables the ordinary route's conservative world culling. Offscreen adaptive
 benchmarks remain explicitly enabled with `MR_ADAPTIVE_RENDERING=1`.
 The default bungalow scene and its save profile are unchanged.
 
+Regional character movement uses measured travel distance, AEGIS
+`PlanarVelocity` for acceleration/braking, `DampedResponse3` for smooth
+gait transitions and individual NPC pose clocks, and the existing
+`TwoBoneReach` contact correction for the player. Short strides and pivots
+advance a bounded gait phase; a stopped actor no longer advances its walking
+clock, while its individual idle motion continues. Walk/run/sprint speeds are
+1.25/2.75/4.20 m/s, with a slower 0.85 m/s crouch in the regional game.
+The optional private skeletal rig and a complete authored motion library are
+still separate work: the standard bundled character assets are vertex clips,
+not a universal joint rig, so this pass does not claim full-body skeletal
+motion matching or NPC foot IK. Optional market performer contacts and the
+existing bungalow motion paths are preserved.
+
 
 Play as Kavya in the 500 × 500 metre Varsha district. From spawn, walk toward Varsha Tea
 under the teal awning, enter the shop and return to the hatchback. Approach the driver's

@@ -146,8 +146,8 @@ struct QuarterFootContact {
     guard session.jumpHeight == 0, session.transfer == nil, !session.scene.driving,
           session.teaReach == 0 else { return (QuarterFootFit(), 0) }
     let gait = QuarterGaitSample(session)
-    let leftWeight = session.leftPlant?.weight(at: root, gait: gait) ?? 0
-    let rightWeight = session.rightPlant?.weight(at: root, gait: gait) ?? 0
+    let leftWeight = session.leftPlant?.weight(at: root, gait: gait, regional: session.regionalMovement) ?? 0
+    let rightWeight = session.rightPlant?.weight(at: root, gait: gait, regional: session.regionalMovement) ?? 0
     let turning = max(leftWeight, rightWeight) > 0.001
     let nearCurb = abs(abs(root.position.x) - 8.5) < 1.90
     // The city interior is flat except at these curb bands. Probe both sides

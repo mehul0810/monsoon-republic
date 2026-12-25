@@ -18,6 +18,8 @@ enum QuarterMotionQA {
     sample: (QuarterSession, String?) throws -> Void
   ) throws {
     let captureStudies = route == .captureStudies
+    let regional = layout.footprint == RegionalAtlas.bounds
+    func walkBudget(_ frames: Int) -> Int { regional ? Int((Float(frames) * 1.40).rounded(.up)) : frames }
     var s = QuarterSession(layout)
     if storm { s.weather.advance(53) }
     guard let room = layout.interiors[4] else { throw Failure.route }
@@ -56,16 +58,16 @@ enum QuarterMotionQA {
       // Walk straight from spawn using the default shoulder camera. Once Dev sees
       // Kavya at the sill, step back onto the pavement and let him come to her.
       s.input.key(13, pressed: true)
-      for _ in 0..<480 where s.dev.phase == .seated { try steps(1) }
+      for _ in 0..<walkBudget(480) where s.dev.phase == .seated { try steps(1) }
       s.input.key(13, pressed: false)
       guard s.dev.phase == .rising else { throw Failure.route }
       try sample(s, "noticed")
       s.input.key(1, pressed: true)
-      for _ in 0..<60 where s.scene.player.position.x > room.bounds.lower.x - 1.15 { try steps(1) }
+      for _ in 0..<walkBudget(60) where s.scene.player.position.x > room.bounds.lower.x - 1.15 { try steps(1) }
       s.input.key(1, pressed: false)
       // Face Dev again with a real forward step, stopping outside the entrance.
       s.input.key(13, pressed: true)
-      for _ in 0..<40 where s.scene.player.position.x < room.bounds.lower.x - 0.25 { try steps(1) }
+      for _ in 0..<walkBudget(40) where s.scene.player.position.x < room.bounds.lower.x - 0.25 { try steps(1) }
       s.input.key(13, pressed: false)
       for _ in 0..<300 {
         if case .greet(.dev) = s.interaction { break }
@@ -136,21 +138,24 @@ enum QuarterMotionQA {
       }
       s.zoomScale = 1
       s.look(dx: -1.5 * Float.pi / 0.0028, dy: 18)
-      try hold(2, 68, "walk-a")
-      try hold(2, 9, "walk-b")
+      try hold(2, walkBudget(68), "walk-a")
+      try hold(2, walkBudget(9), "walk-b")
       if captureStudies {
         try gaitStudy(s, "walk-side-contact", cycle: 0)
         try gaitStudy(s, "walk-side-swing", cycle: 0.26)
         var runner = s
         runner.input.option = true
         runner.input.key(2, pressed: true)
-        for _ in 0..<30 { runner.advance(StreetSimulation.fixedStep) }
+        for _ in 0..<(regional ? 60 : 30) {
+          if regional && runner.gaitBlend > 0.999 { break }
+          runner.advance(StreetSimulation.fixedStep)
+        }
         guard runner.gaitBlend > 0.999 else { throw Failure.route }
         try gaitStudy(runner, "run-side-contact", cycle: 0)
         try gaitStudy(runner, "run-side-swing", cycle: 0.24)
       }
       s.input.shift = true
-      try hold(2, 48, "sprint")
+      try hold(2, walkBudget(48), "sprint")
       if captureStudies {
         try gaitStudy(s, "sprint-side-contact", cycle: 0.1)
         try gaitStudy(s, "sprint-side-swing", cycle: 0.22)
@@ -181,7 +186,7 @@ enum QuarterMotionQA {
         try sample(motion, "pavement-pass")
       }
       s.input.key(2, pressed: true)
-      for _ in 0..<300 where s.scene.player.position.x < room.bounds.lower.x - 0.42 { try steps(1) }
+      for _ in 0..<walkBudget(300) where s.scene.player.position.x < room.bounds.lower.x - 0.42 { try steps(1) }
       guard s.scene.player.position.x >= room.bounds.lower.x - 0.42 else { throw Failure.route }
       if captureStudies {
         guard s.dev.phase == .seated else { throw Failure.route }
@@ -189,7 +194,7 @@ enum QuarterMotionQA {
         observer.look(dx: Float.pi / 2 / 0.0028, dy: 0)
         try sample(observer, "dev-seated")
       }
-      for _ in 0..<60 where s.scene.player.position.x < room.bounds.lower.x + 0.12 { try steps(1) }
+      for _ in 0..<walkBudget(60) where s.scene.player.position.x < room.bounds.lower.x + 0.12 { try steps(1) }
       s.input.key(2, pressed: false)
       guard s.scene.player.position.x >= room.bounds.lower.x + 0.12 else { throw Failure.route }
       try sample(s, "shop-approach")
@@ -212,11 +217,11 @@ enum QuarterMotionQA {
         guard s.dev.acknowledged && s.dev.gesture > 0.9 else { throw Failure.route }
       }
     }
-    try hold(13, 98, "threshold")
+    try hold(13, walkBudget(98), "threshold")
     guard objective.stage == .driveToMarker else { throw Failure.route }
     s.input.key(8, pressed: true)
     try steps(40, "crouch-idle")
-    try hold(13, 28, "crouch-walk")
+    try hold(13, walkBudget(28), "crouch-walk")
     if captureStudies { try gaitStudy(s, "crouch-side-swing", cycle: 0.25) }
     s.input.key(8, pressed: false)
     try steps(38)
@@ -230,8 +235,8 @@ enum QuarterMotionQA {
       try sample(observer, "dev-sitting")
     }
     // Follow the shop aisle to the counter, pause a partial pour, then return through the real doorway.
-    for _ in 0..<380 where s.scene.player.position.x < 19.16 { try hold(13, 1) }
-    for _ in 0..<180 where s.scene.player.position.y > 4.12 { try hold(0, 1) }
+    for _ in 0..<walkBudget(380) where s.scene.player.position.x < 19.16 { try hold(13, 1) }
+    for _ in 0..<walkBudget(180) where s.scene.player.position.y > 4.12 { try hold(0, 1) }
     try steps(16, "counter-approach")
     if captureStudies {
       var shelter = s
@@ -253,11 +258,12 @@ enum QuarterMotionQA {
     guard s.teaFill == partial else { throw Failure.route }
     try hold(3, 125, "chai-ready")
     guard s.teaFill == 1 else { throw Failure.route }
-    for _ in 0..<180 where s.scene.player.position.y < 6.99 { try hold(2, 1) }
+    for _ in 0..<walkBudget(180) where s.scene.player.position.y < 6.99 { try hold(2, 1) }
     // Return to the original road, then approach the car using camera-relative W.
-    for _ in 0..<850 where s.scene.player.position.x > -0.98 { try hold(1, 1) }
+    for _ in 0..<walkBudget(850) where s.scene.player.position.x > -0.98 { try hold(1, 1) }
+    guard s.scene.player.position.x <= -0.98 else { throw Failure.route }
     s.look(dx: -Float.pi / 2 / 0.0028, dy: 0)
-    try hold(13, 103, "car-approach")
+    try hold(13, walkBudget(103), "car-approach")
     try hold(14, 1)
     guard let entry = s.transfer?.entry else { throw Failure.route }
     for _ in 0..<300 where (s.transfer?.progress ?? 1) * entry.duration < entry.approachTime + 0.36

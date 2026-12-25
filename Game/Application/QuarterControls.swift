@@ -321,6 +321,8 @@ struct QuarterSession {
   static let shelf = Bounds([15.1, 2.1], [17.1, 3.3])
   static let shelfHeight: Float = 1.38
   private var lastWalkVelocity = SIMD2<Float>.zero
+  private var regionalGaitResponse = DampedResponse3()
+  var regionalMovement: Bool { layout.footprint == RegionalAtlas.bounds }
   private static let walkSpeed: Float = 1.58
   private static let runSpeed: Float = 3.35
   private static let sprintSpeed: Float = 5.2
@@ -346,6 +348,39 @@ struct QuarterSession {
   }
   var squat: Float = 0
   var regionalLife = RegionalLife()
+  private var regionalMotionActors: [String: RegionalLocomotion] = [:]
+  func actorMotion(_ id: String) -> RegionalLocomotion.Sample? { regionalMotionActors[id]?.sample }
+
+  private mutating func updateRegionalMotion(_ dt: Float) {
+    var active = Set<String>()
+    func ingest(_ id: String, _ position: SIMD2<Float>, _ heading: Float,
+                _ distance: Float, _ cycle: Float, _ weight: Float) {
+      active.insert(id)
+      var motion = regionalMotionActors[id] ?? RegionalLocomotion()
+      let seed = Float(id.utf8.reduce(UInt32(0)) { ($0 &* 31) &+ UInt32($1) } % 101) / 101
+      _ = motion.advance(root: Pose(position: position, heading: heading), seconds: dt,
+                         cycleDistance: distance, seedCycle: cycle, idleOffset: seed, expectedWeight: weight)
+      regionalMotionActors[id] = motion
+    }
+    for actor in householdLife.local {
+      let p = actor.pose
+      ingest("home." + actor.routine.person.id, p.point, p.heading, actor.routine.walkCycleDistance, p.cycle, p.speed)
+    }
+    for actor in regionalLife.market.walkers {
+      let p = actor.pose
+      ingest("market.\(actor.index)", p.position, p.heading, RegionalResident.roster[actor.index].walkCycleDistance, p.cycle, p.pace)
+    }
+    for actor in regionalLife.local {
+      let p = actor.pose
+      let distance: Float = actor.index == 0 && photoCastEnabled ? 1.22 * 0.86 : RegionalResident.roster[actor.index].walkCycleDistance
+      let seedCycle = p.cycle * RegionalResident.roster[actor.index].walkCycleDistance / distance
+      ingest("resident.\(actor.index)", p.position, p.heading, distance, seedCycle, p.pace)
+    }
+    for walker in walkers {
+      ingest("street." + walker.name, walker.position, walker.heading, walker.adult.walkingStrideLength, walker.cycle, walker.pace)
+    }
+    regionalMotionActors = regionalMotionActors.filter { active.contains($0.key) }
+  }
   var householdLife = HouseholdLife()
   private(set) var devDepartureHeld = false
   private(set) var devClockDelay: Float = 0
@@ -395,14 +430,14 @@ struct QuarterSession {
     if devAtWork && devDepartureHeld {
       // Preserve the existing collision-aware return path until Dev reaches his desk.
       dev.makeRoom()
-      dev.advance(dt, player: player, onFoot: false, bodyPresent: !scene.driving)
+      dev.advance(dt, player: player, onFoot: false, bodyPresent: !scene.driving, smoothLocomotion: regionalMovement)
     } else if devAtWork {
       let visible = seesPlayer(at: dev.position, heading: dev.heading)
       let scheduled = minute != previousMinute && [720, 960, 1140].contains(minute)
       observe(.dev, at: dev.position, heading: dev.heading, visible: visible, dt: dt)
       dev.advance(
         dt, player: player, onFoot: visible && !encounters[QuarterAdult.dev.rawValue].needsSpace,
-        checkDoor: scheduled, bodyPresent: !scene.driving)
+        checkDoor: scheduled, bodyPresent: !scene.driving, smoothLocomotion: regionalMovement)
     }
     for i in walkers.indices {
       let w = walkers[i]
@@ -745,6 +780,8 @@ struct QuarterSession {
     leftPlant = nil
     rightPlant = nil
     lastWalkVelocity = .zero
+    regionalGaitResponse = DampedResponse3()
+    if regionalMovement { stride = 0; gaitBlend = 0 }
     aligningToTap = false
     dispensing = false
     teaReach = 0
@@ -1731,6 +1768,7 @@ struct QuarterSession {
       scene.driving = false
       scene.speed = 0
       lastWalkVelocity = .zero
+      if regionalMovement { regionalGaitResponse = DampedResponse3(); stride = 0; gaitBlend = 0 }
       facing = scene.car.heading
       yaw = facing
       input.clear()
@@ -1750,6 +1788,7 @@ struct QuarterSession {
       scene.driving = true
       scene.speed = 0
       lastWalkVelocity = .zero
+      if regionalMovement { regionalGaitResponse = DampedResponse3(); stride = 0; gaitBlend = 0 }
       crouch = 0
       upperBody = QuarterUpperBody()
       greetingLook = nil
@@ -1986,6 +2025,7 @@ struct QuarterSession {
       let line=regionalLife.tick(dt,time:time,observer:scene.controlledPose.position,
         onFoot:!scene.driving && transfer==nil,blockers:layout.pedestrianObstacles)
       if let line { message(line,spoken:true) }
+      updateRegionalMotion(dt)
     }
     landingRecovery = max(0, landingRecovery - dt)
     eventTime = max(0, eventTime - dt)
@@ -2096,10 +2136,10 @@ struct QuarterSession {
     let target: Float = wantsLow ? 1 : 0
     crouch += min(dt * 5, max(-dt * 5, target - crouch))
     let atHome = KavyaBungalow.isLayout(layout)
-    let homeWalkSpeed: Float = atHome ? 1.15 : Self.walkSpeed
-    let speed: Float = crouch > 0.05 ? (atHome ? 0.78 : 1.30)
-      : (input.shift ? (atHome ? Self.homeSprintSpeed : Self.sprintSpeed)
-         : (input.option ? Self.runSpeed : (atHome && input.jog ? 2.30 : homeWalkSpeed)))
+    let homeWalkSpeed: Float = atHome ? 1.15 : (regionalMovement ? RegionalLocomotion.walkSpeed : Self.walkSpeed)
+    let speed: Float = crouch > 0.05 ? (atHome ? 0.78 : (regionalMovement ? 0.85 : 1.30))
+      : (input.shift ? (atHome ? Self.homeSprintSpeed : (regionalMovement ? RegionalLocomotion.sprintSpeed : Self.sprintSpeed))
+         : (input.option ? (regionalMovement ? RegionalLocomotion.runSpeed : Self.runSpeed) : (atHome && input.jog ? 2.30 : homeWalkSpeed)))
     let forward = Pose(position: .zero, heading: yaw).forward
     let wish = (forward * axes.y + SIMD2(-forward.y, forward.x) * axes.x)
       / max(1, simd_length(axes))
@@ -2131,7 +2171,8 @@ struct QuarterSession {
       let target = requested * pushOffScale
       let change = target - lastWalkVelocity
       // Braking limits how quickly a moving body can reverse direction.
-      let rate: Float = simd_dot(change, lastWalkVelocity) < 0 ? 32 : 15
+      let braking = simd_dot(change, lastWalkVelocity) < 0
+      let rate: Float = regionalMovement ? (braking ? 12 : 7.5) : (braking ? 32 : 15)
       motion = PlanarVelocity.advance(
         current: lastWalkVelocity, target: target, acceleration: rate, duration: dt
       ) ?? lastWalkVelocity
@@ -2180,16 +2221,28 @@ struct QuarterSession {
     // Cycle distances in the authored stance curves. Advance by actual movement after collision.
     let runWeight = (velocity - Self.walkSpeed) / (Self.runSpeed - Self.walkSpeed)
     let sprintWeight = (velocity - Self.runSpeed) / (Self.sprintSpeed - Self.runSpeed)
-    let targetGait = max(0, min(1, runWeight)) + max(0, min(1, sprintWeight))
-    gaitBlend += min(dt * 8, max(-dt * 8, targetGait - gaitBlend))
+    let targetGait = regionalMovement ? RegionalLocomotion.gait(for: velocity) :
+      max(0, min(1, runWeight)) + max(0, min(1, sprintWeight))
+    if regionalMovement {
+      regionalGaitResponse.advance(toward: [targetGait, min(1, velocity / 0.92), 0],
+                                    angularFrequency: 26, seconds: dt)
+      gaitBlend = min(2, max(0, regionalGaitResponse.value.x))
+      if abs(gaitBlend - targetGait) < 0.0005 { gaitBlend = targetGait }
+      stride = min(1, max(0, regionalGaitResponse.value.y))
+      if stride < 0.005 { stride = 0 }
+    } else {
+      gaitBlend += min(dt * 8, max(-dt * 8, targetGait - gaitBlend))
+      stride += (min(1, velocity / 1.2) - stride) * min(1, dt * 13)
+    }
     let sizes: SIMD3<Float> = photoCastEnabled
       ? [1.22*0.86,2.06*0.76,2.60*0.72] : [1.22,2.06,2.60]
     let uprightCycleDistance = gaitBlend <= 1
       ? sizes.x + (sizes.y-sizes.x)*gaitBlend
       : sizes.y + (sizes.z-sizes.y)*(gaitBlend-1)
     let strideLength: Float = crouch > 0.1 ? (photoCastEnabled ? 1.10*0.86 : 1.10) : uprightCycleDistance
-    gait = (gait + travelDistance * 2 * .pi / strideLength).remainder(dividingBy: 2 * .pi)
-    stride += (min(1, velocity / 1.2) - stride) * min(1, dt * 13)
+    if !regionalMovement {
+      gait = (gait + travelDistance * 2 * .pi / strideLength).remainder(dividingBy: 2 * .pi)
+    }
     let previousFacing = facing
     if velocity > 0.01 {
       // Start rotating during deceleration when the player asks for a reversal.
@@ -2198,7 +2251,14 @@ struct QuarterSession {
       let direction = reversing && !wasBlocked ? requested : d
       let wanted = atan2(direction.x, -direction.y)
       let diff = atan2(sin(wanted - facing), cos(wanted - facing))
-      facing += min(8 * dt, max(-8 * dt, diff))
+      let turnRate: Float = regionalMovement ? (velocity > 1.0 ? 5.8 : 7.2) : 8
+      facing += min(turnRate * dt, max(-turnRate * dt, diff))
+    }
+    if regionalMovement {
+      let turn = atan2(sin(facing - previousFacing), cos(facing - previousFacing))
+      let step = RegionalLocomotion.phaseAdvance(distance: travelDistance, turnRadians: turn,
+        cycleDistance: strideLength, weight: stride, seconds: dt)
+      gait = (gait + step * 2 * .pi).remainder(dividingBy: 2 * .pi)
     }
     scene.player = Pose(position: p, heading: facing)
     if bungalowPickup.approaching {
