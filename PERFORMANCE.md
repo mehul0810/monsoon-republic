@@ -1143,3 +1143,50 @@ run. The next visual gates remain individualized high-fidelity facial
 anatomy/eyes/hair, architecture and street density, calibrated materials
 and environmental lighting, foliage LOD and motion under the same
 representative performance budget.
+
+#### Enhanced-world qualification (build 89, 2026-12-25)
+
+Do not turn on every existing landscape study flag merely to improve
+appearance. On the M1 Max, the same 306-command playable route completed
+under each setting, but none of the experimental world modes currently
+meets the 4K adaptive p95 target:
+
+| Mode | 4K adaptive p50 | p95 |
+| --- | ---: | ---: |
+| Normal region, build 89 repeat | 22.934 ms | 26.664 ms |
+| `MR_REGIONAL_RELIEF=1 MR_REGION_CULLING=lod` | 28.986 ms | 37.929 ms |
+| Relief + `MR_REGIONAL_DETAIL=1` | 33.934 ms | 41.043 ms |
+| `MR_LANDSCAPE=1 MR_REGION_CULLING=lod` | 165.530 ms | 218.250 ms |
+
+The matched native 960×540 offscreen render-pass profile, deliberately
+without adaptive scaling, puts the slowdown in the enhanced path rather
+than output pixel count alone:
+
+| Pass and counter | Ordinary p95 | Landscape p95 |
+| --- | ---: | ---: |
+| Full GPU command | 16.610 ms | 161.612 ms |
+| Sun shadow vertex | 2.929 ms | 10.820 ms |
+| Contact depth vertex | 5.041 ms | 16.598 ms |
+| Contact occlusion fragment | 2.879 ms | 47.914 ms |
+| Road reflection fragment (130 wet commands) | 3.035 ms | 48.570 ms |
+| HDR scene fragment | 8.105 ms | 81.428 ms |
+
+Counter maxima/p95 values are not additive GPU budgets. Both run
+sequentially on the actual M1 Max while other owner work remains active.
+Both completed the same route. These values do not qualify native
+display pacing.
+
+Next implementation gate: evaluate the existing ordinary rigid world
+color/depth pipelines and fixed-finish material specialization in the
+landscape path behind an independent diagnostic flag. The current
+initializer explicitly excludes landscape from those proven fast paths.
+Preserve the existing rigid-finish allowlist, regional foliage warp,
+market-specific pipeline and fallback; do not force the ordinary shader
+constant on the landscape path or alter terrain/collision to gain speed.
+Compare matched images with individual variant, rigid-color and
+rigid-depth switches; repeat the pass profile. Then bound screen-space
+contact and reflection sampling by rendered coverage, and qualify all
+seven-region route views, wet/dry scenes, 1080p and 4K adaptive play.
+Do not change the default until the matched visual and performance
+criteria pass. No heavy Swift rebuild was started during this measurement
+because of the user's storage reserve.
