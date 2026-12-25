@@ -1,6 +1,6 @@
 # Monsoon Republic
 
-Native macOS game project built on [AEGIS Engine](https://github.com/mehul0810/aegis-engine). The default development scene is Kavya’s bungalow and its bounded front and back gardens. The preserved larger playable region spans 6,000 m east–west and 4,000 m north–south. Varsha Quarter remains its detailed 500 × 500 metre coastal district. The original bootstrap district remains available for regression tests.
+Native macOS game project built on [AEGIS Engine](https://github.com/mehul0810/aegis-engine). The standard installed macOS app opens the regional world. The default direct CLI development scene is Kavya’s bungalow and its bounded front and back gardens. The preserved larger playable region spans 6,000 m east–west and 4,000 m north–south. Varsha Quarter remains its detailed 500 × 500 metre coastal district. The original bootstrap district remains available for regression tests.
 
 On Apple Silicon with macOS 14+ and Xcode/Swift 6:
 

@@ -81,6 +81,11 @@ def preflight(destination):
     info = plistlib.loads((contents / "Info.plist").read_bytes())
     check_pins(revision, checkout, run(executable, "--engine-revision", output=True, env=clean),
                info["AEGISEngineRevision"])
+    launcher = contents / "MacOS/MonsoonRepublicLauncher"
+    require(info["CFBundleExecutable"] == launcher.name and launcher.is_file(),
+            "Standard package must launch the regional world")
+    require(run(launcher, "--engine-revision", output=True, env=clean) == runtime,
+            "Launcher must forward explicit arguments")
     require(info["CFBundleIdentifier"] == "com.monsoonrepublic.varsha.arrival"
             and not info["MonsoonPhotoCast"] and not info["MonsoonExperimentalPhysics"],
             "Expected standard package")
@@ -97,7 +102,7 @@ def preflight(destination):
     for name in bundles:
         require(package_digest(products / name) == package_digest(resources / name),
                 "Packaged resources differ from build")
-    run(executable, "--smoke", env=clean, timeout=120)
+    run(launcher, "--smoke", env=clean, timeout=120)
     require(base == run("git", "rev-parse", "HEAD", output=True) and
             status == run("git", "status", "--porcelain", output=True) and
             revision == locked_revision(ROOT), "Checkout changed during preflight")

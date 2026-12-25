@@ -140,6 +140,15 @@ mkdir -m 700 "$destination"
 app="$destination/Monsoon Republic.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$products/monsoon-republic" "$app/Contents/MacOS/monsoon-republic"
+# Preserve intentional local bungalow/character preview variants. Standard
+# installed builds launch the regional game; direct CLI QA remains unchanged.
+bundle_executable=monsoon-republic
+if [[ "$preview" == false && -z "$home_pack" ]]; then
+    bundle_executable=MonsoonRepublicLauncher
+    /usr/bin/xcrun clang -std=c11 -D_DARWIN_C_SOURCE -Wall -Wextra -Werror -O2 \
+      -arch arm64 -mmacosx-version-min=14.0 \
+      "$(dirname "$0")/macos-regional-launcher.c" -o "$app/Contents/MacOS/$bundle_executable"
+fi
 install -m 644 "$(dirname "$0")/../Configuration/MonsoonRepublic.icns" "$app/Contents/Resources/MonsoonRepublic.icns"
 for name in MonsoonRepublic_MonsoonAssets MonsoonRepublic_MonsoonWorld AegisEngine_AegisAssets AegisEngine_AegisMetal; do
     ditto "$products/$name.bundle" "$app/Contents/Resources/$name.bundle"
@@ -172,7 +181,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>$bundle_identifier</string>
 <key>CFBundleIconFile</key><string>MonsoonRepublic.icns</string>
-<key>CFBundleExecutable</key><string>monsoon-republic</string>
+<key>CFBundleExecutable</key><string>$bundle_executable</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleName</key><string>Monsoon Republic</string>
 <key>CFBundleDisplayName</key><string>$display_name</string>
@@ -197,7 +206,7 @@ if [[ -n "${MONSOON_CHECKED_PRODUCT:-}" ]]; then
     plutil -insert AEGISEngineRevision -string "$revision" "$app/Contents/Info.plist"
 fi
 plutil -lint "$app/Contents/Info.plist"
-codesign --sign - --timestamp=none "$app"
+codesign --force --sign - --timestamp=none "$app"
 codesign --verify --strict "$app"
 printf 'Monsoon Republic %s (build %s)\n' "$version" "$build" >&2
 echo "$app"

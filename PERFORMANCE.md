@@ -1075,3 +1075,31 @@ target 4K 30 FPS p95 threshold under this load, and build 87 needs a
 controlled performance comparison before any production claim. A live
 display playthrough is not represented by these offscreen route results.
 VoiceOver and narration checks excluded per owner direction.
+
+### Build 88: standard app launch correction
+
+The 1.4.73 package opened the CLI's default bungalow when launched from
+Finder, bypassing the regional adaptive rendering path. Build 88 adds a
+native arm64 package launcher that supplies `--full-world` only on an
+argument-free standard-app launch (explicit diagnostic arguments and
+local home/character preview packages remain unchanged). The game product
+and all 237 resource files are unchanged; the wrapper is tested for
+argument-free, Finder legacy argument, engine revision, benchmark and
+path-with-spaces forwarding. The signed standard app forwarded the
+physical Metal smoke command, and both staging and installed launches
+opened a window titled “Monsoon Republic · Varsha Quarter.” Remote
+background capture did not show an actual displayed game frame; this is
+not an on-display frame-rate qualification.
+
+With other Monsoon windows closed, the installed build 87 regional
+renderer (same game product and assets as 88) returned the following on
+the M1 Max:
+
+| Adaptive output | Commands | GPU p50 / p95 / max |
+| --- | ---: | ---: |
+| 1920 × 1080 | 306 | 15.755 / 18.135 / 21.947 ms |
+| 3840 × 2160 | 306 | 23.434 / 27.243 / 41.634 ms |
+
+Both completed the scripted tea shop, car, marker, exit and reset route.
+4K p95 is within its 33.33 ms GPU budget; HD p95 is modestly above its
+16.67 ms target. These timings do not establish end-to-end display FPS.
