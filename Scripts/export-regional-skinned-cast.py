@@ -15,6 +15,7 @@ import sys
 import bpy
 import bmesh
 from mathutils import Matrix, Vector, kdtree
+from mathutils.bvhtree import BVHTree
 
 NAMES = ('root','pelvis','lumbar','chest','neck','head','collar.L','upper_arm.L','forearm.L','hand.L',
          'collar.R','upper_arm.R','forearm.R','hand.R','thigh.L','shin.L','foot.L','toe.L',
@@ -258,7 +259,7 @@ def write_actor(actor, source, out, wardrobe):
         ev,mesh=evaluated_mesh(obj)
         collect(obj,mesh,mode)
         ev.to_mesh_clear()
-    attachments=[(scene.objects[source+' | fitted scalp density'],'hair',650)]
+    attachments=[(scene.objects[source+' | fitted scalp density'],'hair',900)]
     for side in ('L','R'):
         attachments.append((scene.objects[source+' | '+side+' sclera'],'sclera',80))
     # Use the actual fitted eyeball positions but a bounded iris disk with
@@ -301,8 +302,7 @@ def write_actor(actor, source, out, wardrobe):
     # Use the authored groom rather than inventing a generic hair cap. Bounded
     # opaque strips retain strand direction without evaluating thousands of curves.
     head=positions['head']
-    labels=[('side-parted swept hair' if source in FEMALE else 'short wavy hair',120,.0025),
-            ('Reference eyebrow groom',22,.0022)]
+    labels=[('side-parted swept hair' if source in FEMALE else 'short wavy hair',200,.0021)]
     if source in FEMALE:
         labels.extend([('over-shoulder braid detail',32,.0035)])
         braid=scene.objects.get(source+' | braid interwoven core')
@@ -321,14 +321,18 @@ def write_actor(actor, source, out, wardrobe):
         for i in range(min(count,len(splines))):
             spline=splines[i*len(splines)//min(count,len(splines))]
             if len(spline.points)<3: continue
-            pts=[skin_point(obj.matrix_world @ spline.points[j].co.xyz,origin)
-                 for j in (0,len(spline.points)//2,len(spline.points)-1)]
-            for a,b in zip(pts,pts[1:]):
+            samples=min(4,len(spline.points))
+            pts=[skin_point(obj.matrix_world @ spline.points[j*(len(spline.points)-1)//(samples-1)].co.xyz,origin)
+                 for j in range(samples)]
+            for segment,(a,b) in enumerate(zip(pts,pts[1:])):
                 tangent=b-a
                 outward=(a+b)*.5-head
                 across=tangent.cross(outward)
                 if across.length<1e-7: continue
-                across.normalize(); across*=width
+                across.normalize()
+                # Taper the tip without turning each selected group into a
+                # uniform-width polygon. Keep the authored directional flow.
+                across*=width*(1.-.32*segment/max(1,len(pts)-2))
                 n=tangent.cross(across).normalized()
                 points=[a-across,a+across,b+across,b-across]
                 if n.dot(outward)<0:
@@ -337,8 +341,52 @@ def write_actor(actor, source, out, wardrobe):
                 for f in faces:
                     p,q,r=(points[j] for j in f)
                     if (q-p).cross(r-p).length<=.0000101: continue
-                    triangles.append((2,[([number(x) for x in (*points[j],*n,float(j in (1,2)),0)],
+                    triangles.append((2,[([number(x) for x in (*points[j],*n,float(j in (1,2)),min(.18,.18*(segment+float(j>=2))/max(1,len(pts)-1)))],
                                           hair_weights) for j in f]))
+    # The supplied brow groom contains hundreds of proper fine fibres, but
+    # almost all individual faces are below the runtime mesh area contract.
+    # Fit two tapered brow envelopes to the *actual* rest skin surface using
+    # the authored groom's x/y span. This retains readable natural brow shapes
+    # and material flow instead of discarding them at import.
+    brow=scene.objects.get(source+' | Reference eyebrow groom')
+    if brow and brow.type=='CURVE':
+        surface=BVHTree.FromPolygons(hand_points,[tuple(poly.vertices) for poly in body_mesh.polygons])
+        all_brow=[skin_point(brow.matrix_world @ point.co.xyz,origin)
+                  for spline in brow.data.splines for point in spline.points]
+        # Slot 8 was the legacy untextured pupil; articulated packs use a
+        # radial iris/pupil texture on slot 7. A separate matte brow color
+        # avoids treating very fine brows as glossy scalp hair.
+        materials[8]=((.095,.058,.039),.83)
+        for side in (-1,1):
+            samples=[v for v in all_brow if side*v.x>0]
+            if len(samples)<30:raise ValueError("Missing fitted eyebrow")
+            span=sorted(side*v.x for v in samples)
+            lo,hi=span[int(.05*len(span))],span[int(.96*len(span))]
+            rows=[]
+            for i in range(7):
+                u=i/6
+                x=lo+(hi-lo)*u
+                near=sorted(samples,key=lambda p:abs(side*p.x-x))[:max(12,len(samples)//14)]
+                yy=sorted(v.y for v in near)
+                mid=(yy[int(.25*len(yy))]+yy[int(.75*len(yy))])*.5
+                half=max(.0018,min(.0034,(yy[int(.82*len(yy))]-yy[int(.18*len(yy))])*.5))
+                if i in (0,6):half*=.63
+                row=[]
+                for j in (-1,1):
+                    y=mid+j*half
+                    z=max(v.z for v in near)+.02
+                    point,normal,_,_=surface.ray_cast(Vector((side*x,y,z)),Vector((0,0,-1)),.055)
+                    if point is None or normal.z<.12:raise ValueError("Brow cannot fit anterior skin")
+                    point+=normal*.0014
+                    row.append(([number(v) for v in (*point,*normal,u,0.)],hair_weights))
+                rows.append(row)
+            for left,right in zip(rows,rows[1:]):
+                for tri in ((left[0],right[0],right[1]),(left[0],right[1],left[1])):
+                    a,b,c=(Vector(row[0][:3]) for row in tri)
+                    cross=(b-a).cross(c-a)
+                    if cross.length<=.0000101:continue
+                    if cross.z<0:tri=tuple(reversed(tri))
+                    triangles.append((8,list(tri)))
     body_eval.to_mesh_clear()
     floor=min(row[0][1] for _,tri in triangles for row in tri)
     positions={n:p-Vector((0,floor,0)) for n,p in positions.items()}

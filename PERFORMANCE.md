@@ -1103,3 +1103,43 @@ the M1 Max:
 Both completed the scripted tea shop, car, marker, exit and reset route.
 4K p95 is within its 33.33 ms GPU budget; HD p95 is modestly above its
 16.67 ms target. These timings do not establish end-to-end display FPS.
+
+### Build 89: authored groom and anatomical complexion refinement
+
+The previous importer sampled very few fine brow strands, and many fell
+below the runtime 5 mm² triangle area constraint. The new source-groom
+fit admits tapered, matte, surface-fitted eyebrows separately from the
+scalp; more of the original tapered locks and scalp tessellation retain
+directional variation. The cooked donor head UVs now carry deliberately
+restrained, anatomically positioned lip/cheek/orbit/nose pigment and
+roughness variation. No raw source material is published. This is a
+procedural refinement of the existing two texture families, not a scan
+or a qualification of photorealistic facial anatomy. Matched actual
+game renders show the eyebrows, lip detail and hair silhouette more
+clearly, while the underlying face geometry remains stylized.
+
+All 12 actors, 60 mesh chunks, 152,277 vertices and 182,860 triangles
+were admitted, preserving 52-joint skinning, garment coverage and
+captured gait. All 627 final tests passed (36 optional checks skipped,
+zero failures); separately enabled eight-test character QA rendered
+all six views and passed with zero failures. Signed 1.4.75 build 89
+byte-matches all 74 runtime cast and texture resources, with the
+standard regional launcher and successful packaged Metal smoke.
+
+Physical M1 Max repeated comparison, 306 commands per route:
+
+| Adaptive output | Build 88 GPU p50 / p95 | Build 89 repeat p50 / p95 |
+| --- | ---: | ---: |
+| 1920 × 1080 | 15.670 / 17.320 ms | 15.735 / 17.677 ms |
+| 3840 × 2160 | 22.673 / 26.104 ms | 22.934 / 26.664 ms |
+
+Each route completed tea shop, chai, car, marker, exit and reset. An
+initial 89 run under other concurrent workloads had p95 of 42.753 ms
+at HD and 37.234 ms at 4K; following the 88 baseline the repeat was
+stable. Repeated 4K is within its 33.33 ms GPU budget, while HD remains
+slightly over the 16.67 ms p95 target. Offscreen GPU timings are not
+on-display FPS. Owner-excluded VoiceOver and narration checks were not
+run. The next visual gates remain individualized high-fidelity facial
+anatomy/eyes/hair, architecture and street density, calibrated materials
+and environmental lighting, foliage LOD and motion under the same
+representative performance budget.

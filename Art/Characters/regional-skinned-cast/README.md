@@ -15,7 +15,7 @@ contrasting teal shirt. The scalp and groom tessellation is repaired and
 simplified; cloth and leather use distinct material shading. Ordinary
 locomotion uses the engine's two-bone wrist clearance fitting where captured
 retarget poses enter the torso envelope. Neutral shared fabric and sole PBR maps tile in the game
-shader. Clothing deformation uses the same skeletal palette as the body. The articulated cast preserves more exposed facial and hand geometry, textured iris disks and a 1024-pixel skin PBR atlas for each of the two existing texture families.
+shader. Clothing deformation uses the same skeletal palette as the body. The articulated cast preserves more exposed facial and hand geometry, textured iris disks and a 1024-pixel skin PBR atlas for each of the two existing texture families. Build 89 retains more scalp geometry and tapered authored groom groups, fits separate matte eyebrow envelopes to the actual source skin, and bakes restrained anatomical complexion and roughness variation through the admitted donor UVs. Original skin textures and groom remain the source; these are procedural refinements, not photogrammetric scans.
 
 ## Motion provenance
 
@@ -44,6 +44,10 @@ blender --background --factory-startup --disable-autoexec "$SOURCE_BLEND" \
 blender --background --factory-startup --disable-autoexec "$SOURCE_BLEND" \
   --python-exit-code 1 --python Scripts/cook-regional-motion.py -- "$BVH_DIRECTORY" "$STAGE/RegionalMotion.json"
 python3 Scripts/cook-regional-skin.py "$PRIVATE_SOURCE_DIRECTORY" "$STAGE"
+# Use a Python interpreter with NumPy (e.g. Blender's bundled Python).
+python3 Scripts/cook-regional-complexion.py "$STAGE/RegionalCast" "$STAGE" "$STAGE/complexion"
+# Copy only the four resulting head base/roughness maps over the fresh
+# 1K source-derived runtime maps; never reapply to already colored maps.
 ```
 
 The exporter verifies the exact original source digest before reading geometry.
