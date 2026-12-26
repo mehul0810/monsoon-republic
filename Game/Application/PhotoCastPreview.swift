@@ -32,8 +32,15 @@ enum PhotoCastPreview {
     if KavyaBungalow.isLayout(layout) &&
       (KavyaBungalow.house.contains(at) || KavyaBungalow.verandaRoof.contains(at)) { return true }
     if teaAwning?.contains(at) == true { return true }
+    if layout.footprint == RegionalAtlas.bounds {
+      // The three original Varsha rooms predate the furnished-room index.
+      if InhabitedRooms.at(at) != nil || SagarWorkShelter.roof.contains(at) { return true }
+      for index in [1,3,DistrictLayout.bootstrapRoomIndex] {
+        if layout.interiors[index]?.bounds.contains(at) == true { return true }
+      }
+      return SangamStorefront.canopyBounds(RegionalShops.sangam).contains(at)
+    }
     if layout.interiors.values.contains(where: { $0.bounds.contains(at) }) { return true }
-    if layout.footprint == RegionalAtlas.bounds && SagarWorkShelter.roof.contains(at) { return true }
     let shop = RegionalShops.sangam
     return SangamStorefront.canopyBounds(shop).contains(at)
       && layout.interiors.values.contains(where: { $0.bounds == shop.interior.bounds })
@@ -43,7 +50,14 @@ enum PhotoCastPreview {
 /// Wetting belongs to a character, not to the outdoor road material. Passing
 /// under a roof cuts exposure immediately and leaves accumulated water to dry.
 struct CastClimate {
-  private(set) var moisture: Float = 0
+  // Keep the game’s drying rates while AEGIS integrates the same model
+  // exactly over each interval. Shelter changes the rate, never the history.
+  private static let outdoors = SceneAtmosphereExposure.Configuration(
+    exposureTimeConstantSeconds:1, wettingRatePerSecond:0.23, dryingRatePerSecond:0.039)!
+  private static let indoors = SceneAtmosphereExposure.Configuration(
+    exposureTimeConstantSeconds:1, wettingRatePerSecond:0.23, dryingRatePerSecond:0.068)!
+  private var retained: Double = 0
+  var moisture: Float { Float(retained) }
   private(set) var wind = SIMD2<Float>.zero
 
   init() {}
@@ -51,13 +65,16 @@ struct CastClimate {
   // Combine two observed states for a matched material or groom comparison.
   init(windFrom air: Self, moistureFrom fabric: Self) {
     wind = air.wind
-    moisture = fabric.moisture
+    retained = fabric.retained
   }
 
   mutating func advance(weather: QuarterWeather, covered: Bool, dt: Float, velocity: SIMD2<Float> = .zero) {
-    let rain = covered ? 0 : weather.rain
-    moisture += dt * (0.23 * rain * (1-moisture) - (covered ? 0.068 : 0.039) * moisture)
-    moisture = min(1,max(0,moisture))
+    guard dt > 0, velocity.x.isFinite, velocity.y.isFinite,
+          var surface = SurfaceMoisture(configuration:covered ? Self.indoors : Self.outdoors,
+                                        initialWetness:retained),
+          surface.advance(weather:weather.state.weather, exposure:covered ? 0 : 1,
+                          seconds:Double(dt)) else { return }
+    retained = surface.wetness
     let phase = weather.seconds * (.pi/90)
     let bearing = 0.48 + 0.84*sin(phase)
     let gust = 0.35 + 0.65*(0.5+0.5*sin(phase*7-0.5))

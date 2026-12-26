@@ -127,7 +127,12 @@ fingers return to their bind pose during full gestures, crouching, squatting,
 seating and peak jump. Legacy 22-joint rigs skip the finger layer.
 Regional garments use AEGIS WovenFabric parameters in the game’s Metal pass.
 Fine normal detail fades with distance while retained moisture darkens the
-dye and reduces sheen. Shoes keep their separate leather finish. Vehicle, handset and precise tea-hand contacts retain their calibrated
+dye and reduces sheen. Shoes keep their separate leather finish.
+AEGIS SurfaceMoisture tracks wet clothing independently for fitted regional
+residents, including people sharing a mesh. Roofs stop rain immediately.
+For returning background residents the game estimates the missed interval
+from current conditions, capped at 60 seconds. Restart clears that history.
+Vehicle, handset and precise tea-hand contacts retain their calibrated
 reference lane until independently retargeted; the bungalow is unchanged.
 See [cast asset provenance and limitations](Art/Characters/regional-skinned-cast/README.md).
 

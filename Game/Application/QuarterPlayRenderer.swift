@@ -2801,7 +2801,7 @@ final class QuarterPlayRenderer {
            let rig = sampleRegional("dev",id:"tea.dev",
              regionalWalkInput(nil,pace:s.dev.stride,cycle:s.dev.cycle,model:rigModel,
                                seat:s.dev.seated,gesture:s.dev.gesture)) {
-          drawRegional(rig,model:rigModel)
+          drawRegional(rig,model:rigModel,climate:s.actorClimate("home.dev"))
         } else {
           draw(resident, model, devCount, residentPose: true)
           enc.setVertexBuffer(apron.poses, offset: 0, index: 2)
@@ -2817,7 +2817,7 @@ final class QuarterPlayRenderer {
           * rotate(.pi - (presentation?.heading ?? pose.heading), [0, 1, 0])
         if person.usesTeaPerformance, let rig = sampleRegional("dev",id:"home."+person.id,
           regionalWalkInput(presentation,pace:pose.speed,cycle:pose.cycle,model:model)) {
-          drawRegional(rig,model:model)
+          drawRegional(rig,model:model,climate:s.actorClimate("home."+person.id))
         } else if person.usesTeaPerformance {
           enc.setVertexBuffer(devPoses, offset: 0, index: 2)
           draw(resident, model, devCount, scheduledDev: (pose.speed, pose.cycle), actorMotion: presentation)
@@ -2831,7 +2831,7 @@ final class QuarterPlayRenderer {
           let name = RegionalResident.roster[person.appearance.rawValue].name.lowercased()
           if let rig = sampleRegional(name,id:"home."+person.id,
               regionalWalkInput(presentation,pace:pose.speed,cycle:pose.cycle,model:model)) {
-            drawRegional(rig,model:model,tint:tint)
+            drawRegional(rig,model:model,tint:tint,climate:s.actorClimate("home."+person.id))
           } else {
             enc.setVertexBuffer(mesh.poses, offset: 0, index: 2)
             draw(mesh.parts, model, mesh.count, walker: (pose.speed, pose.cycle), tint: tint, actorMotion: presentation)
@@ -2846,7 +2846,7 @@ final class QuarterPlayRenderer {
           * rotate(.pi - (presentation?.heading ?? walker.heading), [0, 1, 0])
         if let rig = sampleRegional(walker.name,id:"street."+walker.name,
             regionalWalkInput(presentation,pace:walker.pace,cycle:walker.cycle,model:model)) {
-          drawRegional(rig,model:model)
+          drawRegional(rig,model:model,climate:s.actorClimate("street."+walker.name))
         } else {
           for mesh in meshes {
             enc.setVertexBuffer(mesh.poses, offset: 0, index: 2)
@@ -2904,7 +2904,7 @@ final class QuarterPlayRenderer {
         if let rig = sampleRegional(name,id:"market.\(actor.index)",
             regionalWalkInput(presentation,pace:actor.pose.pace,cycle:actor.pose.cycle,model:model,
                               gait:gait,turn:actor.pose.turn)) {
-          drawRegional(rig,model:model)
+          drawRegional(rig,model:model,climate:s.actorClimate("market.\(actor.index)"))
         } else {
           enc.setVertexBuffer(mesh.poses,offset:0,index:2)
           draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,actor.pose.cycle), actorMotion: presentation)
@@ -2922,7 +2922,7 @@ final class QuarterPlayRenderer {
         if let rig = sampleRegional(name,id:"resident.\(actor.index)",
             regionalWalkInput(actorMotion,pace:actor.pose.pace,cycle:actor.pose.cycle,model:model,
                               gait:gait,turn:actor.pose.turn,gesture:gesture)) {
-          drawRegional(rig,model:model,climate:actor.index==0 ? s.idrisClimate.uniforms : .zero)
+          drawRegional(rig,model:model,climate:s.actorClimate("resident.\(actor.index)"))
           continue
         }
         enc.setVertexBuffer(mesh.poses,offset:0,index:2)

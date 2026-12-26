@@ -133,4 +133,59 @@ final class RegionalLocomotionTests: XCTestCase {
     for _ in 0..<20 { s.advance(1/60) }
     XCTAssertEqual(s.gait, phase)
   }
+  func testRegionalShelterIndexIncludesEveryAuthoredInterior() throws {
+    let layout = try DistrictLayout.loadRegion()
+    for (index,room) in layout.interiors {
+      let center = (room.bounds.lower + room.bounds.upper) / 2
+      XCTAssertTrue(PhotoCastPreview.sheltered(center,layout:layout),"Room \(index)")
+    }
+  }
+
+  func testResidentRetainsRainAcrossVisibilityBoundary() throws {
+    guard RegionalSkinnedCast.enabled else { throw XCTSkip("Legacy cast selected") }
+    var s = QuarterSession(try DistrictLayout.loadRegion())
+    s.weather.advance(44)
+    let start = RegionalResident.roster[1].start
+    s.scene.player.position = start + [0,5]
+    for _ in 0..<120 { s.advance(1/60) }
+    let wet = s.actorClimate("resident.1").z
+    XCTAssertGreaterThan(wet,0.3)
+    s.scene.player.position = .zero
+    s.advance(1/60)
+    XCTAssertNil(s.actorMotion("resident.1"))
+    s.scene.player.position = start + [0,5]
+    s.advance(1/60)
+    XCTAssertNotNil(s.actorMotion("resident.1"))
+    XCTAssertGreaterThanOrEqual(s.actorClimate("resident.1").z,wet)
+  }
+
+  func testRegionalRainFollowsActiveWearersAndResets() throws {
+    guard RegionalSkinnedCast.enabled else { throw XCTSkip("Legacy cast selected") }
+    var session = QuarterSession(try DistrictLayout.loadRegion())
+    session.weather.advance(44)
+    for _ in 0..<120 { session.advance(1/60) }
+    XCTAssertGreaterThan(session.actorClimate("street.mei").z,0.3)
+    XCTAssertEqual(session.actorClimate("resident.0"),session.idrisClimate.uniforms)
+    XCTAssertEqual(session.actorClimate("street.absent"),.zero)
+    session.input.key(15,pressed:true)
+    session.advance(1/60)
+    XCTAssertEqual(session.restartCount,1)
+    XCTAssertEqual(session.actorClimate("street.mei"),.zero)
+  }
+
+  func testFabricMoistureIsIndependentOfStepSizeAndRejectsInvalidTime() {
+    var weather = QuarterWeather()
+    weather.advance(44)
+    var coarse = CastClimate(), fine = CastClimate()
+    for covered in [false,true] {
+      coarse.advance(weather:weather,covered:covered,dt:2)
+      for _ in 0..<120 { fine.advance(weather:weather,covered:covered,dt:1/60) }
+      XCTAssertEqual(coarse.moisture,fine.moisture,accuracy:0.000001)
+    }
+    let before = fine.uniforms
+    for invalid: Float in [-1,0,.nan,.infinity,61] {
+      fine.advance(weather:weather,covered:false,dt:invalid)
+      XCTAssertEqual(fine.uniforms,before)
+    }
+  }
 }

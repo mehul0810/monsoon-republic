@@ -353,12 +353,32 @@ struct QuarterSession {
   private var regionalMotionActors: [String: RegionalLocomotion] = [:]
   func actorMotion(_ id: String) -> RegionalLocomotion.Sample? { regionalMotionActors[id]?.sample }
 
+  // Only fixed roster IDs enter this table. Animation clocks are evicted
+  // on departure, but a brief range crossing must not dry a garment.
+  private var garments: [String: (climate: CastClimate, time: Float)] = [:]
+  func actorClimate(_ id: String) -> SIMD4<Float> {
+    if id == "resident.0" { return idrisClimate.uniforms }
+    return garments[id]?.climate.uniforms ?? .zero
+  }
+
   private mutating func updateRegionalMotion(_ dt: Float) {
     var active = Set<String>()
     func ingest(_ id: String, _ position: SIMD2<Float>, _ heading: Float,
                 _ distance: Float, _ cycle: Float, _ weight: Float) {
       active.insert(id)
       var motion = regionalMotionActors[id] ?? RegionalLocomotion()
+      if id != "resident.0", RegionalSkinnedCast.enabled {
+        let point = id == "home.dev" && devAtWork ? dev.position : position
+        let covered = PhotoCastPreview.sheltered(point,layout:layout)
+        let prior = garments[id]
+        var climate = prior?.climate ?? CastClimate()
+        // Offscreen routes aren't simulated. Approximate a gap once at
+        // reentry using current exposure, bounded to one engine interval.
+        let gap = time - (prior?.time ?? time)
+        let elapsed = gap > dt*1.5 ? min(Float(SceneAtmosphereExposure.maximumElapsedSeconds),gap) : dt
+        climate.advance(weather:weather,covered:covered,dt:elapsed)
+        garments[id] = (climate,time)
+      }
       let seed = Float(id.utf8.reduce(UInt32(0)) { ($0 &* 31) &+ UInt32($1) } % 101) / 101
       _ = motion.advance(root: Pose(position: position, heading: heading), seconds: dt,
                          cycleDistance: distance, seedCycle: cycle, idleOffset: seed, expectedWeight: weight)
