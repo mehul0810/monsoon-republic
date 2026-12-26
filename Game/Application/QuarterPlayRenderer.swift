@@ -373,31 +373,40 @@ final class QuarterPlayRenderer {
   }
   // Export slots 6 and 7 are the fitted sclera and textured iris. Parts
   // may split either surface, so measure both pivots over the whole rig.
-  private static func eyePivots(_ actor: RegionalSkinnedCast.Actor) -> [V3] {
-    var low = [V3](repeating: V3(repeating: .infinity), count: 2)
+  struct FittedEye {
+    let pivot, axis: V3
+  }
+
+  static func fittedEyes(_ actor: RegionalSkinnedCast.Actor) -> [FittedEye] {
+    // Negative and positive X sclera bounds, followed by iris bounds.
+    var low = [V3](repeating: V3(repeating: .infinity), count: 4)
     var high = low.map { -$0 }
-    var iris = [false,false]
     for part in actor.parts {
       let mesh = part.binding.mesh
       for sub in mesh.submeshes where [6,7].contains(sub.material.rawValue) {
+        let start = sub.material.rawValue == 6 ? 0 : 2
         for index in mesh.indices[sub.indexRange] {
           let p = mesh.vertices[Int(index)].position
-          let side = p.x < 0 ? 0 : 1
-          if sub.material.rawValue == 7 { iris[side] = true; continue }
-          low[side] = simd_min(low[side],p)
-          high[side] = simd_max(high[side],p)
+          let i = start + (p.x < 0 ? 0 : 1)
+          low[i] = simd_min(low[i],p)
+          high[i] = simd_max(high[i],p)
         }
       }
     }
+    var eyes = [FittedEye]()
     for side in 0...1 {
       let span = high[side] - low[side]
-      guard iris[side], span.min() > 0.008, span.max() < 0.05 else { return [] }
+      let pivot = (low[side]+high[side])*0.5
+      let ray = (low[side+2]+high[side+2])*0.5 - pivot
+      guard span.min() > 0.008, span.max() < 0.05, ray.z > 0.005,
+            simd_length(ray) < 0.025, simd_normalize(ray).z > 0.98 else { return [] }
+      eyes.append(FittedEye(pivot:pivot,axis:simd_normalize(ray)))
     }
-    return (0...1).map { (low[$0]+high[$0])*0.5 }
+    return eyes
   }
 
   private struct RegionalRigActor {
-    let eyes: [V3]
+    let eyes: [FittedEye]
     let parts: [RegionalRigPart]
     let motion: RegionalSkeletalMotion
     let jointCount: Int
@@ -1117,7 +1126,7 @@ final class QuarterPlayRenderer {
           throw QuarterDrawError.invalidPose
         }
         let joints = first.binding.skeleton.joints.count
-        let eyes = name == "kavya" && joints == 52 && irisMap != nil ? Self.eyePivots(actor) : []
+        let eyes = joints == 52 && irisMap != nil ? Self.fittedEyes(actor) : []
         // 54 * 64 = 3,456 bytes stays within Metal's 4 KiB inline
         // vertex data limit. Accept the prior body-only cast as a fallback.
         guard RegionalSkinnedCast.supportedJointCount(joints),
@@ -2242,11 +2251,15 @@ final class QuarterPlayRenderer {
         return nil
       }
       if !actor.eyes.isEmpty {
-        let angles = id == "player" ? s.greetingEyes.angles : .zero
+        let gaze = id == "player" ? s.greetingEyes :
+          (s.replyingResident.map { id == "resident.\($0)" } == true ? s.replyEyes : nil)
         let head = palette[5]
-        let rotation = rotate(angles.x,[0,1,0]) * rotate(angles.y,[1,0,0])
-        for pivot in actor.eyes {
-          palette.append(angles == .zero ? head : head * translate(pivot) * rotation * translate(-pivot))
+        let center = (actor.eyes[0].pivot + actor.eyes[1].pivot) * 0.5
+        for eye in actor.eyes {
+          let pivot = eye.pivot
+          guard let gaze, gaze.fixation != nil else { palette.append(head); continue }
+          let rotation = simd_float4x4(gaze.rotation(offset: pivot - center, axis: eye.axis))
+          palette.append(head * translate(pivot) * rotation * translate(-pivot))
         }
       }
       regionalSamples[id] = (actor,palette)

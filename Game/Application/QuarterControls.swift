@@ -93,33 +93,54 @@ enum QuarterExpression {
 /// Eyes lead the slower neck during a reply. Only the residual rotation
 /// belongs to the eyeballs, since skinning already includes the head pose.
 struct GreetingEyes {
-  private var acting = PortraitActing(actorID: 1, ticksPerSecond: 60, blinks: .authored, gazeResponse: .eased)
+  private var acting: PortraitActing?
+  private(set) var fixation: V3?
+  private var weight: Float { min(Float(tick) / 4, Float(release) / 8) }
+
+  // Bind-space pivots sit on opposite sides of the face. Aim both
+  // optical axes at one AEGIS fixation point, easing convergence too.
+  func rotation(offset: V3, axis: V3) -> simd_quatf {
+    let rest = simd_quatf(angle: 0, axis: [0,1,0])
+    guard let fixation else { return rest }
+    let look = simd_quatf(from: axis, to: simd_normalize(fixation - offset))
+    return simd_slerp(rest,look,weight)
+  }
+
   private var tick: UInt64 = 0
   private var release = 0
   private(set) var angles = SIMD2<Float>.zero
 
-  mutating func advance(_ speaker: SIMD2<Float>?, body: QuarterUpperBody, distance: Float) {
+  mutating func advance(_ speaker: SIMD2<Float>?, distance: Float, actorID: UInt64) {
     if speaker != nil { release = 8 }
     else if release > 0 { release -= 1 }
     else { return }
     if release == 0 { self = GreetingEyes(); return }
-    var aim = SIMD2<Float>.zero
-    if let speaker {
-      let yaw = body.ribYaw + 0.55 * body.angles.z + body.headAngles.x
-      let pitch = body.angles.y + 0.45 * body.angles.w + body.headAngles.y
-      aim = [1.23 * speaker.x - yaw, speaker.y - pitch]
+    if acting == nil {
+      acting = PortraitActing(actorID: actorID, ticksPerSecond: 60, blinks: .authored, gazeResponse: .eased)
     }
+    // Quarter pitch is positive down, AEGIS portrait pitch is positive up.
+    let aim = (speaker ?? .zero) * SIMD2<Float>(1,-1)
     let range = SIMD2<Float>(0.44,0.30)
     let limit = SIMD2<Float>(0.16,0.09)
     let key = FacialPerformance.Expression(tick: 0, gaze: simd_clamp(aim,-limit,limit) / range)
     guard let pose = FacialPerformance(expressions: [key], visemes: [], maximumKeys: 1)?.sample(at: 0),
-          let frame = acting?.advance(tick: tick, authored: pose, focusMetres: distance,
+          let frame = acting?.advance(tick: tick, authored: pose, focusMetres: max(0.65,distance),
                                       speaking: false, illumination: 0.5) else {
       self = GreetingEyes()
       return
     }
     tick += 1
-    angles = simd_clamp(frame.expression.sample.gaze * range,-limit,limit) * (Float(release) / 8)
+    let bounded = simd_clamp(frame.expression.sample.gaze * range,-limit,limit)
+    angles = bounded * SIMD2<Float>(1,-1) * weight
+    let point = frame.expression.fixation
+    // Reconstruct only when the engine's micro-saccade exceeds the rig limit.
+    if bounded == frame.expression.sample.gaze * range {
+      fixation = point
+    } else {
+      let yaw = simd_quatf(angle: bounded.x,axis: [0,1,0])
+      let pitch = simd_quatf(angle: -bounded.y,axis: [1,0,0])
+      fixation = (yaw * pitch).act([0,0,frame.expression.focusMetres])
+    }
   }
 }
 
@@ -300,6 +321,8 @@ struct QuarterSession {
   private(set) var rightPlant: QuarterFootPlant?
   private(set) var upperBody = QuarterUpperBody()
   var greetingEyes = GreetingEyes()
+  var replyEyes = GreetingEyes()
+  private(set) var replyingResident: Int?
   private var greetingLook: (eyes: V3, until: Float)?
   private var gestureStarted: Float?
   private var idrisGestureDuration: Float = 0
@@ -584,9 +607,11 @@ struct QuarterSession {
     encounters[adult.rawValue].cooldown = hold + 5
     message(reply, spoken: true)
   }
-  private mutating func lookAtSpeaker(_ position: SIMD2<Float>, eyeHeight: Float, duration: Float) {
+  private mutating func lookAtSpeaker(_ position: SIMD2<Float>, eyeHeight: Float, duration: Float, resident: Int? = nil) {
     guard !suppressPendingGlance else { return }
     let eyes = V3(position.x, Self.floor(at: position) + eyeHeight, position.y)
+    if resident != replyingResident { replyEyes = GreetingEyes() }
+    replyingResident = resident
     greetingLook = (eyes, time + min(1.15, duration))
   }
 
@@ -831,6 +856,8 @@ struct QuarterSession {
       tick(dt)
       if regionalMovement && (scene.driving || transfer != nil || phonePoseWeight > 0 || teaReach > 0) {
         greetingEyes = GreetingEyes()
+        replyEyes = GreetingEyes()
+        replyingResident = nil
       }
       if LivingStudy.enabled && before == restartCount {
         let inside = layout.interiors[DistrictLayout.bootstrapRoomIndex]?.bounds.contains(scene.controlledPose.position) == true
@@ -859,6 +886,8 @@ struct QuarterSession {
     suppressPendingGlance = false
     upperBody = QuarterUpperBody()
     greetingEyes = GreetingEyes()
+    replyEyes = GreetingEyes()
+    replyingResident = nil
     greetingLook = nil
     gestureStarted = nil
     kavyaGreetingWeight = 0
@@ -1832,7 +1861,7 @@ struct QuarterSession {
       startGreetingGesture(idrisDuration:i == 0 ? max(0,responseDuration-0.40) : 0)
       if let actor = regionalLife.local.first(where: { $0.index == i }) {
         lookAtSpeaker(actor.pose.position, eyeHeight: RegionalResident.roster[i].eyeHeight,
-                      duration: regionalLife.encounters[i].pause - time)
+                      duration: regionalLife.encounters[i].pause - time, resident: i)
       }
       message(reply, spoken: true)
     case .greetHousehold(let id, _):
@@ -1880,6 +1909,8 @@ struct QuarterSession {
       crouch = 0
       upperBody = QuarterUpperBody()
       greetingEyes = GreetingEyes()
+      replyEyes = GreetingEyes()
+      replyingResident = nil
       greetingLook = nil
       leftPlant = nil
       rightPlant = nil
@@ -2412,7 +2443,23 @@ struct QuarterSession {
                       speaker: glance, travelDirection: input.gazeFollowsTravel ? path : nil)
     if regionalMovement {
       let distance = greetingLook.map { simd_distance(scene.player.position, SIMD2($0.eyes.x,$0.eyes.z)) }
-      greetingEyes.advance(speaker, body: upperBody, distance: distance ?? 1)
+      let residual = speaker.map { target -> SIMD2<Float> in
+        let yaw = upperBody.ribYaw + 0.55 * upperBody.angles.z + upperBody.headAngles.x
+        let pitch = upperBody.angles.y + 0.45 * upperBody.angles.w + upperBody.headAngles.y
+        return [1.23 * target.x - yaw, target.y - pitch]
+      }
+      greetingEyes.advance(residual, distance: distance ?? 1, actorID: 1)
+      if let i = replyingResident {
+        var reply: SIMD2<Float>?
+        if let speaker, let actor = regionalLife.local.first(where: { $0.index == i }) {
+          let offset = scene.player.position - actor.pose.position
+          let heading = actor.surveyOverride ? actor.pose.heading : actorMotion("resident.\(i)")?.heading ?? actor.pose.heading
+          let delta = heading - atan2(offset.x,-offset.y)
+          if cos(delta) > 0 { reply = [atan2(sin(delta),cos(delta)), -speaker.y] }
+        }
+        replyEyes.advance(reply, distance: distance ?? 1, actorID: UInt64(i + 2))
+        if speaker == nil && replyEyes.fixation == nil { replyingResident = nil }
+      }
     }
     if jumpHeight == 0 && landingRecovery == 0 && squat == 0 && !aligningToTap && teaReach == 0 {
       let sample = QuarterGaitSample(self)

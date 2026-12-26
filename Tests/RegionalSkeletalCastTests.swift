@@ -394,11 +394,11 @@ final class RegionalSkeletalCastTests: XCTestCase {
     d.usage = .renderTarget; d.storageMode = .shared
     let target = try XCTUnwrap(renderer.device.makeTexture(descriptor:d))
     @discardableResult func render(_ s:QuarterSession, _ point:SIMD2<Float>, _ heading:Float, _ name:String,
-                distance:Float = 2.8, crouched:Bool = false, portrait:Bool = false) throws -> [UInt32] {
+                distance:Float = 2.8, crouched:Bool = false, portrait:Bool = false, eyeHeight:Float = 1.534) throws -> [UInt32] {
       let forward = SIMD2<Float>(sin(heading),-cos(heading))
       let side = SIMD2<Float>(-forward.y,forward.x)
       let f = QuarterSession.floor(at:point)
-      let aim = SIMD3<Float>(point.x,f+(portrait ? 1.534 : (crouched ? 0.78 : 0.92)),point.y)
+      let aim = SIMD3<Float>(point.x,f+(portrait ? eyeHeight : (crouched ? 0.78 : 0.92)),point.y)
       let delta = forward*distance+side*distance*0.38
       let view = QuarterViewpoint(eye:aim+SIMD3(delta.x,portrait ? 0 : 0.29,delta.y),target:aim)
       let command = try XCTUnwrap(renderer.queue.makeCommandBuffer())
@@ -440,6 +440,19 @@ final class RegionalSkeletalCastTests: XCTestCase {
       }
       XCTAssertLessThan((rows.max() ?? 0) - (rows.min() ?? 0),120)
       print("Greeting eyes | changed pixels \(changed.count) | span \(span)")
+      let idris = try XCTUnwrap(greeting.regionalLife.local.first { $0.index == 0 })
+      let height = RegionalResident.roster[0].eyeHeight
+      let facing = idris.pose.heading - 0.36
+      let reply = try render(greeting,idris.pose.position,facing,"reply",distance:0.38,portrait:true,eyeHeight:height)
+      greeting.replyEyes = GreetingEyes()
+      let rest = try render(greeting,idris.pose.position,facing,"rest",distance:0.38,portrait:true,eyeHeight:height)
+      let difference = reply.indices.filter { reply[$0] != rest[$0] }
+      XCTAssertGreaterThan(difference.count,10)
+      XCTAssertLessThan(difference.count,2000)
+      for center in [565,720] {
+        XCTAssertGreaterThan(difference.filter { abs($0 % d.width - center) < 55 && abs($0 / d.width - d.height/2) < 105 }.count,10)
+      }
+      print("Reply eyes | changed pixels \(difference.count)")
     }
     var player=QuarterSession(layout)
     player.scene.player.position=[-1,34];player.yaw=0;player.facing=0

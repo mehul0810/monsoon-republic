@@ -150,9 +150,11 @@ PBR maps. Exposed skin retains more source geometry and uses 1024-pixel skin map
 Idle, walk and run blend these procedural poses with the gait cycle. The
 fingers return to their bind pose during full gestures, crouching, squatting,
 seating and peak jump. Legacy 22-joint rigs skip the finger layer.
-During regional greetings, Kavya’s fitted irises follow the speaker with
-AEGIS PortraitActing’s eased response. The eyes cover the angle left over
-as her head turns, then settle back to neutral. This needs the 52-joint
+During regional greetings, Kavya and the responding regional resident
+look toward each other using AEGIS PortraitActing. Each pair of eyes
+aims at a shared fixation point, with a 65 cm minimum focus distance
+to limit convergence at close range. Turning or walking interrupts
+the exchange and the eyes settle back to neutral. This needs the 52-joint
 cast with separate iris and sclera surfaces. Older rigs retain head motion.
 Regional garments use AEGIS WovenFabric parameters in the game’s Metal pass.
 Fine normal detail fades with distance while retained moisture darkens the

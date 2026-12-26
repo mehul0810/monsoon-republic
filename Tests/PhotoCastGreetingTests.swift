@@ -35,6 +35,39 @@ final class PhotoCastGreetingTests: XCTestCase {
     XCTAssertEqual(state.greetingEyes.angles,.zero)
   }
 
+  @MainActor func testReciprocalFixationUsesOnePointAndExpires() throws {
+    var state = try regionalGreeting()
+    greet(&state)
+    step(&state,12)
+    XCTAssertEqual(state.replyingResident,0)
+    let target = try XCTUnwrap(state.replyEyes.fixation)
+    XCTAssertLessThan(target.y,0)
+    XCTAssertGreaterThan(try XCTUnwrap(state.greetingEyes.fixation).y,0)
+    XCTAssertEqual(simd_length(target),1.4,accuracy:0.02)
+    guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("Requires fitted cast") }
+    for name in ["kavya"] + RegionalResident.roster.map({ $0.name.lowercased() }) {
+      let eyes = QuarterPlayRenderer.fittedEyes(try XCTUnwrap(cast.actors[name]))
+      XCTAssertEqual(eyes.count,2,name)
+      guard eyes.count == 2 else { continue }
+      let gaze = name == "kavya" ? state.greetingEyes : state.replyEyes
+      let center = (eyes[0].pivot + eyes[1].pivot) * 0.5
+      let point = try XCTUnwrap(gaze.fixation)
+      for eye in eyes {
+        let offset = eye.pivot - center
+        let direction = gaze.rotation(offset:offset,axis:eye.axis).act(eye.axis)
+        XCTAssertLessThan(simd_distance(direction,simd_normalize(point-offset)),0.0001,name)
+      }
+    }
+    var lost = state
+    lost.focusLost()
+    XCTAssertNil(lost.replyEyes.fixation)
+    XCTAssertNil(lost.replyingResident)
+    state.input.key(13,pressed:true)
+    step(&state,12)
+    XCTAssertNil(state.replyEyes.fixation)
+    XCTAssertNil(state.replyingResident)
+  }
+
   func testPlaytestStartsAtIdrisWithLiveControlsAndPreservesDefaultStart() throws {
     let layout = try DistrictLayout.loadRegion()
     var state = try IdrisPlaytestStart.session(layout)
