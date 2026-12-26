@@ -371,7 +371,33 @@ final class QuarterPlayRenderer {
     let draws: [PlayDraw]
     let influences: any MTLBuffer
   }
+  // Export slots 6 and 7 are the fitted sclera and textured iris. Parts
+  // may split either surface, so measure both pivots over the whole rig.
+  private static func eyePivots(_ actor: RegionalSkinnedCast.Actor) -> [V3] {
+    var low = [V3](repeating: V3(repeating: .infinity), count: 2)
+    var high = low.map { -$0 }
+    var iris = [false,false]
+    for part in actor.parts {
+      let mesh = part.binding.mesh
+      for sub in mesh.submeshes where [6,7].contains(sub.material.rawValue) {
+        for index in mesh.indices[sub.indexRange] {
+          let p = mesh.vertices[Int(index)].position
+          let side = p.x < 0 ? 0 : 1
+          if sub.material.rawValue == 7 { iris[side] = true; continue }
+          low[side] = simd_min(low[side],p)
+          high[side] = simd_max(high[side],p)
+        }
+      }
+    }
+    for side in 0...1 {
+      let span = high[side] - low[side]
+      guard iris[side], span.min() > 0.008, span.max() < 0.05 else { return [] }
+    }
+    return (0...1).map { (low[$0]+high[$0])*0.5 }
+  }
+
   private struct RegionalRigActor {
+    let eyes: [V3]
     let parts: [RegionalRigPart]
     let motion: RegionalSkeletalMotion
     let jointCount: Int
@@ -1091,10 +1117,11 @@ final class QuarterPlayRenderer {
           throw QuarterDrawError.invalidPose
         }
         let joints = first.binding.skeleton.joints.count
-        // 52 * 64 = 3,328 bytes stays within Metal's 4 KiB inline
+        let eyes = name == "kavya" && joints == 52 && irisMap != nil ? Self.eyePivots(actor) : []
+        // 54 * 64 = 3,456 bytes stays within Metal's 4 KiB inline
         // vertex data limit. Accept the prior body-only cast as a fallback.
         guard RegionalSkinnedCast.supportedJointCount(joints),
-              joints * MemoryLayout<simd_float4x4>.stride <= 4096
+              (joints + eyes.count) * MemoryLayout<simd_float4x4>.stride <= 4096
         else { throw QuarterDrawError.invalidPose }
         if skins[actor.skin] == nil {
           skins[actor.skin] = try [0: improvedMaps(actor.skin,region:"body"), 1: improvedMaps(actor.skin,region:"head")]
@@ -1115,8 +1142,17 @@ final class QuarterPlayRenderer {
           let binding = part.binding, mesh = binding.mesh
           guard binding.skeleton.joints.count == joints, binding.influences.count == mesh.vertices.count
           else { throw QuarterDrawError.invalidPose }
-          let influences = binding.influences.map {
+          var influences = binding.influences.map {
             KavyaSkeletalPlayer.Influence(joints: $0.jointIndices, weights: $0.weights)
+          }
+          if !eyes.isEmpty {
+            for sub in mesh.submeshes where sub.material.rawValue == 7 {
+              for index in mesh.indices[sub.indexRange] {
+                let i = Int(index)
+                let joint = joints + (mesh.vertices[i].position.x < 0 ? 0 : 1)
+                influences[i] = .init(joints: [UInt16(joint),0,0,0], weights: [1,0,0,0])
+              }
+            }
           }
           guard let influenceBuffer = dev.makeBuffer(bytes: influences,
                   length: influences.count * MemoryLayout<KavyaSkeletalPlayer.Influence>.stride),
@@ -1153,7 +1189,7 @@ final class QuarterPlayRenderer {
         }
         let seatFit = name == "dev" ? calibratedTeaSeat(actor) : nil
         if name == "dev" { print("Regional tea seat contact · \(String(describing:seatFit))") }
-        regionalRigDraws[name] = RegionalRigActor(parts:parts,motion:actor.motion,jointCount:joints,seatOffset:seatFit)
+        regionalRigDraws[name] = RegionalRigActor(eyes:eyes,parts:parts,motion:actor.motion,jointCount:joints,seatOffset:seatFit)
       }
       print("Regional skeletal cast ready · \(regionalRigDraws.count) actors · \(rigVertexCount) vertices")
     }
@@ -2200,10 +2236,18 @@ final class QuarterPlayRenderer {
       -> (RegionalRigActor,[simd_float4x4])? {
       if let cached = regionalSamples[id] { return cached }
       guard let actor = regionalRigDraws[name], !rejectedRegionalSamples.contains(id) else { return nil }
-      guard let palette = actor.motion.palette(input:input), palette.count == actor.jointCount else {
+      guard var palette = actor.motion.palette(input:input), palette.count == actor.jointCount else {
         rejectedRegionalSamples.insert(id)
         rejectedRegionalActorCount += 1
         return nil
+      }
+      if !actor.eyes.isEmpty {
+        let angles = id == "player" ? s.greetingEyes.angles : .zero
+        let head = palette[5]
+        let rotation = rotate(angles.x,[0,1,0]) * rotate(angles.y,[1,0,0])
+        for pivot in actor.eyes {
+          palette.append(angles == .zero ? head : head * translate(pivot) * rotation * translate(-pivot))
+        }
       }
       regionalSamples[id] = (actor,palette)
       sampledRegionalActorCount += 1
@@ -2253,7 +2297,7 @@ final class QuarterPlayRenderer {
     } else {
       skeletalFrame = nil
     }
-    sampledSkeletalJointCount = newPlayer?.1.count ?? skeletalFrame?.palette.count ?? 0
+    sampledSkeletalJointCount = newPlayer?.0.jointCount ?? skeletalFrame?.palette.count ?? 0
     let head = modelPlayer * V4(0,1.65,0,1)
     let usePortrait = !nearActor.isEmpty && simd_distance_squared(V4(eye,1),head) < 16
     // Use the same four transforms for every color, depth and motion draw.
@@ -2457,7 +2501,7 @@ final class QuarterPlayRenderer {
       }
       func drawRegional(_ sample: (RegionalRigActor,[simd_float4x4]),
                         model: simd_float4x4, tint: V3 = [1,1,1], climate: V4 = .zero) {
-        // The largest canonical palette is 52 * 64 bytes (< inline Metal
+        // The largest extended palette is 54 * 64 bytes (< inline Metal
         // bound). Each new indexed draw binds the matching part influence
         // buffer. Index offsets remain local to that, never to another rig.
         sample.1.withUnsafeBytes { palette in

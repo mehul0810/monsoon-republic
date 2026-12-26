@@ -19,6 +19,22 @@ final class PhotoCastGreetingTests: XCTestCase {
     state.input.key(14,pressed:false)
   }
 
+  func testGreetingEyesLeadThenReleaseAndReset() throws {
+    var state = try regionalGreeting()
+    state.facing += 0.48
+    greet(&state)
+    step(&state,3)
+    let look = state.greetingEyes.angles
+    XCTAssertGreaterThan(look.x,0.04)
+    XCTAssertLessThanOrEqual(look.x,0.16)
+    XCTAssertLessThanOrEqual(abs(look.y),0.09)
+    var interrupted = state
+    interrupted.focusLost()
+    XCTAssertEqual(interrupted.greetingEyes.angles,.zero)
+    step(&state,90)
+    XCTAssertEqual(state.greetingEyes.angles,.zero)
+  }
+
   func testPlaytestStartsAtIdrisWithLiveControlsAndPreservesDefaultStart() throws {
     let layout = try DistrictLayout.loadRegion()
     var state = try IdrisPlaytestStart.session(layout)

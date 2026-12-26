@@ -90,6 +90,39 @@ enum QuarterExpression {
   }
 }
 
+/// Eyes lead the slower neck during a reply. Only the residual rotation
+/// belongs to the eyeballs, since skinning already includes the head pose.
+struct GreetingEyes {
+  private var acting = PortraitActing(actorID: 1, ticksPerSecond: 60, blinks: .authored, gazeResponse: .eased)
+  private var tick: UInt64 = 0
+  private var release = 0
+  private(set) var angles = SIMD2<Float>.zero
+
+  mutating func advance(_ speaker: SIMD2<Float>?, body: QuarterUpperBody, distance: Float) {
+    if speaker != nil { release = 8 }
+    else if release > 0 { release -= 1 }
+    else { return }
+    if release == 0 { self = GreetingEyes(); return }
+    var aim = SIMD2<Float>.zero
+    if let speaker {
+      let yaw = body.ribYaw + 0.55 * body.angles.z + body.headAngles.x
+      let pitch = body.angles.y + 0.45 * body.angles.w + body.headAngles.y
+      aim = [1.23 * speaker.x - yaw, speaker.y - pitch]
+    }
+    let range = SIMD2<Float>(0.44,0.30)
+    let limit = SIMD2<Float>(0.16,0.09)
+    let key = FacialPerformance.Expression(tick: 0, gaze: simd_clamp(aim,-limit,limit) / range)
+    guard let pose = FacialPerformance(expressions: [key], visemes: [], maximumKeys: 1)?.sample(at: 0),
+          let frame = acting?.advance(tick: tick, authored: pose, focusMetres: distance,
+                                      speaking: false, illumination: 0.5) else {
+      self = GreetingEyes()
+      return
+    }
+    tick += 1
+    angles = simd_clamp(frame.expression.sample.gaze * range,-limit,limit) * (Float(release) / 8)
+  }
+}
+
 struct QuarterSession {
   let layout: StreetLayout
   let photoCastEnabled: Bool
@@ -266,6 +299,7 @@ struct QuarterSession {
   private(set) var leftPlant: QuarterFootPlant?
   private(set) var rightPlant: QuarterFootPlant?
   private(set) var upperBody = QuarterUpperBody()
+  var greetingEyes = GreetingEyes()
   private var greetingLook: (eyes: V3, until: Float)?
   private var gestureStarted: Float?
   private var idrisGestureDuration: Float = 0
@@ -795,6 +829,9 @@ struct QuarterSession {
       let before = restartCount
       let airborne = jumpHeight > 0
       tick(dt)
+      if regionalMovement && (scene.driving || transfer != nil || phonePoseWeight > 0 || teaReach > 0) {
+        greetingEyes = GreetingEyes()
+      }
       if LivingStudy.enabled && before == restartCount {
         let inside = layout.interiors[DistrictLayout.bootstrapRoomIndex]?.bounds.contains(scene.controlledPose.position) == true
         avenue.step(dt,scene:scene,walkers:walkers.prefix(32).map(\.position),
@@ -821,6 +858,7 @@ struct QuarterSession {
     if homeRoutine == nil { homePerformance.interrupt() }
     suppressPendingGlance = false
     upperBody = QuarterUpperBody()
+    greetingEyes = GreetingEyes()
     greetingLook = nil
     gestureStarted = nil
     kavyaGreetingWeight = 0
@@ -1841,6 +1879,7 @@ struct QuarterSession {
       if regionalMovement { regionalGaitResponse = DampedResponse3(); stride = 0; gaitBlend = 0; regionalTurnWeight = 0 }
       crouch = 0
       upperBody = QuarterUpperBody()
+      greetingEyes = GreetingEyes()
       greetingLook = nil
       leftPlant = nil
       rightPlant = nil
@@ -2361,7 +2400,8 @@ struct QuarterSession {
     // signed speaker-angle convention and let the existing neck and head
     // dampers carry the glance into and out of the phone pose.
     let phoneGlance = SIMD2<Float>(-0.52,0.32) * phonePoseWeight
-    let glance = speakerAngles() ?? (phonePoseWeight > 0 ? phoneGlance : nil)
+    let speaker = speakerAngles()
+    let glance = speaker ?? (phonePoseWeight > 0 ? phoneGlance : nil)
     // Anticipate the requested direction. When collision clips a step, look
     // along the traversable part, or straight ahead if the wall stopped it.
     var path = wish
@@ -2370,6 +2410,10 @@ struct QuarterSession {
                       facing: facing, turnRate: (facing - previousFacing) / dt, stride: stride,
                       viewYaw: yaw, viewPitch: pitch, reaching: aligningToTap || teaReach > 0,
                       speaker: glance, travelDirection: input.gazeFollowsTravel ? path : nil)
+    if regionalMovement {
+      let distance = greetingLook.map { simd_distance(scene.player.position, SIMD2($0.eyes.x,$0.eyes.z)) }
+      greetingEyes.advance(speaker, body: upperBody, distance: distance ?? 1)
+    }
     if jumpHeight == 0 && landingRecovery == 0 && squat == 0 && !aligningToTap && teaReach == 0 {
       let sample = QuarterGaitSample(self)
       leftPlant = QuarterFootPlant.advance(leftPlant, root: scene.player, gait: sample, leg: 0)

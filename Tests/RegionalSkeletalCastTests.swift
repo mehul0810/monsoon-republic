@@ -393,14 +393,14 @@ final class RegionalSkeletalCastTests: XCTestCase {
     let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm_srgb,width:1280,height:720,mipmapped:false)
     d.usage = .renderTarget; d.storageMode = .shared
     let target = try XCTUnwrap(renderer.device.makeTexture(descriptor:d))
-    func render(_ s:QuarterSession, _ point:SIMD2<Float>, _ heading:Float, _ name:String,
-                distance:Float = 2.8, crouched:Bool = false) throws {
+    @discardableResult func render(_ s:QuarterSession, _ point:SIMD2<Float>, _ heading:Float, _ name:String,
+                distance:Float = 2.8, crouched:Bool = false, portrait:Bool = false) throws -> [UInt32] {
       let forward = SIMD2<Float>(sin(heading),-cos(heading))
       let side = SIMD2<Float>(-forward.y,forward.x)
       let f = QuarterSession.floor(at:point)
-      let aim = SIMD3<Float>(point.x,f+(crouched ? 0.78 : 0.92),point.y)
+      let aim = SIMD3<Float>(point.x,f+(portrait ? 1.534 : (crouched ? 0.78 : 0.92)),point.y)
       let delta = forward*distance+side*distance*0.38
-      let view = QuarterViewpoint(eye:aim+SIMD3(delta.x,0.29,delta.y),target:aim)
+      let view = QuarterViewpoint(eye:aim+SIMD3(delta.x,portrait ? 0 : 0.29,delta.y),target:aim)
       let command = try XCTUnwrap(renderer.queue.makeCommandBuffer())
       try renderer.encode(s,into:target,command:command,observation:view)
       command.commit();command.waitUntilCompleted()
@@ -413,6 +413,33 @@ final class RegionalSkeletalCastTests: XCTestCase {
                         from:MTLRegionMake2D(0,0,d.width,d.height),mipmapLevel:0)
       }
       try export.write(pixels,width:d.width,height:d.height,name:name+".png")
+      return pixels
+    }
+    if ProcessInfo.processInfo.environment["MONSOON_GAZE_EVIDENCE"] == "1" {
+      var greeting = try IdrisPlaytestStart.session(layout)
+      greeting.facing += 0.48
+      greeting.input.key(14,pressed:true)
+      for _ in 0..<4 { greeting.advance(StreetSimulation.fixedStep) }
+      XCTAssertGreaterThan(greeting.greetingEyes.angles.x,0.04)
+      let point = greeting.scene.player.position
+      let heading = greeting.facing - 0.5
+      let speaker = try render(greeting,point,heading,"speaker",distance:0.38,portrait:true)
+      greeting.greetingEyes = GreetingEyes()
+      let neutral = try render(greeting,point,heading,"neutral",distance:0.38,portrait:true)
+      let changed = speaker.indices.filter { speaker[$0] != neutral[$0] }
+      XCTAssertGreaterThan(changed.count,10,"The fitted eyes must visibly move")
+      XCTAssertLessThan(changed.count,2000,"Only the iris regions should move")
+      let columns = changed.map { $0 % d.width }
+      let rows = changed.map { $0 / d.width }
+      let span = (columns.max() ?? 0) - (columns.min() ?? 0)
+      XCTAssertTrue((40...250).contains(span),"Both eyes must move in this close-up")
+      // Check both eye regions in this fixed 1280 × 720 composition.
+      for center in [565,720] {
+        let count = changed.filter { abs($0 % d.width - center) < 48 && abs($0 / d.width - d.height/2) < 65 }.count
+        XCTAssertGreaterThan(count,10)
+      }
+      XCTAssertLessThan((rows.max() ?? 0) - (rows.min() ?? 0),120)
+      print("Greeting eyes | changed pixels \(changed.count) | span \(span)")
     }
     var player=QuarterSession(layout)
     player.scene.player.position=[-1,34];player.yaw=0;player.facing=0
