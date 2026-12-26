@@ -1,3 +1,5 @@
+import AegisCore
+import simd
 import Foundation
 import MonsoonWorld
 import XCTest
@@ -61,6 +63,64 @@ final class TeaAudioTests: XCTestCase {
     XCTAssertEqual(attempts, 2)
     XCTAssertEqual(sink.stops, 1)
     audio.stop()
+  }
+
+  func testRoomDelayUsesMetresAndCannotLeakBetweenRooms() {
+    let room = Bounds([0,0],[3.43,6.86])
+    let next = Bounds([10,0],[13.43,6.86])
+    let empty = Array(repeating: SIMD2<Float>.zero, count: TeaSound.rate/60)
+    var response = RegionalRoomSound()
+    var impulse = empty
+    impulse[0].x = 1
+    response.apply(to: &impulse, bounds: room, enclosure: 1)
+    XCTAssertEqual(impulse.firstIndex { $0.y > 0 }, 240)
+    var switched = response
+    var second = empty
+    response.apply(to: &second, bounds: room, enclosure: 1)
+    XCTAssertEqual(second.firstIndex { $0.x > 0 }, 137)
+    var silent = empty
+    switched.apply(to: &silent, bounds: next, enclosure: 1)
+    XCTAssertEqual(silent, empty)
+    var exit = empty
+    exit[0].x = 1
+    response.apply(to: &exit, bounds: nil, enclosure: 0)
+    response.apply(to: &silent, bounds: room, enclosure: 1)
+    XCTAssertEqual(silent, empty)
+  }
+
+  func testRegionalFootstepsReflectOnlyInsideRooms() throws {
+    let layout = try DistrictLayout.loadRegion()
+    let home = try XCTUnwrap(RegionalHomes.homes.first)
+    XCTAssertEqual(InhabitedRooms.regionalBounds(at: home.aisle, layout: layout), home.interior.bounds)
+    XCTAssertTrue(PhotoCastPreview.sheltered(SagarWorkShelter.center, layout: layout))
+    XCTAssertNil(InhabitedRooms.regionalBounds(at: SagarWorkShelter.center, layout: layout))
+    XCTAssertNil(InhabitedRooms.regionalBounds(at: [.nan,0], layout: layout))
+    for location: SIMD2<Float> in [[-1,34],[14,5]] {
+      var s = QuarterSession(layout)
+      s.scene.player.position = location
+      s.input.key(13,pressed:true)
+      for _ in 0..<60 {
+        s.advance(1/60)
+        if s.teaStudy.latest != nil { break }
+      }
+      let cue = try XCTUnwrap(s.teaStudy.latest)
+      var dry = Array(repeating: SIMD2<Float>.zero, count: TeaSound.rate/60)
+      var voice = StepVoice()
+      voice.mix(cue, listener: s.scene.controlledPose.position,
+                right: [cos(s.yaw),0,sin(s.yaw)], into: &dry)
+      let direct = dry.flatMap { [Int16($0.x*32767),Int16($0.y*32767)] }
+      XCTAssertTrue(direct.contains { $0 != 0 })
+      var mixer = TeaSound(living: false)
+      let samples = try mixer.block(s)
+      if location.x < 0 { XCTAssertEqual(samples, direct) }
+      else { XCTAssertNotEqual(samples, direct) }
+      // The dry voice ends after six blocks. A gain change alone cannot
+      // produce a seventh block of sound in this otherwise silent scene.
+      for _ in 0..<5 { _ = try mixer.block(s) }
+      let tail = try mixer.block(s)
+      XCTAssertEqual(tail.contains { $0 != 0 }, location.x > 0)
+      XCTAssertTrue(mixer.pcm.isEmpty)
+    }
   }
 
   func testSameLongitudeOutsideShopStillReceivesRain() throws {

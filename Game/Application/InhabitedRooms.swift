@@ -56,6 +56,18 @@ enum InhabitedRooms {
     return selected
   }
 
+  /// Enclosed regional spaces only. Open-sided roofs still shelter from rain.
+  static func regionalBounds(at point: SIMD2<Float>, layout: StreetLayout) -> Bounds? {
+    guard layout.footprint == RegionalAtlas.bounds, point.x.isFinite, point.y.isFinite,
+          layout.footprint.contains(point) else { return nil }
+    if let room = at(point) { return room.bounds }
+    // The three original Varsha rooms predate the furnished-room index.
+    for index in [1,3,DistrictLayout.bootstrapRoomIndex] {
+      if let bounds = layout.interiors[index]?.bounds, bounds.contains(point) { return bounds }
+    }
+    return nil
+  }
+
   static func at(_ point: SIMD2<Float>) -> Space? {
     cells[cell(point)]?.first { $0.bounds.contains(point) }
   }

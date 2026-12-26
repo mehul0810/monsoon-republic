@@ -102,6 +102,9 @@ surface-rain audio bed that follows the same wetness as reflections.
 In ordinary regional play, AEGIS SurfaceStep drives synthesized stereo
 footsteps from walking, running and landing contacts. Roofs and awnings
 keep fresh contacts dry, while wet shoes carry moisture briefly indoors.
+Enclosed rooms add short AEGIS stereo reflections to footsteps, rain and
+the tea tap. The delays approximate the room’s shorter span and diagonal,
+with at most 100 ms of history. Open-sided shelters keep the direct sound.
 Footfalls use a stone sound across the region until terrain materials are
 available at each foot. The bungalow and recorded routes retain their own
 audio behavior.

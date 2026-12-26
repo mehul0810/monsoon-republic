@@ -13,6 +13,7 @@ struct TeaSound {
   private(set) var pcm = Data()
   static let rate = 24000
 
+  private var regionalRoom = RegionalRoomSound()
   private var room: EarlyReflections?
   private var motors = Array(repeating: DirectSoundPath.Filter(), count: 4)
   private var phase = [Float](repeating:0,count:4)
@@ -99,6 +100,15 @@ struct TeaSound {
       mix = reflected
     }
     steps.mix(s.teaStudy.latest, listener:p, right:right, into:&mix)
+    // The living study already applies its own response before footsteps.
+    if s.regionalMovement, !referenceRoute, room == nil {
+      if s.scene.driving {
+        regionalRoom = RegionalRoomSound()
+      } else {
+        let bounds = InhabitedRooms.regionalBounds(at: p, layout: s.layout)
+        regionalRoom.apply(to: &mix, bounds: bounds, enclosure: shelter)
+      }
+    }
     var samples = [Int16]()
     samples.reserveCapacity(frames*2)
     for i in 0..<frames {
@@ -120,5 +130,29 @@ struct TeaSound {
     word(0x00020001); word(UInt32(Self.rate)); word(UInt32(Self.rate*4)); word(0x00100004)
     tag("data"); word(UInt32(pcm.count)); file.append(pcm)
     return file
+  }
+}
+
+/// One stereo delay line per listener. Use room spans as approximate reflected
+/// path lengths at 343 m/s, capped at the engine’s 100 ms history limit.
+struct RegionalRoomSound {
+  private var current: Bounds?
+  private var reflections: EarlyReflections?
+
+  mutating func apply(to mix: inout [SIMD2<Float>], bounds: Bounds?, enclosure: Float) {
+    if let bounds, bounds != current {
+      let span = bounds.upper - bounds.lower
+      let first = min(0.05, max(0.001, min(span.x, span.y) / 343))
+      let second = min(0.1, max(first + 0.004, simd_length(span) / 343))
+      reflections = EarlyReflections(sampleRate: TeaSound.rate, firstSeconds: first, secondSeconds: second)
+      current = bounds
+    }
+    guard reflections != nil else { return }
+    for i in mix.indices { mix[i] = simd_clamp(mix[i], SIMD2(repeating: -1), SIMD2(repeating: 1)) }
+    // Fade through the last block on exit, then drop the old room's history.
+    if let output = reflections?.render(mix, enclosure: bounds == nil ? 0 : enclosure) {
+      mix = output
+    }
+    if bounds == nil { self = RegionalRoomSound() }
   }
 }
