@@ -33,6 +33,8 @@ enum PhotoCastPreview {
       (KavyaBungalow.house.contains(at) || KavyaBungalow.verandaRoof.contains(at)) { return true }
     if teaAwning?.contains(at) == true { return true }
     if layout.footprint == RegionalAtlas.bounds {
+      // Open market bays have roofs but are represented by obstacle strips.
+      if RegionalAtlas.CoastMarket.floor(at: at) != nil { return true }
       // The three original Varsha rooms predate the furnished-room index.
       if InhabitedRooms.at(at) != nil || SagarWorkShelter.roof.contains(at) { return true }
       for index in [1,3,DistrictLayout.bootstrapRoomIndex] {

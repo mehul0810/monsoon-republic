@@ -99,6 +99,13 @@ for matched reference captures; `MR_REGIONAL_BLOOM=1` enables its bounded
 diagnostic trial. In the regional route, AEGIS weather consequences reduce
 acceleration, braking and steering grip on wet roads, with a residual
 surface-rain audio bed that follows the same wetness as reflections.
+In ordinary regional play, AEGIS SurfaceStep drives synthesized stereo
+footsteps from walking, running and landing contacts. Roofs and awnings
+keep fresh contacts dry, while wet shoes carry moisture briefly indoors.
+Footfalls use a stone sound across the region until terrain materials are
+available at each foot. The bungalow and recorded routes retain their own
+audio behavior.
+
 A deliberately asset-free checkout without the manifest uses the
 previously shipped cast; incomplete or invalid installed packs are rejected.
 For diagnostic comparisons, `MR_REGIONAL_SKELETAL=0` restores the prior

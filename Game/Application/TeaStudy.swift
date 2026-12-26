@@ -3,7 +3,7 @@ import Foundation
 import MonsoonWorld
 import simd
 
-/// Opt in before launch. Both the native session and replay use the same simulation steps.
+/// Regional play shares the fixed-step contact model with the opt-in shop study.
 struct TeaStudy {
   static let enabled = ProcessInfo.processInfo.environment["MR_TEA_REALISM"] == "1"
   static let capture = ProcessInfo.processInfo.environment["MR_TEA_BENCHMARK"] == "1"
@@ -15,14 +15,19 @@ struct TeaStudy {
   private var previous: [Float?] = [nil, nil]
   private(set) var heat: Float = 0
 
+  mutating func silenceContact() {
+    latest = nil
+    previous = [nil, nil]
+  }
+
   mutating func advance(_ dt: Float, weather: QuarterWeather, left: QuarterFootPlant?,
                         right: QuarterFootPlant?, player: SIMD2<Float>, resident: TeaResident,
-                        dispensing: Bool, present: Bool, landed: Bool = false, heading: Float = 0) {
+                        dispensing: Bool, present: Bool, landed: Bool = false, heading: Float = 0,
+                        region: StreetLayout? = nil) {
     guard steps.advance(seconds: dt) else { return }
     age += dt
     if age > 0.12 { latest = nil }
-    if landed { strike(player,heading,weather,.land,1) }
-    heat = dispensing ? 1 : heat * exp(-dt / 18)
+    if landed { strike(player,heading,weather,.land,1,region) }
     for (leg, plant) in [left, right].enumerated() {
       defer { previous[leg] = plant?.gait.cycle }
       guard let plant, previous[leg] != plant.gait.cycle else { continue }
@@ -31,8 +36,10 @@ struct TeaStudy {
       let h = plant.root.heading
       let p = plant.root.position + SIMD2(cos(h),sin(h)) * (leg == 0 ? -0.096 : 0.096)
       let pace = min(2,max(0,plant.gait.pace))
-      if !landed { strike(p,h,weather,pace > 0.5 ? .run : .walk,0.45 + 0.22*pace) }
+      if !landed { strike(p,h,weather,pace > 0.5 ? .run : .walk,0.45 + 0.22*pace,region) }
     }
+    guard region == nil || Self.enabled else { return }
+    heat = dispensing ? 1 : heat * exp(-dt / 18)
     let d = player - resident.position
     let lateral = simd_dot(d, SIMD2(cos(resident.heading),sin(resident.heading)))
     let forward = simd_dot(d, SIMD2(sin(resident.heading),-cos(resident.heading)))
@@ -42,14 +49,16 @@ struct TeaStudy {
   }
 
   private mutating func strike(_ p: SIMD2<Float>, _ heading: Float, _ weather: QuarterWeather,
-                               _ action: SurfaceStep.Action, _ force: Float) {
+                               _ action: SurfaceStep.Action, _ force: Float, _ region: StreetLayout?) {
     let floor: Bool
-    if p.x > 5, p.x < 22, p.y > 0, p.y < 11 {
+    if let region {
+      floor = PhotoCastPreview.sheltered(p, layout: region)
+    } else if p.x > 5, p.x < 22, p.y > 0, p.y < 11 {
       floor = p.x >= 9.5
     } else if RegionalAtlas.CoastMarket.showcase, abs(p.x-1172.5) < 12, abs(p.y-279) < 10 {
       floor = RegionalAtlas.CoastMarket.floor(at:p) != nil
     } else { return }
-    // Both interiors have mineral floors. Rain is a water film, not immersion.
+    // Use the mineral fallback until terrain supplies per-contact materials.
     let wet: Float = floor ? 0 : weather.wetness
     if let cue = steps.contact(id:(steps.lastID ?? 0) &+ 1,grounded:true,at:p,heading:heading,
                                material:.stone,wetness:wet,force:force,footwear:.hard,

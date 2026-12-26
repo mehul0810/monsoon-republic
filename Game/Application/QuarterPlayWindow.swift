@@ -687,8 +687,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         objective.reset()
         guidance = nil
       }
-      if TeaStudy.enabled, recordURL == nil, !TeaStudy.capture, !idrisStart,
-         !KavyaBungalow.isLayout(view.session.layout) {
+      if view.session.usesSurfaceAudio, recordURL == nil, !TeaStudy.capture, !idrisStart {
         teaAudio.update(view.session, active: NSApp.isActive && view.session.physicsFailure == nil)
       }
       if !view.session.isDenseCoast { objective.advance(view.session.scene) }

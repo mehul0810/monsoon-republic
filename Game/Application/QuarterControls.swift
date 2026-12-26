@@ -772,6 +772,10 @@ struct QuarterSession {
     pitch = min(1.07, max(-0.32, pitch + dy * 0.0025))
   }
 
+  var usesSurfaceAudio: Bool {
+    regionalMovement || (TeaStudy.enabled && !KavyaBungalow.isLayout(layout))
+  }
+
   mutating func advance(_ elapsed: Double) {
     let steps = clock.advance(elapsedSeconds: elapsed).fixedSteps
     for _ in 0..<steps {
@@ -784,16 +788,19 @@ struct QuarterSession {
         avenue.step(dt,scene:scene,walkers:walkers.prefix(32).map(\.position),
                     rain:weather.rain,dusk:dusk,inside:inside)
       }
-      if TeaStudy.enabled && !KavyaBungalow.isLayout(layout) {
+      if usesSurfaceAudio {
         let walking = !scene.driving && transfer == nil && jumpHeight == 0 && before == restartCount
+        if !walking && teaStudy.latest != nil { teaStudy.silenceContact() }
         teaStudy.advance(dt, weather: weather, left: walking ? leftPlant : nil, right: walking ? rightPlant : nil,
                          player: scene.player.position, resident: dev, dispensing: dispensing,
                          present: devAtWork && !scene.driving,
-                         landed: walking && airborne && landingRecovery > 0, heading: scene.player.heading)
+                         landed: walking && airborne && landingRecovery > 0, heading: scene.player.heading,
+                         region: regionalMovement ? layout : nil)
       }
     }
   }
   mutating func focusLost() {
+    teaStudy.silenceContact()
     input.loseFocus()
     finishTeaHandoffPresentation()
     homeBasinApproach = nil
