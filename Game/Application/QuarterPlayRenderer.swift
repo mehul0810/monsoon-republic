@@ -2087,9 +2087,8 @@ final class QuarterPlayRenderer {
     guard let climate = s.weather.atmosphere(dusk: s.dusk) else { throw QuarterDrawError.invalidAtmosphere }
     u.lowlandAir = V4(climate.linearHazeColor, climate.extinctionPerMeter)
     if u.quality.y > 0 {
-      // Ordinary lowland days retain contrast in the street; rain still
-      // approaches the authored storm extinction. Same field for all geometry.
-      u.lowlandAir *= V4(0.84, 0.95, 1.12, 0.52 + 0.42 * cover)
+      u.lowlandAir *= V4(0.84, 0.95, 1.12, 1)
+      u.lowlandAir.w = s.weather.regionalExtinction(climate)
     }
     let wetness = climate.wetness
     if LivingStudy.enabled {

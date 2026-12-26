@@ -5,6 +5,77 @@ import XCTest
 import simd
 
 final class SagarWorkShelterTests: XCTestCase {
+  func testStormHoldsAfterTurnGreetingAndRouteRecovery() throws {
+    let resident = RegionalResident.roster[0]
+    var state = QuarterSession(try DistrictLayout.loadRegion())
+    state.scene.player.position = resident.end + [0,-1.5]
+    state.time = simd_distance(resident.start,resident.end)/resident.speed + resident.dwell - resident.phase - 1.4
+    state.weather.advance(43)
+    for _ in 0..<180 { state.advance(1/60) }
+    XCTAssertNotNil(state.regionalLife.encounters[0].shelteredRouteTime)
+    XCTAssertEqual(state.regionalLife.local.first?.pose.position,resident.end)
+    XCTAssertEqual(state.regionalLife.local.first?.pose.velocity,.zero)
+    state.input.key(14,pressed:true)
+    state.advance(1/60)
+    state.input.key(14,pressed:false)
+    XCTAssertTrue(state.event.contains("bollards"),state.event)
+    // Rain ends during the greeting. Finish speaking before departing.
+    let held = try XCTUnwrap(state.regionalLife.encounters[0].shelteredRouteTime)
+    state.weather.advance(60)
+    state.advance(1/60)
+    XCTAssertEqual(state.time-state.regionalLife.encounters[0].delay,held,accuracy:0.0001)
+    for _ in 0..<89 { state.advance(1/60) }
+    XCTAssertNil(state.regionalLife.encounters[0].shelteredRouteTime)
+    XCTAssertLessThan(simd_distance(try XCTUnwrap(state.regionalLife.local.first).pose.position,resident.end),0.01)
+    var previous = resident.end
+    for _ in 0..<240 {
+      state.advance(1/60)
+      let now = try XCTUnwrap(state.regionalLife.local.first).pose.position
+      XCTAssertLessThan(simd_distance(previous,now),0.022)
+      previous = now
+    }
+    XCTAssertGreaterThan(simd_distance(previous,resident.end),1)
+    state.input.reset = true
+    state.advance(1/60)
+    XCTAssertEqual(state.regionalLife.encounters[0].delay,0)
+    XCTAssertNil(state.regionalLife.encounters[0].shelteredRouteTime)
+  }
+
+  func testGreetingAcrossDepartureStillReachesShelterWhenStreamedOut() {
+    var life = RegionalLife()
+    var weather = QuarterWeather()
+    weather.advance(50)
+    let end = RegionalResident.roster[0].end
+    _ = life.tick(1/60,time:18,observer:end+[0,-1.5],onFoot:true,blockers:[],weather:weather.consequences)
+    XCTAssertEqual(life.eligible,0)
+    _ = life.greet(0,time:18)
+    for i in 1...420 {
+      _ = life.tick(1/60,time:18+Float(i)/60,observer:.zero,onFoot:true,blockers:[],weather:weather.consequences)
+    }
+    XCTAssertNotNil(life.encounters[0].shelteredRouteTime)
+  }
+
+  func testStormWaitSurvivesStreamingAndIgnoresUncoveredRoutes() throws {
+    var near = RegionalLife(), far = RegionalLife(), dry = RegionalLife()
+    var weather = QuarterWeather()
+    weather.advance(50)
+    let end = RegionalResident.roster[0].end
+    for tick in 1...1800 {
+      let time = Float(tick)/60
+      let observer = end + [0,-5]
+      _ = near.tick(1/60,time:time,observer:observer,onFoot:true,blockers:[],weather:weather.consequences)
+      _ = far.tick(1/60,time:time,observer:tick < 1799 ? .zero : observer,onFoot:true,blockers:[],weather:weather.consequences)
+      _ = dry.tick(1/60,time:time,observer:observer,onFoot:true,blockers:[])
+    }
+    XCTAssertEqual(near.local.first?.pose.position,end)
+    XCTAssertEqual(far.local.first?.pose.position,end)
+    XCTAssertEqual(near.encounters[0].delay,far.encounters[0].delay)
+    XCTAssertGreaterThan(near.encounters[0].delay,10)
+    XCTAssertTrue(near.encounters.dropFirst().allSatisfy { $0.delay == 0 })
+    XCTAssertEqual(dry.encounters[0].delay,0)
+    XCTAssertGreaterThan(simd_distance(try XCTUnwrap(dry.local.first).pose.position,end),8)
+  }
+
   func testIdrisRouteAndVisitorApproachClearTheGroundedSupports() throws {
     let layout = try DistrictLayout.loadRegion()
     let resident = RegionalResident.roster[0]

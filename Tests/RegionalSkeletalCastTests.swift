@@ -431,6 +431,20 @@ final class RegionalSkeletalCastTests: XCTestCase {
     let walker=try XCTUnwrap(street.walkers.first)
     try render(street,walker.position,walker.heading,"05-pedestrian")
     try render(street,street.dev.position,street.dev.heading,"06-dev-seat",crouched:true)
+    if ProcessInfo.processInfo.environment["MONSOON_WEATHER_EVIDENCE"] == "1" {
+      let quay = RegionalResident.roster[0].end
+      var harbour = QuarterSession(layout)
+      harbour.scene.player.position = quay + [0,-5]
+      harbour.time = 17.5
+      harbour.advance(1/60)
+      try render(harbour,quay,0,"07-harbour-clear",distance:4)
+      harbour.weather.advance(43)
+      for _ in 0..<240 { harbour.advance(1/60) }
+      XCTAssertNotNil(harbour.regionalLife.encounters[0].shelteredRouteTime)
+      try render(harbour,quay,0,"08-harbour-storm",distance:4)
+      harbour.daylightSeconds = 300
+      try render(harbour,quay,0,"09-harbour-dusk",distance:4)
+    }
   }
 
   @MainActor func testDefaultRegionalRendererActuallySamplesNewCast() throws {

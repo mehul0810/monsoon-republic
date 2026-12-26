@@ -5,6 +5,21 @@ import MonsoonWorld
 import XCTest
 
 final class QuarterAtmosphereTests: XCTestCase {
+  func testRegionalFogRetainsClearContrastAndRespondsToStorm() throws {
+    var weather = QuarterWeather()
+    let clear = try XCTUnwrap(weather.atmosphere(dusk:0))
+    let baseline = weather.regionalExtinction(clear)
+    XCTAssertEqual(baseline,clear.extinctionPerMeter*0.52,accuracy:1e-7)
+    weather.advance(60)
+    let storm = try XCTUnwrap(weather.atmosphere(dusk:0))
+    let dense = weather.regionalExtinction(storm)
+    XCTAssertGreaterThan(dense,storm.extinctionPerMeter)
+    XCTAssertLessThan(dense,weather.consequences.fogExtinctionPerMeter)
+    XCTAssertGreaterThan(exp(-50*dense),0.65)
+    weather.advance(115)
+    XCTAssertEqual(weather.regionalExtinction(try XCTUnwrap(weather.atmosphere(dusk:1))),baseline,accuracy:1e-7)
+  }
+
   func testShowerTimelineAndRecovery() throws {
     var session = QuarterSession(try DistrictLayout.loadQuarterFixture())
     var replay = QuarterWeather()
@@ -80,36 +95,43 @@ final class QuarterAtmosphereTests: XCTestCase {
       let air = try XCTUnwrap(weather.atmosphere(dusk: 0))
       XCTAssertEqual(air.extinctionPerMeter, dt == 60 ? 0.0048 : 0.0033, accuracy: 1e-7)
       XCTAssertEqual(air.wetness, weather.wetness)
-      var u = PlayUniform()
-      u.lowlandAir = SIMD4(air.linearHazeColor,air.extinctionPerMeter)
-      let command = try XCTUnwrap(queue.makeCommandBuffer())
-      let encoder = try XCTUnwrap(command.makeComputeCommandEncoder())
-      encoder.setComputePipelineState(pipeline)
-      encoder.setBytes(&u,length:MemoryLayout<PlayUniform>.stride,index:0)
-      encoder.setBuffer(output,offset:0,index:1)
-      encoder.dispatchThreads(.init(width:4,height:1,depth:1),threadsPerThreadgroup:.init(width:4,height:1,depth:1))
-      encoder.endEncoding()
-      command.commit()
-      command.waitUntilCompleted()
-      XCTAssertEqual(command.status,.completed)
-      let p = output.contents().bindMemory(to:SIMD4<Float>.self,capacity:24)
-      var hazeError: Float = 0, stripRelative: Float = 0
-      for (i,metres) in [Float(0),10,100,500].enumerated() {
-        let t = try XCTUnwrap(air.transmittance(distanceMeters: metres))
-        for c in 0..<3 {
-          let expected = 0.7*t + air.linearHazeColor[c]*(1-t)
-          XCTAssertEqual(p[i][c], expected, accuracy: 0.0005)
-          hazeError = max(hazeError,abs(p[i][c]-expected))
-          XCTAssertEqual(p[20+i][c],0)
-          for start in [4,12] {
-            let ref = p[start+4+i][c]
-            XCTAssertGreaterThan(ref,0)
-            XCTAssertEqual(p[start+i][c],ref,accuracy:max(0.001,0.03*ref))
-            stripRelative = max(stripRelative,abs(p[start+i][c]-ref)/ref)
+      for regional in [false,true] {
+        var u = PlayUniform()
+        u.lowlandAir = SIMD4(air.linearHazeColor,air.extinctionPerMeter)
+        if regional {
+          u.quality.y = 1
+          u.lowlandAir.w = weather.regionalExtinction(air)
+        }
+        let command = try XCTUnwrap(queue.makeCommandBuffer())
+        let encoder = try XCTUnwrap(command.makeComputeCommandEncoder())
+        encoder.setComputePipelineState(pipeline)
+        encoder.setBytes(&u,length:MemoryLayout<PlayUniform>.stride,index:0)
+        encoder.setBuffer(output,offset:0,index:1)
+        encoder.dispatchThreads(.init(width:4,height:1,depth:1),threadsPerThreadgroup:.init(width:4,height:1,depth:1))
+        encoder.endEncoding()
+        command.commit()
+        command.waitUntilCompleted()
+        XCTAssertEqual(command.status,.completed)
+        let p = output.contents().bindMemory(to:SIMD4<Float>.self,capacity:24)
+        var hazeError: Float = 0, stripRelative: Float = 0
+        for (i,metres) in [Float(0),10,100,500].enumerated() {
+          let reference = try XCTUnwrap(air.transmittance(distanceMeters: metres))
+          let t = regional ? exp(-metres*weather.regionalExtinction(air)) : reference
+          for c in 0..<3 {
+            let expected = 0.7*t + air.linearHazeColor[c]*(1-t)
+            XCTAssertEqual(p[i][c], expected, accuracy: 0.0005)
+            hazeError = max(hazeError,abs(p[i][c]-expected))
+            XCTAssertEqual(p[20+i][c],0)
+            for start in [4,12] {
+              let ref = p[start+4+i][c]
+              XCTAssertGreaterThan(ref,0)
+              XCTAssertEqual(p[start+i][c],ref,accuracy:max(0.001,0.03*ref))
+              stripRelative = max(stripRelative,abs(p[start+i][c]-ref)/ref)
+            }
           }
         }
+        print("Air and strip",dt,regional,hazeError,stripRelative)
       }
-      print("Air and strip",dt,hazeError,stripRelative)
     }
   }
 

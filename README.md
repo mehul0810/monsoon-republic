@@ -99,6 +99,12 @@ for matched reference captures; `MR_REGIONAL_BLOOM=1` enables its bounded
 diagnostic trial. In the regional route, AEGIS weather consequences reduce
 acceleration, braking and steering grip on wet roads, with a residual
 surface-rain audio bed that follows the same wetness as reflections.
+Lowland haze blends in a quarter of the extra fog density from AEGIS
+when the air thickens. At Sagar Harbour, Idris finishes his turn under
+the quay roof and waits there if the rain is heavy. Approach him and
+press **E** to hear why. He resumes his inspection as the shower eases,
+even if you leave the harbour and return.
+
 In ordinary regional play, AEGIS SurfaceStep drives synthesized stereo
 footsteps from walking, running and landing contacts. Roofs and awnings
 keep fresh contacts dry, while wet shoes carry moisture briefly indoors.

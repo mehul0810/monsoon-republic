@@ -2079,7 +2079,7 @@ struct QuarterSession {
     if layout.footprint == RegionalAtlas.bounds {
       regionalLife.market.step(dt, scene:scene)
       let line=regionalLife.tick(dt,time:time,observer:scene.controlledPose.position,
-        onFoot:!scene.driving && transfer==nil,blockers:layout.pedestrianObstacles)
+        onFoot:!scene.driving && transfer==nil,blockers:layout.pedestrianObstacles,weather:weather.consequences)
       if let line { message(line,spoken:true) }
       updateRegionalMotion(dt)
     }

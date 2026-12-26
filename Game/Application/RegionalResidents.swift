@@ -1,4 +1,5 @@
 import AegisCore
+import MonsoonWorld
 import simd
 
 struct RegionalResident {
@@ -72,6 +73,25 @@ struct RegionalLife {
   struct Encounter {
     var delay:Float=0, pause:Float=0, cooldown:Float=0, crowded:Float=0
     var facing: Float?
+    private(set) var shelteredRouteTime: Float?
+
+    // The quay roof covers the end of the inspection route. Let the worker
+    // finish the normal turnaround, then hold his clock at departure. Use
+    // separate entry and exit thresholds so passing showers don't cause jitter.
+    mutating func shelter(_ resident: RegionalResident, time: Float, dt: Float, bias: Float) {
+      if let held = shelteredRouteTime {
+        delay = time - held
+        if bias <= 0.30 { shelteredRouteTime = nil }
+        return
+      }
+      guard bias >= 0.55, time >= pause, dt > 0 else { return }
+      let half = simd_distance(resident.start,resident.end)/resident.speed + resident.dwell
+      let route = time - delay
+      let sinceDeparture = (route + resident.phase).truncatingRemainder(dividingBy:2*half) - half
+      guard sinceDeparture >= 0, sinceDeparture <= dt + 0.0001 else { return }
+      shelteredRouteTime = route - sinceDeparture
+      delay += sinceDeparture
+    }
   }
   struct Local { let index:Int; var pose:RegionalResident.Pose; var surveyOverride = false }
   private(set) var local: [Local] = []
@@ -93,12 +113,20 @@ struct RegionalLife {
     local[item].surveyOverride = true
     return true
   }
-  mutating func tick(_ dt:Float, time:Float, observer:SIMD2<Float>, onFoot:Bool, blockers:[Bounds]) -> String? {
+  mutating func tick(_ dt:Float, time:Float, observer:SIMD2<Float>, onFoot:Bool, blockers:[Bounds],
+                     weather: WeatherConsequenceState = .clear) -> String? {
     local.removeAll(keepingCapacity:true)
     eligible=nil
     var closest:Float=1.9, line:String?
     for (i,r) in RegionalResident.roster.enumerated() {
+      // Keep the timetable consistent even when the harbour is streamed out.
+      let alreadyHeld = encounters[i].shelteredRouteTime != nil
+      if SagarWorkShelter.roof.contains(r.end) {
+        encounters[i].shelter(r,time:time,dt:dt,bias:weather.npcShelterBias)
+      }
       guard simd_distance_squared(observer,r.start)<100*100 else {
+        // A greeting can overlap departure even when the player leaves.
+        if !alreadyHeld && time < encounters[i].pause { encounters[i].delay += dt }
         encounters[i].facing = nil
         continue
       }
@@ -112,8 +140,15 @@ struct RegionalLife {
         e.pause=time+1.2;e.cooldown=time+13;e.crowded=0
         line="\(r.name): Could you leave the path clear?"
       }
-      if time<e.pause {
-        e.delay+=dt
+      if let held = e.shelteredRouteTime {
+        p = r.scheduled(held)
+        p.position = r.end
+        p.velocity = .zero
+        p.pace = 0
+        if time < e.pause && seen { p.heading=atan2(v.x,-v.y) }
+      } else if time<e.pause {
+        // The weather clock already accounted for the release tick.
+        if !alreadyHeld { e.delay += dt }
         p=r.scheduled(time-e.delay)
         p.pace=0
         p.velocity = .zero
@@ -137,6 +172,9 @@ struct RegionalLife {
     encounters[i].pause=time+(busy ? 1.2:3.6)
     encounters[i].cooldown=time+11
     eligible=nil
+    if encounters[i].shelteredRouteTime != nil {
+      return r.name + ": I'll finish checking the bollards when this rain lets up."
+    }
     return r.name+": "+(busy ? "Hello! I have to keep moving." : r.reply)
   }
 }

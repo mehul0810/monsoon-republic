@@ -45,6 +45,13 @@ struct QuarterWeather {
       windSpeedMPS: 1.5 + 4 * cover, puddleWetness: wetness) ?? .clear
   }
 
+  /// Retain the authored clear-day grade. Blend in the engine's denser
+  /// airborne mist during showers without adding two full fog layers.
+  func regionalExtinction(_ atmosphere: SceneAtmosphere) -> Float {
+    let base = atmosphere.extinctionPerMeter * (0.52 + 0.42 * cover)
+    return base + 0.25 * max(0, consequences.fogExtinctionPerMeter - base)
+  }
+
   private static let lowland = SceneAtmosphereProfile(
     clear: .init(dayHazeColor: [0.53,0.59,0.60], nightHazeColor: [0.24,0.21,0.23],
                  extinctionPerMeter: 0.0033)!,
