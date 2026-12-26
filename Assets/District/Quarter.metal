@@ -2037,12 +2037,36 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             base*=mix(.88,1.12,lime.sample(tile,i.uv*.5).r)*grain*2.0*(.82+.25*weather);
             float lower=1.-smoothstep(.10,1.12,i.world.y+.40*noise2(i.world.xz));
             base*=1.-.17*lower;rough=roughMap.sample(tile,i.uv).g;
+            if(plain && u.quality.x<2. && abs(geometricNormal.y)<.4) {
+                // Weathering follows the vertical wall at metre scale. Filter
+                // narrow runoff before it aliases; retain the original paint
+                // pigment and damp only the exposed streak band.
+                float2 metres=i.uv*2.;
+                float footprint=length(fwidth(metres*float2(3.7,.65)));
+                float streak=smoothstep(.62,.88,noise2(metres*float2(3.7,.65)));
+                float deposit=streak*(1.-smoothstep(.42,1.3,footprint))*(.38+.62*weather);
+                float rain=saturate(u.weather.z);
+                base*=mix(float3(1.),float3(.76,.79,.76),deposit*(.43+.24*rain));
+                rough=mix(rough,max(.44,rough*.76),deposit*rain*.55);
+            }
         }
     } else if(kind>=25 && kind<=27) {
         float2 mapped=i.uv*(kind==25 ? .5 : .25);
         float relief=albedo.sample(tile,mapped).r;
-        base *= (.50+.80*relief) * (.94+.10*noise2(i.world.xz*.32+i.world.y*.09));
+        float weather=noise2(i.world.xz*.32+i.world.y*.09);
+        base *= (.50+.80*relief) * (.94+.10*weather);
         rough=clamp(.95-.22*relief,.65,.98);
+        if(plain && u.quality.x<2. && abs(geometricNormal.y)<.4) {
+            // Existing relief stays in its metric UV; vary exposed masonry's
+            // large-scale pigment and wetness without extra texture sampling.
+            float2 metres=i.uv*2.;
+            float footprint=length(fwidth(metres*float2(2.9,.59)));
+            float streak=smoothstep(.61,.87,noise2(metres*float2(2.9,.59)));
+            float deposit=streak*(1.-smoothstep(.52,1.4,footprint))*(.37+.63*weather);
+            float damp=deposit*saturate(u.weather.z);
+            base*=1.-deposit*.12-damp*.09;
+            rough=mix(rough,.55,damp*.45);
+        }
         // Use the metric height gradient from the filtered map. A recessed mortar joint
         // changes directional response at walking distance and flattens in distant mips.
         float depth = kind==27 ? .012 : kind==26 ? .006 : .002;
@@ -3346,13 +3370,30 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     }
     if(kind==10 || alpha<.9) env=streetReflection(i.world,r,rough,env,faces,int(u.phase.w));
     if(kind==34) {
-        if(abs(geometricNormal.x)>.5) {
-            // Gallery glazing sits behind the masonry. Start beyond its own
-            // front plane before testing the facades across the avenue.
+        uint style=uint(round(i.color.w));
+        bool laneReturn=(style&0x10000u)!=0u;
+        if(!laneReturn && abs(geometricNormal.x)>.5) {
+            // Only original gallery glazing faces the central avenue's
+            // reflected-façade list; a different lane cannot reflect it.
             env=streetReflection(i.world+geometricNormal*.40,r,.18,env,faces,int(u.phase.w));
         }
+        float footprint=length(fwidth(i.uv));
+        if(laneReturn) {
+            // At sub-window pixel counts, smoothly converge to a cheap
+            // room-average Fresnel finish. The close pane and curtain remain
+            // full quality; the constrained tier fades sooner, not abruptly.
+            float fade=u.quality.x>=2. ? smoothstep(.07,.17,footprint) : smoothstep(.15,.30,footprint);
+            float cosine=saturate(dot(v,geometricNormal));
+            float fresnel=.075+.925*pow(1.-cosine,5.);
+            float3 day=float3(.105,.11,.105)*(1.-.24*u.weather.x);
+            float3 evening=(style&0x8000u)!=0u ? float3(.18,.12,.075) : float3(.012,.015,.019);
+            float3 average=mix(mix(day,evening,u.sunlight.w),env,fresnel);
+            if(fade>=.999) return half4(half3(quarterAerialPerspective(average,i.world,u)),1);
+            float3 detailed=apartmentLight(i.uv,i.color,geometricNormal,v,env,u.sunlight.w,u.weather.x,apartmentRooms,footprint);
+            return half4(half3(quarterAerialPerspective(mix(detailed,average,fade),i.world,u)),1);
+        }
         float3 glazed=apartmentLight(i.uv,i.color,geometricNormal,v,env,u.sunlight.w,u.weather.x,
-                                     apartmentRooms,length(fwidth(i.uv)));
+                                     apartmentRooms,footprint);
         return half4(half3(quarterAerialPerspective(glazed,i.world,u)),1);
     }
     float ndl=max(dot(n,sun),0.), ndv=max(dot(n,v),.015),ndh=max(dot(n,h),0.),vdh=max(dot(v,h),0.);

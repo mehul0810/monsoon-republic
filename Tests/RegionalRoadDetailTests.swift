@@ -4,6 +4,25 @@ import XCTest
 @testable import MonsoonApplication
 
 final class RegionalRoadDetailTests: XCTestCase {
+  func testVergeScatterIsDeterministicAndOutsideTheShoulder() {
+    var distinct = Set<Float>()
+    for i in 0..<64 {
+      let samples = QuarterStreetscape.roadVergeSamples(segment:4,strip:i)
+      XCTAssertEqual(samples,QuarterStreetscape.roadVergeSamples(segment:4,strip:i))
+      XCTAssertEqual(samples.count,4)
+      XCTAssertEqual(samples.filter { $0.offset>0 }.count,2)
+      for s in samples {
+        XCTAssertTrue((0.13...0.87).contains(s.progress))
+        XCTAssertTrue((8.29...10.51).contains(abs(s.offset)))
+        XCTAssertTrue((0.3...0.66).contains(s.width))
+        XCTAssertTrue((0.2...0.52).contains(s.height))
+        XCTAssertTrue((0..<3).allSatisfy { s.tint[$0].isFinite && s.tint[$0]>0 })
+        distinct.insert(s.offset)
+      }
+    }
+    XCTAssertGreaterThan(distinct.count,20)
+  }
+
   func testPaintFollowsGradeAndStaysInsideDeck() {
     for bridge in [false,true] {
       var kit = QuarterStreetscape()

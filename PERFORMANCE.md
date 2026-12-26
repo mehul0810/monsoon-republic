@@ -1190,3 +1190,78 @@ seven-region route views, wet/dry scenes, 1080p and 4K adaptive play.
 Do not change the default until the matched visual and performance
 criteria pass. No heavy Swift rebuild was started during this measurement
 because of the user's storage reserve.
+
+#### World detailing candidate (2026-12-26; not release-qualified)
+
+The isolated world pass pins AEGIS `36cb28ca822400e106679a5cf9677368a8db17da`
+with Jolt unchanged. The resolved package, checked-out engine and runtime
+`--engine-revision` agree. The 12 shipped actors are unchanged; the separate
+unapproved fitted hero is not part of this candidate.
+
+The ordinary route now carries grade-matched road-edge paint and road-verge
+scrub placed by AEGIS `ProgressiveScatter2D`. Root positions remain outside
+the shoulder, waterways, mapped footways and building footprints, without
+adding solid collision geometry. Upper residential return windows now have
+solid drip hoods, sills, mullions and selected blinds; sealed side panes use
+the existing apartment interior data. Ordinary exposed masonry has filtered
+rain deposits, with the detail removed under constrained adaptive quality.
+The return-pane marker avoids reflecting the wrong central avenue on outer
+lanes, and distant/subpixel panes blend towards a cheap Fresnel finish.
+
+Matched actual 960×540 game renders of the first and second iterations show
+room and curtain detail instead of uniform sky-colored side glazing, and
+small rooted plants beside the highway. They still show stylized architecture
+and sparse distant terrain. These are art refinements, not evidence of
+photorealism or a production-grade world. The third (reflection optimization)
+shader passed syntax checks for ordinary and landscape configurations, but
+requires the same camera and physical performance retest.
+
+On the M1 Max the preceding visual iteration completed all 306 samples of
+the same offscreen adaptive shop, tea, car, marker, exit and reset route:
+
+| Output | GPU p50 | GPU p95 | GPU max |
+| --- | ---: | ---: | ---: |
+| 1920 × 1080 | 16.040 ms | 19.158 ms | 21.906 ms |
+| 3840 × 2160 | 24.339 ms | 29.612 ms | 44.414 ms |
+
+The 4K adaptive route (including spatial reconstruction) stays within the
+33.33 ms GPU p95 budget; HD exceeds the 16.67 ms stretch target. These are
+not on-display frame pacing results. The final optimized candidate completed
+12 targeted tests with zero failures and a separate 42-test CPU-only regional
+regression selection (37 passed, 5 optional skips, no failures). The latter
+selection does not cover a physical 4K run or publication readiness. The final
+optimization is awaiting a free GPU window while an unrelated local model
+training task uses the device; do not deploy or install before comparison.
+
+#### Integrated interim hero and world witness (2026-12-26)
+
+The current candidate advances the earlier world-only revision to AEGIS
+`8daac24ff81f8f5d67a0d2fa2da02358b4005397`, preserving the Jolt pin.
+The resolved dependency, engine checkout and executable revision agree.
+The owner-approved interim higher-detail Kavya pack remains independently
+opt-in with `MR_KAVYA_HIGH_FIDELITY=1`; the other 11 actors remain unchanged.
+This is cooked game data only, not the latest private Blender wardrobe study.
+
+The exact candidate built successfully and executed 19 selected regression
+tests: 18 passed, one explicit visual-only check skipped, zero failures.
+Running the visual-only cast and world checks with the hero enabled then
+passed both and produced nine real in-engine views (idle, walk, run, crouch,
+pedestrian, seated NPC, dry/wet exterior windows and wet roadside). The
+renderer admitted all 12 actors and 179,991 vertices, with no rejection.
+Inspection confirms the hero and facade details are present; clothing fit,
+skin, hair and the sparse region remain below photorealistic quality.
+
+The same enabled candidate completed 306 offscreen route commands at both
+output sizes on an actual M1 Max:
+
+| Adaptive output | GPU p50 | GPU p95 | GPU max |
+| --- | ---: | ---: | ---: |
+| 1920 × 1080 | 16.357 ms | 19.201 ms | 22.115 ms |
+| 3840 × 2160 | 23.510 ms | 27.657 ms | 39.895 ms |
+
+Both routes completed shop, chai, car, marker, exit and reset. The 4K GPU
+p95 meets 33.33 ms, while HD falls short of the 60 FPS stretch target.
+These are offscreen measurements with adaptive resolution, not physical
+display pacing or a release qualification. Keep the current installed
+application and default hero unchanged until the standard launcher,
+full regression suite, and presentation/package tests qualify promotion.

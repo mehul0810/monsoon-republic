@@ -8,7 +8,8 @@ extension QuarterStreetscape {
   /// A sealed residential window. The existing wall, frame, blind and sill
   /// remain real geometry. The pane carries distances in metres to its room.
   mutating func apartmentPane(center: V3, outward: V3, width: Float, height: Float, sill: Float,
-                              bay: Float, storey: Float, building: Int, floor: Int, column: Int) {
+                              bay: Float, storey: Float, building: Int, floor: Int, column: Int,
+                              returnElevation: Bool = false) {
     let right = simd_cross(V3(0, 1, 0), outward)
     let origin = center - V3(0, sill + height / 2, 0)
     // Mix the address once while building the mesh. Keep independent bits for
@@ -19,7 +20,9 @@ extension QuarterStreetscape {
     seed = (seed ^ (seed >> 15)) &* 0x846ca68b
     seed ^= seed >> 16
     let lamp: UInt32 = (seed >> 16).isMultiple(of: 3) ? 0x8000 : 0
-    let style = (seed & 0x7fff) | lamp
+    // Bit 16 specifically identifies a lane-facing return pane. It is
+    // separate from the existing room, curtain, orientation and lamp bits.
+    let style = (seed & 0x7fff) | lamp | (returnElevation ? 0x10000 : 0)
     let room = V4(max(width + 0.25, bay - 0.12), storey - 0.14,
                   3.55 + Float((seed >> 20) % 6) * 0.22, Float(style))
     let halfWidth = width / 2

@@ -52,7 +52,12 @@ extension QuarterStreetscape {
         } else {
           quad(point(lo,-5.5,0.061), point(lo,5.5,0.061),point(hi,5.5,0.061),point(hi,-5.5,0.061),.asphalt,[0.105,0.104,0.094])
           quad(point(lo,-0.065,0.069),point(lo,0.065,0.069),point(mid,0.065,0.069),point(mid,-0.065,0.069),.marking,[0.72,0.64,0.46])
-          if RegionalAtlas.enhanced { laneEdgeDetail(lo:lo,hi:hi,bridge:RegionalAtlas.bank(center)<44,point:point) }
+          // Reuse the already grade-matched road paint in the regular world.
+          // The terminal remains unpainted gravel and no collision geometry changes.
+          laneEdgeDetail(lo:lo,hi:hi,bridge:RegionalAtlas.bank(center)<44,point:point)
+          if !RegionalAtlas.landscape && j.isMultiple(of:2) && RegionalAtlas.bank(center)>=44 {
+            roadVergeScrub(segment:i,strip:j,lo:lo,hi:hi,point:point)
+          }
         }
         if RegionalAtlas.bank(center)>=44 {
           for sign:Float in [-1,1] {

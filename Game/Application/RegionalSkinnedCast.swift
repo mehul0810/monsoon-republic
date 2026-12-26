@@ -61,12 +61,18 @@ struct RegionalSkinnedCast: Sendable {
   private static let limits = SkinnedMeshPack.Limits(
     maximumBytes: 2 * 1024 * 1024, maximumJoints: articulatedJointCount,
     maximumKeyframes: 4096, maximumJSONTokens: 400_000)!
+  // Only a trusted launch flag admits the separately cooked hero experiment.
+  // Other eleven identities keep the existing conservative pack policy.
+  static let highFidelityHero = ProcessInfo.processInfo.environment["MR_KAVYA_HIGH_FIDELITY"] == "1"
+  private static let heroLimits = SkinnedMeshPack.Limits(
+    maximumBytes: 2 * 1024 * 1024, maximumJoints: articulatedJointCount,
+    maximumKeyframes: 4096, maximumJSONTokens: 400_000, trianglePolicy: .fineDetail)!
   private static let cached: Result<Self?, Error> = Result {
     guard let directory = DistrictDecoration.regionalCastDirectory,
           FileManager.default.fileExists(atPath: directory.appendingPathComponent("manifest.json").path)
     else { return nil }
     let url = try DistrictDecoration.quarterResource("RegionalMotion", extension: "json")
-    return try Self(directory: directory, motionURL: url)
+    return try Self(directory: directory, motionURL: url, useHighFidelityHero: highFidelityHero)
   }
   static func load() throws -> Self? { enabled ? try cached.get() : nil }
 
@@ -88,18 +94,38 @@ struct RegionalSkinnedCast: Sendable {
     return data
   }
 
-  init(directory: URL, motionURL: URL) throws {
+  init(directory: URL, motionURL: URL, useHighFidelityHero: Bool = false) throws {
     let manifest = try JSONDecoder().decode(Manifest.self, from: Self.bounded(
       directory.appendingPathComponent("manifest.json"), maximumBytes: 32_768))
     guard manifest.version == 1, Set(manifest.actors.keys) == Self.identities else {
       throw Failure.manifest
+    }
+    let heroDirectory = directory.appendingPathComponent("HeroKavya", isDirectory: true)
+    var heroEntry: Manifest.Entry?
+    if useHighFidelityHero {
+      let resolvedDirectory = directory.resolvingSymlinksInPath().standardizedFileURL
+      guard heroDirectory.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent() == resolvedDirectory,
+            try FileManager.default.attributesOfItem(atPath: heroDirectory.path)[.type] as? FileAttributeType == .typeDirectory else {
+        throw Failure.manifest
+      }
+      let heroManifest = try JSONDecoder().decode(Manifest.self, from: Self.bounded(
+        heroDirectory.appendingPathComponent("manifest.json"), maximumBytes: 32_768))
+      guard heroManifest.version == 1, Set(heroManifest.actors.keys) == Set(["kavya"]),
+            let entry = heroManifest.actors["kavya"], entry.skin == "kavya-photo" else {
+        throw Failure.manifest
+      }
+      heroEntry = entry
     }
     let library = try RegionalSkeletalMotion.Library(data: Self.bounded(motionURL, maximumBytes: 4 * 1024 * 1024))
     var loaded: [String: Actor] = [:]
     var completeFiles = Set<String>()
     var distinctRigs = Set<UInt64>()
     var totalVertices = 0
-    for (identity, entry) in manifest.actors.sorted(by: {$0.key < $1.key}) {
+    for (identity, standardEntry) in manifest.actors.sorted(by: {$0.key < $1.key}) {
+      let useHero = identity == "kavya" && heroEntry != nil
+      let entry = (identity == "kavya" ? heroEntry : nil) ?? standardEntry
+      let partDirectory = useHero ? heroDirectory : directory
+      let limits = useHero ? Self.heroLimits : Self.limits
       guard ["kavya-photo","idris-photo"].contains(entry.skin),
             (1...24).contains(entry.parts.count) else { throw Failure.invalidActor(identity) }
       var parts: [SkinnedMeshPack.Asset] = []
@@ -109,7 +135,7 @@ struct RegionalSkinnedCast: Sendable {
               filename.utf8.count <= 80,
               filename.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || $0 == 45 || $0 == 46 }),
               completeFiles.insert(filename).inserted else { throw Failure.invalidActor(identity) }
-        let asset = try SkinnedMeshPack.read(from: directory.appendingPathComponent(filename), limits: Self.limits)
+        let asset = try SkinnedMeshPack.read(from: partDirectory.appendingPathComponent(filename), limits: limits)
         let skin = asset.binding
         guard Self.validHierarchy(skin.skeleton),
               skin.skeleton.joints.enumerated().allSatisfy({$0.element.id == UInt32($0.offset)}),

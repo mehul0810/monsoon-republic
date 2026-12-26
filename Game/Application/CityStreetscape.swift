@@ -158,8 +158,20 @@ extension QuarterStreetscape {
       for floor in 0..<floors {
         for j in 0..<max(2,Int(depth/5)) {
           let wz = b.lower.y + (Float(j)+0.5)*(depth-1.4)/Float(max(2,Int(depth/5)))
-          box([x+sign*(width/2+0.012),Float(floor)*storey+1.85,wz],
-              [0.05,1.35,2.1], .window,[0.17,0.23,0.24])
+          let windowY = Float(floor)*storey+1.85
+          if lot.use == .flats && floor > 0 {
+            // Sealed return panes receive the same room/parallax and lighting
+            // data as the front apartments, anchored outside the solid wall.
+            let bayWidth = (depth-1.4)/Float(max(2,Int(depth/5)))
+            apartmentPane(center:[x+sign*(width/2+0.038),windowY,wz],outward:[sign,0,0],
+                          width:2.1,height:1.35,sill:1.175,bay:bayWidth,storey:storey,
+                          building:index+43,floor:floor,column:(sign<0 ? 100 : 200)+j,returnElevation:true)
+            residentialReturnBay(wallX: x+sign*width/2, centerY: windowY,
+                               centerZ: wz, sign: sign, building: index, floor: floor, bay: j)
+          } else {
+            box([x+sign*(width/2+0.012),windowY,wz],
+                [0.05,1.35,2.1], .window,[0.17,0.23,0.24])
+          }
         }
       }
     }

@@ -1,3 +1,4 @@
+import AegisCore
 import MonsoonWorld
 import simd
 
@@ -28,6 +29,56 @@ extension QuarterStreetscape {
         }
       }
     }
+  }
+
+  /// Low flexible verge growth. Sample from the engine's deterministic scatter
+  /// sequence, beyond the existing walking/vehicle shoulder. The test
+  /// renderer never needs extra collision objects for grass blades.
+  struct RoadVergeSample: Equatable {
+    let progress, offset, width, height, angle: Float
+    let tint: V3
+  }
+
+  static func roadVergeSamples(segment:Int,strip:Int) -> [RoadVergeSample] {
+    let seed=UInt64(truncatingIfNeeded:segment) &* 0x9e3779b9 ^ UInt64(truncatingIfNeeded:strip) &* 0x85ebca77
+    let scatter=ProgressiveScatter2D(seed:seed)
+    let sides: [Float] = [-1,1]
+    return sides.enumerated().flatMap { sideIndex,side in
+      (0..<2).map { clump in
+        let p=scatter.point(at:UInt32(sideIndex*8+clump*2))
+        let q=scatter.point(at:UInt32(sideIndex*8+clump*2+1))
+        return RoadVergeSample(progress:0.13+0.74*p.x,offset:side*(8.3+2.2*p.y),
+          width:0.30+0.36*q.x,height:0.20+0.32*q.y,angle:p.y*2*Float.pi,
+          tint:V3(0.055,0.107,0.032)+V3(0.055,0.055,0.008)*q.x)
+      }
+    }
+  }
+
+  mutating func roadVergeScrub(segment:Int,strip:Int,lo:Float,hi:Float,
+                              point:(Float,Float,Float)->V3) {
+    for sample in Self.roadVergeSamples(segment:segment,strip:strip) {
+      let world=point(lo+(hi-lo)*sample.progress,sample.offset,0)
+      let p=SIMD2<Float>(world.x,world.z)
+      guard !CityPlan.bounds.contains(p),RegionalAtlas.bounds.contains(p),
+            RegionalAtlas.carriageway(p).distance>7.7,RegionalAtlas.bank(p)>18,
+            !RegionalAtlas.sites.contains(where:{ $0.bounds.contains(p,margin:sample.width+0.25) }),
+            Self.clearOfRegionalFootways(p,radius:sample.width+0.95),
+            RegionalAtlas.passable(p,radius:sample.width*0.5) else { continue }
+      let patch=RegionalGroundCover.Scrub(center:p,width:sample.width,height:sample.height,
+                                         angle:sample.angle,tint:sample.tint)
+      patch.append(to:&batches[.districtLeaf,default:[]],distant:false)
+    }
+  }
+
+  private static func clearOfRegionalFootways(_ p:SIMD2<Float>,radius:Float) -> Bool {
+    for route in RegionalFootways.routes {
+      for (a,b) in zip(route.points,route.points.dropFirst()) {
+        let d=b-a,size=simd_length_squared(d)
+        let fraction=size>0.000001 ? min(1,max(0,simd_dot(p-a,d)/size)) : 0
+        if simd_distance_squared(p,a+d*fraction)<radius*radius { return false }
+      }
+    }
+    return true
   }
 
   /// Site-owned trim follows the existing station canopy and warehouse roofs.

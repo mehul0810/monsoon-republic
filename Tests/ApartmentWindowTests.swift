@@ -13,13 +13,15 @@ final class ApartmentWindowTests: XCTestCase {
     XCTAssertGreaterThan(vertices.count / 6, 100)
     XCTAssertEqual(vertices.count % 6, 0)
     var normals = Set<SIMD3<Float>>()
-    var balconyPanes = 0, groundPanes = 0, upperPanes = 0, galleryPanes = 0
+    var balconyPanes = 0, groundPanes = 0, upperPanes = 0, galleryPanes = 0, returnPanes = 0
     for start in stride(from: 0, to: vertices.count, by: 6) {
       let a = vertices[start], b = vertices[start+1], c = vertices[start+2]
       func xyz(_ v: V4) -> V3 { [v.x, v.y, v.z] }
       let n = xyz(a.n), right = simd_cross(V3(0, 1, 0), n)
       normals.insert(n)
+      let laneReturn = UInt32(a.tint.w.rounded()) & 0x10000 != 0
       if n.z == 1 {
+        XCTAssertFalse(laneReturn)
         // Accessible ground floors have a collision-aligned front wall, so
         // their sealed pane sits just outside it; upper floors retain the
         // original recessed facade. Validate both rather than dropping either.
@@ -32,16 +34,31 @@ final class ApartmentWindowTests: XCTestCase {
         if abs((lot.bounds.upper.y + 0.058) - a.p.z) < 0.001 { groundPanes += 1 }
         else { upperPanes += 1 }
         balconyPanes += 1
-      } else if n.x == 1 {
-        // Original west galleries use X-facing upper-storey panes.
-        let gallery = try XCTUnwrap([0, 25].first { index in
-          let bounds = layout.buildings[index]
-          return abs((bounds.upper.x - 0.2925) - a.p.x) < 0.001 &&
-            (bounds.lower.y...bounds.upper.y).contains(a.p.z)
-        })
-        XCTAssertTrue([0, 25].contains(gallery))
-        XCTAssertGreaterThanOrEqual(a.p.y, 3.86)
-        galleryPanes += 1
+      } else if abs(n.x) == 1 {
+        // Return panes face either lane. Each one remains above the ground
+        // level and sits just outside its existing collision-aligned wall.
+        if let lot = CityPlan.lots.first(where: { lot in
+          let face = n.x < 0 ? lot.bounds.lower.x : lot.bounds.upper.x
+          return lot.use == .flats && abs(face+n.x*0.038-a.p.x)<0.001 &&
+            (lot.bounds.lower.y...lot.bounds.upper.y).contains(a.p.z)
+        }) {
+          XCTAssertEqual(lot.use,.flats)
+          XCTAssertTrue(laneReturn)
+          XCTAssertGreaterThanOrEqual(a.p.y,4.35)
+          returnPanes += 1
+        } else {
+          // Original west galleries keep their exact established positions.
+          XCTAssertEqual(n.x,1)
+          XCTAssertFalse(laneReturn)
+          let gallery = try XCTUnwrap([0, 25].first { index in
+            let bounds = layout.buildings[index]
+            return abs((bounds.upper.x - 0.2925) - a.p.x) < 0.001 &&
+              (bounds.lower.y...bounds.upper.y).contains(a.p.z)
+          })
+          XCTAssertTrue([0, 25].contains(gallery))
+          XCTAssertGreaterThanOrEqual(a.p.y, 3.86)
+          galleryPanes += 1
+        }
       }
       XCTAssertGreaterThan(simd_dot(simd_cross(xyz(b.p-a.p), xyz(c.p-a.p)), n), 0)
       XCTAssertEqual(simd_dot(xyz(b.p-a.p), right), b.uv.x-a.uv.x, accuracy: 0.0001)
@@ -55,10 +72,11 @@ final class ApartmentWindowTests: XCTestCase {
     }
     // The two original gallery buildings face east. Outer residential lots
     // put their balconies on the south elevation.
-    XCTAssertEqual(normals, Set([V3(1,0,0), V3(0,0,1)]))
+    XCTAssertEqual(normals, Set([V3(-1,0,0), V3(1,0,0), V3(0,0,1)]))
     XCTAssertGreaterThan(groundPanes, 0)
     XCTAssertGreaterThan(upperPanes, 0)
     XCTAssertGreaterThan(galleryPanes, 0)
+    XCTAssertGreaterThan(returnPanes,0)
     print("Apartment panes: \(vertices.count / 6) total, \(balconyPanes) outer residential bays")
   }
 

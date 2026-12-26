@@ -3,6 +3,7 @@
 Blender --background --factory-startup --disable-autoexec SOURCE.blend --python
 Scripts/export-regional-skinned-cast.py -- OUTPUT_DIRECTORY [actor ...]
 Source must match the verified owner-supplied digest; never copy source/sidecars.
+For the isolated hero experiment, supply kavya --hero-fine-detail --anatomy-base /path/to/verified/CC0.blend.
 """
 import base64
 import hashlib
@@ -107,12 +108,26 @@ def material_row(i,values):
     return {'id':i,'linearColor':[number(v) for v in color],
             'metallicRoughness':{'metallic':0,'roughness':number(roughness)}}
 
-def write_actor(actor, source, out, wardrobe):
+def admissible_triangle(points, fine_detail=False):
+    a,b,c=points
+    u=b-a;v=c-a;w=c-b
+    if not fine_detail:
+        return u.cross(v).length>.0000101
+    edge2=max(u.length_squared,v.length_squared,w.length_squared)
+    area2=u.cross(v).length_squared
+    return edge2>=1e-10 and area2>edge2*edge2*1e-12
+
+
+def write_actor(actor, source, out, wardrobe, fine_detail=False, anatomy_base=None):
     scene = bpy.data.scenes['00 | Original Kavya and Idris'] if source in ('Kavya','Idris') else next(
         s for s in bpy.data.scenes if s.name.endswith(' | '+source))
     bpy.context.window.scene = scene
     rig = scene.objects[source+' | fitted study skeleton']
     body = scene.objects[source+' | continuous body surface']
+    if fine_detail and actor=='kavya':
+        spec=importlib.util.spec_from_file_location('hero_base_fit',Path(__file__).with_name('kavya-neutral-anatomy.py'))
+        hero_base_fit=importlib.util.module_from_spec(spec);spec.loader.exec_module(hero_base_fit)
+        hero_base_fit.fit_kavya(body,scene,anatomy_base)
     scene.frame_set(1)
     rig.data.pose_position = 'REST'
     for m in body.modifiers:
@@ -177,7 +192,7 @@ def write_actor(actor, source, out, wardrobe):
         if node:
             materials[mid]=(tuple(node.inputs['Base Color'].default_value[:3]),node.inputs['Roughness'].default_value)
 
-    def collect(obj,mesh,mode,weight_obj=None):
+    def collect(obj,mesh,mode,weight_obj=None,iris_projection=None):
         mesh.calc_loop_triangles()
         normal_matrix=obj.matrix_world.to_3x3().inverted().transposed()
         for tri in mesh.loop_triangles:
@@ -190,12 +205,17 @@ def write_actor(actor, source, out, wardrobe):
                 if uv_layer is None: raise ValueError('Missing authored skin UV')
             else:
                 mid=MODES[mode]; uv_layer=mesh.uv_layers.active
-            if (points[1]-points[0]).cross(points[2]-points[0]).length <= .0000101: continue
+            if not admissible_triangle(points,fine_detail): continue
             rows=[]
             for p,vi,li in zip(points,tri.vertices,tri.loops):
                 v=mesh.vertices[vi]
                 n=(CONVERT.to_3x3() @ (normal_matrix @ mesh.corner_normals[li].vector)).normalized()
-                if uv_layer:
+                if iris_projection is not None:
+                    centre,right,up,radius=iris_projection
+                    delta=p-centre
+                    uv=(min(1,max(0,.5+delta.dot(right)/(2*radius))),
+                        min(1,max(0,.5+delta.dot(up)/(2*radius))))
+                elif uv_layer:
                     uv=uv_layer.data[li].uv
                     uv=(min(1,max(0,uv.x)),min(1,max(0,uv.y)))
                 else: uv=(0,0)
@@ -237,7 +257,9 @@ def write_actor(actor, source, out, wardrobe):
     scene.collection.objects.link(skin_obj)
     skin_obj.matrix_world=body.matrix_world.copy()
     dec=skin_obj.modifiers.new('reduce exposed skin','DECIMATE')
-    dec.ratio=.78
+    # Hero-only prototype preserves the authored skin topology, including
+    # all eye/lip creases and small eyelid faces.
+    dec.ratio=1.0 if fine_detail else .78
     # Preserve the skin edge and its one-ring so the garment return shares
     # the same positions and deformation weights after reduction.
     interior=skin_obj.vertex_groups.new(name='exposed interior')
@@ -247,7 +269,7 @@ def write_actor(actor, source, out, wardrobe):
     dec.vertex_group_factor=1000
     bpy.context.view_layer.update()
     skin_eval,skin_reduced=evaluated_mesh(skin_obj)
-    merge_tiny_skin_faces(skin_reduced)
+    if not fine_detail: merge_tiny_skin_faces(skin_reduced)
     collect(skin_obj,skin_reduced,'exposed')
     skin_eval.to_mesh_clear()
     bpy.data.objects.remove(skin_obj,do_unlink=True)
@@ -259,9 +281,9 @@ def write_actor(actor, source, out, wardrobe):
         ev,mesh=evaluated_mesh(obj)
         collect(obj,mesh,mode)
         ev.to_mesh_clear()
-    attachments=[(scene.objects[source+' | fitted scalp density'],'hair',900)]
+    attachments=[(scene.objects[source+' | fitted scalp density'],'hair',100_000 if fine_detail else 900)]
     for side in ('L','R'):
-        attachments.append((scene.objects[source+' | '+side+' sclera'],'sclera',80))
+        attachments.append((scene.objects[source+' | '+side+' sclera'],'sclera',100_000 if fine_detail else 80))
     # Use the actual fitted eyeball positions but a bounded iris disk with
     # a continuous radial pupil/iris texture. The previous tiny independent
     # pupil triangles were rejected by the engine's minimum-area contract,
@@ -280,6 +302,14 @@ def write_actor(actor, source, out, wardrobe):
         if right.length<.5 or up.length<.5:raise ValueError('Invalid eye orientation')
         delta=[p-centre for p in iris]
         radius=max(.0048,min(.0072,max((d-axis*d.dot(axis)).length for d in delta)))
+        if fine_detail:
+            # Retain the full fitted curved iris source with radial pupil/iris UV.
+            # The original pupil feature is represented by the existing texture.
+            obj=scene.objects[source+' | '+label+' iris']
+            ev,mesh=evaluated_mesh(obj)
+            collect(obj,mesh,'iris',iris_projection=(centre,right,up,radius))
+            ev.to_mesh_clear()
+            continue
         centre+=axis*(max(d.dot(axis) for d in delta)+.00015)
         weights=normalized([(IDS['head'],1)])
         def point(angle):
@@ -293,7 +323,7 @@ def write_actor(actor, source, out, wardrobe):
     materials[7]=((1,1,1),.28)
     for obj,mode,target in attachments:
         temp,ev,mesh=reduced_mesh(scene,obj,target)
-        if mode=='hair': merge_tiny_skin_faces(mesh)
+        if mode=='hair' and not fine_detail: merge_tiny_skin_faces(mesh)
         collect(temp,mesh,mode)
         ev.to_mesh_clear()
         copy=temp.data
@@ -302,13 +332,14 @@ def write_actor(actor, source, out, wardrobe):
     # Use the authored groom rather than inventing a generic hair cap. Bounded
     # opaque strips retain strand direction without evaluating thousands of curves.
     head=positions['head']
-    labels=[('side-parted swept hair' if source in FEMALE else 'short wavy hair',200,.0021)]
+    labels=[('side-parted swept hair' if source in FEMALE else 'short wavy hair',
+             1100 if fine_detail else 200,.00042 if fine_detail else .0021)]
     if source in FEMALE:
-        labels.extend([('over-shoulder braid detail',32,.0035)])
+        labels.extend([('over-shoulder braid detail',160 if fine_detail else 32,.00065 if fine_detail else .0035)])
         braid=scene.objects.get(source+' | braid interwoven core')
         if braid:
-            temp,ev,mesh=reduced_mesh(scene,braid,240)
-            merge_tiny_skin_faces(mesh)
+            temp,ev,mesh=reduced_mesh(scene,braid,1600 if fine_detail else 240)
+            if not fine_detail: merge_tiny_skin_faces(mesh)
             collect(temp,mesh,'hair')
             ev.to_mesh_clear(); copy=temp.data
             bpy.data.objects.remove(temp,do_unlink=True); bpy.data.meshes.remove(copy)
@@ -340,7 +371,7 @@ def write_actor(actor, source, out, wardrobe):
                 else: faces=((0,2,1),(0,3,2))
                 for f in faces:
                     p,q,r=(points[j] for j in f)
-                    if (q-p).cross(r-p).length<=.0000101: continue
+                    if not admissible_triangle((p,q,r),fine_detail): continue
                     triangles.append((2,[([number(x) for x in (*points[j],*n,float(j in (1,2)),min(.18,.18*(segment+float(j>=2))/max(1,len(pts)-1)))],
                                           hair_weights) for j in f]))
     # The supplied brow groom contains hundreds of proper fine fibres, but
@@ -349,7 +380,63 @@ def write_actor(actor, source, out, wardrobe):
     # the authored groom's x/y span. This retains readable natural brow shapes
     # and material flow instead of discarding them at import.
     brow=scene.objects.get(source+' | Reference eyebrow groom')
-    if brow and brow.type=='CURVE':
+    if fine_detail and brow and brow.type=='CURVE':
+        surface=BVHTree.FromPolygons(hand_points,[tuple(poly.vertices) for poly in body_mesh.polygons])
+        materials[8]=((.012,.006,.0035),.74)
+        def ribbon(points,width,material=8):
+            # Thin tapered strands following the real surface, rather than a flat brow slab.
+            for k,(a,b) in enumerate(zip(points,points[1:])):
+                d=b-a
+                if d.length<.00003:continue
+                tangent=d.normalized()
+                cross=tangent.cross(Vector((0,0,1)))
+                if cross.length<.01:continue
+                cross.normalize()
+                w=width*(1.-.70*k/max(1,len(points)-2))
+                corners=(a-cross*w,a+cross*w,b+cross*w*.70,b-cross*w*.70)
+                normal=Vector((0,0,1))
+                for ids in ((0,2,1),(0,3,2)):
+                    tri=[corners[i] for i in ids]
+                    if not admissible_triangle(tri,True):continue
+                    triangles.append((material,[([number(t) for t in (*q,*normal,float(i in (1,2)),float(i>=2))],hair_weights) for i,q in enumerate(tri)]))
+        fibres=0
+        for side in (-1,1):
+            guides=[sp for sp in brow.data.splines if side*skin_point(brow.matrix_world@sp.points[0].co.xyz,origin).x>0]
+            for sp in guides[::max(1,len(guides)//200)]:
+                points=[]
+                for k,p in enumerate(sp.points):
+                    q=skin_point(brow.matrix_world@p.co.xyz,origin)
+                    hit,normal,_,_=surface.ray_cast(Vector((q.x,q.y,.25)),Vector((0,0,-1)),.20)
+                    if hit is None or normal.z<.12:break
+                    points.append(hit+normal*(.00024+.00032*k/max(1,len(sp.points)-1)))
+                if len(points)==len(sp.points):
+                    ribbon(points,.00013);fibres+=1
+        # Place lashes at the first actual lid surface in front of the fitted
+        # eyeball. Sample each side independently; invalid rays simply skip.
+        lashes=0
+        for label in ('L','R'):
+            eyeball=scene.objects[source+' | '+label+' sclera']
+            center=skin_point(eyeball.matrix_world.translation,origin)
+            radius=.0114
+            for side in (-1,1):
+                for j in range(21):
+                    dx=-.009+.018*j/20
+                    edge=None
+                    for k in range(1,24):
+                        dy=side*k*.00045
+                        if dx*dx+dy*dy>=radius*radius:break
+                        front=center.z+math.sqrt(radius*radius-dx*dx-dy*dy)
+                        hit,normal,_,_=surface.ray_cast(Vector((center.x+dx,center.y+dy,.25)),Vector((0,0,-1)),.20)
+                        if hit is not None and normal.z>.12 and hit.z>=front-.0004:
+                            edge=hit+normal*.00022;break
+                    if edge is None:continue
+                    length=(.0034 if side==1 else .0019)*(0.55+.45*math.sin(math.pi*j/20))
+                    direction=Vector((dx*.13,side*length*.54,length*.65))
+                    ribbon([edge,edge+direction*.52,edge+direction+Vector((0,side*length*.22,0))],.00010)
+                    lashes+=1
+        if fibres<100 or lashes<20:raise ValueError(f'Incomplete hero brow/lash fit: {fibres}/{lashes}')
+        print('HERO_GROOM',fibres,lashes,flush=True)
+    elif brow and brow.type=='CURVE':
         surface=BVHTree.FromPolygons(hand_points,[tuple(poly.vertices) for poly in body_mesh.polygons])
         all_brow=[skin_point(brow.matrix_world @ point.co.xyz,origin)
                   for spline in brow.data.splines for point in spline.points]
@@ -462,13 +549,13 @@ def write_actor(actor, source, out, wardrobe):
             face.append(keys[key])
         if len(set(face))==3:
             a,b,c=(Vector(vertices[i][:3]) for i in face)
-            if (b-a).cross(c-a).length>.0000101:
+            if admissible_triangle((a,b,c),fine_detail):
                 indices.setdefault(mid,[]).extend(face); tri_count+=1
     flush()
     print('ACTOR',actor,source,len(parts),'triangles',len(triangles),'floor',floor,flush=True)
     return {'parts':parts,'skin':'kavya-photo' if source in FEMALE else 'idris-photo'}
 
-def verify_actor(out, actor, entry):
+def verify_actor(out, actor, entry, fine_detail=False):
     # Validate the actual serialized bytes, including chunk boundaries, rather
     # than only the exporter’s in-memory working state.
     used=set(); vertex_count=tri_count=0; minimum_y=math.inf
@@ -499,7 +586,7 @@ def verify_actor(out, actor, entry):
             minimum_y=min(minimum_y,v[1])
         for i in range(0,len(idx),3):
             a,b,c=(Vector(rows[j][:3]) for j in idx[i:i+3])
-            assert (b-a).cross(c-a).length>.00001
+            assert (admissible_triangle((a,b,c),True) if fine_detail else (b-a).cross(c-a).length>.00001)
         offset=0
         for sub in mesh['submeshes']:
             assert sub['indexStart']==offset and sub['indexCount']%3==0
@@ -545,7 +632,19 @@ def main():
     args=sys.argv[sys.argv.index('--')+1:]
     out=Path(args[0]).resolve()
     out.mkdir(parents=True,exist_ok=True)
-    actors=args[1:] or list(ACTORS)
+    options=list(args[1:])
+    fine_detail='--hero-fine-detail' in options
+    anatomy_base=None
+    if '--anatomy-base' in options:
+        flag=options.index('--anatomy-base')
+        if flag+1==len(options):raise ValueError('Missing CC0 anatomy base path')
+        anatomy_base=Path(options[flag+1]).resolve()
+        del options[flag:flag+2]
+    actors=[a for a in options if a!='--hero-fine-detail'] or list(ACTORS)
+    if fine_detail and (actors!=['kavya'] or (out/'manifest.json').exists() or anatomy_base is None):
+        raise ValueError('Hero experimental export requires a fresh isolated output, only Kavya and verified anatomy base')
+    if not fine_detail and anatomy_base is not None:
+        raise ValueError('Anatomy base is only used by the hero experiment')
     with Path(bpy.data.filepath).open('rb') as f:
         if hashlib.file_digest(f,'sha256').hexdigest()!=SOURCE_HASH: raise ValueError('Unapproved source')
     spec=importlib.util.spec_from_file_location('regional_wardrobe',Path(__file__).with_name('regional-wardrobe.py'))
@@ -554,8 +653,8 @@ def main():
     manifest_path=out/'manifest.json'
     manifest=json.loads(manifest_path.read_bytes()) if manifest_path.exists() else {'version':1,'actors':{}}
     for actor in actors:
-        entry=write_actor(actor,ACTORS[actor],out,wardrobe)
-        verify_actor(out,actor,entry)
+        entry=write_actor(actor,ACTORS[actor],out,wardrobe,fine_detail=fine_detail,anatomy_base=anatomy_base)
+        verify_actor(out,actor,entry,fine_detail=fine_detail)
         manifest['actors'][actor]=entry
         manifest_path.write_bytes(compact(manifest)+b'\n')
     if hasattr(wardrobe,'write_fabric_maps'): wardrobe.write_fabric_maps(out.parent)

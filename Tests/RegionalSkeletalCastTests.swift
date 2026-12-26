@@ -8,6 +8,49 @@ import simd
 @testable import MonsoonApplication
 
 final class RegionalSkeletalCastTests: XCTestCase {
+  func testIsolatedHighFidelityHeroPreservesStandardCastAndHeadDetails() throws {
+    let directory = try XCTUnwrap(DistrictDecoration.regionalCastDirectory)
+    let motionURL = try DistrictDecoration.quarterResource("RegionalMotion", extension: "json")
+    let standard = try RegionalSkinnedCast(directory:directory,motionURL:motionURL)
+    let upgraded = try RegionalSkinnedCast(directory:directory,motionURL:motionURL,useHighFidelityHero:true)
+    XCTAssertEqual(Set(upgraded.actors.keys),RegionalSkinnedCast.identities)
+    for name in RegionalSkinnedCast.identities where name != "kavya" {
+      let a = try XCTUnwrap(standard.actors[name]), b = try XCTUnwrap(upgraded.actors[name])
+      XCTAssertEqual(a.parts.count,b.parts.count,name)
+      for (old,new) in zip(a.parts,b.parts) {
+        XCTAssertEqual(old.binding.mesh,new.binding.mesh,name)
+        XCTAssertEqual(old.binding.skeleton.joints,new.binding.skeleton.joints,name)
+        XCTAssertEqual(old.binding.influences,new.binding.influences,name)
+      }
+    }
+    let before = try XCTUnwrap(standard.actors["kavya"])
+    let hero = try XCTUnwrap(upgraded.actors["kavya"])
+    let rig = try XCTUnwrap(hero.parts.first?.binding.skeleton)
+    XCTAssertEqual(rig.joints.count,52)
+    func triangles(_ actor: RegionalSkinnedCast.Actor,_ material: UInt16) -> Int {
+      actor.parts.reduce(0) { total, part in
+        total + part.binding.mesh.submeshes.filter { $0.material.rawValue == material }.reduce(0) { $0 + $1.indexRange.count/3 }
+      }
+    }
+    XCTAssertGreaterThan(triangles(hero,1),triangles(before,1))
+    XCTAssertEqual(triangles(hero,1),7408)
+    XCTAssertEqual(triangles(hero,6),1056)
+    XCTAssertEqual(triangles(hero,7),1056)
+    XCTAssertGreaterThan(triangles(hero,8),triangles(before,8))
+    for part in hero.parts {
+      let mesh = part.binding.mesh
+      for sub in mesh.submeshes where [UInt16(6),7].contains(sub.material.rawValue) {
+        for index in Set(mesh.indices[sub.indexRange]) {
+          let p = mesh.vertices[Int(index)].position
+          XCTAssertTrue((1.49...1.60).contains(p.y),"Optical geometry outside anatomical eye region")
+          XCTAssertTrue((0.01...0.065).contains(abs(p.x)),"Optical geometry outside eye sockets")
+        }
+      }
+    }
+    let source = try XCTUnwrap(MipmappedRGBA8Source(edge:2048,maximumMipBytes:24*1024*1024))
+    let data = try source.readBase(from:DistrictDecoration.quarterResource("regional-kavya-hero-head-base",extension:"rgba"))
+    XCTAssertEqual(data.count,2048*2048*4)
+  }
   func testAllTwelveRigsAndCapturedLocomotionAreAdmitted() throws {
     guard RegionalSkinnedCast.enabled else { throw XCTSkip("Legacy comparison selected") }
     guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("Optional fitted character packs not installed") }

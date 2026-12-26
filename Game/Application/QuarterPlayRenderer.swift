@@ -1093,7 +1093,18 @@ final class QuarterPlayRenderer {
         if skins[actor.skin] == nil {
           skins[actor.skin] = try [0: improvedMaps(actor.skin,region:"body"), 1: improvedMaps(actor.skin,region:"head")]
         }
-        guard let skinMaps = skins[actor.skin] else { throw QuarterDrawError.resource }
+        guard var skinMaps = skins[actor.skin] else { throw QuarterDrawError.resource }
+        if name == "kavya", RegionalSkinnedCast.highFidelityHero {
+          // A separate bounded hero head texture preserves the shared donor
+          // maps and protects the other eleven characters from this experiment.
+          guard let head = skinMaps[1], let source = MipmappedRGBA8Source(
+            edge: 2048, maximumMipBytes: 24 * 1024 * 1024) else { throw QuarterDrawError.resource }
+          let bytes = try source.readBase(from: DistrictDecoration.quarterResource(
+            "regional-kavya-hero-head-base", extension: "rgba"))
+          let base = try quarterTexture(source.edge, source.edge, bytes, true,
+            device: dev, queue: queue, external: source)
+          skinMaps[1] = (base,head.1,head.2)
+        }
         let parts = try actor.parts.map { part -> RegionalRigPart in
           let binding = part.binding, mesh = binding.mesh
           guard binding.skeleton.joints.count == joints, binding.influences.count == mesh.vertices.count
