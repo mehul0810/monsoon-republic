@@ -51,6 +51,47 @@ final class RegionalSkeletalCastTests: XCTestCase {
     let data = try source.readBase(from:DistrictDecoration.quarterResource("regional-kavya-hero-head-base",extension:"rgba"))
     XCTAssertEqual(data.count,2048*2048*4)
   }
+  @MainActor func testDigitalHumanEyeFitPreservesPigmentAndFiniteNormals() throws {
+    let directory = try XCTUnwrap(DistrictDecoration.regionalCastDirectory)
+    let motion = try DistrictDecoration.quarterResource("RegionalMotion",extension:"json")
+    let cast = try RegionalSkinnedCast(directory:directory,motionURL:motion)
+    let hero = try RegionalSkinnedCast(directory:directory,motionURL:motion,useHighFidelityHero:true)
+    var actors = cast.actors
+    actors["hero"] = try XCTUnwrap(hero.actors["kavya"])
+    for (name,actor) in actors {
+      let eyes = QuarterPlayRenderer.fittedEyes(actor)
+      let fit = try XCTUnwrap(QuarterPlayRenderer.PortraitFit(eyes:eyes,skin:actor.skin,
+        hero:name == "hero"),name)
+      for side: Float in [-1,1] {
+        let center = fit.anatomy.eye(for:side)
+        let point = SceneMesh.Vertex(position:center + SIMD3(0,0,0.0115) - fit.shift,normal:[0,0,1])
+        let iris = try XCTUnwrap(fit.vertex(point,iris:true))
+        let globe = try XCTUnwrap(fit.vertex(point,iris:false))
+        for yaw: Float in [-0.16,0,0.16] {
+          let turn = simd_quatf(angle:yaw,axis:[0,1,0])
+          let depth = simd_length(turn.act(iris.position-center)) - simd_length(turn.act(globe.position-center))
+          XCTAssertEqual(depth,0.00012,accuracy:0.000001)
+        }
+      }
+      var surfaces = Set<UInt16>()
+      for part in actor.parts {
+        let mesh = part.binding.mesh
+        for sub in mesh.submeshes where [6,7].contains(sub.material.rawValue) {
+          surfaces.insert(sub.material.rawValue)
+          for index in Set(mesh.indices[sub.indexRange]) {
+            let source = mesh.vertices[Int(index)]
+            let result = try XCTUnwrap(fit.vertex(source,iris:sub.material.rawValue == 7))
+            XCTAssertEqual(result.uv,source.uv)
+            XCTAssertEqual(simd_length(result.normal),1,accuracy:0.0001)
+            let radius = simd_distance(result.position,fit.anatomy.eye(for:result.position.x))
+            XCTAssertTrue((0.011...0.013).contains(radius),name)
+          }
+        }
+      }
+      XCTAssertEqual(surfaces,[6,7],name)
+    }
+  }
+
   func testAllTwelveRigsAndCapturedLocomotionAreAdmitted() throws {
     guard RegionalSkinnedCast.enabled else { throw XCTSkip("Legacy comparison selected") }
     guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("Optional fitted character packs not installed") }

@@ -405,6 +405,54 @@ final class QuarterPlayRenderer {
     return eyes
   }
 
+  /// Apply the engine's concentric cornea and pigment fit once, before
+  /// uploading the rig. Offsets are calibrated to the three packaged head
+  /// meshes. Preserve original UVs, skin weights and all garment geometry.
+  struct PortraitFit {
+    let anatomy: PortraitAnatomy
+    let shift: V3
+    let compact: Bool
+
+    init?(eyes: [FittedEye], skin: String, hero: Bool) {
+      guard eyes.count == 2 else { return nil }
+      compact = skin == "kavya-photo" && !hero
+      if hero { shift = .zero }
+      else if compact { shift = [0,-0.0008,0.005] }
+      else { shift = [0,0.0045,-0.004] }
+      let left = eyes[0].pivot + shift, right = eyes[1].pivot + shift
+      // The regional packs expose no mouth joint. Use a neutral lower-face
+      // landmark for the anatomy descriptor only, never a speech target.
+      guard let fit = PortraitAnatomy(negativeEye:left,positiveEye:right,
+        globeRadius:hero ? 0.0118 : 0.0115,irisRadius:hero ? 0.0058 : 0.0052,
+        lidHalfWidth:0.012,upperOpening:0.004,lowerOpening:0.0035,
+        mouth:(left + right)*0.5 + V3(0,-0.067,0.014),mouthHalfWidth:0.024) else { return nil }
+      anatomy = fit
+    }
+
+    // The compact face lost most of its eyelid loops during reduction.
+    // Open the surviving rims toward AEGIS neutral margins, tapering to
+    // zero at the corners and outside the socket. Keep the fine lids intact.
+    func lid(_ source: SceneMesh.Vertex) -> SceneMesh.Vertex {
+      guard compact else { return source }
+      let p = source.position
+      let eye = anatomy.eye(for:p.x)
+      let delta = p - eye
+      let across = delta.x / anatomy.lidHalfWidth * (p.x < 0 ? -1 : 1)
+      guard delta.z > 0, abs(delta.y) < 0.014,
+            let margins = anatomy.lidMargins(positive:p.x > 0,across:across,pose:.neutral)
+      else { return source }
+      let margin = delta.y >= 0 ? margins.x : margins.y
+      let falloff = max(0,1 - abs(delta.y)/0.014) * max(0,1 - across*across)
+      let offset = V3(0,margin*falloff,-min(0.004,max(0,delta.z-0.012))*falloff)
+      return .init(position:p+offset,normal:source.normal,uv:source.uv)
+    }
+
+    func vertex(_ source: SceneMesh.Vertex, iris: Bool) -> SceneMesh.Vertex? {
+      let moved = SceneMesh.Vertex(position:source.position + shift,normal:source.normal,uv:source.uv)
+      return anatomy.fitEye(moved,iris:iris)
+    }
+  }
+
   private struct RegionalRigActor {
     let eyes: [FittedEye]
     let parts: [RegionalRigPart]
@@ -1126,7 +1174,9 @@ final class QuarterPlayRenderer {
           throw QuarterDrawError.invalidPose
         }
         let joints = first.binding.skeleton.joints.count
-        let eyes = joints == 52 && irisMap != nil ? Self.fittedEyes(actor) : []
+        let sourceEyes = joints == 52 && irisMap != nil ? Self.fittedEyes(actor) : []
+        let fit = PortraitFit(eyes:sourceEyes,skin:actor.skin,hero:name == "kavya" && RegionalSkinnedCast.highFidelityHero)
+        let eyes = sourceEyes.map { FittedEye(pivot:$0.pivot + (fit?.shift ?? .zero), axis:$0.axis) }
         // 54 * 64 = 3,456 bytes stays within Metal's 4 KiB inline
         // vertex data limit. Accept the prior body-only cast as a fallback.
         guard RegionalSkinnedCast.supportedJointCount(joints),
@@ -1138,7 +1188,7 @@ final class QuarterPlayRenderer {
         guard var skinMaps = skins[actor.skin] else { throw QuarterDrawError.resource }
         if name == "kavya", RegionalSkinnedCast.highFidelityHero {
           // A separate bounded hero head texture preserves the shared donor
-          // maps and protects the other eleven characters from this experiment.
+          // maps and leaves the other eleven characters unchanged.
           guard let head = skinMaps[1], let source = MipmappedRGBA8Source(
             edge: 2048, maximumMipBytes: 24 * 1024 * 1024) else { throw QuarterDrawError.resource }
           let bytes = try source.readBase(from: DistrictDecoration.quarterResource(
@@ -1154,10 +1204,26 @@ final class QuarterPlayRenderer {
           var influences = binding.influences.map {
             KavyaSkeletalPlayer.Influence(joints: $0.jointIndices, weights: $0.weights)
           }
+          var fitted = mesh.vertices
           if !eyes.isEmpty {
-            for sub in mesh.submeshes where sub.material.rawValue == 7 {
+            if let fit, fit.compact {
+              for sub in mesh.submeshes where sub.material.rawValue == 1 {
+                for index in mesh.indices[sub.indexRange] {
+                  fitted[Int(index)] = fit.lid(mesh.vertices[Int(index)])
+                }
+              }
+            }
+            for sub in mesh.submeshes where [6,7].contains(sub.material.rawValue) {
               for index in mesh.indices[sub.indexRange] {
                 let i = Int(index)
+                let iris = sub.material.rawValue == 7
+                if let fit {
+                  guard let vertex = fit.vertex(mesh.vertices[i],iris:iris) else { throw QuarterDrawError.invalidPose }
+                  fitted[i] = vertex
+                }
+                // AEGIS raises the cornea above the globe. Rotate it with
+                // the pigment so it cannot occlude an inward glance.
+                guard iris || fit != nil else { continue }
                 let joint = joints + (mesh.vertices[i].position.x < 0 ? 0 : 1)
                 influences[i] = .init(joints: [UInt16(joint),0,0,0], weights: [1,0,0,0])
               }
@@ -1168,7 +1234,7 @@ final class QuarterPlayRenderer {
                 let indexBuffer = dev.makeBuffer(bytes: mesh.indices,
                   length: mesh.indices.count * MemoryLayout<UInt16>.stride)
           else { throw QuarterDrawError.allocation }
-          let vertices = try vertexBuffer(mesh.vertices)
+          let vertices = try vertexBuffer(fitted)
           let materials = Dictionary(uniqueKeysWithValues: mesh.materials.map { ($0.handle,$0) })
           rigVertexCount += mesh.vertices.count
           let surfaces = try mesh.submeshes.map { sub -> PlayDraw in

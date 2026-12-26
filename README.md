@@ -156,6 +156,10 @@ aims at a shared fixation point, with a 65 cm minimum focus distance
 to limit convergence at close range. Turning or walking interrupts
 the exchange and the eyes settle back to neutral. This needs the 52-joint
 cast with separate iris and sclera surfaces. Older rigs retain head motion.
+At load time, AEGIS PortraitAnatomy fits the regional eye surfaces and
+adjusts the compact face’s eyelid margins. The globe and pigment share
+a rotation around each fitted pivot. The higher-detail Kavya model
+remains a [separate experiment](Documentation/kavya-hero-experiment.md).
 Regional garments use AEGIS WovenFabric parameters in the game’s Metal pass.
 Fine normal detail fades with distance while retained moisture darkens the
 dye and reduces sheen. Shoes keep their separate leather finish.
