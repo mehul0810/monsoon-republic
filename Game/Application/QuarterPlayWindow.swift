@@ -203,6 +203,9 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     )
     objective = StreetRouteObjective(room: room, marker: layout.goal)
     recordURL = output
+    if view.session.regionalMovement, replay == nil, output == nil, !TeaStudy.capture, !idrisStart {
+      PedestrianSound.prepare()
+    }
     super.init()
   }
   func applicationDidFinishLaunching(_ note: Notification) {

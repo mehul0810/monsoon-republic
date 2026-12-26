@@ -4,7 +4,7 @@ import simd
 /// Consumer-side motion controller for the regional cast. World position remains
 /// authoritative; animation is advanced only by accepted travel and body turns.
 /// AEGIS supplies the critically damped response and velocity/IK kernels.
-/// The shipped regional assets are vertex clips, not interchangeable joint rigs.
+/// This clock is shared by the fitted skeletal cast and the vertex-clip fallback.
 struct RegionalLocomotion {
   static let walkSpeed: Float = 1.25
   static let runSpeed: Float = 2.75
@@ -16,6 +16,17 @@ struct RegionalLocomotion {
   private var response = DampedResponse3()
   private var previous: Pose?
   private var phase: Float = 0
+  private(set) var stepped = false
+  private var shoe: SurfaceStep?
+
+  mutating func contact(id: UInt64, at point: SIMD2<Float>, wetness: Float, seed: UInt32) -> SurfaceStep.Cue? {
+    guard stepped else { return nil }
+    stepped = false
+    if shoe == nil { shoe = SurfaceStep(seed:seed) }
+    return shoe?.contact(id:id, grounded:true, at:point, heading:sample.heading,
+                         material:.stone, wetness:wetness, force:0.42*sample.weight,
+                         footwear:.hard, action:.walk, optionalVoice:false)
+  }
   private var idle: Float = 0
   private(set) var sample = Sample(cycle: 0, weight: 0, turn: 0, idlePhase: 0, heading: 0)
 
@@ -37,6 +48,7 @@ struct RegionalLocomotion {
   /// sharing a mesh. Seed after a teleport/stream-in rather than animating a jump.
   mutating func advance(root: Pose, seconds: Float, cycleDistance: Float,
                         seedCycle: Float, idleOffset: Float, expectedWeight: Float) -> Sample {
+    stepped = false
     guard seconds > 0, seconds <= 0.1, seconds.isFinite,
           cycleDistance > 0, cycleDistance.isFinite, root.heading.isFinite,
           seedCycle.isFinite, idleOffset.isFinite, expectedWeight.isFinite,
@@ -45,6 +57,7 @@ struct RegionalLocomotion {
     previous = root
     let distance = old.map { simd_distance($0.position, root.position) } ?? 0
     if old == nil || distance > seconds * 6 + 0.02 {
+      shoe = nil
       phase = seedCycle - floor(seedCycle)
       idle = idleOffset
       response = DampedResponse3()
@@ -65,9 +78,14 @@ struct RegionalLocomotion {
     let target = max(weight * 0.88, min(1, expectedWeight) * weight)
     response.advance(toward: [target, turnTarget, 0], angularFrequency: 21, seconds: seconds)
     let blend = min(1, max(0, response.value.x))
+    shoe?.advance(seconds:seconds)
+    let priorPhase = phase
     phase = (phase + Self.phaseAdvance(distance: distance, turnRadians: turnRadians,
       cycleDistance: cycleDistance, weight: blend, seconds: seconds))
       .truncatingRemainder(dividingBy: 1)
+    // Half-cycle crossings on accepted travel. A turn alone can also
+    // advance the animation, but cannot sound a walking contact.
+    stepped = speed > 0.2 && blend > 0.35 && (phase < priorPhase || (priorPhase < 0.5 && phase >= 0.5))
     idle = (idle + seconds / 3.8).truncatingRemainder(dividingBy: 1)
     sample = Sample(cycle: phase, weight: blend < 0.005 ? 0 : blend,
                     turn: min(1, max(0, response.value.y)), idlePhase: idle, heading: heading)

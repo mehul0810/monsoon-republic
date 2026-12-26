@@ -350,6 +350,7 @@ struct QuarterSession {
   }
   var squat: Float = 0
   var regionalLife = RegionalLife()
+  private(set) var footfalls = RegionalFootfalls()
   private var regionalMotionActors: [String: RegionalLocomotion] = [:]
   func actorMotion(_ id: String) -> RegionalLocomotion.Sample? { regionalMotionActors[id]?.sample }
 
@@ -362,9 +363,14 @@ struct QuarterSession {
   }
 
   private mutating func updateRegionalMotion(_ dt: Float) {
+    let audible = !scene.driving && transfer == nil
+    footfalls.advance(dt, audible:audible)
+    footfalls.shopStep(dev,working:devAtWork,
+      audible:audible && simd_distance_squared(dev.position,scene.player.position) <= RegionalFootfalls.rangeSquared,
+      dt:dt)
     var active = Set<String>()
     func ingest(_ id: String, _ position: SIMD2<Float>, _ heading: Float,
-                _ distance: Float, _ cycle: Float, _ weight: Float) {
+                _ distance: Float, _ cycle: Float, _ weight: Float, walking: Bool = true) {
       active.insert(id)
       var motion = regionalMotionActors[id] ?? RegionalLocomotion()
       if id != "resident.0", RegionalSkinnedCast.enabled {
@@ -382,6 +388,11 @@ struct QuarterSession {
       let seed = Float(id.utf8.reduce(UInt32(0)) { ($0 &* 31) &+ UInt32($1) } % 101) / 101
       _ = motion.advance(root: Pose(position: position, heading: heading), seconds: dt,
                          cycleDistance: distance, seedCycle: cycle, idleOffset: seed, expectedWeight: weight)
+      if walking, motion.stepped {
+        let near = simd_distance_squared(position,scene.player.position) <= RegionalFootfalls.rangeSquared
+        let wet = PhotoCastPreview.sheltered(position,layout:layout) ? 0 : weather.wetness
+        footfalls.record(&motion, actor:id, at:position, wetness:wet, seed:UInt32(seed*10000), audible:audible && near)
+      }
       regionalMotionActors[id] = motion
     }
     for actor in householdLife.local {
@@ -389,7 +400,8 @@ struct QuarterSession {
       let identity = actor.routine.person.usesTeaPerformance ? "dev" :
         RegionalResident.roster[actor.routine.person.appearance.rawValue].name.lowercased()
       let length = RegionalSkinnedCast.cycleDistance(identity) ?? actor.routine.walkCycleDistance
-      ingest("home." + actor.routine.person.id, p.point, p.heading, length, p.cycle, p.speed)
+      ingest("home." + actor.routine.person.id, p.point, p.heading, length, p.cycle, p.speed,
+             walking: !(actor.routine.person.usesTeaPerformance && devAtWork))
     }
     for actor in regionalLife.market.walkers {
       let p = actor.pose
@@ -403,7 +415,7 @@ struct QuarterSession {
       let fallback: Float = actor.index == 0 && photoCastEnabled ? 1.22 * 0.86 : resident.walkCycleDistance
       let distance = RegionalSkinnedCast.cycleDistance(resident.name.lowercased()) ?? fallback
       let seedCycle = p.cycle * RegionalResident.roster[actor.index].walkCycleDistance / distance
-      ingest("resident.\(actor.index)", p.position, p.heading, distance, seedCycle, p.pace)
+      ingest("resident.\(actor.index)", p.position, p.heading, distance, seedCycle, p.pace, walking: !actor.surveyOverride)
     }
     for walker in walkers {
       let length = RegionalSkinnedCast.cycleDistance(walker.name) ?? walker.adult.walkingStrideLength
@@ -801,6 +813,7 @@ struct QuarterSession {
   }
   mutating func focusLost() {
     teaStudy.silenceContact()
+    footfalls.advance(0, audible:false)
     input.loseFocus()
     finishTeaHandoffPresentation()
     homeBasinApproach = nil

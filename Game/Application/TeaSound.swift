@@ -8,6 +8,7 @@ struct TeaSound {
   private var rain = DirectSoundPath.Filter()
   private var tap = DirectSoundPath.Filter()
   private var steps = StepVoice()
+  private var pedestrians = PedestrianSound()
   private var seed: UInt32 = 73
   private var rumble: Float = 0
   private(set) var pcm = Data()
@@ -100,6 +101,10 @@ struct TeaSound {
       mix = reflected
     }
     steps.mix(s.teaStudy.latest, listener:p, right:right, into:&mix)
+    if s.regionalMovement && !referenceRoute {
+      pedestrians.mix(s.footfalls, listener:p, right:right, layout:s.layout,
+                      audible:!s.scene.driving && s.transfer == nil, into:&mix)
+    }
     // The living study already applies its own response before footsteps.
     if s.regionalMovement, !referenceRoute, room == nil {
       if s.scene.driving {

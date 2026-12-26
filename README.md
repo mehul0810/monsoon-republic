@@ -105,6 +105,11 @@ keep fresh contacts dry, while wet shoes carry moisture briefly indoors.
 Enclosed rooms add short AEGIS stereo reflections to footsteps, rain and
 the tea tap. The delays approximate the room’s shorter span and diagonal,
 with at most 100 ms of history. Open-sided shelters keep the direct sound.
+Nearby pedestrians trigger sounds when accepted movement crosses a half
+cycle of their walk animation. AEGIS AudioCueRuntime selects from eight
+synthesized wet and dry stone impacts. Up to four pedestrian voices can
+play within eight metres, separately from the player. Crossing a room
+boundary attenuates the sound. The model does not trace sound through walls.
 Footfalls use a stone sound across the region until terrain materials are
 available at each foot. The bungalow and recorded routes retain their own
 audio behavior.
