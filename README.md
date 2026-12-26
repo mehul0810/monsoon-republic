@@ -121,7 +121,10 @@ AEGIS SkeletalClip, blends joint-local transitions and fits the ground-facing
 ankles with AEGIS two-bone IK. The supplemental turn, crouch, jump, seat and
 gesture clips are authored or derived, not claimed as captured motion. Fitted
 clothing has independent shells, seams, shoe geometry and shared textile/leather
-PBR maps. Exposed skin retains more source geometry and uses 1024-pixel skin maps; iris geometry has its own pupil/iris material. Hand articulation during ordinary locomotion is procedural, not finger motion capture. Vehicle, handset and precise tea-hand contacts retain their calibrated
+PBR maps. Exposed skin retains more source geometry and uses 1024-pixel skin maps; iris geometry has its own pupil/iris material. AEGIS shapes both hands in each fitted wrist’s rest frame at load time.
+Idle, walk and run blend these procedural poses with the gait cycle. The
+fingers return to their bind pose during full gestures, crouching, squatting,
+seating and peak jump. Legacy 22-joint rigs skip the finger layer. Vehicle, handset and precise tea-hand contacts retain their calibrated
 reference lane until independently retargeted; the bungalow is unchanged.
 See [cast asset provenance and limitations](Art/Characters/regional-skinned-cast/README.md).
 

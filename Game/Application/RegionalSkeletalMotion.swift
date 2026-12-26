@@ -107,6 +107,7 @@ struct RegionalSkeletalMotion: Sendable {
   let skeleton: Skeleton
   let clips: [String: SkeletalClip]
   let distances: [String: Float]
+  private let hands: HandShapes?
   /// Two sole sample points for each side, measured from the actual boot mesh
   /// in bind space. Do not assume every character's ankle clearance is equal.
   private let soles: [[SIMD3<Float>]]
@@ -118,6 +119,7 @@ struct RegionalSkeletalMotion: Sendable {
     guard RegionalSkinnedCast.validHierarchy(rig) else {
       throw RegionalSkinnedCast.Failure.invalidMotion
     }
+    hands = rig.joints.count == RegionalSkinnedCast.articulatedJointCount ? try HandShapes(rig) : nil
     // The approved legacy captured clips have 22 semantic body joints.
     // Retarget on that exact hierarchy, then lift the resulting key times
     // to the complete actor rig; fingers stay at bind pose until the
@@ -257,43 +259,74 @@ struct RegionalSkeletalMotion: Sendable {
     return articulateHands(result,input:input)
   }
 
-  private func articulateHands(_ pose:Skeleton.Pose,input:Input)->Skeleton.Pose {
-    guard skeleton.joints.count==RegionalSkinnedCast.articulatedJointCount else {return pose}
-    // No invented captured finger data: apply a documented gentle procedural
-    // curl in ordinary idle/walk/run, while deliberate contact gestures,
-    // seated vehicle, airborne and crouched/squat lanes preserve bind digits.
-    let activity=min(1,max(0,input.weight))
-    let gait=min(1,max(0,input.gait))
-    let unlocked=1-max(max(min(1,max(0,input.gesture)),min(1,max(0,input.seat))),
-      min(1,max(abs(input.jump),max(input.squat,input.crouch))))
-    let phase=input.cycle*2*Float.pi
-    var locals=pose.locals
-    let baseCurl:[Float]=[0.21,0.33,0.17]
-    let activeCurl:[Float]=[0.32,0.38,0.22]
-    for side in 0..<2 {
-      let sign:Float=side==0 ? 1 : -1
-      for digit in 0..<5 {
-        let first=RegionalSkinnedCast.bodyJointCount+side*15+digit*3
-        let natural:Float=digit==0 ? 0.60 : 1
-        for part in 0..<3 {
-          let index=first+part
-          let direction=skeleton.joints[part==2 ? index : index+1].restLocal.translation
-          guard simd_length_squared(direction)>0.00001 else {continue}
-          let axis=simd_normalize(direction)
-          // In the owner's measured A-pose the palm thickness axis points
-          // inward on the left, outward on the right. Mirror at the wrist.
-          let normal=simd_cross(axis,SIMD3<Float>(0,0,1))*sign
-          guard simd_length_squared(normal)>0.00001 else {continue}
-          let hinge=simd_cross(axis,simd_normalize(normal))
-          let amplitude=baseCurl[part]+activity*gait*activeCurl[part]
-          let rhythm=1+0.10*sin(phase+Float(side)*Float.pi+Float(digit)*0.5)
-          let old=locals[index]
-          let rotation=simd_quatf(angle:amplitude*natural*rhythm*unlocked,
-                                 axis:simd_normalize(hinge))
-          if let t=Skeleton.Transform(translation:old.translation,
-             rotationXYZW:simd_normalize(simd_quatf(vector:old.rotationXYZW)*rotation).vector,
-             scale:old.scale) {locals[index]=t}
+  // Solve the two maximum shapes once per fitted rig. Playback only blends
+  // these rotations, so the palm solve never scales with the frame rate.
+  private struct HandShapes: Sendable {
+    let relaxed, running: Skeleton.Pose
+
+    init(_ rig: Skeleton) throws {
+      let invalid = RegionalSkinnedCast.Failure.invalidMotion
+      let wrists = [9,13]
+      // Normalized wrist weights for kinematic sampling only. No mass or
+      // centre of gravity from this adapter enters gameplay physics.
+      let limits = try rig.joints.dropFirst(RegionalSkinnedCast.bodyJointCount).map { joint in
+        guard let limit = SkeletalBody.JointLimit(jointID:joint.id, localAxis:[0,0,1],
+          twistRadians:[-0.85,0.85], maximumSwingRadians:0.85) else { throw invalid }
+        return limit
+      }
+      guard let body = SkeletalBody(version:1, skeletonID:rig.id, skeleton:rig, source:.authored,
+        kilograms:1, segments:wrists.map { .init(jointID:rig.joints[$0].id,kilograms:0.5,localCenter:.zero) },
+        landmarks:wrists.map { .init(id:rig.joints[$0].id,jointID:rig.joints[$0].id,
+          localPoint:.zero,localAxis:[0,0,1]) }, jointLimits:limits) else { throw invalid }
+
+      func shape(_ bends: [Float]) throws -> Skeleton.Pose {
+        var pose = rig.restPose
+        for (side,wrist) in wrists.enumerated() {
+          var curls = [SkeletalBody.DigitCurl]()
+          for digit in 0..<5 {
+            let first = RegionalSkinnedCast.bodyJointCount + side*15 + digit*3
+            let root = rig.joints[first].restLocal
+            let link = simd_quatf(vector:root.rotationXYZW).act(rig.joints[first+1].restLocal.translation)
+            // The fitted A-pose uses mirrored palms and a shared forward axis.
+            let inward = simd_cross(link,SIMD3<Float>(0,0,1)) * (side == 0 ? Float(1) : -1)
+            guard simd_length_squared(inward) > 1e-10 else { throw invalid }
+            let axis = simd_normalize(simd_cross(link,inward))
+            let gain: Float = digit == 0 ? 0.60 : 1
+            guard let curl = SkeletalBody.DigitCurl(tipJointID:rig.joints[first+2].id,
+              bendAxis:axis,bendsRadians:bends.map { $0 * gain * 1.10 },
+              spreadAxis:simd_normalize(inward),spreadRadians:0) else { throw invalid }
+            curls.append(curl)
+          }
+          guard let shaped = body.curlingDigits(pose,palmJointID:rig.joints[wrist].id,curls:curls)
+          else { throw invalid }
+          pose = shaped
         }
+        return pose
+      }
+      relaxed = try shape([0.21,0.33,0.17])
+      running = try shape([0.53,0.71,0.39])
+    }
+  }
+
+  private func articulateHands(_ pose: Skeleton.Pose, input: Input) -> Skeleton.Pose {
+    guard let hands else { return pose }
+    let locked = max(input.gesture,input.seat,abs(input.jump),input.squat,input.crouch)
+    guard locked < 1 else { return pose }
+    let effort = min(1,max(0,input.weight)) * min(1,max(0,input.gait))
+    let phase = (input.cycle - floor(input.cycle)) * 2 * Float.pi
+    var locals = pose.locals
+    for digit in 0..<10 {
+      let offset = Float(digit / 5) * Float.pi + Float(digit % 5) * 0.5
+      let weight = (1 - max(0,locked)) * (1 + 0.10*sin(phase + offset)) / 1.10
+      let first = RegionalSkinnedCast.bodyJointCount + digit*3
+      for index in first..<(first+3) {
+        let target = simd_slerp(simd_quatf(vector:hands.relaxed.locals[index].rotationXYZW),
+          simd_quatf(vector:hands.running.locals[index].rotationXYZW),effort)
+        let old = locals[index]
+        let rotation = simd_slerp(simd_quatf(vector:old.rotationXYZW),target,weight)
+        guard let value = Skeleton.Transform(translation:old.translation,
+          rotationXYZW:rotation.vector,scale:old.scale) else { return pose }
+        locals[index] = value
       }
     }
     return skeleton.pose(localTransforms:locals) ?? pose

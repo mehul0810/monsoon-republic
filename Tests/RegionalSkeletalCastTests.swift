@@ -156,6 +156,47 @@ final class RegionalSkeletalCastTests: XCTestCase {
     XCTAssertEqual(articulated,12)
   }
 
+  func testPalmShapesReleaseForActionsAndReplayWithoutDrift() throws {
+    let directory = try XCTUnwrap(DistrictDecoration.regionalCastDirectory)
+    let url = try DistrictDecoration.quarterResource("RegionalMotion", extension:"json")
+    let cast = try RegionalSkinnedCast(directory:directory,motionURL:url,useHighFidelityHero:true)
+    XCTAssertEqual(cast.actors.count,12)
+    for actor in cast.actors.values {
+      let motion = actor.motion
+      let rest = motion.skeleton.restPose
+      guard rest.locals.count == 52 else {
+        XCTFail("Expected the shipped articulated rig")
+        continue
+      }
+      let stride = RegionalSkeletalMotion.Input(cycle:0.37,weight:0.83,gait:0.64)
+      let active = try XCTUnwrap(motion.pose(input:stride))
+      let half = try XCTUnwrap(motion.pose(input:.init(cycle:0.37,weight:0.83,gait:0.64,seat:0.5)))
+      let actions: [RegionalSkeletalMotion.Input] = [
+        .init(crouch:1), .init(squat:1), .init(jump:1), .init(seat:1), .init(gesture:1)
+      ]
+      for action in actions {
+        let locked = try XCTUnwrap(motion.pose(input:action))
+        XCTAssertEqual(locked.locals.dropFirst(22),rest.locals.dropFirst(22))
+      }
+      XCTAssertEqual(try XCTUnwrap(motion.pose(input:stride)).locals,active.locals)
+      for i in 22..<52 {
+        XCTAssertEqual(active.locals[i].translation,rest.locals[i].translation)
+        XCTAssertEqual(half.locals[i].translation,rest.locals[i].translation)
+        let base = simd_quatf(vector:rest.locals[i].rotationXYZW)
+        let turn = base.inverse * simd_quatf(vector:active.locals[i].rotationXYZW)
+        let fade = base.inverse * simd_quatf(vector:half.locals[i].rotationXYZW)
+        if (i-22) % 3 == 0 {
+          let link = rest.locals[i+1].translation
+          let shift = turn.act(link) - link
+          XCTAssertGreaterThan(shift.x * (i < 37 ? -1 : 1),0)
+        }
+        XCTAssertGreaterThan(turn.angle,0.05)
+        XCTAssertLessThan(turn.angle,0.85)
+        XCTAssertEqual(fade.angle,turn.angle * 0.5,accuracy:0.0001)
+      }
+    }
+  }
+
   func testHigherFidelitySkinAndEyeMapsAreExactSized() throws {
     guard RegionalSkinnedCast.enabled,try RegionalSkinnedCast.load() != nil else {
       throw XCTSkip("Optional fitted cast")
