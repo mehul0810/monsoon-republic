@@ -68,6 +68,7 @@ struct PlayUniform {
   var shoes = simd_float4x4(columns: (.zero,.zero,.zero,.zero))
   var walkers = simd_float4x4(columns: (.zero,.zero,.zero,.zero))
   var marketCar = V4.zero, marketAxle = V4.zero
+  var textile = V4.zero
   var playerSoles = simd_float4x4(columns: (.zero,.zero,.zero,.zero))
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
@@ -121,6 +122,7 @@ private struct PlayDraw {
   var indirectIndex: Int?
   var coarseCount: Int?
   var refinement = V4.zero
+  var textile = V4.zero
   let vertices: any MTLBuffer
   var indices: (any MTLBuffer)?
   var offset = 0
@@ -1032,6 +1034,10 @@ final class QuarterPlayRenderer {
       } else {irisMap=nil}
       var skins = [String:SurfaceMaps]()
       let fabric = try maps("regional-wardrobe-fabric-")
+      // Use AEGIS's validated garment parameters in the existing scene pass.
+      guard let weave = PortraitRig.WovenFabric(threadSpacingMetres:0.0012,
+        relief:0.6, sheen:0.72, wetDarkening:0.43) else { throw QuarterDrawError.invalidPose }
+      let textile = V4(weave.threadSpacingMetres,weave.relief,weave.sheen,weave.wetDarkening)
       let shoe = try maps("regional-wardrobe-shoe-")
       guard MemoryLayout<KavyaSkeletalPlayer.Influence>.stride == 32 else { throw QuarterDrawError.invalidPose }
       // Fit the captured seated pelvis to the actual stool, using the low
@@ -1125,17 +1131,18 @@ final class QuarterPlayRenderer {
             let slot = sub.material.rawValue
             let finish: Float
             let materialMaps: MapSet?
+            var woven = V4.zero
             switch slot {
             case 0,1: finish = 40; materialMaps = skinMaps[slot]
             case 2: finish = 38; materialMaps = nil
-            case 3,4,9: finish = 45; materialMaps = fabric
+            case 3,4,9: finish = 45; materialMaps = fabric; woven = textile
             case 5: finish = 45; materialMaps = shoe
             case 7 where actor.motion.skeleton.joints.count==52 && irisMap != nil:
               finish = 83; materialMaps = nil
             default: finish = 0; materialMaps = nil
             }
             let native = try m.baseColor.map { try texture($0.width,$0.height,$0.rgba,true) }
-            return PlayDraw(refinement:V4(0,0,Float(slot),0),vertices:vertices,indices:indexBuffer,
+            return PlayDraw(refinement:V4(0,0,Float(slot),0),textile:woven,vertices:vertices,indices:indexBuffer,
               offset:sub.indexRange.lowerBound * MemoryLayout<UInt16>.stride,
               count:sub.indexRange.count,color:m.linearColor,
               surface:[m.metallicRoughness?.roughness ?? 0.78,
@@ -2395,6 +2402,7 @@ final class QuarterPlayRenderer {
           material.color = V4(item.color * tint, energized ? 1 : 0)
           material.surface = item.surface
           material.refinement = item.refinement
+          material.textile = item.textile
           enc.setVertexBuffer(item.vertices, offset: 0, index: 0)
           enc.setVertexBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
           if depthOnly, let depthPipelines {

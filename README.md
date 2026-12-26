@@ -124,7 +124,10 @@ clothing has independent shells, seams, shoe geometry and shared textile/leather
 PBR maps. Exposed skin retains more source geometry and uses 1024-pixel skin maps; iris geometry has its own pupil/iris material. AEGIS shapes both hands in each fitted wrist’s rest frame at load time.
 Idle, walk and run blend these procedural poses with the gait cycle. The
 fingers return to their bind pose during full gestures, crouching, squatting,
-seating and peak jump. Legacy 22-joint rigs skip the finger layer. Vehicle, handset and precise tea-hand contacts retain their calibrated
+seating and peak jump. Legacy 22-joint rigs skip the finger layer.
+Regional garments use AEGIS WovenFabric parameters in the game’s Metal pass.
+Fine normal detail fades with distance while retained moisture darkens the
+dye and reduces sheen. Shoes keep their separate leather finish. Vehicle, handset and precise tea-hand contacts retain their calibrated
 reference lane until independently retargeted; the bungalow is unchanged.
 See [cast asset provenance and limitations](Art/Characters/regional-skinned-cast/README.md).
 

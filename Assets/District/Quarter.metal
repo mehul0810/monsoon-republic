@@ -17,7 +17,7 @@ inline float4 districtProject(float4x4 vp,float4 point,int finish=-1) {
 }
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds, refinement, regionalWindow, districtStudy, shopFloors, timber, timberLayer, timberDetail, stone, stoneLayer, stoneDetail, living, trafficA, trafficB, quality; float4x4 shoes, walkers; float4 marketCar, marketAxle; float4x4 playerSoles; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds, refinement, regionalWindow, districtStudy, shopFloors, timber, timberLayer, timberDetail, stone, stoneLayer, stoneDetail, living, trafficA, trafficB, quality; float4x4 shoes, walkers; float4 marketCar, marketAxle; float4 textile; float4x4 playerSoles; };
 struct PlayerJointUniform { float4 bodyMotion, waistAndTurn, neckPivot, headPivot, headAngles, skullRotation, skullOrigin; float steeringCycle; };
 struct SkeletalInfluence { ushort4 joints; float4 weights; };
 struct PackedPose { packed_short3 pos; packed_short3 norm; };
@@ -1826,7 +1826,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     // Explicit material slots distinguish the new fitted textile, leather
     // and skin without changing legacy cast or authored interior studies.
     bool fittedSurface=u.skeletal.x>1.5 && u.quality.y>.5;
-    bool fittedTextile=fittedSurface && kind==45 && u.refinement.z!=5.;
+    bool fittedTextile=fittedSurface && kind==45 && u.textile.x>0.;
     bool fittedLeather=fittedSurface && kind==45 && u.refinement.z==5.;
     bool fittedSkin=fittedSurface && kind==40;
     if(surfaceCutouts && (kind>=70 && kind<=74)) {
@@ -2372,7 +2372,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         }
         if(kind==45) {
             float wet=saturate(u.castClimate.z);
-            base*=mix(1.,.57,wet);
+            base*=1.-wet*(fittedTextile ? u.textile.w : .43);
             rough=fittedLeather ? mix(clamp(rough,.36,.66),.28,wet)
                                 : mix(max(.60,rough),.41,wet);
             if(u.refinement.y==8. && u.refinement.w==1.) {
@@ -2405,6 +2405,12 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 }
                 detail.xy+=grain.gb*.17;
                 float strength=skinMaterial ? 1.5 : .60;
+                if(fittedTextile) {
+                    // Filter the UV-bound yarn normal before it falls below
+                    // two pixels. Keep the broad dye and garment folds.
+                    float footprint=max(max(length(dx),length(dy))/u.textile.x,64.*max(length(ux),length(uy)));
+                    strength=u.textile.y*(1.-smoothstep(.25,.5,footprint));
+                }
                 n=normalize(n*max(.35,detail.z)+strength*(t*detail.x+b*detail.y));
             }
         }
@@ -3828,7 +3834,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(fittedTextile) {
         // Woven cloth has a low-energy yarn/fibre lobe at grazing angles.
         // It borrows incident illumination rather than glowing in a shadow.
-        float4 fabric=aegis::layered_diffuse(dot(n,sun),ndv,float2(0.,.72),u.castClimate.z);
+        float4 fabric=aegis::layered_diffuse(dot(n,sun),ndv,float2(0.,u.textile.z),u.castClimate.z);
         rgb+=base*sqrt(saturate(base))*fabric.w*.16*(amb+ndl*shade*shopSun*keyLight);
     }
     if(u.refinement.y==10. && kind==44) {
