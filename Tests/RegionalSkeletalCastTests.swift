@@ -267,6 +267,60 @@ final class RegionalSkeletalCastTests: XCTestCase {
     }
   }
 
+  func testShoeLandmarksDoNotDependOnMeshTraversalOrder() {
+    let points: [SIMD3<Float>] = [[0.02,0,-0.05],[-0.02,0,-0.05],[0,0.01,-0.05],
+      [0.02,0,0.13],[0.01,0,0.13],[0,0.04,0.2]]
+    let expected: [SIMD3<Float>] = [[-0.02,0,-0.05],[0.01,0,0.13]]
+    for i in points.indices {
+      let rotated = Array(points[i...] + points[..<i])
+      XCTAssertEqual(RegionalSkeletalMotion.soleOffsets(rotated, ankle:.zero), expected)
+      XCTAssertEqual(RegionalSkeletalMotion.soleOffsets(Array(rotated.reversed()), ankle:.zero), expected)
+    }
+  }
+
+  func testDoubleSupportFitsBothAnklesAndRejectsSwing() throws {
+    guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("No fitted cast") }
+    for actor in cast.actors.values {
+      let motion = actor.motion, rig = motion.skeleton
+      let rest = rig.restPose
+      let gaps: [Float] = [0.008,-0.004]
+      let globals = try XCTUnwrap(rig.globalMatrices(for:rest))
+      let stance = try XCTUnwrap(motion.doubleSupport(rest, gaps:gaps, matrices:globals))
+      XCTAssertLessThanOrEqual(simd_length(stance.rootOffsetMetres),0.015)
+      let after = try XCTUnwrap(rig.globalMatrices(for:stance.pose))
+      for (leg,tip) in [16,20].enumerated() {
+        let goal = globals[tip].columns.3 - SIMD4<Float>(0,gaps[leg],0,0)
+        XCTAssertLessThanOrEqual(simd_distance(after[tip].columns.3,goal),0.002)
+      }
+      XCTAssertNil(motion.doubleSupport(rest,gaps:[0,0.08],matrices:globals))
+      XCTAssertNil(motion.doubleSupport(rest,gaps:[.nan,0],matrices:globals))
+      XCTAssertNil(motion.doubleSupport(rest,gaps:[0,0],matrices:globals))
+    }
+  }
+
+  func testGroundedPlaybackUsesPairedStance() throws {
+    guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("No fitted cast") }
+    var paired = 0
+    for actor in cast.actors.values {
+      let motion = actor.motion
+      for i in 0..<48 {
+        var support: SkeletalBody.Stance?
+        let pose = try XCTUnwrap(motion.pose(input:.init(cycle:Float(i)/48,weight:1,
+          model:matrix_identity_float4x4), onDoubleSupport:{ support = $0 }))
+        if let support {
+          paired += 1
+          let fitted = try XCTUnwrap(motion.skeleton.globalMatrices(for:support.pose))
+          let final = try XCTUnwrap(motion.skeleton.globalMatrices(for:pose))
+          for tip in [16,20] {
+            XCTAssertEqual(fitted[tip].columns.3,final[tip].columns.3)
+          }
+        }
+      }
+    }
+    print("Regional paired stance samples",paired)
+    XCTAssertGreaterThan(paired,0)
+  }
+
   func testRetargetedWalkKeepsSupportShoesNearGround() throws {
     guard RegionalSkinnedCast.enabled else { throw XCTSkip("Legacy comparison selected") }
     guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("Optional fitted character packs not installed") }
@@ -282,7 +336,7 @@ final class RegionalSkeletalCastTests: XCTestCase {
       for part in actor.parts {
         let mesh = part.binding.mesh
         let ids = Set(mesh.submeshes.filter{$0.material.rawValue==5}.flatMap{mesh.indices[$0.indexRange]})
-        for id in ids {
+        for id in ids.sorted() {
           let p = mesh.vertices[Int(id)].position
           if p.y < 0.035 {
             points[p.x >= 0 ? 0 : 1].append(.init(p:p,influence:part.binding.influences[Int(id)]))

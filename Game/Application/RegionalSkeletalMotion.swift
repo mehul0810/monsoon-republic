@@ -112,6 +112,7 @@ struct RegionalSkeletalMotion: Sendable {
   /// in bind space. Do not assume every character's ankle clearance is equal.
   private let soles: [[SIMD3<Float>]]
   private let footIndices = [16,20]
+  private let stanceBody: SkeletalBody
   private let toeIndices = [17,21]
 
   init(rig: Skeleton, parts: [SkinnedMeshPack.Asset], library: Library) throws {
@@ -119,6 +120,14 @@ struct RegionalSkeletalMotion: Sendable {
     guard RegionalSkinnedCast.validHierarchy(rig) else {
       throw RegionalSkinnedCast.Failure.invalidMotion
     }
+    // Normalized ankle weights for kinematics only. Gameplay physics keeps
+    // its own masses. Landmark IDs come from the admitted body hierarchy.
+    let ankles = footIndices.map { rig.joints[$0].id }
+    guard let body = SkeletalBody(version:1, skeletonID:rig.id, skeleton:rig, source:.authored,
+      kilograms:1, segments:ankles.map { .init(jointID:$0,kilograms:0.5,localCenter:.zero) },
+      landmarks:ankles.map { .init(id:$0,jointID:$0,localPoint:.zero,localAxis:[0,0,1]) })
+    else { throw RegionalSkinnedCast.Failure.invalidMotion }
+    stanceBody = body
     hands = rig.joints.count == RegionalSkinnedCast.articulatedJointCount ? try HandShapes(rig) : nil
     // The approved legacy captured clips have 22 semantic body joints.
     // Retarget on that exact hierarchy, then lift the resulting key times
@@ -180,13 +189,25 @@ struct RegionalSkeletalMotion: Sendable {
     self.soles = (0..<2).map { side in
       let ankle = rest[side == 0 ? 16 : 20].columns.3
       let foot = SIMD3<Float>(ankle.x,ankle.y,ankle.z)
-      let points = shoePoints[side]
-      let minY = points.map(\.y).min() ?? 0.012
-      let bottom = points.filter { $0.y <= minY + 0.022 }
-      let back = bottom.min(by: {$0.z < $1.z}) ?? SIMD3(foot.x,minY,foot.z-0.055)
-      let front = bottom.max(by: {$0.z < $1.z}) ?? SIMD3(foot.x,minY,foot.z+0.13)
-      return [back-foot,front-foot]
+      return Self.soleOffsets(shoePoints[side], ankle: foot)
     }
+  }
+
+  static func soleOffsets(_ points: [SIMD3<Float>], ankle: SIMD3<Float>) -> [SIMD3<Float>] {
+    let minY = points.map(\.y).min() ?? 0.012
+    let bottom = points.filter { $0.y <= minY + 0.022 }
+    // A flat shoe edge can have many vertices at the same depth. Prefer the
+    // lowest, then the nearest to the ankle axis, independent of Set order.
+    func end(_ front: Bool) -> SIMD3<Float> {
+      let point = bottom.min { a,b in
+        if a.z != b.z { return front ? a.z > b.z : a.z < b.z }
+        if a.y != b.y { return a.y < b.y }
+        let da = abs(a.x-ankle.x), db = abs(b.x-ankle.x)
+        return da == db ? a.x < b.x : da < db
+      }
+      return (point ?? SIMD3(ankle.x,minY,ankle.z + (front ? 0.13 : -0.055))) - ankle
+    }
+    return [end(false),end(true)]
   }
 
   func cycleDistance(gait: Float = 0, crouch: Float = 0) -> Float {
@@ -199,7 +220,7 @@ struct RegionalSkeletalMotion: Sendable {
     return upright+(low-upright)*min(1,max(0,crouch))
   }
 
-  func pose(input: Input) -> Skeleton.Pose? {
+  func pose(input: Input, onDoubleSupport: ((SkeletalBody.Stance) -> Void)? = nil) -> Skeleton.Pose? {
     let values = [input.cycle,input.weight,input.gait,input.idlePhase,input.turn,
                   input.crouch,input.jump,input.squat,input.seat,input.gesture]
     guard values.allSatisfy(\.isFinite) else { return nil }
@@ -254,7 +275,7 @@ struct RegionalSkeletalMotion: Sendable {
       result = clearanceFitted(result)
     }
     if input.model != nil && input.jump < 0.02 && input.seat < 0.02 {
-      result = groundFitted(result,input:input)
+      result = groundFitted(result,input:input,onDoubleSupport:onDoubleSupport)
     }
     return articulateHands(result,input:input)
   }
@@ -416,7 +437,26 @@ struct RegionalSkeletalMotion: Sendable {
     return skeleton.skinningMatrices(for:pose)
   }
 
-  private func groundFitted(_ source: Skeleton.Pose, input: Input) -> Skeleton.Pose {
+  /// Fit both planted ankles together, preserving their captured rotations.
+  /// Reject an unreachable pair rather than lowering the actor without limit.
+  func doubleSupport(_ pose: Skeleton.Pose, gaps: [Float], matrices: [simd_float4x4]) -> SkeletalBody.Stance? {
+    guard gaps.count == 2, gaps.allSatisfy({ (-0.045...0.015).contains($0) }),
+          gaps.contains(where: { abs($0) > 0.002 }),
+          matrices.count == skeleton.joints.count else { return nil }
+    var contacts = [SkeletalBody.Contact]()
+    for (leg, tip) in footIndices.enumerated() {
+      let p = matrices[tip].columns.3
+      guard let contact = SkeletalBody.Contact(landmarkID:skeleton.joints[tip].id,
+        target:[p.x,p.y-gaps[leg],p.z], orientationXYZW:simd_quatf(matrices[tip]).vector,
+        bendDirection:[0,0,1]) else { return nil }
+      contacts.append(contact)
+    }
+    return stanceBody.fittingStance(pose, contacts:contacts, horizontalShiftMetres:.zero,
+      reserveMetres:0, maximumDropMetres:0.015, positionToleranceMetres:0.002, angleToleranceRadians:0.01)
+  }
+
+  private func groundFitted(_ source: Skeleton.Pose, input: Input,
+                            onDoubleSupport: ((SkeletalBody.Stance) -> Void)?) -> Skeleton.Pose {
     var pose = source
     // The current fitted shoe is predicted in actor space. Hold a stance
     // against the actual local floor, not a single y=0 flat plane.
@@ -445,6 +485,11 @@ struct RegionalSkeletalMotion: Sendable {
     // contact or penetration. At idle/slow walk at least one foot supports.
     let minimum = gaps.min() ?? 0
     let slow = input.gait < 0.55 || input.weight < 0.55
+    if input.gait < 0.55, input.jump == 0, input.seat == 0,
+       let stance = doubleSupport(source, gaps:gaps, matrices:first) {
+      onDoubleSupport?(stance)
+      return stance.pose
+    }
     if slow && minimum > 0.015 && minimum < 0.18 {
       var locals = pose.locals
       let root = locals[0]

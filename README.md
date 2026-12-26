@@ -128,7 +128,11 @@ clock, while its individual idle motion continues. Walk/run/sprint speeds are
 1.25/2.75/4.20 m/s, with a slower 0.85 m/s crouch in the regional game.
 The fitted regional cast retargets captured walk and run/jog motions through
 AEGIS SkeletalClip, blends joint-local transitions and fits the ground-facing
-ankles with AEGIS two-bone IK. The supplemental turn, crouch, jump, seat and
+ankles with AEGIS two-bone IK. Heel and toe samples use deterministic
+tie-breaking on flat shoe edges. For slow grounded motion with both soles
+near the floor, AEGIS fits the ankles together with up to 15 mm of pelvis
+drop. If the pair cannot fit, the independent leg corrections still apply.
+The supplemental turn, crouch, jump, seat and
 gesture clips are authored or derived, not claimed as captured motion. Fitted
 clothing has independent shells, seams, shoe geometry and shared textile/leather
 PBR maps. Exposed skin retains more source geometry and uses 1024-pixel skin maps; iris geometry has its own pupil/iris material. AEGIS shapes both hands in each fitted wrist’s rest frame at load time.
