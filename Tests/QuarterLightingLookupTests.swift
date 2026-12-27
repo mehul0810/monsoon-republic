@@ -5,6 +5,13 @@ import MonsoonAssets
 import XCTest
 
 final class QuarterLightingLookupTests: XCTestCase {
+  func testWeatherUpdatesStayBoundToTheirOwnSky() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
+    let peaks = try QuarterMotionQA.verifyWeatherUpdates(queue:XCTUnwrap(device.makeCommandQueue()))
+    XCTAssertEqual(peaks.count,4)
+    XCTAssertTrue(peaks.allSatisfy { $0.isFinite && $0 <= 0.002 })
+  }
+
   func testPackedShadowMatchesNineHardwareComparisons() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
     let queue = try XCTUnwrap(device.makeCommandQueue())

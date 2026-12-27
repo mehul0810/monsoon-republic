@@ -9,6 +9,56 @@ import simd
 enum QuarterMotionQA {
   enum Failure: Error { case route, image, gpu }
   enum Route { case through, captureStudies, doorwayGreeting }
+
+  /// Explicit survey only. Sample every stored texel through a reader tied
+  /// to this update, including both sides of the azimuth seam.
+  static func verifyWeatherUpdates(queue: any MTLCommandQueue) throws -> [Float] {
+    let device = queue.device
+    let library = try QuarterShader.makeLibrary(device, extra: """
+      kernel void verifyWeatherUpdate(texture2d<half,access::read> sky [[texture(0)]],
+          device float *errors [[buffer(0)]], constant float4 &params [[buffer(1)]],
+          uint2 xy [[thread_position_in_grid]]) {
+        float2 uv=(float2(xy)+0.5)/float2(sky.get_width(),sky.get_height());
+        float y=mix(skyLow,1.,uv.y), a=(uv.x-.5)*skyTau;
+        float r=sqrt(max(0.,1.-y*y));
+        float3 expected=weatherSky(float3(cos(a)*r,y,sin(a)*r),
+                                   float4(params.x,0.,0.,params.z),params.y,params.w>.5);
+        float3 delta=abs(float3(sky.read(xy).rgb)-expected);
+        errors[xy.y*sky.get_width()+xy.x]=all(isfinite(delta)) ? max(delta.x,max(delta.y,delta.z)) : 100.;
+      }
+      """)
+    guard let writer = library.makeFunction(name:"quarterReflectedSky"),
+          let reader = library.makeFunction(name:"verifyWeatherUpdate") else { throw Failure.gpu }
+    let pass = try HDRLightingLookupPass(queue:queue,kernel:writer,width:512,height:128,
+                                         maximumTextureBytes:512 * 1024)
+    let pipeline = try device.makeComputePipelineState(function:reader)
+    let count = pass.width * pass.height
+    let bytes = count * MemoryLayout<Float>.stride
+    guard let output = device.makeBuffer(length:bytes,options:.storageModeShared) else { throw Failure.gpu }
+    let states: [SIMD4<Float>] = [[0,0,0,0], [1,0.65,41,1], [0.5,0,173,0], [0,0,222,1]]
+    return try states.map { state in
+      memset(output.contents(),0xff,bytes)
+      guard let command = queue.makeCommandBuffer(),
+            let update = pass.encodeUpdate(parameters:state,command:command) else { throw Failure.gpu }
+      func read() -> SerialComputeGrid.Admission? {
+        pass.encodeRead(after:update,command:command,pipeline:pipeline,
+          group:MTLSize(width:8,height:8,depth:1),
+          buffers:[.init(output,index:0,minimumBytes:bytes,access:.write)],
+          constants:[.init(index:1,bytes:withUnsafeBytes(of:state) { Array($0) })])
+      }
+      // A successful read must consume its token even before commit.
+      guard read()?.threads == count, read() == nil else { throw Failure.gpu }
+      command.commit()
+      command.waitUntilCompleted()
+      guard command.status == .completed else { throw Failure.gpu }
+      let errors = UnsafeBufferPointer(start:output.contents().assumingMemoryBound(to:Float.self),count:count)
+      guard errors.allSatisfy({ $0.isFinite && $0 <= 0.002 }), let peak = errors.max() else {
+        throw Failure.image
+      }
+      return peak
+    }
+  }
+
   static func replay(
     layout: StreetLayout, route: Route = .captureStudies, storm: Bool = false,
     eachStep: ((QuarterSession, StreetRouteObjective) throws -> Void)? = nil,
@@ -1056,6 +1106,11 @@ enum QuarterMotionQA {
       }
       report("Turn encode", turnEncodeTimes)
       report("Turn GPU", turnGPUTimes)
+      return
+    }
+    if regionalSurvey && environment["MONSOON_SKY_QA"] == "1" {
+      let errors = try verifyWeatherUpdates(queue:renderer.queue)
+      print("HDR sky peak errors",errors)
       return
     }
     if regionalSurvey && environment["MONSOON_PHYSICS_QA"] == "1", export != nil {

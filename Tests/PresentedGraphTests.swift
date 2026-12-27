@@ -54,10 +54,38 @@ final class PresentedGraphTests: XCTestCase {
     let catalog = try ParkedVehicle.ambulance.load()
     let vehicle = try ParkedVehicle.ambulance.meshes(catalog)
     func id(_ value: UInt64) -> SceneRenderIdentifier { SceneRenderIdentifier(rawValue: value)! }
-    let renderer = try SceneSnapshotRenderer(device: device, color: .bgra8Unorm_srgb, meshes: [
+    let meshes = [
       SceneRenderMesh(identifier: id(1), mesh: vehicle.body),
       SceneRenderMesh(identifier: id(2), mesh: vehicle.wheel)
-    ])
+    ]
+    let plan = SceneSnapshotRendererBudget.standard.chargingUploadStaging()
+    func accounting(staging: Int, leases: Int) throws -> ResourceResidencyBudget {
+      let limits = try XCTUnwrap(ResourceResidencyBudgetLimits(
+        maximumDecodePeakEstimatedBytes:0, maximumStagingEstimatedBytes:staging,
+        maximumResidentEstimatedBytes:64 << 20, maximumInFlightRetirementEstimatedBytes:0,
+        maximumTotalEstimatedBytes:80 << 20, maximumTotalLogicalBytes:64 << 20,
+        maximumLiveLeaseCount:leases))
+      return ResourceResidencyBudget(limits:limits)
+    }
+    func load(_ shared: ResourceResidencyBudget) throws -> SceneSnapshotRenderer {
+      try SceneSnapshotRenderer(device:device,color:.bgra8Unorm_srgb,meshes:meshes,
+                                budget:plan,sharedBudget:shared)
+    }
+    let denied = try accounting(staging:0,leases:2)
+    let before = denied.snapshot
+    XCTAssertThrowsError(try load(denied)) { error in
+      guard case ResourceResidencyBudgetError.phaseBudgetExceeded(.staging,let required,0) = error
+      else { return XCTFail("Unexpected upload denial: \(error)") }
+      XCTAssertGreaterThan(required,0)
+    }
+    XCTAssertEqual(denied.snapshot,before)
+    let shared = try accounting(staging:16 << 20,leases:2)
+    let renderer = try load(shared)
+    let ready = shared.snapshot
+    XCTAssertGreaterThan(ready.staging.peakEstimatedByteCount,0)
+    XCTAssertEqual(ready.staging.estimatedByteCount,0)
+    XCTAssertEqual(ready.liveLeaseCount,1)
+    XCTAssertGreaterThan(ready.resident.estimatedByteCount,0)
     let instances = try ([SIMD3<Float>.zero] + catalog.wheels).enumerated().map { i, point in
       let pose = try XCTUnwrap(SceneRenderPose(position: WorldPosition(meters: SIMD3<Double>(point))!,
         orientation: point.x < 0 ? SceneRenderOrientation(xyzw: [0,1,0,0])! : .identity, scale: [1,1,1]))
@@ -126,12 +154,13 @@ final class PresentedGraphTests: XCTestCase {
                                                      width: width, height: height)
         return max(probe.plannedHeapByteCount, probe.allocatedByteCount)
       }
-      let ledger = try SceneSnapshotRenderTargetResidencyBudget(maximumByteCount: limit)
+      let ledger = try SceneSnapshotRenderTargetResidencyBudget(maximumByteCount: limit, sharedBudget: shared)
       try autoreleasepool {
         let scene = try XCTUnwrap(RenderSceneSnapshot(frameIdentifier: UInt64(index+1), interpolationAlpha: 1,
           views: [view], instances: instances, budget: budget, localLights: lights))
         let targets = try SceneSnapshotRenderTargetSet(device: device, colorPixelFormat: .bgra8Unorm_srgb,
           width: width, height: height, residencyBudget: ledger)
+        XCTAssertEqual(shared.snapshot.liveLeaseCount,2)
         let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb,
           width: width, height: height, mipmapped: false)
         desc.storageMode = .shared
@@ -185,6 +214,16 @@ final class PresentedGraphTests: XCTestCase {
         }
         try frame.submit()
         XCTAssertNotEqual(frame.status, .completed)
+        // A different target owner has local room, but the upload owner
+        // and the submitted generation occupy both shared slots.
+        let other = try SceneSnapshotRenderTargetResidencyBudget(maximumByteCount:limit,sharedBudget:shared)
+        let occupied = shared.snapshot
+        XCTAssertThrowsError(try SceneSnapshotRenderTargetSet(device:device,colorPixelFormat:.bgra8Unorm_srgb,
+          width:width/2,height:height/2,residencyBudget:other)) {
+          XCTAssertEqual($0 as? SceneSnapshotRenderTargetError,.sharedResidencyBudgetExceeded)
+        }
+        XCTAssertEqual(shared.snapshot,occupied)
+        XCTAssertEqual(other.reservedByteCount,0)
         XCTAssertThrowsError(try targets.resized(width: width/2, height: height/2)) {
           XCTAssertEqual($0 as? SceneSnapshotRenderTargetError, .residencyBudgetExceeded(limit: limit))
         }
@@ -203,6 +242,10 @@ final class PresentedGraphTests: XCTestCase {
         }
       }
       XCTAssertEqual(ledger.reservedByteCount, 0)
+      withExtendedLifetime(renderer) {
+        XCTAssertEqual(shared.snapshot.currentEstimatedByteCount,ready.currentEstimatedByteCount)
+        XCTAssertEqual(shared.snapshot.liveLeaseCount,1)
+      }
       print("Graph parity", index+1, width, ledger.reservedByteCount)
     }
     if panel != nil { try pump() }
