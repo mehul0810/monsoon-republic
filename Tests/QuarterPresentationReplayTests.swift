@@ -1,10 +1,65 @@
 import AegisPlatform
+import AppKit
+import MetalKit
 @testable import MonsoonApplication
 import MonsoonWorld
 import XCTest
 import simd
 
 final class QuarterPresentationReplayTests: XCTestCase {
+  func testCommandFailurePreventsFocusAndResizeResumingPlay() {
+    let health = QuarterFrameHealth()
+    XCTAssertFalse(health.recordCompletion(success: true))
+    XCTAssertFalse(health.shouldPause(requested: false))
+    XCTAssertTrue(health.shouldPause(requested: true))
+    XCTAssertTrue(health.recordCompletion(success: false))
+    XCTAssertTrue(health.failed)
+    XCTAssertFalse(health.recordCompletion(success: true))
+    XCTAssertFalse(health.recordCompletion(success: false))
+    XCTAssertTrue(health.shouldPause(requested: false))
+    XCTAssertFalse(QuarterFrameHealth().failed)
+  }
+
+  @MainActor
+  func testOverlappingFailuresReportOnlyOnce() async {
+    let health = QuarterFrameHealth()
+    let reports = await withTaskGroup(of: Bool.self) { group in
+      for _ in 0..<3 { group.addTask { health.recordCompletion(success: false) } }
+      var count = 0
+      for await reported in group where reported { count += 1 }
+      return count
+    }
+    XCTAssertEqual(reports, 1)
+    XCTAssertTrue(health.failed)
+  }
+
+  @MainActor
+  func testFailedViewRejectsMovementRestartAndMapKeys() throws {
+    _ = NSApplication.shared
+    let view = QuarterPlayView(device: try XCTUnwrap(MTLCreateSystemDefaultDevice()),
+                               layout: try DistrictLayout.loadQuarter())
+    var maps = 0
+    view.openMap = { maps += 1 }
+    func press(_ code: UInt16, _ letter: String) throws {
+      let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: 0, windowNumber: 0, context: nil, characters: letter,
+        charactersIgnoringModifiers: letter, isARepeat: false, keyCode: code))
+      view.keyDown(with: key)
+    }
+    try press(13, "w")
+    try press(46, "m")
+    XCTAssertNotEqual(view.session.input.axes, .zero)
+    XCTAssertEqual(maps, 1)
+    XCTAssertTrue(view.frameHealth.recordCompletion(success: false))
+    view.releaseLook()
+    try press(13, "w")
+    try press(15, "r")
+    try press(46, "m")
+    XCTAssertEqual(view.session.input.axes, .zero)
+    XCTAssertFalse(view.session.input.reset)
+    XCTAssertEqual(maps, 1)
+  }
+
   @MainActor
   func testReplayCoversTheFullRouteAndFitsTheCaptureBudget() async throws {
     let layout = try DistrictLayout.loadQuarter()

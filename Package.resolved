@@ -1,12 +1,12 @@
 {
-  "originHash" : "5954f2733e4b72f1d1de36e5727f128724b58cdae961a394f25d50a1a1716ded",
+  "originHash" : "46752745e56fc064b5a0adfb905abf8a701c6e04c4a6e50eba012b6004c028f2",
   "pins" : [
     {
       "identity" : "aegis-engine",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/mehul0810/aegis-engine.git",
       "state" : {
-        "revision" : "e46fcc048513ae578c0a3b087a3dfffe633c298a"
+        "revision" : "8cb67403444732427fff18d035a2d2442875b57e"
       }
     },
     {

@@ -22,8 +22,27 @@ extension QuarterInput {
   }
 }
 
+// Completions run off the main thread. Close admission before releasing a frame
+// slot, even when the main queue has not yet shown the recovery message.
+final class QuarterFrameHealth: Sendable {
+  private let stopped = OSAllocatedUnfairLock(initialState: false)
+  var failed: Bool { stopped.withLock { $0 } }
+
+  func shouldPause(requested: Bool) -> Bool { requested || failed }
+
+  func recordCompletion(success: Bool) -> Bool {
+    guard !success else { return false }
+    return stopped.withLock { failed in
+      guard !failed else { return false }
+      failed = true
+      return true
+    }
+  }
+}
+
 @MainActor
 final class QuarterPlayView: MTKView {
+  let frameHealth = QuarterFrameHealth()
   var session: QuarterSession
   private(set) var captured = false
   var replaysRoute = false
@@ -39,7 +58,7 @@ final class QuarterPlayView: MTKView {
   required init(coder: NSCoder) { fatalError("QuarterPlayView requires a district") }
   override var acceptsFirstResponder: Bool { true }
   override func mouseDown(with event: NSEvent) {
-    guard !replaysRoute else { return }
+    guard !replaysRoute, !frameHealth.failed else { return }
     if homeKeys?.preview != nil { homeKeys?.closePreview(); return }
     window?.makeFirstResponder(self)
     guard window?.isKeyWindow == true, !captured else { return }
@@ -61,14 +80,19 @@ final class QuarterPlayView: MTKView {
     homeKeys?.closePreview()
   }
   override func mouseMoved(with event: NSEvent) {
-    if captured, session.visitShot == nil { session.look(dx: Float(event.deltaX), dy: Float(event.deltaY)) }
+    if captured, !frameHealth.failed, session.visitShot == nil { session.look(dx: Float(event.deltaX), dy: Float(event.deltaY)) }
   }
   override func scrollWheel(with event: NSEvent) {
-    guard !replaysRoute, homeKeys?.preview == nil, session.visitShot == nil, window?.isKeyWindow == true else { return }
+    guard !replaysRoute, !frameHealth.failed, homeKeys?.preview == nil, session.visitShot == nil, window?.isKeyWindow == true else { return }
     session.zoom(Float(event.scrollingDeltaY) * (event.hasPreciseScrollingDeltas ? 0.12 : 1))
   }
   override func mouseDragged(with event: NSEvent) { mouseMoved(with: event) }
   override func keyDown(with event: NSEvent) {
+    if frameHealth.failed {
+      if event.keyCode == 53 { window?.performClose(nil) }
+      else if event.modifierFlags.contains(.command) { super.keyDown(with: event) }
+      return
+    }
     if !event.modifierFlags.contains(.command),
        homeKeys?.press(event.keyCode,repeated:event.isARepeat,in:&session) == true {
       if let index = homeKeys?.takeConversationTarget() { openConversation?(index) }
@@ -96,10 +120,12 @@ final class QuarterPlayView: MTKView {
     if !replaysRoute { session.input.receive(event) }
   }
   override func keyUp(with event: NSEvent) {
+    guard !frameHealth.failed else { return }
     homeKeys?.release(event.keyCode)
     session.input.receive(event)
   }
   override func flagsChanged(with event: NSEvent) {
+    guard !frameHealth.failed else { return }
     session.input.receive(event)
   }
   override func resignFirstResponder() -> Bool {
@@ -434,7 +460,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     alert.beginSheetModal(for: window) { [weak self] result in
       withExtendedLifetime(selection) {
         guard let self else { return }
-        if result == .alertFirstButtonReturn {
+        if !self.view.frameHealth.failed, result == .alertFirstButtonReturn {
           let selected = picker.indexOfSelectedItem
           if choices.indices.contains(selected) {
             self.view.session.bungalowConversation(with: index, choice: choices[selected])
@@ -490,7 +516,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     alert.beginSheetModal(for: window) { [weak self] result in
       withExtendedLifetime(selection) {
         guard let self else { return }
-        if result == .alertFirstButtonReturn, let index = picker.selectedItem?.representedObject as? Int,
+        if !self.view.frameHealth.failed, result == .alertFirstButtonReturn, let index = picker.selectedItem?.representedObject as? Int,
            choices.indices.contains(index) {
           if !self.view.session.performBungalowEvening(choices[index].id, text: text.isEnabled ? text.stringValue : nil) {
             self.view.session.reportBungalowEvening("That activity is unavailable here, or the entry was empty or too long.")
@@ -644,7 +670,21 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     view.releaseLook()
     save()
   }
-  private func setRenderingPaused(_ paused: Bool) {
+  private func showRenderingFailure() {
+    pauseForFocusLoss()
+    if map != nil { closeTravelMap() }
+    if showingConversation, let sheet = window.attachedSheet {
+      window.endSheet(sheet, returnCode: .cancel)
+    }
+    appearanceBackdrop.isHidden = true
+    contextKeys.isHidden = true
+    directions.isHidden = true
+    summary.stringValue = "Rendering stopped. The game is paused."
+    hint.stringValue = "Press Esc to close the game, then reopen it."
+    hint.isHidden = false
+  }
+  private func setRenderingPaused(_ requested: Bool) {
+    let paused = view.frameHealth.shouldPause(requested: requested)
     if paused { teaAudio.stop() }
     if let displayLink { displayLink.isPaused = paused }
     else { view.isPaused = paused }
@@ -660,7 +700,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     invalidateDisplayLink()
     previous = nil
     if capture != nil { startsPresentationSegment = true }
-    view.isPaused = !(window.isKeyWindow && NSApp.isActive)
+    setRenderingPaused(!(window.isKeyWindow && NSApp.isActive))
   }
   func draw(in _: MTKView) {
     guard displayLink == nil else { return }
@@ -671,7 +711,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     renderFrame(timedByDisplayLink: true) { update.drawable }
   }
   private func renderFrame(timedByDisplayLink: Bool, _ nextDrawable: () -> (any CAMetalDrawable)?) {
-    guard map == nil, !showingConversation, window.isKeyWindow, replay.map({ replaySubmitted < $0.totalSubmissions }) ?? true else { return }
+    guard !view.frameHealth.failed, map == nil, !showingConversation, window.isKeyWindow, replay.map({ replaySubmitted < $0.totalSubmissions }) ?? true else { return }
     if let replay {
       guard NSApp.isActive, window.occlusionState.contains(.visible), window.screen != nil else {
         return
@@ -773,7 +813,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     hint.isHidden = s.visitShot != nil
     if hint.stringValue != visibleHint { hint.stringValue = visibleHint }
     guard slots.wait(timeout: .now()) == .success else { return }
-    guard let drawable = nextDrawable(), let command = renderer.queue.makeCommandBuffer()
+    guard !view.frameHealth.failed, let drawable = nextDrawable(), let command = renderer.queue.makeCommandBuffer()
     else {
       slots.signal()
       return
@@ -841,9 +881,14 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         return
       }
       if replay != nil { failReplay("rendering stopped: \(error)") }
-      setRenderingPaused(true)
-      view.releaseLook()
-      summary.stringValue = "Rendering stopped: \(error)"
+      if view.frameHealth.recordCompletion(success: false) { showRenderingFailure() }
+      return
+    }
+    // A peer can fail while waiting for the drawable or encoding this frame.
+    // Scheduled Metal 4 work has its own completion and retirement path.
+    if renderer.submittedFrame == nil, view.frameHealth.failed {
+      resolution?.abandon()
+      slots.signal()
       return
     }
     if let replay, replaySubmitted == replay.frames.count, capture == nil {
@@ -883,7 +928,14 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         semaphore.signal()
       }
     } else {
-      command.addCompletedHandler { _ in semaphore.signal() }
+      let health = view.frameHealth
+      command.addCompletedHandler { [weak self] buffer in
+        let firstFailure = health.recordCompletion(success: buffer.status == .completed)
+        semaphore.signal()
+        if firstFailure {
+          DispatchQueue.main.async { [weak self] in self?.showRenderingFailure() }
+        }
+      }
     }
     if timedByDisplayLink {
       command.commit()
@@ -945,6 +997,10 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   }
   private func save() {
     guard let recordURL, let report = capture?.finish() else { return }
+    guard !view.frameHealth.failed else {
+      FileHandle.standardError.write(Data("Presentation capture discarded after a rendering failure.\n".utf8))
+      return
+    }
     print(report.summary)
     do {
       try report.writeIntervals(to: recordURL)
