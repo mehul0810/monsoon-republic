@@ -15,7 +15,18 @@ enum HarbourRunQA {
   static let crossings: [Int] = ProcessInfo.processInfo.environment["MR_STREAM_QA"] == "1"
     ? [800,1200,1600].flatMap { [$0-26,$0-5,$0+1] } : []
 
-  static func finish(_ s: inout QuarterSession,
+  // Limit the opt-in capture to two output sizes. Never use an arbitrary
+  // environment value as a texture dimension or a frame count.
+  static func outputSize(_ height: String?) throws -> SIMD2<Int>? {
+    switch height {
+    case nil: return nil
+    case "1080": return [1920,1080]
+    case "2160": return [3840,2160]
+    default: throw Failure(description:"MR_LAUNCH_HEIGHT must be 1080 or 2160")
+    }
+  }
+
+  static func finish(_ s: inout QuarterSession, motion: Bool = false,
                      sample: (QuarterSession,String) throws -> Void) throws {
     guard let stop = s.harbourStop, let route = RoadItinerary.route(from:s.scene.car,to:stop),
           route.count > 2, s.scene.driving, s.transfer == nil else {
@@ -34,6 +45,7 @@ enum HarbourRunQA {
       for key: UInt16 in [0,2,13,1] { s.input.key(key,pressed:false) }
     }
     var distance: Float = 0
+    var roadFrames = 0
     var crossing = 0
     var firstTurn = false, highway = false, approach = false
     for i in 1..<route.count {
@@ -58,6 +70,10 @@ enum HarbourRunQA {
         distance += simd_distance(car.position,s.scene.car.position)
         if !firstTurn && i == 2 && along > 9 { try sample(s,"first-turn"); firstTurn = true }
         if !highway && car.position.x > 475 { try sample(s,"east-road"); highway = true }
+        else if motion && highway && roadFrames < 90 {
+          try sample(s,"motion-drive")
+          roadFrames += 1
+        }
         if crossing < crossings.count, s.scene.car.position.x >= Float(crossings[crossing]) {
           try sample(s,"seam-\(crossings[crossing])")
           crossing += 1
@@ -125,10 +141,17 @@ enum HarbourRunQA {
         delivered = true
         for _ in 0..<25 { s.advance(dt) }
         try sample(s,"idris")
-        for _ in 0..<43 { s.advance(dt) }
+        for tick in 26...68 {
+          s.advance(dt)
+          if motion && (45...67).contains(tick) { try sample(s,"motion-handoff") }
+        }
         guard s.chaiExchange != nil && s.flaskRecipient == false else { throw fault("Missed the handoff") }
         try sample(s,"handle")
-        for _ in 0..<29 { s.advance(dt) }
+        for tick in 69...97 {
+          s.advance(dt)
+          if motion && tick <= 87 { try sample(s,"motion-handoff") }
+          if motion && tick == 87 && s.flaskRecipient != true { throw fault("Missed flask transfer") }
+        }
         guard s.flaskRecipient == true, s.harbourRun.stage == .moored else { throw fault("Flask not handed over") }
         try sample(s,"handed-over")
         break
@@ -148,10 +171,16 @@ enum HarbourRunQA {
       face(line.bollard)
       guard s.reachableLine == line else { throw fault("Unreachable \(line.name)") }
       s.input.key(3,pressed:true)
-      for _ in 0..<42 { s.advance(dt) }
+      for tick in 1...42 {
+        s.advance(dt)
+        if motion && (35...41).contains(tick) { try sample(s,"motion-" + line.name) }
+      }
       guard (0.48...0.63).contains(s.harbourRun.progress) else { throw fault("No release progress") }
       try sample(s,line.name+"-line")
-      for _ in 0..<34 { s.advance(dt) }
+      for tick in 43...76 {
+        s.advance(dt)
+        if motion && tick < 76 { try sample(s,"motion-" + line.name) }
+      }
       try sample(s,line.name+"-slack")
       s.input.key(3,pressed:false)
       guard !s.harbourRun.attached(line) else { throw fault("Line did not release") }
@@ -160,6 +189,7 @@ enum HarbourRunQA {
     for tick in 1...850 {
       face(s.harbourRun.launch.center)
       s.advance(dt)
+      if motion && (210...299).contains(tick) { try sample(s,"motion-departure") }
       if tick == 300 { try sample(s,"leaving") }
       if tick == 840 { try sample(s,"channel") }
     }

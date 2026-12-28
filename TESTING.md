@@ -550,6 +550,21 @@ directory. The offscreen route drives gameplay through its input handlers.
 MONSOON_LAUNCH_QA=1 .build/release/monsoon-republic --regional-survey --output-dir launch-route
 ```
 
+For the signed Last Launch comparison, use the same command with the
+packaged executable and a new directory per run. Add `MR_LAUNCH_HEIGHT=1080`
+or `2160` and set `MR_ADAPTIVE_RENDERING=0` for fixed native or `1` for the
+native-first controller. Leave Metal 4 and the separate seam survey off.
+The ordinary export stays at 1024 × 576.
+
+Each timed run keeps the named stills and prints 307 serial GPU samples.
+The drive and departure each span 90 ticks. The flask transfer spans 43
+ticks and each line release spans 42. Five of those frames also supply
+stills. Group `Launch motion` by action and record the nearest-rank p95,
+the observed internal sizes, and frames over budget. The nominal budgets
+are 16.67 ms at 1080p and 33.33 ms at 2160p. A reduced internal size is
+reconstructed output. These short intervals exclude presentation, PNG
+encoding and the gaps between actions. Do not infer sustained pacing.
+
 Expect the tea counter, packing the order, getting in, turning east, driving
 to the harbour, parking, checking the handset with the standard cast, meeting
 Idris, handing over the flask, releasing both lines, the launch turning away

@@ -60,7 +60,7 @@ enum QuarterMotionQA {
   }
 
   static func replay(
-    layout: StreetLayout, route: Route = .captureStudies, storm: Bool = false,
+    layout: StreetLayout, route: Route = .captureStudies, storm: Bool = false, launchMotion: Bool = false,
     eachStep: ((QuarterSession, StreetRouteObjective) throws -> Void)? = nil,
     glanceSample: ((QuarterSession, Int, QuarterViewpoint) throws -> Void)? = nil,
     driverSample: ((QuarterSession, Int, QuarterViewpoint) throws -> Void)? = nil,
@@ -346,7 +346,7 @@ enum QuarterMotionQA {
     try steps(1, "seated")
     guard s.scene.driving else { throw Failure.route }
     if route == .lastLaunch {
-      try HarbourRunQA.finish(&s) { state, name in try sample(state, name) }
+      try HarbourRunQA.finish(&s,motion:launchMotion) { state, name in try sample(state, name) }
       return
     }
     if let driverSample {
@@ -889,7 +889,10 @@ enum QuarterMotionQA {
           ? (ProcessInfo.processInfo.systemUptime - encodeStart) * 1000
           : (cmd.gpuEndTime - cmd.gpuStartTime) * 1000
         if let adaptive {
-          adaptive.submitted(cmd)
+          let accepted = adaptive.submitted(cmd)
+          if environment["MR_LAUNCH_HEIGHT"] != nil && environment["MONSOON_LAUNCH_QA"] == "1" && !accepted {
+            throw Failure.gpu
+          }
           print("Adaptive sample input=\(selected?.inputWidth ?? target.width)x\(selected?.inputHeight ?? target.height) output=\(target.width)x\(target.height) gpuMS=\(ms) detail=\(adaptive.tier) bloom=\(renderer.usedRegionalBloom)")
         }
         if recordTiming && ms > 0 && ms.isFinite {
@@ -1186,10 +1189,40 @@ enum QuarterMotionQA {
       var seen = Set<String>()
       let crossings = Set(HarbourRunQA.crossings.filter { $0 % 200 == 1 }.map { "seam-\($0)" })
       var ready = 0, synchronous = 0
-      try replay(layout:layout,route:.lastLaunch) { state, label in
-        guard let label, checkpoints.contains(label) else { return }
+      let size = try HarbourRunQA.outputSize(environment["MR_LAUNCH_HEIGHT"])
+      let target: (any MTLTexture)?
+      if let size {
+        guard !renderer.useMetal4Scene, HarbourRunQA.crossings.isEmpty else { throw Failure.route }
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:.bgra8Unorm_srgb,
+          width:size.x,height:size.y,mipmapped:false)
+        descriptor.usage = .renderTarget
+        descriptor.storageMode = .shared
+        guard let output = renderer.device.makeTexture(descriptor:descriptor) else { throw Failure.gpu }
+        target = output
+      } else { target = nil }
+      let policy = target != nil && RegionalResolution.enabled ? RegionalResolution(device:renderer.device) : nil
+      // Named checkpoints inside a motion window are one command, one
+      // feedback sample and one image. Never advance the policy twice.
+      let shared = ["handle":"motion-handoff","bow-line":"motion-bow","bow-slack":"motion-bow",
+                    "stern-line":"motion-stern","stern-slack":"motion-stern"]
+      var motionCounts = [String:Int]()
+      try replay(layout:layout,route:.lastLaunch,launchMotion:target != nil) { state, label in
+        guard let label else { return }
+        let capture = checkpoints.contains(label)
+        let motion = label.hasPrefix("motion-") ? label : shared[label]
+        guard capture || (target != nil && motion != nil) else { return }
         let before = crossings.contains(label) ? renderer.groundSurvey?.0 : nil
-        try render(state,"launch-" + label)
+        let count = timings.count
+        try render(state,capture ? "launch-" + label : nil,timingOnly:!capture,timingTarget:target,adaptive:policy)
+        if target != nil {
+          guard timings.count == count+1, let ms = timings.last,
+                policy == nil || policy?.lastDecision != nil else { throw Failure.gpu }
+          if let motion {
+            motionCounts[motion,default:0] += 1
+            print("Launch motion",motion,motionCounts[motion,default:0],"gpuMS",ms)
+          }
+        }
+        guard capture else { return }
         if let before, let after = renderer.groundSurvey?.0 {
           ready += after.consumed-before.consumed
           synchronous += after.synchronous-before.synchronous
@@ -1197,6 +1230,11 @@ enum QuarterMotionQA {
         seen.insert(label)
       }
       guard seen == checkpoints else { throw Failure.route }
+      if target != nil {
+        guard motionCounts == ["motion-drive":90,"motion-handoff":43,"motion-bow":42,
+                               "motion-stern":42,"motion-departure":90],
+              timings.count == 307 + checkpoints.count - shared.count else { throw Failure.route }
+      }
       if !HarbourRunQA.crossings.isEmpty, let (stats,usage) = renderer.groundSurvey {
         print("Road preview",stats,"peak staging",usage.peakEstimatedByteCount,
               "peak leases",usage.peakLiveLeaseCount,"current",usage.liveLeaseCount,

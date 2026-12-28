@@ -8,7 +8,7 @@ import Metal
 /// The renderer remains responsible for its targets and maps detail tiers to
 /// game-authored work; the native AEGIS session owns MetalFX and feedback.
 final class RegionalResolution {
-  static let engineRevision = "1381cd69aff0ef256263bac0f8db382f02e54b7b"
+  static let engineRevision = "6338ea8dbbd65a9a9a47b42b9dae2f4967476371"
   static let enabled = ProcessInfo.processInfo.environment["MR_ADAPTIVE_RENDERING"] == "1"
   /// The tested native-first policy is standard for normal regional play;
   /// diagnostic replays remain explicitly opt-in for comparable measurements.
@@ -33,7 +33,10 @@ final class RegionalResolution {
     return width*height<=1920*1080 ? 60 : 30
   }
 
-  func submitted(_ command: any MTLCommandBuffer) { _ = session?.submitted(command) }
+  @discardableResult
+  func submitted(_ command: any MTLCommandBuffer) -> Bool {
+    session?.submitted(command) == true
+  }
   func abandon(underPressure: Bool = false) { session?.abandon(underPressure: underPressure) }
 
   func select(_ texture: any MTLTexture) -> HDRSpatialUpscalePass? {
