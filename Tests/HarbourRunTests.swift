@@ -187,6 +187,21 @@ final class HarbourRunTests: XCTestCase {
     XCTAssertEqual(s.flaskRecipient,true)
   }
 
+  func testDeliveryExpressionsAreStaggeredAndCancelWithTheHandoff() throws {
+    var trade = try XCTUnwrap(ChaiExchange(from:.zero,to:[1,0],at:0))
+    XCTAssertEqual(trade.acknowledgement(0,recipient:false),0)
+    XCTAssertGreaterThan(trade.acknowledgement(0.5,recipient:false),0.25)
+    XCTAssertEqual(trade.acknowledgement(0.5,recipient:true),0)
+    XCTAssertGreaterThan(trade.acknowledgement(1,recipient:true),0.5)
+    XCTAssertEqual(trade.acknowledgement(ChaiExchange.end,recipient:true),0)
+    trade.interrupt(at:0.77)
+    for recipient in [true,false] {
+      let before = trade.acknowledgement(0.77,recipient:recipient)
+      XCTAssertGreaterThan(before,trade.acknowledgement(0.92,recipient:recipient))
+      XCTAssertEqual(trade.acknowledgement(trade.finishedAt,recipient:recipient),0)
+    }
+  }
+
   func testLastTickCanInterruptTheExchangeAndPhoneCannotReplaceTheHand() throws {
     let dt = StreetSimulation.fixedStep
     var s = QuarterSession(try DistrictLayout.loadRegion(),phoneAvailable:true)
@@ -267,8 +282,10 @@ final class HarbourRunTests: XCTestCase {
     s.yaw = 0
     key(3, ticks: 80)
     XCTAssertEqual(s.harbourRun.progress, 0)
+    XCTAssertEqual(s.harbourAction,"Turn to face the bow bollard")
     s.yaw = .pi
     XCTAssertEqual(s.reachableLine, .bow)
+    XCTAssertEqual(s.harbourAction,"Hold F · Release the bow line")
     key(3, ticks: 40)
     XCTAssertGreaterThan(s.harbourRun.progress, 0.4)
     s.focusLost()

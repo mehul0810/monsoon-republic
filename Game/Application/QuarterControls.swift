@@ -710,6 +710,11 @@ struct QuarterSession {
     regionalMovement && !isDenseCoast && harbourRun.stage == .available && teaFill == 1 && canServeTea
   }
   var reachableLine: HarbourRun.Line? {
+    guard let reach = lineApproach, reach.facing else { return nil }
+    return reach.line
+  }
+
+  var lineApproach: (line: HarbourRun.Line, facing: Bool)? {
     guard harbourRun.working, !scene.driving, transfer == nil, jumpHeight == 0, landingRecovery == 0,
           input.axes == .zero, input.turn == 0, simd_length_squared(lastWalkVelocity) < 0.0025,
           !input.phone, phonePoseWeight < 0.05, !input.crouch, !input.squat, crouch < 0.05, squat < 0.05 else { return nil }
@@ -718,8 +723,7 @@ struct QuarterSession {
     for line in HarbourRun.Line.allCases where harbourRun.attached(line) {
       let delta = line.bollard - p
       let distance = simd_length(delta)
-      guard distance > 0, distance <= 1.55, p.y < RegionalAtlas.berthLip.lower.y,
-            simd_dot(delta, forward) >= 0.74 * distance else { continue }
+      guard distance > 0, distance <= 1.55, p.y < RegionalAtlas.berthLip.lower.y else { continue }
       // The last part of the reach is over the raised quay cap. A vehicle
       // parked across the approach must not let a hand reach through it.
       let car = scene.car
@@ -728,7 +732,7 @@ struct QuarterSession {
         let offset = p + delta * (Float(i) / 5) - car.position
         if abs(simd_dot(offset, side)) < 0.94 && abs(simd_dot(offset, car.forward)) < 2.22 { return nil }
       }
-      return line
+      return (line,simd_dot(delta,forward) >= 0.74 * distance)
     }
     return nil
   }

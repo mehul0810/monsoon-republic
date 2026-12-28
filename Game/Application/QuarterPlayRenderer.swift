@@ -2530,6 +2530,10 @@ final class QuarterPlayRenderer {
     // Each active identity owns one palette per encoded frame. Reflection,
     // shadows and the scene consume the same sample, even when several
     // actors share the immutable mesh asset. Never cache across frames.
+    func facialResponse(_ gesture: Float, recipient: Bool) -> Float {
+      guard let exchange = s.chaiExchange else { return gesture }
+      return max(gesture,exchange.acknowledgement(s.time-exchange.started,recipient:recipient))
+    }
     var regionalSamples: [String:(RegionalRigActor,[simd_float4x4])] = [:]
     var driverHips = [String:V3]()
     var handContacts = [String:V3]()
@@ -3206,7 +3210,7 @@ final class QuarterPlayRenderer {
                gait:homeGait.map { ($0.sample.blend,$0.weight) })
         }
       } else if !hidePlayer, let newPlayer {
-        drawRegional(newPlayer,model:modelPlayer,climate:s.kavyaClimate.uniforms,smile:s.kavyaGreetingWeight)
+        drawRegional(newPlayer,model:modelPlayer,climate:s.kavyaClimate.uniforms,smile:facialResponse(s.kavyaGreetingWeight,recipient:false))
         if let local = deliveryHandset {
           draw(phoneProp,modelPlayer*local,0,
                phone:V4(0,0,Float(s.cityClock.minute),Float(s.phoneWeatherCode)))
@@ -3383,7 +3387,7 @@ final class QuarterPlayRenderer {
             regionalWalkInput(actorMotion,pace:actor.pose.pace,cycle:actor.pose.cycle,model:model,
                               gait:gait,turn:actor.pose.turn,gesture:gesture),
             hand:actor.index == 0 ? s.harbourGrip(recipient:true,model:model) : nil) {
-          drawRegional(rig,model:model,climate:s.actorClimate("resident.\(actor.index)"),smile:gesture)
+          drawRegional(rig,model:model,climate:s.actorClimate("resident.\(actor.index)"),smile:actor.index == 0 ? facialResponse(gesture,recipient:true) : gesture)
           if actor.index == 0 { drawFlask(true,model) }
           continue
         }

@@ -55,7 +55,9 @@ extension QuarterSession {
   }
 
   var harbourAction: String? {
-    guard let line = reachableLine else { return nil }
+    guard let reach = lineApproach else { return nil }
+    let line = reach.line
+    guard reach.facing else { return "Turn to face the \(line.name) bollard" }
     if harbourRun.handling == line {
       return "Casting off the \(line.name) line · \(Int(harbourRun.progress * 100))% · Keep holding F"
     }

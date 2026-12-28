@@ -62,6 +62,15 @@ struct ChaiExchange {
     return simd_smoothstep(0.46,1.02,t)*(1-simd_smoothstep(1.32,1.96,t))*scale
   }
 
+  // A small acknowledgement starts before the transfer. Drive only
+  // the face so the greeting animation cannot move either hand.
+  func acknowledgement(_ age: Float, recipient: Bool) -> Float {
+    let (t,scale) = returning(age)
+    let delay: Float = recipient ? 0.32 : 0
+    return 0.55 * simd_smoothstep(0.18+delay,0.72+delay,t)
+      * (1-simd_smoothstep(Self.transfer,1.72,t)) * scale
+  }
+
   func framing(_ age: Float) -> Float {
     let (t,scale) = returning(age)
     return simd_smoothstep(0,1.05,t)*(1-simd_smoothstep(1.34,Self.end,t))*scale

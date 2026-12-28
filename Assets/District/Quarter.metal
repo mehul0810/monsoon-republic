@@ -1689,10 +1689,10 @@ float3 quarterAerialPerspective(float3 rgb,float3 world,constant Uniforms &u) {
     }
 #endif
     // A completely extinguished summit should converge on the same
-    // directional storm light as the visible sky, not a flat grey cutout.
-    if(u.quality.y>.5 && u.living.w<=0. && u.weather.x>.15 && fog>.76 && world.y>u.eye.y) {
+    // directional light as the sky, including clear evenings.
+    if(u.quality.y>.5 && u.living.w<=0. && fog>.76 && world.y>u.eye.y) {
         float3 ray=normalize(world-u.eye.xyz);
-        float cover=smoothstep(.15,.82,u.weather.x)*smoothstep(.76,.995,fog);
+        float cover=mix(.82,1.,smoothstep(.15,.82,u.weather.x))*smoothstep(.76,.995,fog);
         cover*=smoothstep(.0,.038,ray.y)*smoothstep(210.,580.,length(world-u.eye.xyz));
         if(cover>.001) air=mix(air,weatherSky(ray,u.weather,u.sunlight.w,true),cover);
     }
