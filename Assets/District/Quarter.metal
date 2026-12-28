@@ -272,6 +272,9 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
                 // and this close chart, even when the resting eye tilts up.
                 float3 optic=normalize((iris*float4(a.tint.xyz,0.)).xyz);
                 float3 up=normalize(cross(optic,iris[0].xyz));
+                // Preserve the stationary globe direction before the moving
+                // iris chart replaces it. Negative points toward the nose.
+                a.uv.z=a.uv.x*sign(a.p.x);
                 a.uv.xy=float2(dot(dir,cross(up,optic)),dot(dir,up))*2.21;
             } else {
                 float blink=u.skeletal.w;
@@ -814,6 +817,7 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
         // AEGIS lash ribbons store the two edges in separate halves of V.
         float edge=step(.5,a.uv.y);
         o.color=float4(a.uv.w,edge,(a.uv.y-.5*edge)/.48,a.tint.w);
+        if(a.tint.w<.5) o.color.y=a.uv.z;
     }
     if(finish==13 && u.refinement.y>0.) o.color.xyz=a.p.xyz;
     if(finish==45 && u.refinement.z==3.) o.color.w=a.uv.w;
@@ -2082,9 +2086,13 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             // when the dark rim would be narrower than a screen pixel.
             float limbus=(1.-smoothstep(.025,.14,abs(r-.87)))*(1.-smoothstep(.06,.19,rim));
             pigment*=1.-.32*limbus;
-            float edge=smoothstep(.88,1.94,r);
-            float3 white=mix(float3(.51,.455,.40),float3(.395,.308,.265),edge);
-            float occlusion=(.68+.32*smoothstep(.0,.20,i.color.x))*(1.-.55*smoothstep(.52,.99,i.color.x));
+            // The corners and the shadow of the upper lid stay attached
+            // to the aperture during a glance, independent of iris UVs.
+            float corner=smoothstep(.36,.86,abs(i.color.y));
+            float inner=1.-smoothstep(-.83,-.48,i.color.y);
+            float3 white=mix(float3(.46,.415,.37),float3(.34,.264,.228),corner);
+            white*=1.-inner*float3(.02,.19,.16);
+            float occlusion=(.66+.34*smoothstep(.0,.20,i.color.x))*(1.-.65*smoothstep(.39,.98,i.color.x));
             base=mix(pigment,white,smoothstep(.97-rim,.97+rim,r))*occlusion;
             rough=.19;
         } else if(i.color.w<1.5) {

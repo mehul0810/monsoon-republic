@@ -491,6 +491,20 @@ final class RegionalSkeletalCastTests: XCTestCase {
       let changed = speaker.indices.filter { speaker[$0] != neutral[$0] }
       XCTAssertGreaterThan(changed.count,10,"The fitted eyes must visibly move")
       XCTAssertLessThan(changed.count,2000,"Only the iris regions should move")
+      // At this fixed portrait distance the iris sweeps 25–31 pixels.
+      // A moving sclera gradient instead repaints the 44–48 pixel aperture.
+      func checkIrisSweep(_ pixels: [Int], file: StaticString = #filePath, line: UInt = #line) {
+        let columns = pixels.map { $0 % d.width }
+        for left in [true, false] {
+          let eye = columns.filter { ($0 < d.width / 2) == left }
+          guard let first = eye.min(), let last = eye.max() else {
+            XCTFail("Missing gaze motion in one eye", file: file, line: line)
+            continue
+          }
+          XCTAssertLessThanOrEqual(last - first + 1, 38, "Gaze repainted the eye corners", file: file, line: line)
+        }
+      }
+      checkIrisSweep(changed)
       let columns = changed.map { $0 % d.width }
       let rows = changed.map { $0 / d.width }
       let span = (columns.max() ?? 0) - (columns.min() ?? 0)
@@ -528,6 +542,7 @@ final class RegionalSkeletalCastTests: XCTestCase {
       greeting.replyEyes = GreetingEyes()
       let rest = try render(greeting,idris.pose.position,facing,"rest",distance:0.38,portrait:true,eyeHeight:height)
       let difference = reply.indices.filter { reply[$0] != rest[$0] }
+      checkIrisSweep(difference)
       XCTAssertGreaterThan(difference.count,10)
       XCTAssertLessThan(difference.count,2000)
       for center in [565,720] {
