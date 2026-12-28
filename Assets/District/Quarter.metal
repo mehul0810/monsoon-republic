@@ -2256,6 +2256,23 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         base*=panel*(.61+.50*grit+.24*stain)*(1.-.32*joint)*(1.-.3*tracks);
         base*=1.-.26*u.weather.z;
         rough=mix(.86,.36+.18*stain,u.weather.z);
+        // Worn cargo lane across the berth. Keep aggregate and worn paint
+        // fixed to the pour bays and filter out detail smaller than a pixel.
+        float resolved=1.-smoothstep(.025,.17,aa);
+        if(resolved>0.) {
+            float2 q=i.world.xz-float2(2144.,383.);
+            float sand=noise2(q*13.6)*(1.-smoothstep(.009,.046,aa));
+            float salt=noise2(q*1.63+stain*2.);
+            float spall=smoothstep(.53,.77,.46*stain+.54*salt+.14*(sand-.5));
+            float edge=1.-smoothstep(.018,.18+aa,min(edges.x,edges.y));
+            base*=1.+resolved*(.23*(sand-.5)+.24*(salt-.5)-.29*spall-.16*edge);
+            float stripe=abs(abs(q.y)-1.75);
+            float ink=1.-smoothstep(.043-aa,.061+aa,stripe);
+            float endFade=1.-smoothstep(11.,11.1+aa,abs(q.x-8.));
+            float paint=resolved*endFade*ink*smoothstep(.22,.63,.6*salt+.4*sand);
+            base=mix(base,float3(.59,.36,.085)*(1.-.33*u.weather.z),paint*.86);
+            rough=mix(rough,.64-.28*u.weather.z,paint);
+        }
     } else if(surfaceCutouts && (kind==30)) {
         // Short harbour chop over slower swells. Attenuate the short wavelengths
         // at distance and reflect the same dusk/cloud sky seen above the quay.
@@ -4000,6 +4017,15 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         }
         amb+=float3(1.,.57,.23)*spill*(.16+.74*u.sunlight.w);
     }
+    if(fittedSurface && (fittedSkin || fittedTextile || tiedHair || fittedLeather)) {
+        // Broad warm return from the exposed apron, falling off at its
+        // perimeter. Cloud and wet concrete reduce the reflected daylight.
+        float2 margin=float2(60.,35.)-abs(i.world.xz-float2(2170.,405.));
+        float apron=smoothstep(0.,7.,min(margin.x,margin.y));
+        float daylight=(1.-u.sunlight.w)*(1.-.55*u.weather.x)*(1.-.46*u.weather.z);
+        float3 reflected=aegis::hemisphere_diffuse(n.y,1.,float3(.038,.046,.056),float3(.27,.223,.166));
+        amb+=reflected*apron*daylight;
+    }
     amb*=mix(float3(1.),float3(.43,.47,.57),u.sunlight.w);
     if(district) {
         amb*=mix(float3(1),float3(.21,.32,.48),night);
@@ -4532,6 +4558,17 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float pool=outward*exp(-dot((local+float2(1.3,0.))*float2(.31,.55),
                                      (local+float2(1.3,0.))*float2(.31,.55)));
         rgb+=pool*u.sunlight.w*base*float3(1.42,.98,.49);
+        // A lifted foot loses contact as the animated heel and toe leave the deck.
+        if(distance(i.world,u.eye.xyz)<24.) {
+            float occlusion=0.;
+            for(int j=0;j<4;j+=2) {
+                if(u.playerSoles[j].w>0. && all(abs(u.playerSoles[j].xz-i.world.xz)<.75))
+                    occlusion=max(occlusion,aegis::ground_contact(i.world,u.playerSoles[j].xyz,u.playerSoles[j+1].xyz,.103,.135));
+                if(u.shoes[j].w>0. && all(abs(u.shoes[j].xz-i.world.xz)<.75))
+                    occlusion=max(occlusion,aegis::ground_contact(i.world,u.shoes[j].xyz,u.shoes[j+1].xyz,.103,.135));
+            }
+            rgb*=1.-.59*occlusion*(1.-smoothstep(14.,24.,distance(i.world,u.eye.xyz)));
+        }
         float grain=noise2(i.world.xz*.83);
         rgb=mix(rgb,env,.14*u.weather.z*(.4+.6*grain)*pow(1.-ndv,2.));
     }

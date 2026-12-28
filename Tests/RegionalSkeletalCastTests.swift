@@ -319,6 +319,28 @@ final class RegionalSkeletalCastTests: XCTestCase {
     }
   }
 
+  func testContactsFollowFittedShoesAndRejectIncompletePalettes() throws {
+    guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("No fitted cast") }
+    for actor in cast.actors.values {
+      let m = actor.motion
+      var palette = try XCTUnwrap(m.skeleton.skinningMatrices(for:m.skeleton.restPose))
+      var model = matrix_identity_float4x4
+      model.columns.3 = [2150,3,383,1]
+      let feet = m.shoeContacts(palette,model:model)
+      XCTAssertEqual(m.shoeContacts([],model:model)[0].w,0)
+      for j in 0..<4 {
+        XCTAssertEqual(feet[j].w,1,accuracy:0.001)
+        XCTAssertEqual(feet[j].y,3,accuracy:0.12)
+      }
+      XCTAssertGreaterThan(simd_distance(feet[0],feet[1]),0.08)
+      palette[17].columns.3.y += 0.13
+      let rolled = m.shoeContacts(palette,model:model)
+      XCTAssertEqual(rolled[0],feet[0])
+      XCTAssertEqual(rolled[1].y-feet[1].y,0.13,accuracy:0.001)
+      XCTAssertEqual(rolled[3],feet[3])
+    }
+  }
+
   func testDoubleSupportFitsBothAnklesAndRejectsSwing() throws {
     guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("No fitted cast") }
     for actor in cast.actors.values {

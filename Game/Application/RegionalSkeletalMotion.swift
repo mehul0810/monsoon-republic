@@ -193,6 +193,22 @@ struct RegionalSkeletalMotion: Sendable {
     }
   }
 
+  /// Skin the mesh-derived heel and rolling toe just as the ground solver does.
+  func shoeContacts(_ palette: [simd_float4x4], model: simd_float4x4) -> simd_float4x4 {
+    var contacts = simd_float4x4(columns: (.zero,.zero,.zero,.zero))
+    guard palette.count >= skeleton.joints.count else { return contacts }
+    for leg in 0..<2 {
+      let ankle = footIndices[leg]
+      let rest = skeleton.inverseBindMatrices[ankle].inverse.columns.3
+      for end in 0..<2 {
+        let joint = end == 0 ? ankle : toeIndices[leg]
+        let bind = rest + SIMD4<Float>(soles[leg][end],0)
+        contacts[2*leg+end] = model * (palette[joint] * bind)
+      }
+    }
+    return contacts
+  }
+
   static func soleOffsets(_ points: [SIMD3<Float>], ankle: SIMD3<Float>) -> [SIMD3<Float>] {
     let minY = points.map(\.y).min() ?? 0.012
     let bottom = points.filter { $0.y <= minY + 0.022 }

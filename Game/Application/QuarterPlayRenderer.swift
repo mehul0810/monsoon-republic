@@ -2608,6 +2608,40 @@ final class QuarterPlayRenderer {
       let v = modelPlayer * V4(grip,1)
       return V3(v.x,v.y,v.z)
     })
+    func regionalWalkInput(_ presentation: RegionalLocomotion.Sample?, pace: Float, cycle: Float,
+                           model: simd_float4x4, gait: Float = 0, turn: Float = 0,
+                           seat: Float = 0, gesture: Float = 0) -> RegionalSkeletalMotion.Input {
+      .init(cycle:presentation?.cycle ?? cycle,weight:presentation?.weight ?? pace,
+            gait:gait,idlePhase:presentation?.idlePhase ?? s.time/3.8,
+            turn:presentation?.turn ?? turn,seat:seat,gesture:gesture,model:model)
+    }
+    func residentSample(_ actor: RegionalLife.Local)
+      -> (simd_float4x4, RegionalLocomotion.Sample?, Float, (RegionalRigActor,[simd_float4x4])?) {
+      let p = actor.pose.position
+      let actorMotion = actor.surveyOverride ? nil : s.actorMotion("resident.\(actor.index)")
+      let model=translate([p.x,QuarterSession.floor(at:p),p.y])*rotate(.pi-(actorMotion?.heading ?? actor.pose.heading),[0,1,0])
+      let name = RegionalResident.roster[actor.index].name.lowercased()
+      let gait = RegionalLocomotion.gait(for:simd_length(actor.pose.velocity))
+      let gesture: Float = actor.index == 0 ? s.idrisGreetingWeight : 0
+      let rig = sampleRegional(name,id:"resident.\(actor.index)",
+          regionalWalkInput(actorMotion,pace:actor.pose.pace,cycle:actor.pose.cycle,model:model,
+                            gait:gait,turn:actor.pose.turn,gesture:gesture),
+          hand:actor.index == 0 ? s.harbourGrip(recipient:true,model:model) : nil)
+      return (model,actorMotion,gesture,rig)
+    }
+    // The market and quay use disjoint contact slots. Sample before the
+    // first terrain draw and reuse the same pose in every pass this frame.
+    if s.regionalMovement, abs(eye.x-2170)<105, abs(eye.z-405)<85 {
+      if let (actor,palette) = newPlayer {
+        u.playerSoles = actor.motion.shoeContacts(palette,model:modelPlayer)
+      }
+      if let idris = s.regionalLife.local.first(where: { $0.index == 0 }) {
+        let (model,_,_,sample) = residentSample(idris)
+        if let (actor,palette) = sample {
+          u.shoes = actor.motion.shoeContacts(palette,model:model)
+        }
+      }
+    }
     let useRegionalPlayer = newPlayer != nil
     let footResult = !useRegionalPlayer && fitTerrainFeet && homePlayer == nil
       ? footContact.solve(s,model:modelPlayer,floorHeight:playerFloor) : nil
@@ -2905,13 +2939,6 @@ final class QuarterPlayRenderer {
         }
       }
 
-      func regionalWalkInput(_ presentation: RegionalLocomotion.Sample?, pace: Float, cycle: Float,
-                             model: simd_float4x4, gait: Float = 0, turn: Float = 0,
-                             seat: Float = 0, gesture: Float = 0) -> RegionalSkeletalMotion.Input {
-        .init(cycle:presentation?.cycle ?? cycle,weight:presentation?.weight ?? pace,
-              gait:gait,idlePhase:presentation?.idlePhase ?? s.time/3.8,
-              turn:presentation?.turn ?? turn,seat:seat,gesture:gesture,model:model)
-      }
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 2)
       enc.setVertexBytes(&inactiveFit, length: MemoryLayout<QuarterFootFit>.stride, index: 3)
       enc.setVertexBuffer(bodyLegWeights, offset: 0, index: 4)
@@ -3375,18 +3402,10 @@ final class QuarterPlayRenderer {
         }
       }
       for actor in s.regionalLife.local {
-        let p=actor.pose.position
         let experimental = actor.index == 0 ? photoIdris : nil
         let mesh = experimental ?? regionalPeople[actor.index]
-        let actorMotion = actor.surveyOverride ? nil : s.actorMotion("resident.\(actor.index)")
-        let model=translate([p.x,QuarterSession.floor(at:p),p.y])*rotate(.pi-(actorMotion?.heading ?? actor.pose.heading),[0,1,0])
-        let name = RegionalResident.roster[actor.index].name.lowercased()
-        let gait = RegionalLocomotion.gait(for:simd_length(actor.pose.velocity))
-        let gesture: Float = actor.index == 0 ? s.idrisGreetingWeight : 0
-        if let rig = sampleRegional(name,id:"resident.\(actor.index)",
-            regionalWalkInput(actorMotion,pace:actor.pose.pace,cycle:actor.pose.cycle,model:model,
-                              gait:gait,turn:actor.pose.turn,gesture:gesture),
-            hand:actor.index == 0 ? s.harbourGrip(recipient:true,model:model) : nil) {
+        let (model,actorMotion,gesture,sample) = residentSample(actor)
+        if let rig = sample {
           drawRegional(rig,model:model,climate:s.actorClimate("resident.\(actor.index)"),smile:actor.index == 0 ? facialResponse(gesture,recipient:true) : gesture)
           if actor.index == 0 { drawFlask(true,model) }
           continue
