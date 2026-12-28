@@ -62,10 +62,7 @@ def preflight(destination):
     revision = locked_revision(ROOT)
     base = run("git", "rev-parse", "HEAD", output=True)
     status = run("git", "status", "--porcelain", output=True)
-    # Xcode can remount the Metal compiler at a new path after restart.
-    # Re-plan the package build without deleting compiled products or dependencies.
-    build = ["swift", "build", "-c", "release", "--force-resolved-versions",
-             "--disable-build-manifest-caching", "-j", "2"]
+    build = ["swift", "build", "-c", "release", "--force-resolved-versions", "-j", "2"]
     run(*build, timeout=1200)
     products = Path(run(*build, "--show-bin-path", output=True))
     dependency = ROOT / ".build/checkouts/aegis-engine"
