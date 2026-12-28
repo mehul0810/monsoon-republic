@@ -19,6 +19,7 @@ final class CompactGroomTests: XCTestCase {
       XCTAssertTrue((550...600).contains(groom.lockCount))
       XCTAssertNil(groom.hairline.distance(at:.zero))
       XCTAssertGreaterThan(groom.samples.values.filter { $0.root < 0.75 }.count,200)
+      var lifted = Set<V3>()
       var braid = 0, moved = 0, inversions = 0
       var shortest: Float = 1, adjustment: Float = 0
       for binding in bindings {
@@ -29,6 +30,19 @@ final class CompactGroomTests: XCTestCase {
             let p = v.map(\.position)
             let adjusted = v.map { groom.samples[$0.position]?.vertex ?? $0 }
             let q = adjusted.map(\.position)
+            // A short lock can also have one corner at UV zero.
+            if v.allSatisfy({ $0.uv == .zero }) {
+              for j in 0..<3 {
+                let sample = try XCTUnwrap(groom.samples[p[j]])
+                let delta = q[j]-p[j]
+                if sample.root <= 0.2 { XCTAssertEqual(delta,.zero) }
+                XCTAssertLessThanOrEqual(simd_length(delta),0.001601)
+                if simd_length(delta)>0.001 {
+                  XCTAssertGreaterThan(simd_dot(delta,sample.vertex.normal),0)
+                  lifted.insert(p[j])
+                }
+              }
+            }
             for j in 0..<3 {
               if p[j].y < 1.49 {
                 braid += 1
@@ -48,6 +62,7 @@ final class CompactGroomTests: XCTestCase {
         }
       }
       if actor.skin=="kavya-photo" { XCTAssertGreaterThan(braid,100,name) }
+      XCTAssertGreaterThan(lifted.count,100,name)
       XCTAssertGreaterThan(moved,2000,name)
       XCTAssertLessThan(adjustment,0.018,name)
       XCTAssertEqual(inversions,0,name)

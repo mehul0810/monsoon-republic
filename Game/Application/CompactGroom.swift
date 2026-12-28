@@ -131,7 +131,34 @@ struct CompactGroom {
       let root = simd_smoothstep(-0.001,0.012,guide.distance(at:p) ?? 0.012)
       result[p] = Sample(vertex:v,head:head,root:root)
     }
+    // Keep the measured perimeter fixed. A small interior allowance keeps
+    // skin from showing through the reduced cap when the neck rotates.
+    // Assign each short card its anchor's translation so it stays planar.
+    func allowance(_ anchor: Sample) -> V3 {
+      let fade = simd_smoothstep(Float(0.2),1,anchor.root)
+      let height = simd_smoothstep(Float(1.49),1.52,anchor.vertex.position.y)
+      return anchor.vertex.normal * (0.0016 * fade * height)
+    }
     let bedSamples = positions.compactMap { result[$0] }
+    // Narrow triangles at a parting may fold under even this small lift.
+    // Reduce only their offsets, rechecking neighbours after each pass.
+    var offsets = Dictionary(uniqueKeysWithValues:bedSamples.map { ($0.vertex.position,allowance($0)) })
+    for pass in 0..<8 {
+      var tight = Set<V3>()
+      for face in faces {
+        let a = face[0], b = face[1], c = face[2]
+        let normal = simd_cross(b-a,c-a)
+        let p = a+offsets[a,default:.zero]
+        let after = simd_cross(b+offsets[b,default:.zero]-p,c+offsets[c,default:.zero]-p)
+        if simd_dot(normal,after) < 0.42*simd_length_squared(normal) {
+          tight.formUnion(face)
+        }
+      }
+      if tight.isEmpty { break }
+      if pass == 7 { offsets.removeAll(); break }
+      for p in tight { offsets[p,default:.zero] *= 0.5 }
+    }
+    func clearance(_ anchor: Sample) -> V3 { offsets[anchor.vertex.position,default:.zero] }
     var fitted = 0
     for strip in strips.values {
       guard strip.count == 4 else { return nil }
@@ -155,7 +182,7 @@ struct CompactGroom {
       for v in strip {
         let p = v.position
         let depth = simd_dot(p-center,n)
-        let corrected = p+n*(lift-height-0.74*depth)
+        let corrected = p+n*(lift-height-0.74*depth)+clearance(anchor)
         let normal = simd_normalize(n*0.81+v.normal*0.19)
         let copy = SceneMesh.Vertex(position:corrected,normal:normal,uv:v.uv)
         result[p] = Sample(vertex:copy,head:anchor.head,root:anchor.root)
@@ -163,6 +190,12 @@ struct CompactGroom {
       fitted += 1
     }
     guard fitted >= 480, result.count == fitted*4+bed.count else { return nil }
+    for sample in bedSamples {
+      let v = sample.vertex
+      let raised = SceneMesh.Vertex(position:v.position+clearance(sample),normal:v.normal,
+                                    uv:v.uv,tangent:v.tangent)
+      result[v.position] = Sample(vertex:raised,head:sample.head,root:sample.root)
+    }
     lockCount = fitted
     samples = result
   }
