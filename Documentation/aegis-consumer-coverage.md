@@ -1,6 +1,6 @@
 # Monsoon Republic engine coverage
 
-Build 102 source review against [the pinned capability index](https://github.com/mehul0810/aegis-engine/blob/bbad1def34f8cfc801cca54f4d76a4742b99417b/Documentation/development/capability-index.json). Each row records a call site or a boundary. Game means an implementation exists and may depend on the scene. Test, QA, capture, smoke, workflow and offline entries do not establish normal gameplay use. Runtime and hardware acceptance require separate evidence. Recheck each row by capability ID on a pin change.
+Build 102 source review against [the pinned capability index](https://github.com/mehul0810/aegis-engine/blob/1381cd69aff0ef256263bac0f8db382f02e54b7b/Documentation/development/capability-index.json). Each row records a call site or a boundary. Game means an implementation exists and may depend on the scene. Test, QA, capture, smoke, workflow and offline entries do not establish normal gameplay use. Runtime and hardware acceptance require separate evidence. Recheck each row by capability ID on a pin change.
 
 | Capability | Scope | Evidence or remaining work |
 |---|---|---|
