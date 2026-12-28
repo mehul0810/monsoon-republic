@@ -24,6 +24,12 @@ final class HarbourGripTests: XCTestCase {
           action:.flask(recipient:other,reach:aim,amount:1)))
         XCTAssertLessThan(simd_distance(transfer.contact,aim),0.001)
         let globals = try XCTUnwrap(rig.globalMatrices(for:transfer.pose))
+        let wrist = other ? 13 : 9
+        let elbow = globals[wrist-1].columns.3
+        let hand = globals[wrist].columns.3
+        let forearm = simd_normalize(hand-elbow)
+        let palm = simd_normalize(V4(transfer.contact,1)-hand)
+        XCTAssertGreaterThan(simd_dot(forearm,palm),0.80,"Excessive wrist bend for \(name) at \(t)")
         let before = try XCTUnwrap(rig.globalMatrices(for:source))
         for joint in [1,4,5,other ? 9 : 13,other ? 29 : 44,16,20] {
           XCTAssertLessThan(simd_distance(globals[joint].columns.3,before[joint].columns.3),0.00001)

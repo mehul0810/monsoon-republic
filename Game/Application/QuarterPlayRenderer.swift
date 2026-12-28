@@ -215,7 +215,7 @@ struct QuarterViewpoint {
     let target = V3(
       aim.x, ground + (onFoot + s.jumpHeight * 0.68 - s.squat * 0.18) * (1 - drive) + drive, aim.y)
     let distance = ((3.45 - 0.71 * near - 2.10 * phone) * (1 - drive) + 6.6 * drive)
-      * s.zoomScale * (1-0.27*action)
+      * s.zoomScale * (1-(0.27-0.075*trade)*action)
     let pitch = min(1.07, s.pitch + 0.29 * phone + 0.085*action)
     let direction = V3(-f.x * cos(pitch), sin(pitch), -f.y * cos(pitch))
     let arm = FollowCamera.clearDistance(

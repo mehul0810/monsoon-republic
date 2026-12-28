@@ -57,13 +57,28 @@ struct HarbourGrip {
       axis = V3(-0.21,-0.38,0.89)
       mix = simd_smoothstep(0,0.16,progress) * (1-simd_smoothstep(0,0.32,release))
     }
-    let direction = simd_normalize(axis)
-    let q = simd_quatf(from:offset/span,to:direction)
-    let orientation = q * simd_quatf(initial[wrist])
     let pole = simd_normalize(V3(side*0.54,-0.80,-0.45))
-    guard let held = rig.fitting(curved,tip:wrist,to:desired-span*direction,
-                                 bendDirection:pole,tipOrientation:orientation.vector),
-          let fitted = rig.blendedPose(from:base,to:held,subtreeRoot:wrist-2,weight:mix),
+    func reach(along direction: V3) -> Skeleton.Pose? {
+      let q = simd_quatf(from:offset/span,to:direction)
+      let orientation = q * simd_quatf(initial[wrist])
+      return rig.fitting(curved,tip:wrist,to:desired-span*direction,
+                         bendDirection:pole,tipOrientation:orientation.vector)
+    }
+    let direction = simd_normalize(axis)
+    guard var held = reach(along:direction) else { return nil }
+    // Fit once more toward the actual forearm, keeping the knuckles on
+    // the same handle. Leave carrying, hauling and unreachable poses alone.
+    if case let .flask(_,target,amount,_) = action, target != nil, amount > 0,
+       let joints = rig.globalMatrices(for:held) {
+      let arm = point(joints[wrist])-point(joints[wrist-1])
+      let blend = 0.68 * simd_smoothstep(Float(0.25),1,amount)
+      let relaxed = simd_normalize(direction*(1-blend)+simd_normalize(arm)*blend)
+      if let corrected = reach(along:relaxed), let result = rig.globalMatrices(for:corrected),
+         simd_distance(grip(result),desired) < 0.001 {
+        held = corrected
+      }
+    }
+    guard let fitted = rig.blendedPose(from:base,to:held,subtreeRoot:wrist-2,weight:mix),
           let m = rig.globalMatrices(for:fitted) else { return nil }
     pose = fitted
     contact = grip(m)
