@@ -1417,7 +1417,7 @@ final class QuarterPlayRenderer {
                 let influenceBuffer = dev.makeBuffer(bytes:weights,
                   length:weights.count*MemoryLayout<KavyaSkeletalPlayer.Influence>.stride)
           else { throw QuarterDrawError.allocation }
-          let surface = PlayDraw(refinement:[0,12,6,fit.highSockets ? 2 : 0],vertices:points,indices:indices,
+          let surface = PlayDraw(refinement:[0,12,lens.closureHeight,fit.highSockets ? 2 : 0],vertices:points,indices:indices,
             count:lens.indices.count,color:[1,1,1],surface:[0.33,0,83,1],texture:irisMap)
           optics = RegionalRigPart(draws:[surface],influences:influenceBuffer)
           rigVertexCount += lens.points.count

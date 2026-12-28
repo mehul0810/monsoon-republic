@@ -486,6 +486,7 @@ final class RegionalSkeletalCastTests: XCTestCase {
       let point = greeting.scene.player.position
       let heading = greeting.facing - 0.5
       let speaker = try render(greeting,point,heading,"speaker",distance:0.38,portrait:true)
+      let speakingGaze = greeting.greetingEyes
       greeting.greetingEyes = GreetingEyes()
       let neutral = try render(greeting,point,heading,"neutral",distance:0.38,portrait:true)
       let changed = speaker.indices.filter { speaker[$0] != neutral[$0] }
@@ -549,6 +550,31 @@ final class RegionalSkeletalCastTests: XCTestCase {
         XCTAssertGreaterThan(difference.filter { abs($0 % d.width - center) < 55 && abs($0 / d.width - d.height/2) < 105 }.count,10)
       }
       print("Reply eyes | changed pixels \(difference.count)")
+      // Sample the same greeting camera just before and during closure.
+      var blinking = greeting
+      blinking.time = 2.34
+      let openFrame = try render(blinking,point,heading,"blink-open",distance:0.38,portrait:true)
+      for (clock, closure, label) in [(Float(2.3775),Float(0.5),"blink-half"),(2.415,1,"blink-closed")] {
+        blinking.time = clock
+        XCTAssertEqual(QuarterExpression.eyelid(at:clock),closure,accuracy:0.001)
+        let frame = try render(blinking,point,heading,label,distance:0.38,portrait:true)
+        if closure == 1 {
+          var averted = blinking
+          averted.greetingEyes = speakingGaze
+          let hidden = try render(averted,point,heading,"blink-averted",distance:0.38,portrait:true)
+          XCTAssertTrue(hidden == frame,"A closed lid must conceal iris motion")
+        }
+        for center in [563,713] {
+          var changed = 0
+          for row in 298...319 {
+            for column in (center-21)...(center+21) {
+              let index = row*d.width+column
+              if abs(luma(frame[index])-luma(openFrame[index])) > 12 { changed += 1 }
+            }
+          }
+          XCTAssertGreaterThan(changed,80,"Expected visible lid movement in both eyes")
+        }
+      }
       if !RegionalSkinnedCast.highFidelityHero {
         greeting.input.key(14,pressed:false)
         for _ in 0..<38 { greeting.advance(StreetSimulation.fixedStep) }

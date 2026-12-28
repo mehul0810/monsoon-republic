@@ -10,6 +10,8 @@ struct CompactEyes {
   enum Surface: Float {
     case cornea = 0, lid, upperRim, tear, lash
   }
+  // Vertical chart coordinate where both lids meet, measured from AEGIS.
+  let closureHeight: Float
   private(set) var points: [QuarterVertex] = []
   private(set) var indices: [UInt16] = []
 
@@ -22,6 +24,11 @@ struct CompactEyes {
           let rims = anatomy.lidSurface(material:material),
           let lashes = anatomy.lashSurface(material:material,upperPairs:32,lowerPairs:14)
     else { return nil }
+    guard let openCenter = anatomy.lidMargins(positive:true,across:0,pose:.neutral),
+          let closedCenter = anatomy.lidMargins(positive:true,across:0,pose:closed),
+          openCenter.x > openCenter.y else { return nil }
+    closureHeight = (closedCenter.x-openCenter.y)/(openCenter.x-openCenter.y)
+    guard (0...1).contains(closureHeight) else { return nil }
     for side: Float in [-1,1] {
       let center = anatomy.eye(for:side)
       let opticalAxis = side < 0 ? fit.leftAxis : fit.rightAxis

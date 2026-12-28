@@ -1959,13 +1959,17 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     bool tiedHair=u.refinement.y==13. && kind==38;
     if(portrait || tiedHair) base=u.color.rgb;
     if(u.refinement.y==13. && kind==0 && u.refinement.z==8.) {
-        float wave=36.*i.uv.x-1.52*i.uv.y;
-        float feather=1.-smoothstep(.15,.64,fwidth(wave));
+        // Lean the hairs along the arch, keeping the pattern anchored
+        // to each fitted ribbon. Filter fine fibres before they alias.
+        float along=saturate(i.uv.x), across=i.uv.y-.5;
+        float tail=smoothstep(.52,1.,along);
+        float wave=28.*along-across*(.42+2.2*along)+.29*sin(19.*along);
+        float feather=1.-smoothstep(.14,.53,fwidth(wave));
         float fibers=sin(6.283185*wave+sin(wave*1.26))*feather;
-        float edge=smoothstep(.08,.5,abs(i.uv.y-.5));
-        float end=max(1.-smoothstep(.00,.12,i.uv.x),smoothstep(.76,1.,i.uv.x));
+        float edge=smoothstep(.05,.51,abs(across)*(1.+.62*tail)+.076*fibers);
+        float end=max(1.-smoothstep(.0,.17,along),smoothstep(.67,1.,along));
         float3 skin=u.refinement.w==2. ? float3(.147,.057,.033) : float3(.229,.108,.066);
-        float coverage=(1.-.67*edge)*(1.-.74*end);
+        float coverage=saturate((1.-.93*edge)*(1.-.95*end)+.12*fibers*(1.-end));
         base=mix(skin,base*.34,coverage)*(1.+.24*fibers*coverage);
     }
     // The solid pipeline is reserved for masonry, glazed tile, shop floors
@@ -2092,7 +2096,16 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float inner=1.-smoothstep(-.83,-.48,i.color.y);
             float3 white=mix(float3(.46,.415,.37),float3(.34,.264,.228),corner);
             white*=1.-inner*float3(.02,.19,.16);
-            float occlusion=(.66+.34*smoothstep(.0,.20,i.color.x))*(1.-.65*smoothstep(.39,.98,i.color.x));
+            // Follow the actual lid margins without moving the iris UV.
+            float blink=saturate(u.skeletal.w);
+            float lower=blink*u.refinement.z;
+            float upper=lower+1.-blink;
+            // The fitted lid triangles can cross the curved cornea between
+            // vertices. Never shade the globe outside the current aperture.
+            if(blink>0. && (i.color.x<=lower || i.color.x>=upper || blink>=1.))
+                discard_fragment();
+            float occlusion=(.66+.34*smoothstep(.0,.20,i.color.x-lower))
+                           *(.35+.65*smoothstep(.02,.61,upper-i.color.x));
             base=mix(pigment,white,smoothstep(.97-rim,.97+rim,r))*occlusion;
             rough=.19;
         } else if(i.color.w<1.5) {
