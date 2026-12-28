@@ -19,7 +19,12 @@ extension QuarterStreetscape {
       }
     }
     let sorted = tiles.filter { tile in
-      !CityFootways.isCrossing(at: [Float(tile.x), Float(tile.y)]) || abs(tile.x + tile.y) % 2 == 0
+      // A planned footpath across the dropped kerb is walkable asphalt.
+      // Never draw metre-wide pavement slabs across a drivable side road.
+      if abs(tile.x) <= 10 && CityPlan.avenueCrossings.contains(where: { abs(Float(tile.y)-$0) <= 3.5 }) {
+        return false
+      }
+      return !CityFootways.isCrossing(at: [Float(tile.x), Float(tile.y)]) || abs(tile.x + tile.y) % 2 == 0
     }.sorted { $0.y == $1.y ? $0.x < $1.x : $0.y < $1.y }
     var i = 0
     while i < sorted.count {
@@ -43,7 +48,8 @@ extension QuarterStreetscape {
       }
       let left = Float(start.x) - 0.5, right = Float(end) + 0.5
       quad(corner(left, -0.5), corner(left, 0.5), corner(right, 0.5), corner(right, -0.5),
-           crossing ? .marking : .cement, crossing ? [0.64, 0.60, 0.49] : [0.43, 0.40, 0.35])
+           crossing ? .marking : .cement, crossing ? [0.64, 0.60, 0.49] : [0.43, 0.40, 0.35],
+           paving: !crossing)
     }
   }
 }

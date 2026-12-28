@@ -353,6 +353,24 @@ struct RegionalSkeletalMotion: Sendable {
     return skeleton.pose(localTransforms:locals) ?? pose
   }
 
+  func closing(_ pose: Skeleton.Pose, wrist: Int) -> Skeleton.Pose? {
+    guard let hands, wrist == 9 || wrist == 13 else { return nil }
+    let begin = RegionalSkinnedCast.bodyJointCount + (wrist == 9 ? 0 : 15)
+    var locals = pose.locals
+    guard locals.count >= begin+15 else { return nil }
+    for i in begin..<(begin+15) { locals[i] = hands.running.locals[i] }
+    return skeleton.pose(localTransforms:locals)
+  }
+
+  // Keep the seated shoulder frame, then close the fingers on the rim
+  // before the two-bone solve places the wrists.
+  func steeringPose(_ input: Input) -> Skeleton.Pose? {
+    guard let hands, let seated = pose(input:input) else { return nil }
+    var locals = seated.locals
+    for i in RegionalSkinnedCast.bodyJointCount..<locals.count { locals[i] = hands.running.locals[i] }
+    return skeleton.pose(localTransforms:locals)
+  }
+
   private func clearanceFitted(_ source:Skeleton.Pose) -> Skeleton.Pose {
     var fitted=source
     guard let rest=skeleton.globalMatrices(for:skeleton.restPose) else {return source}

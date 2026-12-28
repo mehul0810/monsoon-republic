@@ -17,6 +17,7 @@ struct PavementWalker {
   var cycle: Float = 0
   var pace: Float = 0
   var wait: Float = 0
+  private var crossingHold: Float = 0
 
   init(adult: QuarterAdult, position: SIMD2<Float>, northbound: Bool, speed: Float) {
     self.adult = adult
@@ -30,7 +31,8 @@ struct PavementWalker {
   mutating func advance(
     _ dt: Float, player: SIMD2<Float>?, car: Pose, other: SIMD2<Float>,
     playerVelocity: SIMD2<Float> = .zero, cityMinute: Int = 540,
-    conversation: Bool = false, giveSpace: Bool = false, planting: Bool = LivingStudy.enabled
+    conversation: Bool = false, giveSpace: Bool = false, planting: Bool = LivingStudy.enabled,
+    shopEntrance: Bounds? = nil
   ) {
     let target: Float =
       adult == .ritu
@@ -47,10 +49,23 @@ struct PavementWalker {
     let candidate = position + [0, direction * min(abs(target - position.y), speed * dt)]
     let delta = candidate - car.position
     let f = car.forward
+    // A visitor crossing the sill can stop or back out faster than a walker
+    // can clear it. Leave a short gap on both sides of that crossing, even
+    // while velocity passes through zero. Never freeze someone already exiting.
+    crossingHold = max(0, crossingHold - dt)
+    if let p = player, let door = shopEntrance, abs(playerVelocity.x) > 0.2,
+       p.x > door.lower.x - 2.4, p.x < door.upper.x + 0.3,
+       p.y > door.lower.y, p.y < door.upper.y {
+      crossingHold = 1.1
+    }
     let blocked =
       player.map { p in
         // Reserve space before a visitor crosses the pavement, so a yielding walker
         // stops beside the crossing instead of in the visitor's path.
+        if crossingHold > 0 && abs(candidate.x - p.x) < 1.3
+             && abs(candidate.y - p.y) < 0.92 && (p.y - position.y) * direction > 0 {
+          return true
+        }
         let lookAhead = playerVelocity * 1.25
         let t = min(
           1,

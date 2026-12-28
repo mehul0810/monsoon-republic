@@ -9,6 +9,8 @@ struct TeaSound {
   private var tap = DirectSoundPath.Filter()
   private var steps = StepVoice()
   private var pedestrians = PedestrianSound()
+  private var hatchback = HatchbackSound()
+  private var harbour = HarbourSound()
   private var seed: UInt32 = 73
   private var rumble: Float = 0
   private(set) var pcm = Data()
@@ -16,11 +18,13 @@ struct TeaSound {
 
   private var regionalRoom = RegionalRoomSound()
   private var room: EarlyReflections?
-  private var motors = Array(repeating: DirectSoundPath.Filter(), count: 4)
-  private var phase = [Float](repeating:0,count:4)
+  private var motors = Array(repeating: DirectSoundPath.Filter(), count: 8)
+  private var phase = [Float](repeating:0,count:8)
+  private let trafficAudio: Bool
 
-  init(living: Bool = LivingStudy.enabled) {
-    if living {
+  init(living: Bool? = nil) {
+    trafficAudio = living ?? true
+    if living ?? LivingStudy.enabled {
       room = EarlyReflections(sampleRate:Self.rate,firstSeconds:0.012,secondSeconds:0.032)
     }
   }
@@ -41,6 +45,7 @@ struct TeaSound {
   /// Exactly one fixed tick. Live mixing never grows the replay archive.
   mutating func block(_ s: QuarterSession, referenceRoute: Bool = false) throws -> [Int16] {
     let frames = Self.rate / 60
+    if !referenceRoute && s.awaitingAudioTick { return Array(repeating:0,count:frames*2) }
     let p = s.scene.controlledPose.position
     let right = SIMD3(cos(s.yaw),Float(0),sin(s.yaw))
     // Only the original replay follows a fixed path across the threshold.
@@ -75,19 +80,27 @@ struct TeaSound {
           let tapMix = tap.render(b,path:stream,sampleRate:Self.rate)
     else { throw QuarterMotionQA.Failure.route }
     var mix = zip(rainMix,tapMix).map(+)
-    if room != nil {
+    let city = trafficAudio && s.avenue.isRegional && !referenceRoute
+    if room != nil || city {
       // Keep a phase and a smoothed acoustic path per persistent motor.
       for (j,car) in s.avenue.cars.prefix(motors.count).enumerated() {
         let delta = car.position-p
+        let distance = simd_length(delta)
+        if city && distance >= 58 { continue }
         guard let path = DirectSoundPath(offsetMeters:[delta.x,-0.9,delta.y],
                                          listenerRight:right,obstruction:shelter)
         else { throw QuarterMotionQA.Failure.route }
-        let step = 2 * Float.pi * (41 + 4*Float(j) + 5*car.speed) / Float(Self.rate)
+        let listener = s.scene.driving ? s.scene.car.forward*s.scene.speed : .zero
+        let radial = simd_dot(car.forward*car.speed-listener,delta)/max(1,distance)
+        let rate = city ? 343/(343+min(42,max(-42,radial))) : 1
+        let fade = city ? 1-simd_smoothstep(36,58,distance) : 1
+        let step = rate * 2 * Float.pi * (41 + 4*Float(j) + 5*car.speed) / Float(Self.rate)
         var angle = phase[j]
         var source = [Float]()
         source.reserveCapacity(frames)
         for _ in 0..<frames {
-          source.append(0.094*sin(angle)+0.042*sin(2*angle)+0.019*sin(3*angle))
+          let engine = 0.094*sin(angle)+0.042*sin(2*angle)+0.019*sin(3*angle)
+          source.append(engine*fade)
           angle += step
           if angle >= 2 * .pi { angle -= 2 * .pi }
         }
@@ -96,12 +109,16 @@ struct TeaSound {
         else { throw QuarterMotionQA.Failure.route }
         for i in mix.indices { mix[i] += motor[i] }
       }
+    }
+    if room != nil {
       for i in mix.indices { mix[i] = simd_clamp(mix[i],SIMD2(repeating:-1),SIMD2(repeating:1)) }
       guard let reflected = room?.render(mix,enclosure:shelter) else { throw QuarterMotionQA.Failure.route }
       mix = reflected
     }
     steps.mix(s.teaStudy.latest, listener:p, right:right, into:&mix)
     if s.regionalMovement && !referenceRoute {
+      hatchback.mix(s, into: &mix)
+      harbour.mix(s.harbourRun,listener:p,right:right,shelter:shelter,into:&mix)
       pedestrians.mix(s.footfalls, listener:p, right:right, layout:s.layout,
                       audible:!s.scene.driving && s.transfer == nil, into:&mix)
     }

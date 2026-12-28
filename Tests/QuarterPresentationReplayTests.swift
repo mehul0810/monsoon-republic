@@ -7,6 +7,38 @@ import XCTest
 import simd
 
 final class QuarterPresentationReplayTests: XCTestCase {
+  func testRegionalOpeningCanGreetFromPavementThenPourAndDrive() throws {
+    let region = try DistrictLayout.loadRegion()
+    var visits: [String] = []
+    var glances = 0
+    var step = 0
+    var trace = ""
+    do {
+      try QuarterMotionQA.replay(layout: region, route: .doorwayGreeting, eachStep: { s, objective in
+        step += 1
+        if step.isMultiple(of: 12) {
+          trace = "step \(step), player \(s.scene.player.position), objective \(objective.stage), Dev \(s.dev.phase)"
+        }
+      }, glanceSample: { _,_,_ in glances += 1 }) { session, name in
+        guard let name else { return }
+        visits.append(name)
+        if name == "prompt" {
+          XCTAssertLessThan(session.scene.player.position.x, try XCTUnwrap(region.interiors[4]).bounds.lower.x)
+          XCTAssertEqual(session.interaction.prompt, "E · Greet Dev")
+        }
+        if name == "reply" { XCTAssertTrue(session.event.hasPrefix("Dev:")) }
+        if name == "drive" { XCTAssertTrue(session.scene.driving) }
+      }
+    } catch {
+      XCTFail("\(error) after \(visits.last ?? "spawn"), \(trace)")
+      return
+    }
+    XCTAssertEqual(glances, 100)
+    for required in ["prompt", "reply", "chai-ready", "drive", "restart"] {
+      XCTAssertTrue(visits.contains(required))
+    }
+  }
+
   func testCommandFailurePreventsFocusAndResizeResumingPlay() {
     let health = QuarterFrameHealth()
     XCTAssertFalse(health.recordCompletion(success: true))

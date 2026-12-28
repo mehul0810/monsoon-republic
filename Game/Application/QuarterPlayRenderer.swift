@@ -4,6 +4,7 @@ import AegisMetal
 import Foundation
 import Metal
 import MonsoonAssets
+import MonsoonMissions
 import MonsoonWorld
 import simd
 
@@ -11,19 +12,27 @@ import simd
 enum QuarterShader {
   static func makeLibrary(_ device: any MTLDevice, extra: String = "") throws -> any MTLLibrary {
     let shader = try DistrictDecoration.quarterResource("Quarter", extension: "metal")
-    var source = try String(contentsOf: shader, encoding: .utf8)
+    let lamps = QuarterStreetscape.lampStations.map { String($0) }.joined(separator:",")
+    let columns = CityPlan.ringRoads.map { String($0) }.joined(separator:",")
+    let rows = CityPlan.avenueCrossings.map { String($0) }.joined(separator:",")
+    let streets = "#define MR_RING_ROADS \(columns)\n#define MR_CROSS_ROADS \(rows)\n"
+    var source = streets + "#define MR_AVENUE_LAMPS \(lamps)\n" + (try String(contentsOf: shader, encoding: .utf8))
+    // Compact trusted bundled Metal only. Keep line numbers, preprocessor
+    // lines and caller-supplied probes intact under the 256 KiB limit.
+    func compact(_ text: String) -> String {
+      text.split(separator:"\n",omittingEmptySubsequences:false).map { line in
+        let body = line.drop(while: { $0 == " " || $0 == "\t" })
+        return body.hasPrefix("//") ? body.prefix(0) : body
+      }.joined(separator:"\n")
+    }
+    source = compact(source)
     if RegionalAtlas.landscape {
-      // Strip indentation only in the trusted bundled source. Preserve
-      // preprocessor lines and diagnostics while leaving room for Metal
-      // probes under the existing 256 KiB composed-source limit.
-      source = source.split(separator:"\n",omittingEmptySubsequences:false)
-        .map { $0.drop(while: { $0 == " " || $0 == "\t" }) }.joined(separator:"\n")
       let prefix = try DistrictDecoration.quarterResource("Landscape", extension: "metal")
       // This study changes shader cost. Leave frame scheduling and
       // texture budgets independent, including on the ordinary path.
       let detail = DenseCoast.enabled || ProcessInfo.processInfo.environment["MR_DISTRICT_DETAIL"] == "1"
       let options = "#define MR_DENSE_COAST \(DenseCoast.enabled ? 1 : 0)\n#define MR_LANDSCAPE 1\n#define MR_DISTRICT_DETAIL \(detail ? 1 : 0)\n"
-      source = options + (try String(contentsOf: prefix, encoding: .utf8)) + "\n" + source
+      source = options + compact(try String(contentsOf: prefix, encoding: .utf8)) + "\n" + source
     }
     return try SurfaceShaderLibrary.makeLibrary(device: device, source: source + "\n" + extra)
   }
@@ -70,6 +79,19 @@ struct PlayUniform {
   var marketCar = V4.zero, marketAxle = V4.zero
   var textile = V4.zero
   var playerSoles = simd_float4x4(columns: (.zero,.zero,.zero,.zero))
+  var launch = V4.zero
+  var wheelPlane = V4.zero
+  var commuterFrames = simd_float4x4(diagonal:.zero)
+  var vehicleClip = identity
+
+  /// Keep the plate, lamp lenses and body on one clip-space origin. At the
+  /// harbour the plate clears its backing by 4 mm, less than the depth
+  /// error of two independently rounded world-to-clip products. The motion
+  /// pass still needs the engine's exact world-space depth computation.
+  mutating func projectVehicle(matchMotion: Bool) {
+    quality.z = matchMotion ? 0 : 1
+    if !matchMotion { vehicleClip = vp * model }
+  }
 }
 /// The cabin wheel and both baked arm poses share the actual front-wheel angle.
 struct DriverSteeringPose {
@@ -118,6 +140,7 @@ struct PlayerJointUniform {
   }
 }
 private struct PlayDraw {
+  var cityPlan: CityDrawPlan?
   var clipBounds: StaticClipBounds?
   var indirectIndex: Int?
   var coarseCount: Int?
@@ -170,20 +193,30 @@ struct QuarterViewpoint {
     // zoom and the existing wall/ceiling sweep available during the check.
     let phone = near * s.phoneFraming
     let ground = QuarterSession.floor(at: anchor, layout: layout)
-    let f = Pose(position: .zero, heading: s.yaw).forward
-    let right = SIMD2(-f.y, f.x)
-    let offset: Float = near * 0.225 + 0.25 * phone
-    let lateral = min(
-      offset,
-      FollowCamera.clearDistance(
-        from: anchor, toward: anchor + right * offset, blockers: blockers,
-        padding: 0.15))
-    let aim = anchor + right * lateral
+    // Move to the actual working side of the skeleton. The pelvis still
+    // follows user input. Looking away eases out of the assisted angle.
+    let forward = Pose(position:.zero,heading:s.yaw).forward
+    let right = SIMD2(-forward.y,forward.x)
+    let working = s.harbourRun.handling != nil ? simd_smoothstep(0,0.60,s.harbourRun.progress)
+      : 1-simd_smoothstep(0,0.72,s.harbourRun.releaseAge)
+    let trade = s.chaiExchange.map { $0.framing(s.time-$0.started) } ?? 0
+    let facing = s.chaiExchange?.direction ?? s.scene.player.forward
+    let action = max(working,trade)*(1-drive)*(1-phone)
+      * simd_smoothstep(0.36,0.95,simd_dot(forward,facing))
+    let angle = (trade>0 ? Float(0.93) : 0.73)*action
+    let f = forward*cos(angle) + right*sin(angle)
+    let shoulder = (near*0.225+0.25*phone)*(1-action)
+    let shift = right*shoulder+facing*(0.39*action)
+    let length = simd_length(shift)
+    let clearance = FollowCamera.clearDistance(from:anchor,toward:anchor+shift,
+                                               blockers:blockers,padding:0.15)
+    let aim = anchor+shift*min(1,clearance/max(0.0001,length))
     let onFoot = 1.23 - 0.14 * near - 0.37 * s.crouch + 0.32 * phone
     let target = V3(
       aim.x, ground + (onFoot + s.jumpHeight * 0.68 - s.squat * 0.18) * (1 - drive) + drive, aim.y)
-    let distance = ((3.45 - 0.71 * near - 2.10 * phone) * (1 - drive) + 6.6 * drive) * s.zoomScale
-    let pitch = min(1.07, s.pitch + 0.29 * phone)
+    let distance = ((3.45 - 0.71 * near - 2.10 * phone) * (1 - drive) + 6.6 * drive)
+      * s.zoomScale * (1-0.27*action)
+    let pitch = min(1.07, s.pitch + 0.29 * phone + 0.085*action)
     let direction = V3(-f.x * cos(pitch), sin(pitch), -f.y * cos(pitch))
     let arm = FollowCamera.clearDistance(
       from: aim, toward: aim - f * distance * cos(pitch),
@@ -192,6 +225,15 @@ struct QuarterViewpoint {
     eye = FollowCamera.clearEye(
       anchor: aim, target: target, eye: eye, blockers: blockers,
       occluders: occluders)
+    if action > 0, drive == 0, simd_distance_squared(car,aim)<81 {
+      let axis = s.scene.car.forward
+      let half = abs(axis)*2.18 + abs(SIMD2(-axis.y,axis.x))*0.90
+      let y = QuarterSession.floor(at:car,layout:layout)
+      if let volume = CameraOccluders.Volume(lower:[-half.x,0,-half.y],upper:[half.x,1.6,half.y]),
+         let parked = CameraOccluders([volume],origin:[car.x,y,car.y]) {
+        eye = FollowCamera.clearEye(anchor:aim,target:target,eye:eye,blockers:blockers,occluders:parked)
+      }
+    }
     if let room = InhabitedRooms.at(anchor), drive < 1 {
       eye = FollowCamera.clearEye(anchor:aim,target:target,eye:eye,blockers:room.furniture,occluders:occluders)
     }
@@ -220,6 +262,10 @@ struct QuarterViewpoint {
       let ceiling = InhabitedRooms.at(eyeXZ)?.clearHeight ?? 3.4
       eye.y = min(QuarterSession.floor(at:eyeXZ) + ceiling - 0.23, eye.y)
     }
+    if layout.footprint == RegionalAtlas.bounds {
+      eye = EasternGroves.clearEye(anchor:aim,target:target,eye:eye,blockers:blockers)
+    }
+    eye = s.avenue.trafficEye(anchor:aim,target:target,eye:eye,blockers:blockers)
     var lookTarget = target
     if let routine = s.activeHomeAction {
       // Keep the camera sweep anchored in the clear aisle while framing the
@@ -252,6 +298,7 @@ enum QuarterDrawError: Error { case unavailable, resource, invalidPose, invalidA
 /// Varsha's play pass shares the actor pose, opaque shadows and world depth before AEGIS's HDR resolve.
 final class QuarterPlayRenderer {
   private static let regionalVisualsEnabled = ProcessInfo.processInfo.environment["MR_REGIONAL_VISUALS"] != "0"
+  private static let regionalSurfaces = ProcessInfo.processInfo.environment["MR_GROUND_SURFACES"] != "0"
   private static let regionalExposureEnabled = ProcessInfo.processInfo.environment["MR_REGIONAL_EXPOSURE"] != "0"
   private static let regionalBloomForced = ProcessInfo.processInfo.environment["MR_REGIONAL_BLOOM"] == "1"
   private static func regionalLook(_ layout: StreetLayout) -> Bool {
@@ -281,7 +328,7 @@ final class QuarterPlayRenderer {
   private static func isRigidWorldFinish(_ tag: Float) -> Bool {
     guard let key = Int(exactly: tag) else { return false }
     switch key {
-    case 0...16, 20...22, 25...35, 41...43, 48, 51...57, 59...61, 63, 80, 81, 83, 87, 91:
+    case 0...16, 20...22, 25...35, 41...43, 48, 51...57, 59...61, 63, 80, 81, 83, 87, 91, 95:
       return true
     default: return false
     }
@@ -412,20 +459,28 @@ final class QuarterPlayRenderer {
     let anatomy: PortraitAnatomy
     let shift: V3
     let compact: Bool
+    let highSockets: Bool
+    let leftAxis, rightAxis: V3
+    var fittedLids: Bool { compact || highSockets }
 
     init?(eyes: [FittedEye], skin: String, hero: Bool) {
       guard eyes.count == 2 else { return nil }
+      leftAxis = eyes[0].axis
+      rightAxis = eyes[1].axis
       compact = skin == "kavya-photo" && !hero
+      highSockets = skin == "idris-photo" && !hero
       if hero { shift = .zero }
-      else if compact { shift = [0,-0.0008,0.005] }
+      else if compact || highSockets { shift = [0,-0.0008,0.005] }
       else { shift = [0,0.0045,-0.004] }
       let left = eyes[0].pivot + shift, right = eyes[1].pivot + shift
-      // The regional packs expose no mouth joint. Use a neutral lower-face
-      // landmark for the anatomy descriptor only, never a speech target.
+      // The standard donors have measured lip seams but no jaw joint.
+      // The opt-in head keeps its original neutral anatomy descriptor.
+      let mouth = compact ? V3(0.001,1.4896,0.159) :
+        highSockets ? V3(0.005,1.6026,0.170) : (left+right)*0.5 + V3(0,-0.067,0.014)
       guard let fit = PortraitAnatomy(negativeEye:left,positiveEye:right,
         globeRadius:hero ? 0.0118 : 0.0115,irisRadius:hero ? 0.0058 : 0.0052,
         lidHalfWidth:0.012,upperOpening:0.004,lowerOpening:0.0035,
-        mouth:(left + right)*0.5 + V3(0,-0.067,0.014),mouthHalfWidth:0.024) else { return nil }
+        mouth:mouth,mouthHalfWidth:highSockets ? 0.027 : 0.024) else { return nil }
       anatomy = fit
     }
 
@@ -433,7 +488,7 @@ final class QuarterPlayRenderer {
     // Open the surviving rims toward AEGIS neutral margins, tapering to
     // zero at the corners and outside the socket. Keep the fine lids intact.
     func lid(_ source: SceneMesh.Vertex) -> SceneMesh.Vertex {
-      guard compact else { return source }
+      guard fittedLids else { return source }
       let p = source.position
       let eye = anatomy.eye(for:p.x)
       let delta = p - eye
@@ -455,6 +510,9 @@ final class QuarterPlayRenderer {
 
   private struct RegionalRigActor {
     let eyes: [FittedEye]
+    let fittedLids: Bool
+    let optics: RegionalRigPart?
+    let blinkPhase: Float
     let parts: [RegionalRigPart]
     let motion: RegionalSkeletalMotion
     let jointCount: Int
@@ -569,6 +627,7 @@ final class QuarterPlayRenderer {
   }
 
   private let roofField: (any MTLTexture)?
+  private var citySky: (any MTLTexture)?
   private let arcadeSurfaces: RegionalArcadeSurfaces?
   private let marketMineral: any MTLTexture
   private let bedroomDetail: any MTLTexture
@@ -615,8 +674,25 @@ final class QuarterPlayRenderer {
   private var nearbyFurnishings: [PlayDraw] = []
   private var furnishingCell: SIMD2<Int>?
   private var activeSectors = RegionalGroundWindow<[PlayDraw]>()
+  private lazy var groundAhead: RegionalGroundAhead? = {
+    guard layout.footprint == RegionalAtlas.bounds, !RegionalAtlas.rebuilt,
+          ProcessInfo.processInfo.environment["MR_GROUND_AHEAD"] != "0" else { return nil }
+    return RegionalGroundAhead(device:device)
+  }()
+  func discardGroundPreview() { groundAhead?.discard() }
+  var groundSurvey: (RegionalGroundAhead.Receipt, ResourceResidencyBudgetSnapshot)? {
+    guard let ahead = groundAhead else { return nil }
+    return (ahead.receipt,ahead.usage)
+  }
   private(set) var sectorAnchor: SIMD2<Int>?
   private var regionalDraws: [PlayDraw] = []
+  private struct LaunchDraws {
+    let hull: [PlayDraw]
+    let lines: [(HarbourRun.Line, [PlayDraw])]
+    let link: [PlayDraw]
+  }
+  private var launchDraws: LaunchDraws?
+  private var chaiFlask: [PlayDraw] = []
   private var boxes = [StaticDrawCullingPass.Box]()
   private lazy var gpuCulling = Self.gpuRegion ? try? StaticDrawCullingPass(device:device) : nil
   private(set) var indirectPasses = 0
@@ -921,6 +997,10 @@ final class QuarterPlayRenderer {
       sangamTerrazzoNormal = white
     } else {
       gardenHorizon = nil
+      if layout.footprint == RegionalAtlas.bounds && !RegionalAtlas.rebuilt {
+        materials[.coastalBough] = try texture(256,256,
+            DistrictDecoration.quarterRaster("bedroom-garden-spray", size:256), true)
+      }
       // The public field uses the same original metric turf maps as the
       // garden, with its own colour tint. Keep small fixtures map-free.
       if layout.footprint == RegionalAtlas.bounds || layout.buildings.count > 25 {
@@ -990,8 +1070,17 @@ final class QuarterPlayRenderer {
     }
     typealias SurfaceMaps = [UInt16:(any MTLTexture, any MTLTexture, any MTLTexture)]
     var cachedPhotoMaps = [String:SurfaceMaps]()
-    func vertexBuffer(_ vertices: [SceneMesh.Vertex], plan: TriangleRefinement? = nil) throws -> any MTLBuffer {
+    func vertexBuffer(_ vertices: [SceneMesh.Vertex], plan: TriangleRefinement? = nil,
+                      roots: [Int:Float] = [:], trim: [V3:Float] = [:],
+                      response: [Int:V3] = [:]) throws -> any MTLBuffer {
       var packed = vertices.map { QuarterVertex($0.position, $0.normal, $0.uv, [1, 1, 1]) }
+      for (i,travel) in response { packed[i].tint = V4(travel,-1) }
+      for (index,root) in roots { packed[index].uv.z = 1+root }
+      if !trim.isEmpty {
+        for (i,v) in vertices.enumerated() {
+          if let arc = trim[v.position] { packed[i].uv.w = max(0,0.040-arc) }
+        }
+      }
       if let plan {
         // Derived slots contain only references into the immutable source stream.
         packed += plan.edges.map { edge in
@@ -1197,19 +1286,53 @@ final class QuarterPlayRenderer {
             device: dev, queue: queue, external: source)
           skinMaps[1] = (base,head.1,head.2)
         }
-        let parts = try actor.parts.map { part -> RegionalRigPart in
-          let binding = part.binding, mesh = binding.mesh
+        let originals = actor.parts.map { $0.binding }
+        let dressed = fit?.fittedLids == true
+          ? CompactGarment.dressed(originals,highSockets:fit?.highSockets == true) : nil
+        let bindings = dressed?.bindings ?? CompactGarment.fitted(originals,compact:fit?.compact == true) ?? originals
+        let brows = fit?.fittedLids == true
+          ? CompactPortrait.brows(bindings,highSockets:fit?.highSockets == true) : [:]
+        let groom = fit?.fittedLids == true ? CompactGroom(bindings) : nil
+        let profiles = fit?.fittedLids == true
+          ? CompactPortrait.profiles(bindings,highSockets:fit?.highSockets == true) : [:]
+        let parts = try bindings.map { binding -> RegionalRigPart in
+          let mesh = binding.mesh
           guard binding.skeleton.joints.count == joints, binding.influences.count == mesh.vertices.count
           else { throw QuarterDrawError.invalidPose }
           var influences = binding.influences.map {
             KavyaSkeletalPlayer.Influence(joints: $0.jointIndices, weights: $0.weights)
           }
           var fitted = mesh.vertices
+          var roots = [Int:Float]()
           if !eyes.isEmpty {
-            if let fit, fit.compact {
+            if let fit, fit.fittedLids {
+              if let groom {
+                for sub in mesh.submeshes where sub.material.rawValue == 2 {
+                  for raw in mesh.indices[sub.indexRange] {
+                    let i = Int(raw)
+                    guard let lock = groom.samples[mesh.vertices[i].position] else { continue }
+                    fitted[i] = lock.vertex
+                    roots[i] = lock.root
+                    influences[i] = .init(joints:[4,5,0,0],weights:[1-lock.head,lock.head,0,0])
+                  }
+                }
+              }
+              for sub in mesh.submeshes where sub.material.rawValue == 8 {
+                for raw in mesh.indices[sub.indexRange] {
+                  let i = Int(raw)
+                  guard let brow = brows[mesh.vertices[i].position] else { continue }
+                  fitted[i] = brow.vertex
+                  influences[i] = .init(joints:[4,5,0,0],weights:[1-brow.head,brow.head,0,0])
+                }
+              }
               for sub in mesh.submeshes where sub.material.rawValue == 1 {
                 for index in mesh.indices[sub.indexRange] {
-                  fitted[Int(index)] = fit.lid(mesh.vertices[Int(index)])
+                  let v = mesh.vertices[Int(index)]
+                  let skin = profiles[v.position]?.apply(to:v) ?? (fit.compact ? CompactPortrait.contour(v) : v)
+                  let i = Int(index)
+                  let jaw = CompactPortrait.jaw(v.position,binding.influences[i],highSockets:fit.highSockets)
+                  influences[i] = .init(joints:jaw.jointIndices,weights:jaw.weights)
+                  fitted[i] = fit.lid(skin)
                 }
               }
             }
@@ -1234,7 +1357,17 @@ final class QuarterPlayRenderer {
                 let indexBuffer = dev.makeBuffer(bytes: mesh.indices,
                   length: mesh.indices.count * MemoryLayout<UInt16>.stride)
           else { throw QuarterDrawError.allocation }
-          let vertices = try vertexBuffer(fitted)
+          let trim = mesh.submeshes.contains { $0.material.rawValue == 3 } ? dressed?.trim : nil
+          var response = [Int:V3]()
+          if let fit, fit.fittedLids && (name == "kavya" || name == "idris") {
+            for sub in mesh.submeshes where sub.material.rawValue == 1 {
+              for raw in Set(mesh.indices[sub.indexRange]) {
+                let i = Int(raw)
+                response[i] = CompactPortrait.response(fitted[i],anatomy:fit.anatomy)
+              }
+            }
+          }
+          let vertices = try vertexBuffer(fitted,roots:roots,trim:trim ?? [:],response:response)
           let materials = Dictionary(uniqueKeysWithValues: mesh.materials.map { ($0.handle,$0) })
           rigVertexCount += mesh.vertices.count
           let surfaces = try mesh.submeshes.map { sub -> PlayDraw in
@@ -1253,7 +1386,8 @@ final class QuarterPlayRenderer {
             default: finish = 0; materialMaps = nil
             }
             let native = try m.baseColor.map { try texture($0.width,$0.height,$0.rgba,true) }
-            return PlayDraw(refinement:V4(0,0,Float(slot),0),textile:woven,vertices:vertices,indices:indexBuffer,
+            let face = fit?.fittedLids == true && (slot == 1 || slot == 2 || (slot == 8 && !brows.isEmpty))
+            return PlayDraw(refinement:V4(0,face ? 13 : 0,Float(slot),face && fit?.highSockets == true ? 2 : 0),textile:woven,vertices:vertices,indices:indexBuffer,
               offset:sub.indexRange.lowerBound * MemoryLayout<UInt16>.stride,
               count:sub.indexRange.count,color:m.linearColor,
               surface:[m.metallicRoughness?.roughness ?? 0.78,
@@ -1262,9 +1396,28 @@ final class QuarterPlayRenderer {
           }
           return RegionalRigPart(draws:surfaces,influences:influenceBuffer)
         }
+        var optics: RegionalRigPart?
+        if let fit, fit.fittedLids, let irisMap {
+          guard let lens = CompactEyes(fit) else { throw QuarterDrawError.invalidPose }
+          let weights = Array(repeating:KavyaSkeletalPlayer.Influence(joints:[4,5,0,0],
+            weights:[0.43,0.57,0,0]),count:lens.points.count)
+          guard let points = dev.makeBuffer(bytes:lens.points,
+                  length:lens.points.count*MemoryLayout<QuarterVertex>.stride),
+                let indices = dev.makeBuffer(bytes:lens.indices,
+                  length:lens.indices.count*MemoryLayout<UInt16>.stride),
+                let influenceBuffer = dev.makeBuffer(bytes:weights,
+                  length:weights.count*MemoryLayout<KavyaSkeletalPlayer.Influence>.stride)
+          else { throw QuarterDrawError.allocation }
+          let surface = PlayDraw(refinement:[0,12,6,fit.highSockets ? 2 : 0],vertices:points,indices:indices,
+            count:lens.indices.count,color:[1,1,1],surface:[0.33,0,83,1],texture:irisMap)
+          optics = RegionalRigPart(draws:[surface],influences:influenceBuffer)
+          rigVertexCount += lens.points.count
+        }
         let seatFit = name == "dev" ? calibratedTeaSeat(actor) : nil
         if name == "dev" { print("Regional tea seat contact · \(String(describing:seatFit))") }
-        regionalRigDraws[name] = RegionalRigActor(eyes:eyes,parts:parts,motion:actor.motion,jointCount:joints,seatOffset:seatFit)
+        regionalRigDraws[name] = RegionalRigActor(eyes:eyes,fittedLids:fit?.fittedLids == true,optics:optics,
+          blinkPhase:name == "kavya" ? 0 : Float(name.utf8.reduce(0) { $0+Int($1) }%103)*0.067,
+          parts:parts,motion:actor.motion,jointCount:joints,seatOffset:seatFit)
       }
       print("Regional skeletal cast ready · \(regionalRigDraws.count) actors · \(rigVertexCount) vertices")
     }
@@ -1533,7 +1686,9 @@ final class QuarterPlayRenderer {
       body = []; steeringWheel = []; door = []; wheels = []
     } else {
       body = try draws(DistrictDecoration.authoredMesh("quarter-hatch"), car: true)
-      if DistrictStudy.enabled { body += try draws(QuarterHatchDetail.mesh(), car: true) }
+      if DistrictStudy.enabled || (layout.footprint == RegionalAtlas.bounds && !DenseCoast.enabled) {
+        body += try draws(QuarterHatchDetail.mesh(), car:true)
+      }
       steeringWheel = try draws(DistrictDecoration.authoredMesh("quarter-steering"), car: true)
       door = try draws(DistrictDecoration.authoredMesh("quarter-door"), car: true)
       wheels = try draws(DistrictDecoration.authoredMesh("quarter-wheel"))
@@ -1565,11 +1720,16 @@ final class QuarterPlayRenderer {
       layout.footprint == RegionalAtlas.bounds ? DistrictLayout.loadQuarter() : layout)
     if DistrictStudy.enabled { kit.districtDrainage() }
     if LivingStudy.enabled { kit.districtCanopy(); kit.districtInterior() }
+    if Self.regionalLook(layout), !RegionalAtlas.rebuilt, dev.hasUnifiedMemory,
+       ProcessInfo.processInfo.environment["MR_CITY_SKY"] != "0" {
+      citySky = CitySky(kit)?.bake(device:dev,queue:queue,library:library)
+    }
     reflectedFacades = kit.reflectedFacades
     // Streamed upper-storey rooms are absent from the initial backdrop kit.
     apartmentRooms = try ApartmentRoomMaps.load(queue: queue,
         needed: kit.batches[.apartmentWindow] != nil || (useMarket && RegionalAtlas.landscape))
-    district += try upload(kit)
+    let city = layout.footprint == RegionalAtlas.bounds && !DenseCoast.enabled
+    district += try upload(kit,city:city)
     if KavyaBungalow.isLayout(layout) {
       for (name,finish,limit) in [("bungalow-tree-leaves",QuarterStreetscape.Finish.treeLeaves,120_000),
                                   ("bungalow-tree-trunk",.treeTrunk,90_000)] {
@@ -1626,8 +1786,8 @@ final class QuarterPlayRenderer {
     }
     if layout.footprint.contains(PatilWindow.center) { patilBlind = try upload(PatilWindow.blindMesh) }
     if layout.footprint == RegionalAtlas.bounds {
-      ridgeDraws = try uploadHorizon(RegionalAtlas.rebuilt ? .regionalBackdrop() : .regionalHorizon())
-      if RegionalAtlas.landscape { ridgeDraws += try uploadHorizon(.landscapeRim()) }
+      ridgeDraws = try uploadClipped(RegionalAtlas.rebuilt ? .regionalBackdrop() : .regionalHorizon())
+      if RegionalAtlas.landscape { ridgeDraws += try uploadClipped(.landscapeRim()) }
       landmarkCasters = ridgeDraws.filter { $0.surface.z != Float(QuarterStreetscape.Finish.distantLand.rawValue) }
     }
   }
@@ -1675,8 +1835,14 @@ final class QuarterPlayRenderer {
 
   private static let lateHorizon = RegionalAtlas.landscape
     && ProcessInfo.processInfo.environment["MR_OCCLUDE_HORIZON"] == "1"
+  private static let cityVisibilityEnabled = ProcessInfo.processInfo.environment["MR_CITY_VISIBILITY"] != "0"
+  private static func cityVisibility(_ layout: StreetLayout) -> Bool {
+    cityVisibilityEnabled && cullRegion && layout.footprint == RegionalAtlas.bounds && !DenseCoast.enabled
+  }
   private static let planeRegion = RegionalAtlas.landscape
     && ProcessInfo.processInfo.environment["MR_REGION_CULLING"] == "planes"
+  private static let traceCity = ProcessInfo.processInfo.environment["MR_VISIBILITY_COUNTS"] == "1"
+  private(set) var cityPasses = Array(repeating:CityDrawPlan.Report(),count:CityDrawPlan.Pass.allCases.count)
   private(set) var clipRejected = 0
   private(set) var clipVertices = 0
   private(set) var clipTested = 0
@@ -1690,7 +1856,7 @@ final class QuarterPlayRenderer {
 
   // Only static world-space sector batches. Use the actual vertex extent since
   // road joins and buildings can extend beyond their owning sector.
-  private func sectorBounds(_ vertices: [QuarterVertex], _ finish: QuarterStreetscape.Finish) -> StaticClipBounds? {
+  private func sectorBounds(_ vertices: some Sequence<QuarterVertex>, _ finish: QuarterStreetscape.Finish) -> StaticClipBounds? {
     switch finish {
     case .tea, .stream, .tapLever: return nil
     case .districtLeaf where RegionalAtlas.landscape: return nil
@@ -1705,19 +1871,19 @@ final class QuarterPlayRenderer {
     }
     // The ordinary foliage warp is at most a few centimetres; include
     // generous padding for the full study wind and cancellation margins.
-    let pad = finish == .districtLeaf ? V3(repeating: 0.3) : .zero
+    let pad = finish == .districtLeaf || finish == .coastalBough ? V3(repeating: 0.3) : .zero
     return StaticClipBounds(minimum:low-pad, maximum:high+pad)
   }
 
   // Keep triangle order, preserve each finish, and test each consecutive
   // group with the actual pass matrix. The static horizon never participates
   // in sector LOD or the indirect argument table.
-  private func uploadHorizon(_ kit: QuarterStreetscape) throws -> [PlayDraw] {
+  private func uploadClipped(_ kit: QuarterStreetscape, chunk: Int = HorizonBatch.cap) throws -> [PlayDraw] {
     guard Self.cullRegion || DenseCoast.enabled else { return try upload(kit) }
     var draws = [PlayDraw]()
     for finish in QuarterStreetscape.Finish.allCases {
       guard let vertices = kit.batches[finish] else { continue }
-      let chunk = HorizonBatch.cap
+      guard chunk > 0, chunk.isMultiple(of: 3), vertices.count.isMultiple(of: 3) else { throw QuarterDrawError.resource }
       for start in stride(from:0,to:vertices.count,by:chunk) {
         let batch = Array(vertices[start..<min(start+chunk,vertices.count)])
         var part = QuarterStreetscape()
@@ -1737,7 +1903,7 @@ final class QuarterPlayRenderer {
     return draws
   }
 
-  private func upload(_ kit: QuarterStreetscape, sectorBoundsEnabled: Bool = false) throws -> [PlayDraw] {
+  private func upload(_ kit: QuarterStreetscape, sectorBoundsEnabled: Bool = false, city: Bool = false) throws -> [PlayDraw] {
     var result: [PlayDraw] = []
     for finish in QuarterStreetscape.Finish.allCases {
       guard var verts = kit.batches[finish], !verts.isEmpty else { continue }
@@ -1749,8 +1915,16 @@ final class QuarterPlayRenderer {
       else { throw QuarterDrawError.allocation }
       let rough: Float = finish == .window ? 0.18 : finish == .metal ? 0.46 : finish == .bungalowCeramic ? 0.24 : 0.8
       let metal: Float = finish == .metal ? 0.67 : 0
+      // Ground already owns a mineral colour map. Reuse the two detail
+      // slots for the field's normal/roughness and turf colour/AO maps.
+      let turf = finish == .regionalGround && Self.regionalLook(layout) && Self.regionalSurfaces
+      let relief = finish == .sangamTerrazzo ? sangamTerrazzoNormal
+        : (finish == .bungalowLawn || turf) ? bungalowLawnNormal : nil
       result.append(
         PlayDraw(
+          cityPlan: city && (Self.cityVisibility(layout) || Self.traceCity)
+            ? CityDrawPlan(count:verts.count,active:Self.cityVisibility(layout)) { sectorBounds(verts[$0],finish) }
+            : nil,
           clipBounds: sectorBoundsEnabled ? sectorBounds(verts, finish) : nil,
           coarseCount: coarse,
           vertices: vb, count: verts.count, color: [1, 1, 1],
@@ -1759,8 +1933,8 @@ final class QuarterPlayRenderer {
             finish == .bedroomCurtain ? 0.88 : finish == .cupGlass ? 0.27 : finish == .displayGlass ? 0.13 : finish == .bungalowWater ? 0.62 : finish == .bungalowDamp ? 0.48 : 1,
           ],
           texture: finish == .plaster ? plaster : cityMaterials[finish],
-          detailNormal: finish == .sangamTerrazzo ? sangamTerrazzoNormal : finish == .bungalowLawn ? bungalowLawnNormal : nil,
-          detailRoughness: finish == .sangamTerrazzo ? sangamTerrazzoNormal : finish == .bungalowLawn ? bungalowLawnNormal : nil))
+          detailNormal: relief,
+          detailRoughness: turf ? cityMaterials[.bungalowLawn] : relief))
     }
     return result
   }
@@ -1782,6 +1956,27 @@ final class QuarterPlayRenderer {
     furnishingCell = cell
   }
 
+  // Retain one hull and two detachable lines near the active water sector.
+  // Keep its journey in the session so a sector revisit cannot respawn it.
+  private func prepareLaunch(_ pose: HarbourRun.LaunchPose) throws {
+    let cell = (pose.center - RegionalAtlas.bounds.lower) / RegionalAtlas.sectorSize
+    guard activeSectors.payload(RegionalAtlas.Sector(Int(cell.x), Int(cell.y))) != nil else {
+      launchDraws = nil
+      return
+    }
+    guard launchDraws == nil else { return }
+    var hull = QuarterStreetscape()
+    hull.passengerLaunch()
+    let lines = try HarbourRun.Line.allCases.map { line in
+      var kit = QuarterStreetscape()
+      kit.mooring(line)
+      return (line, try upload(kit))
+    }
+    var link = QuarterStreetscape()
+    link.ropeLink()
+    launchDraws = try LaunchDraws(hull: upload(hull), lines: lines, link: upload(link))
+  }
+
   private func prepareRegion(near p: SIMD2<Float>) throws {
     guard layout.footprint == RegionalAtlas.bounds else { return }
     let coordinate = (p-RegionalAtlas.bounds.lower)/RegionalAtlas.sectorSize
@@ -1792,12 +1987,16 @@ final class QuarterPlayRenderer {
     outcrop?.collectUnusedPrefetch()
     guard anchor != sectorAnchor else { return }
     let order = RegionalAtlas.nearby(p), wanted = Set(order)
+    let prior = groundAhead?.receipt
+    var published = false
+    defer { if !published, let prior { groundAhead?.rollback(to:prior) } }
     let staged = try activeSectors.loading(order) { sector in
-      let kit = QuarterStreetscape(region: sector)
-      let vertices = kit.batches.values.reduce(0) { $0 + $1.count }
-      guard vertices <= RegionalGroundWindow<[PlayDraw]>.sectorBytes / MemoryLayout<QuarterVertex>.stride
-      else { throw QuarterDrawError.allocation }
-      return try upload(kit, sectorBoundsEnabled: Self.cullRegion)
+      if let ahead = groundAhead {
+        return try ahead.upload(sector) { try upload($0,sectorBoundsEnabled:Self.cullRegion) }
+      }
+      let kit = QuarterStreetscape(region:sector)
+      guard kit.groundFitsSector else { throw QuarterDrawError.allocation }
+      return try upload(kit,sectorBoundsEnabled:Self.cullRegion)
     }
     // Validate staged origins before publishing any geometry or outcrop work.
     let eye = SIMD2<Double>(p)
@@ -1821,6 +2020,8 @@ final class QuarterPlayRenderer {
       }
     }
     activeSectors = staged
+    published = true
+    groundAhead?.crossed()
     regionalDraws = order.flatMap { staged.payload($0) ?? [] }
     boxes.removeAll(keepingCapacity:true)
     if Self.gpuRegion, regionalDraws.count <= StaticDrawCullingPass.maximumCount {
@@ -1912,6 +2113,9 @@ final class QuarterPlayRenderer {
     fitTerrainFeet: Bool = true, observation: QuarterViewpoint? = nil, applyHomeFace: Bool = true,
     hidePlayer: Bool = false, accumulateTea: Bool = false, allowRegionalBloom:Bool = false
   ) throws -> Bool {
+    if Self.traceCity {
+      for i in cityPasses.indices { cityPasses[i] = CityDrawPlan.Report() }
+    }
     clipTested = 0
     clipRejected = 0
     clipVertices = 0
@@ -1953,7 +2157,18 @@ final class QuarterPlayRenderer {
     if reconstruction == nil && !useMetal4Scene {
       if upscale == nil { nativeTargets = main } else { spatialTargets = main }
     }
+    // A restart can land on a previously predicted sector. Invalidate
+    // old work before looking up a single payload in the new generation.
+    groundAhead?.beginFrame(time:s.time,restart:s.restartCount)
     try prepareRegion(near: s.scene.controlledPose.position)
+    groundAhead?.update(at:s.scene.controlledPose.position,velocity:s.groundVelocity,time:s.time,restart:s.restartCount)
+    if s.flaskRecipient != nil && chaiFlask.isEmpty {
+      var kit = QuarterStreetscape()
+      kit.harbourFlask()
+      chaiFlask = try upload(kit)
+    }
+    let launch = s.harbourRun.launch
+    if s.regionalMovement { try prepareLaunch(launch) }
     try prepareRooms(near:s.scene.controlledPose.position)
     // Frame-local immutable buffer: Metal retains it for the command's lifetime,
     // so in-flight frames never overwrite a previous garment pose.
@@ -2080,6 +2295,7 @@ final class QuarterPlayRenderer {
     var u = PlayUniform()
     u.quality.x = Float(detail.rawValue)
     u.quality.y = Self.regionalLook(layout) ? 1 : 0
+    u.quality.w = u.quality.y > 0 && Self.regionalSurfaces ? 1 : 0
     if RegionalAtlas.rebuilt, let anchor = sectorAnchor {
       let lo = RegionalAtlas.Sector(anchor.x-2,anchor.y-2).lower
       let hi = RegionalAtlas.Sector(anchor.x+3,anchor.y+3).lower
@@ -2134,6 +2350,8 @@ final class QuarterPlayRenderer {
     if TeaStudy.enabled && !KavyaBungalow.isLayout(layout) {
       s.teaStudy.apply(to: &u, player: s.scene.player.position, resident: s.dev.position,
                        staffPresent: s.devAtWork)
+    } else if u.quality.w > 0 {
+      s.teaStudy.applyTracks(to: &u)
     }
     u.teaMinimum = teaDaylight.minimum
     u.teaMaximum = teaDaylight.maximum
@@ -2215,6 +2433,9 @@ final class QuarterPlayRenderer {
       u.trafficA = positions(0)
       u.trafficB = positions(2)
     }
+    if launchDraws != nil {
+      u.launch = [launch.center.x, launch.center.y, launch.heading, launch.speed]
+    }
     u.weather = [cover, rain, wetness, s.weather.seconds]
     let lightTarget = V3(round(target.x * 16) / 16, QuarterSession.floor(at:[target.x,target.z])+2, round(target.z * 16) / 16)
     let sun = simd_normalize(
@@ -2232,6 +2453,8 @@ final class QuarterPlayRenderer {
     u.carLamps = [car.position.x, car.position.y, f.x, f.y]
     if DistrictStudy.enabled {
       u.districtStudy = [1, car.forward.x, car.forward.y, s.scene.driving ? min(1,max(0,s.scene.speed)/8) : 0]
+    } else if s.avenue.isRegional {
+      u.districtStudy = [0,car.forward.x,car.forward.y,s.scene.driving ? min(1,max(0,s.scene.speed)/8) : 0]
     }
     let flatCar = translate([car.position.x, 0, car.position.y]) * rotate(-car.heading, [0, 1, 0])
     func contact(_ x: Float, _ z: Float) -> Float {
@@ -2245,9 +2468,13 @@ final class QuarterPlayRenderer {
     let rise = (leftFront + rightFront + leftRear + rightRear) / 4
     let roll = atan2(rightFront + rightRear - leftFront - leftRear, 3.172)
     let incline = atan2(leftFront + rightFront - leftRear - rightRear, 5.04)
+    if s.avenue.isRegional && !DistrictStudy.enabled {
+      u.wheelPlane = [rise,tan(incline),tan(roll),s.brakeLights ? 2 : 1]
+      u.commuterFrames = s.avenue.contactFrames(from:s.scene.controlledPose.position,eye:[eye.x,eye.z])
+    }
     let attitude = rotate(roll, [0, 0, 1]) * rotate(incline, [1, 0, 0])
     let chassis = flatCar * translate([0, rise, 0]) * attitude
-    let modelCar = DistrictStudy.enabled
+    let modelCar = DistrictStudy.enabled || s.avenue.isRegional
       ? chassis * QuarterHatchDetail.loadTransform(roll: s.rollLoad, pitch: s.pitchLoad, enabled: true)
       : chassis * rotate(s.rollLoad, [0, 0, 1]) * rotate(s.pitchLoad, [1, 0, 0])
     var seatBlend: Float = s.scene.driving ? 1 : 0
@@ -2304,14 +2531,36 @@ final class QuarterPlayRenderer {
     // shadows and the scene consume the same sample, even when several
     // actors share the immutable mesh asset. Never cache across frames.
     var regionalSamples: [String:(RegionalRigActor,[simd_float4x4])] = [:]
+    var driverHips = [String:V3]()
+    var handContacts = [String:V3]()
+    var deliveryHandset: simd_float4x4?
     var rejectedRegionalSamples = Set<String>()
     sampledRegionalActorCount = 0
     rejectedRegionalActorCount = 0
-    func sampleRegional(_ name: String, id: String, _ input: RegionalSkeletalMotion.Input)
+    func sampleRegional(_ name: String, id: String, _ input: RegionalSkeletalMotion.Input,
+                        steering: Float? = nil, hand: HarbourGrip.Action? = nil)
       -> (RegionalRigActor,[simd_float4x4])? {
       if let cached = regionalSamples[id] { return cached }
       guard let actor = regionalRigDraws[name], !rejectedRegionalSamples.contains(id) else { return nil }
-      guard var palette = actor.motion.palette(input:input), palette.count == actor.jointCount else {
+      let sampled: [simd_float4x4]?
+      if let steering {
+        if let seat = CommuterSeat(actor.motion,steering:steering,look:input) {
+          driverHips[id] = seat.pelvis
+          sampled = actor.motion.skeleton.skinningMatrices(for:seat.pose)
+        } else { sampled = nil }
+      } else if let hand, let fit = HarbourGrip(actor.motion,input:input,action:hand) {
+        handContacts[id] = fit.contact
+        if id == "player", s.flaskRecipient == false, s.phonePoseWeight>0.001,
+           let phone = DeliveryHandset(actor.motion,holding:fit.pose,weight:s.phonePoseWeight) {
+          deliveryHandset = KavyaSkeletalPlayer.phoneTransform(socket:phone.socket,weight:s.phonePoseWeight)
+          sampled = actor.motion.skeleton.skinningMatrices(for:phone.pose)
+        } else {
+          sampled = actor.motion.skeleton.skinningMatrices(for:fit.pose)
+        }
+      } else {
+        sampled = actor.motion.palette(input:input)
+      }
+      guard var palette = sampled, palette.count == actor.jointCount else {
         rejectedRegionalSamples.insert(id)
         rejectedRegionalActorCount += 1
         return nil
@@ -2319,7 +2568,7 @@ final class QuarterPlayRenderer {
       if !actor.eyes.isEmpty {
         let gaze = id == "player" ? s.greetingEyes :
           (s.replyingResident.map { id == "resident.\($0)" } == true ? s.replyEyes : nil)
-        let head = palette[5]
+        let head = actor.fittedLids ? CompactPortrait.socket(neck:palette[4],head:palette[5]) : palette[5]
         let center = (actor.eyes[0].pivot + actor.eyes[1].pivot) * 0.5
         for eye in actor.eyes {
           let pivot = eye.pivot
@@ -2332,18 +2581,29 @@ final class QuarterPlayRenderer {
       sampledRegionalActorCount += 1
       return (actor,palette)
     }
-    // Cabin entry, steering, the handset and the exact tea grip remain
-    // the calibrated actor topology until their sockets are requalified.
+    // Preserve the original phone path outside a delivery. While carrying
+    // the flask the other arm checks the phone on the same 52-joint body.
     // The explicit imported-performer study retains its legacy sole probe.
     let regionalPlayerEligible = !hidePlayer && !s.scene.driving && s.transfer == nil
-      && s.teaReach <= 0.001 && s.phonePoseWeight <= 0.001
+      && s.teaReach <= 0.001 && (s.phonePoseWeight <= 0.001 || s.flaskRecipient == false)
       && ProcessInfo.processInfo.environment["MR_PERFORMER_STUDY"] != "1"
+    let atWheel = s.regionalMovement && !hidePlayer && s.scene.driving && s.transfer == nil &&
+      !RegionalSkinnedCast.highFidelityHero && regionalRigDraws["kavya"]?.jointCount == 52
+    let driver = atWheel ? sampleRegional("kavya",id:"player",
+      .init(bodyAngles:s.upperBody.angles,headAngles:s.upperBody.headAngles,
+            neckRoll:s.upperBody.neckRoll,ribYaw:s.upperBody.ribYaw),steering:s.steerAngle) : nil
     let newPlayer = regionalPlayerEligible ? sampleRegional("kavya",id:"player",
       .init(cycle:s.gait/(2 * .pi),weight:s.stride,gait:s.gaitBlend,idlePhase:s.time/3.4,
             turn:s.regionalTurnWeight,crouch:s.crouch,jump:s.legPosePhase,
             squat:s.squat,gesture:s.kavyaGreetingWeight,model:fitTerrainFeet ? modelPlayer : nil,
             bodyAngles:s.upperBody.angles,headAngles:s.upperBody.headAngles,
-            neckRoll:s.upperBody.neckRoll,ribYaw:s.upperBody.ribYaw)) : nil
+            neckRoll:s.upperBody.neckRoll,ribYaw:s.upperBody.ribYaw),
+      hand:s.harbourGrip(recipient:false,model:modelPlayer)) : driver
+    if let pelvis = driverHips["player"] { modelPlayer = modelPlayer * translate(-pelvis) }
+    let mooringLinks = launchDraws == nil ? [] : Mooring.movement(s.harbourRun,hand:handContacts["player"].map { grip in
+      let v = modelPlayer * V4(grip,1)
+      return V3(v.x,v.y,v.z)
+    })
     let useRegionalPlayer = newPlayer != nil
     let footResult = !useRegionalPlayer && fitTerrainFeet && homePlayer == nil
       ? footContact.solve(s,model:modelPlayer,floorHeight:playerFloor) : nil
@@ -2414,7 +2674,7 @@ final class QuarterPlayRenderer {
       indirectPasses &+= 1
       return args
     }
-    func scene(_ enc: SceneDrawEncoder, depthOnly: Bool, uniforms: PlayUniform,
+    func scene(_ enc: SceneDrawEncoder, pass: CityDrawPlan.Pass, depthOnly: Bool, uniforms: PlayUniform,
                arguments: (any MTLBuffer)?, rockDepth: simd_float4x4? = nil,
                depthPipelines: (ordinary: any MTLRenderPipelineState, rigid: any MTLRenderPipelineState)? = nil) {
       enc.setVertexBytes(&joints, length: MemoryLayout<PlayerJointUniform>.stride, index: 5)
@@ -2430,7 +2690,8 @@ final class QuarterPlayRenderer {
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 13)
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 14)
       let clipMatrix = rockDepth ?? uniforms.vp
-      let clipPlanes = Self.planeRegion ? StaticClipPlanes(worldToClip: clipMatrix) : nil
+      let usePlanes = Self.planeRegion
+      let clipPlanes = (usePlanes || Self.cityVisibility(layout)) ? StaticClipPlanes(worldToClip: clipMatrix) : nil
       var currentSurface = localShading
       var currentDepth = depthPipelines?.ordinary
       let rigidColor = rigidColorPasses
@@ -2441,11 +2702,11 @@ final class QuarterPlayRenderer {
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
         primeDepth: Bool = false, transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil,
         scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1], climate: V4 = .zero,
-        phone: V4 = .zero, skeletal: Bool = false, regionalSkin: Bool = false, homeBlend: Float? = nil,
+        phone: V4 = .zero, skeletal: Bool = false, regionalSkin: Bool = false, replaceEyes: Bool = false, expression: Float = 0, homeBlend: Float? = nil,
         neighborExpression: (value: Float, eyeHeight: Float)? = nil, garmentDynamics: V4 = .zero, garmentGrip: V4 = .zero,
         face: (blend: Float, strength: Float)? = nil, gait: (blend: Float, weight: Float)? = nil,
         neighborMotion: V4 = .zero, neighborPosture: V4 = .zero, photoCastPosture: V4 = .zero,
-        trafficBrake: Bool? = nil, rigidWorld: Bool = false, actorMotion: RegionalLocomotion.Sample? = nil
+        trafficBrake: Bool? = nil, vehicle: Bool = false, rigidWorld: Bool = false, actorMotion: RegionalLocomotion.Sample? = nil
       ) {
         var material = uniforms
         if trafficBrake != nil { material.living.z = 1 }
@@ -2475,6 +2736,9 @@ final class QuarterPlayRenderer {
           // Interaction/greeting layers and world transforms remain unchanged.
         }
         material.model = model
+        if (vehicle || trafficBrake != nil) && s.regionalMovement {
+          material.projectVehicle(matchMotion:reconstruction?.vehicleMotion == true)
+        }
         material.garmentDynamics = garmentDynamics
         material.garmentGrip = garmentGrip
         material.neighborMotion = neighborMotion
@@ -2496,13 +2760,15 @@ final class QuarterPlayRenderer {
         material.skeletal.x = regionalSkin ? 2 : skeletal ? 1 : 0
         material.skeletal.y = homeBlend == nil ? 0 : 1
         material.skeletal.z = homeBlend ?? 0
-        material.skeletal.w = neighborExpression?.value ?? 0
+        material.skeletal.w = regionalSkin ? expression : (neighborExpression?.value ?? 0)
         material.phase.z = Float(animatedCount)
         material.phase.w = Float(reflectedFacades.count)
         for item in items where (item.surface.w < 1) == transparent {
+          if replaceEyes && (item.refinement.z == 6 || item.refinement.z == 7) { continue }
           // Sprays use a cutout texture in the color pass. The opaque tree
           // branches and understory still contribute depth and cast shadows.
           if depthOnly, ((item.refinement.y == 6 || item.refinement.y == 9 || item.refinement.y == 10) && item.surface.z == 44)
+             || item.surface.z == Float(QuarterStreetscape.Finish.coastalBough.rawValue)
              || item.surface.z == Float(QuarterStreetscape.Finish.treeLeaves.rawValue)
              || item.surface.z == Float(QuarterStreetscape.Finish.gardenSpray.rawValue)
              || item.surface.z == Float(QuarterStreetscape.Finish.gardenUnderstory.rawValue) { continue }
@@ -2511,7 +2777,7 @@ final class QuarterPlayRenderer {
           let indirectIndex = arguments == nil ? nil : item.indirectIndex
           if indirectIndex == nil, let bounds = item.clipBounds {
             clipTested += 1
-            let outside = Self.planeRegion
+            let outside = usePlanes
               ? (clipPlanes?.excludes(bounds) ?? false) : bounds.outside(clipMatrix)
             if outside {
               clipRejected += 1
@@ -2566,7 +2832,15 @@ final class QuarterPlayRenderer {
               enc.setFragmentTexture(roughness,index:17)
             }
           }
-          if let ib = item.indices {
+          if let city = item.cityPlan {
+            let report = city.encode(clipPlanes) { first,count in
+              enc.drawPrimitives(type:.triangle,vertexStart:first,vertexCount:count)
+            }
+            if Self.traceCity { cityPasses[pass.rawValue].add(report) }
+            clipTested += report.checked
+            clipRejected += report.skipped
+            clipVertices += report.avoidedVertices
+          } else if let ib = item.indices {
             enc.drawIndexedPrimitives(
               type: .triangle, indexCount: item.count, indexType: .uint16, indexBuffer: ib,
               indexBufferOffset: item.offset)
@@ -2579,7 +2853,8 @@ final class QuarterPlayRenderer {
         }
       }
       func drawRegional(_ sample: (RegionalRigActor,[simd_float4x4]),
-                        model: simd_float4x4, tint: V3 = [1,1,1], climate: V4 = .zero) {
+                        model: simd_float4x4, tint: V3 = [1,1,1], climate: V4 = .zero,
+                        smile: Float = 0) {
         // The largest extended palette is 54 * 64 bytes (< inline Metal
         // bound). Each new indexed draw binds the matching part influence
         // buffer. Index offsets remain local to that, never to another rig.
@@ -2588,14 +2863,42 @@ final class QuarterPlayRenderer {
             enc.setVertexBytes(bytes,length:palette.count,index:9)
           }
         }
+        let origin = model.columns.3
+        let close = simd_distance_squared(eye,V3(origin.x,origin.y,origin.z)) < 5.5*5.5
+        let optics = close ? sample.0.optics : nil
         for part in sample.0.parts {
           enc.setVertexBuffer(part.influences,offset:0,index:8)
           // Zero animatedCount switches off the legacy pose/leg/upper-body
           // sampling; all runtime motion is already in the skin palette.
-          draw(part.draws,model,0,tint:tint,climate:climate,regionalSkin:true)
+          draw(part.draws,model,0,tint:tint,climate:climate,regionalSkin:true,replaceEyes:optics != nil,expression:smile)
+        }
+        if let optics {
+          enc.setVertexBuffer(optics.influences,offset:0,index:8)
+          draw(optics.draws,model,0,regionalSkin:true,expression:QuarterExpression.eyelid(at:s.time+sample.0.blinkPhase))
         }
         enc.setVertexBuffer(bodyLegWeights,offset:0,index:8)
         enc.setVertexBytes(&defaultPalette,length:MemoryLayout<simd_float4x4>.stride,index:9)
+      }
+
+      func drawFlask(_ recipient: Bool, _ model: simd_float4x4) {
+        guard s.flaskRecipient == recipient else { return }
+        if let grip = handContacts[recipient ? "resident.0" : "player"] {
+          // Place the centre relative to the actual resolved finger fold.
+          let p = model * V4(grip,1)
+          let center = V3(p.x,p.y,p.z)
+          if let swap = s.chaiExchange {
+            let t = swap.weight(s.time-swap.started)
+            let heading = atan2(swap.direction.x,swap.direction.y)
+            let delta = V3(swap.direction.x,0,swap.direction.y)*(recipient ? Float(-0.04) : 0.04)
+            let a = atan2(model.columns.2.x,model.columns.2.z)
+            let rotation = a + atan2(sin(heading-a),cos(heading-a))*t
+            draw(chaiFlask,translate(center+delta*t) * rotate(rotation,[0,1,0]),0)
+          } else {
+            draw(chaiFlask,model * translate(grip),0)
+          }
+        } else if !recipient && (s.scene.driving || s.transfer != nil) {
+          draw(chaiFlask,modelCar * translate([-0.35,0.85,0.15]),0)
+        }
       }
 
       func regionalWalkInput(_ presentation: RegionalLocomotion.Sample?, pace: Float, cycle: Float,
@@ -2622,10 +2925,24 @@ final class QuarterPlayRenderer {
         draw(ridgeDraws, identity, 0, rigidWorld: true)
       }
       draw(regionalDraws, identity, 0, rigidWorld: true)
+      if let boat = launchDraws {
+        let p = launch.center
+        let heave = 0.042 * sin(s.time * 1.68) * min(1, launch.speed)
+        let origin = V3(p.x, RegionalAtlas.waterLevel(p) + heave, p.y)
+        let model = translate(origin) * rotate(-launch.heading, [0,1,0])
+        draw(boat.hull, model, 0)
+        for (end, line) in boat.lines where s.harbourRun.attached(end) {
+          draw(line, identity, 0, rigidWorld: true)
+        }
+        for transform in mooringLinks { draw(boat.link,transform,0) }
+      }
       for vehicle in parkedVehicles where activeSectors.payload(vehicle.sector) != nil {
         draw(vehicle.body, vehicle.transform, 0)
         for transform in vehicle.wheelTransforms { draw(vehicle.wheel, transform, 0) }
       }
+      // Use this pass's own projection for commuters, including mirrors and
+      // sun depth. Never carry a previous camera's occlusion across a turn.
+      let trafficPlanes = GPUCullPlan.FrustumPlanes(viewProjection:clipMatrix)
       func drawAvenue(_ transparent: Bool) {
         if let car = s.regionalLife.market.car {
           let model = car.transform
@@ -2636,29 +2953,46 @@ final class QuarterPlayRenderer {
             for z: Float in [-1.26,1.26] {
               for side: Float in [-1,1] {
                 let wheel = model * translate([side*0.793,QuarterSession.tire,z]) * rotate(-car.wheel,[1,0,0])
-                draw(wheels,wheel,0)
+                draw(wheels,wheel,0,vehicle:true)
               }
             }
           }
         }
-        guard LivingStudy.enabled else { return }
+        guard s.avenue.active else { return }
         for (i,car) in s.avenue.cars.enumerated()
           where s.avenue.visible(car,from:s.scene.controlledPose.position) {
-          let model = translate([car.position.x,0.036,car.position.y]) * rotate(-car.heading,[0,1,0])
-          let tint: V3 = i.isMultiple(of:2) ? [0.64,0.81,0.95] : [0.95,0.73,0.56]
+          let origin = V3(car.position.x,0.036,car.position.y)
+          if !trafficPlanes.intersectsSphere(center:origin+[0,0.85,0],radius:2.85) { continue }
+          let model = translate(origin) * rotate(-car.heading,[0,1,0])
+          let tint: V3 = s.avenue.isRegional ? CityCircuit.finish(i) :
+            (i.isMultiple(of:2) ? [0.64,0.81,0.95] : [0.95,0.73,0.56])
           draw(body,model,0,transparent:transparent,tint:tint,trafficBrake:car.braking)
           draw(door,model,0,transparent:transparent,tint:tint,trafficBrake:car.braking)
           if !transparent {
+            if s.avenue.isRegional && simd_distance_squared(eye,origin)<42*42 {
+              let id = "commuter.\(i)"
+              let driver = CityCircuit.driver(i)
+              let steering = DriverSteeringPose(frontWheelAngle:car.steering)
+              draw(steeringWheel,model * steering.transform,0,vehicle:true)
+              if regionalRigDraws[driver]?.jointCount == 52,
+                 let crew = sampleRegional(driver,id:id,.init(),steering:car.steering),
+                 let pelvis = driverHips[id] {
+                let seat = model * translate(DriverEntry.seat) * rotate(.pi,[0,1,0]) * translate(-pelvis)
+                drawRegional(crew,model:seat)
+              }
+            }
             for z: Float in [-1.26,1.26] {
               for side: Float in [-1,1] {
-                let wheel = model * translate([side*0.793,QuarterSession.tire,z]) * rotate(-car.wheel,[1,0,0])
-                draw(wheels,wheel,0)
+                let wheel = model * translate([side*0.793,QuarterSession.tire,z])
+                  * rotate(z < 0 ? -car.steering : 0,[0,1,0]) * rotate(-car.wheel,[1,0,0])
+                draw(wheels,wheel,0,vehicle:true)
               }
             }
           }
         }
       }
       drawAvenue(false)
+      drawFlask(false,modelPlayer)
       if CityPlan.bounds.contains(s.scene.controlledPose.position,margin:400) { draw(district, identity, 0, rigidWorld: true) }
       draw(nearbyFurnishings, identity, 0, rigidWorld: true)
       if KavyaBungalow.isLayout(layout) {
@@ -2872,7 +3206,11 @@ final class QuarterPlayRenderer {
                gait:homeGait.map { ($0.sample.blend,$0.weight) })
         }
       } else if !hidePlayer, let newPlayer {
-        drawRegional(newPlayer,model:modelPlayer,climate:s.kavyaClimate.uniforms)
+        drawRegional(newPlayer,model:modelPlayer,climate:s.kavyaClimate.uniforms,smile:s.kavyaGreetingWeight)
+        if let local = deliveryHandset {
+          draw(phoneProp,modelPlayer*local,0,
+               phone:V4(0,0,Float(s.cityClock.minute),Float(s.phoneWeatherCode)))
+        }
       } else if !hidePlayer {
         var playerClimate = s.kavyaClimate.uniforms
         if let greeting = photoKavyaGreeting {
@@ -3043,8 +3381,10 @@ final class QuarterPlayRenderer {
         let gesture: Float = actor.index == 0 ? s.idrisGreetingWeight : 0
         if let rig = sampleRegional(name,id:"resident.\(actor.index)",
             regionalWalkInput(actorMotion,pace:actor.pose.pace,cycle:actor.pose.cycle,model:model,
-                              gait:gait,turn:actor.pose.turn,gesture:gesture)) {
-          drawRegional(rig,model:model,climate:s.actorClimate("resident.\(actor.index)"))
+                              gait:gait,turn:actor.pose.turn,gesture:gesture),
+            hand:actor.index == 0 ? s.harbourGrip(recipient:true,model:model) : nil) {
+          drawRegional(rig,model:model,climate:s.actorClimate("resident.\(actor.index)"),smile:gesture)
+          if actor.index == 0 { drawFlask(true,model) }
           continue
         }
         enc.setVertexBuffer(mesh.poses,offset:0,index:2)
@@ -3062,10 +3402,10 @@ final class QuarterPlayRenderer {
         enc.setVertexBuffer(bodyLegWeights,offset:0,index:6)
       }
       if !KavyaBungalow.isLayout(layout) {
-        draw(body, modelCar, 0)
-        draw(steeringWheel, modelSteering, 0)
-        draw(door, modelDoor, 0)
-        for model in wheelModels { draw(wheels, model, 0) }
+        draw(body, modelCar, 0, vehicle:true)
+        draw(steeringWheel, modelSteering, 0, vehicle:true)
+        draw(door, modelDoor, 0, vehicle:true)
+        for model in wheelModels { draw(wheels, model, 0, vehicle:true) }
       }
       // Let opaque foreground depth reject covered background fragments.
       // Keep this opt-in because equal-depth fragments depend on draw order.
@@ -3122,12 +3462,12 @@ final class QuarterPlayRenderer {
         }
         if !KavyaBungalow.isLayout(layout) {
           drawAvenue(true)
-          draw(body, modelCar, 0, transparent: true)
-          draw(door, modelDoor, 0, transparent: true)
+          draw(body, modelCar, 0, transparent:true, vehicle:true)
+          draw(door, modelDoor, 0, transparent:true, vehicle:true)
         }
       }
     }
-    func encodeDepth(_ texture: any MTLTexture, pipeline: any MTLRenderPipelineState, matrix: simd_float4x4, label: String) throws {
+    func encodeDepth(_ texture: any MTLTexture, kind: CityDrawPlan.Pass, pipeline: any MTLRenderPipelineState, matrix: simd_float4x4, label: String) throws {
       let pass = MTLRenderPassDescriptor()
       let args = try indirect(matrix)
       if useMetal4Scene {
@@ -3135,7 +3475,7 @@ final class QuarterPlayRenderer {
         let backend = try frame?.scenePass() ?? (sceneBackend as? SerialMetal4ScenePass) ?? SerialMetal4ScenePass(device:device)
         if frame == nil { sceneBackend = backend }
         try backend.render(depth:texture,pipeline:pipeline) { encoder in
-          scene(encoder, depthOnly:true, uniforms:u, arguments:args, rockDepth:matrix)
+          scene(encoder, pass:kind, depthOnly:true, uniforms:u, arguments:args, rockDepth:matrix)
         }
         metal4DepthCount += 1
         return
@@ -3151,7 +3491,7 @@ final class QuarterPlayRenderer {
       encoder.label = label
       encoder.setRenderPipelineState(pipeline)
       let depthPipelines = rigidDepthPasses.map { (pipeline, pipeline === shadowPass ? $0.shadow : $0.contact) }
-      scene(SceneDrawEncoder(encoder), depthOnly: true, uniforms: u, arguments: args, rockDepth: matrix,
+      scene(SceneDrawEncoder(encoder), pass:kind, depthOnly: true, uniforms: u, arguments: args, rockDepth: matrix,
             depthPipelines: depthPipelines)
       encoder.endEncoding()
     }
@@ -3165,7 +3505,7 @@ final class QuarterPlayRenderer {
       guard let target = device.makeTexture(descriptor:desc) else { throw QuarterDrawError.allocation }
       frameShadow = target
     } else { frameShadow = shadow }
-    try encodeDepth(frameShadow, pipeline: shadowPass, matrix: u.light, label: "Varsha sun shadow")
+    try encodeDepth(frameShadow, kind:.sun, pipeline: shadowPass, matrix: u.light, label: "Varsha sun shadow")
 
     var contact: (any MTLTexture)?
     if contactEnabled && detail != .constrained {
@@ -3181,7 +3521,7 @@ final class QuarterPlayRenderer {
       if !useMetal4Scene {
         if upscale == nil { nativeContactTargets = targets } else { spatialContactTargets = targets }
       }
-      try encodeDepth(targets.depth, pipeline: contactDepthPass, matrix: u.vp, label: "Varsha contact depth")
+      try encodeDepth(targets.depth, kind:.contact, pipeline: contactDepthPass, matrix: u.vp, label: "Varsha contact depth")
       try frame?.prepare(command)
       guard contactOcclusion.encode(depth: targets.depth, output: targets.visibility,
                                     configuration: configuration, command: command, profiler: profiler)
@@ -3244,8 +3584,8 @@ final class QuarterPlayRenderer {
         enc.setFragmentTexture(bedroomDetail,index:19)
         enc.setFragmentTexture(uniforms.shopFloors.z > 0 ? marketMineral : white,index:21)
         enc.setFragmentTexture(cityMaterials[.asphalt] ?? white,index:20)
+        enc.setFragmentTexture(roofField ?? citySky ?? white,index:22)
         if RegionalAtlas.landscape {
-          enc.setFragmentTexture(roofField ?? white,index:22)
           enc.setFragmentTexture(arcadeSurfaces?.paving ?? white,index:23)
           enc.setFragmentTexture(arcadeSurfaces?.pavingRelief ?? white,index:24)
           enc.setFragmentTexture(arcadeSurfaces?.plaster ?? white,index:25)
@@ -3254,7 +3594,7 @@ final class QuarterPlayRenderer {
         reflectedFacades.withUnsafeBytes { data in
           enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
         }
-        scene(enc, depthOnly: false, uniforms: uniforms, arguments:args)
+        scene(enc, pass:targets.depth === main.depth ? .color : .mirror, depthOnly: false, uniforms: uniforms, arguments:args)
         if scissor == nil && rain > 0.01 {
           var droplets = uniforms
           // A drop is always within 10.5 m of the eye in each horizontal axis.

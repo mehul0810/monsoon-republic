@@ -166,6 +166,31 @@ struct RegionalLife {
     }
     return line
   }
+  mutating func takeChai(at time: Float) {
+    eligible = nil
+    encounters[0].pause = max(encounters[0].pause,time+ChaiExchange.end+0.12)
+    encounters[0].crowded = 0
+    encounters[0].cooldown = encounters[0].pause
+  }
+
+  mutating func allowChaiRetry(at time: Float) {
+    encounters[0].cooldown = time
+    encounters[0].crowded = 0
+  }
+
+  mutating func stepToChai(_ handoff: ChaiExchange, time: Float, dt: Float) {
+    let age = time-handoff.started
+    guard (0...ChaiExchange.end).contains(age), dt > 0,
+          let index = local.firstIndex(where: { $0.index == 0 }) else { return }
+    let distance = handoff.offset(at:age)
+    let speed = (distance-handoff.offset(at:age-dt))/dt
+    var p = local[index].pose
+    p.position = handoff.customer - handoff.direction*distance
+    p.velocity = -handoff.direction*speed
+    p.pace = min(1,abs(speed)/1.14)
+    local[index].pose = p
+  }
+
   mutating func greet(_ i:Int,time:Float)->String {
     let r=RegionalResident.roster[i]
     let busy=r.patience<2 && r.scheduled(time-encounters[i].delay).pace>0.5

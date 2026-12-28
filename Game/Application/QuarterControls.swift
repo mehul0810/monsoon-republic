@@ -1,6 +1,7 @@
 import AegisPhysics
 import AegisCore
 import MonsoonWorld
+import MonsoonMissions
 import Foundation
 import simd
 
@@ -334,6 +335,7 @@ struct QuarterSession {
   var phonePoseWeight: Float { phoneProgress * phoneProgress * (3-2*phoneProgress) }
   var phoneIsHeld: Bool {
     phoneAvailable && input.phone && !scene.driving && transfer == nil && input.axes == .zero && input.turn == 0
+      && chaiExchange == nil
       && !input.crouch && !input.squat && !input.serveTea && jumpHeight == 0
       && crouch < 0.05 && squat < 0.05 && simd_length_squared(lastWalkVelocity) < 0.04
       && gestureStarted == nil && kavyaGreetingWeight < 0.02 && idrisGreetingWeight < 0.02
@@ -379,6 +381,9 @@ struct QuarterSession {
   static let shelf = Bounds([15.1, 2.1], [17.1, 3.3])
   static let shelfHeight: Float = 1.38
   private var lastWalkVelocity = SIMD2<Float>.zero
+  var groundVelocity: SIMD2<Float> {
+    scene.driving ? scene.car.forward * scene.speed : lastWalkVelocity
+  }
   private var regionalGaitResponse = DampedResponse3()
   private(set) var regionalTurnWeight: Float = 0
   var regionalMovement: Bool { layout.footprint == RegionalAtlas.bounds }
@@ -555,7 +560,8 @@ struct QuarterSession {
         conversation: (response.pause > 0 && seen && simd_distance(player, w.position) < 2.5)
           || (glancing
             && seesPlayer(at: w.position, heading: w.heading, range: 1.6, checkHeading: false)),
-        giveSpace: response.needsSpace)
+        giveSpace: response.needsSpace,
+        shopEntrance: regionalMovement ? layout.interiors[DistrictLayout.bootstrapRoomIndex]?.doorway : nil)
     }
   }
   private mutating func observe(
@@ -698,6 +704,69 @@ struct QuarterSession {
   // stationary standing pose on that side of the counter.
   static let tap = SIMD2<Float>(19.61, 4.25)
   static let servingStance = SIMD2<Float>(19.30, 4.046)
+  private(set) var harbourRun = HarbourRun()
+  private(set) var chaiExchange: ChaiExchange?
+  var offersDelivery: Bool {
+    regionalMovement && !isDenseCoast && harbourRun.stage == .available && teaFill == 1 && canServeTea
+  }
+  var reachableLine: HarbourRun.Line? {
+    guard harbourRun.working, !scene.driving, transfer == nil, jumpHeight == 0, landingRecovery == 0,
+          input.axes == .zero, input.turn == 0, simd_length_squared(lastWalkVelocity) < 0.0025,
+          !input.phone, phonePoseWeight < 0.05, !input.crouch, !input.squat, crouch < 0.05, squat < 0.05 else { return nil }
+    let p = scene.player.position
+    let forward = Pose(position: .zero, heading: yaw).forward
+    for line in HarbourRun.Line.allCases where harbourRun.attached(line) {
+      let delta = line.bollard - p
+      let distance = simd_length(delta)
+      guard distance > 0, distance <= 1.55, p.y < RegionalAtlas.berthLip.lower.y,
+            simd_dot(delta, forward) >= 0.74 * distance else { continue }
+      // The last part of the reach is over the raised quay cap. A vehicle
+      // parked across the approach must not let a hand reach through it.
+      let car = scene.car
+      let side = SIMD2(-car.forward.y, car.forward.x)
+      for i in 0...5 {
+        let offset = p + delta * (Float(i) / 5) - car.position
+        if abs(simd_dot(offset, side)) < 0.94 && abs(simd_dot(offset, car.forward)) < 2.22 { return nil }
+      }
+      return line
+    }
+    return nil
+  }
+
+  private mutating func advanceChaiExchange(_ dt: Float, jumped: Bool) {
+    guard var trade = chaiExchange else { return }
+    let age = time-trade.started
+    if trade.interrupted == nil {
+      if jumped || input.axes != .zero || scene.driving || transfer != nil
+          || simd_distance(scene.player.position,trade.player)>0.26
+          || jumpHeight>0.04 || input.crouch || input.squat
+          || !regionalLife.local.contains(where:{ $0.index == 0 }) {
+        trade.interrupt(at:age)
+        chaiExchange = trade
+        if harbourRun.stage == .delivering { message("You kept the flask · Meet Idris to try again") }
+      } else if age>=ChaiExchange.transfer && harbourRun.stage == .delivering {
+        harbourRun.handOver()
+        _ = regionalLife.greet(0,time:time)
+        startGreetingGesture(idrisDuration:1.42)
+        message("Idris: Still hot! Can you cast off both lines? We’ll miss the tide.",spoken:true)
+      }
+    }
+    if age >= trade.finishedAt {
+      if harbourRun.stage == .delivering { regionalLife.allowChaiRetry(at:time) }
+      chaiExchange = nil
+    } else {
+      regionalLife.stepToChai(trade,time:time,dt:dt)
+    }
+  }
+
+  private mutating func advanceHarbour(_ dt: Float, jumped: Bool) {
+    guard harbourRun.stage != .available && harbourRun.stage != .delivering else { return }
+    let line = !jumped && input.serveTea ? reachableLine : nil
+    if let end = harbourRun.tick(dt, holding: line) {
+      message(harbourRun.working ? "The \(end.name) line is free" : "Both lines clear. Watch the launch leave.")
+    }
+  }
+
   var teaFill: Float = 0
   var teaReach: Float = 0
   var dispensing = false
@@ -705,7 +774,8 @@ struct QuarterSession {
   var canServeTea: Bool {
     let p = scene.player.position
     let handSide = Self.tap.y - 0.18
-    return !scene.driving && jumpHeight == 0 && squat < 0.05 && !input.squat && transfer == nil
+    return harbourRun.stage != .delivering && !scene.driving && jumpHeight == 0
+      && squat < 0.05 && !input.squat && transfer == nil
       && crouch < 0.05 && !input.crouch
       && input.axes == .zero && (aligningToTap || simd_length_squared(lastWalkVelocity) < 0.0025)
       && p.x >= Self.tap.x - 0.90 && p.x <= Self.tap.x - 0.19
@@ -747,6 +817,8 @@ struct QuarterSession {
        hygiene: BungalowHygiene = BungalowHygiene()) {
     self.layout = layout
     isDenseCoast = layout.footprint == RegionalAtlas.bounds && DenseCoast.enabled
+    avenue = AvenueLife(regional:layout.footprint == RegionalAtlas.bounds && !isDenseCoast
+      && ProcessInfo.processInfo.environment["MR_AVENUE_TRAFFIC"] != "0")
     self.hygiene = hygiene
     let usePhotoCast = PhotoCastPreview.isEnabled(in: layout)
     photoCastEnabled = usePhotoCast
@@ -843,12 +915,17 @@ struct QuarterSession {
     pitch = min(1.07, max(-0.32, pitch + dy * 0.0025))
   }
 
+  /// A window may resume before the next fixed tick. Until then its last
+  /// simulation state cannot supply live engine, rain or contact audio.
+  private(set) var awaitingAudioTick = false
+
   var usesSurfaceAudio: Bool {
     regionalMovement || (TeaStudy.enabled && !KavyaBungalow.isLayout(layout))
   }
 
   mutating func advance(_ elapsed: Double) {
     let steps = clock.advance(elapsedSeconds: elapsed).fixedSteps
+    if steps > 0 { awaitingAudioTick = false }
     for _ in 0..<steps {
       let dt = Float(StreetSimulation.fixedStep)
       let before = restartCount
@@ -859,10 +936,17 @@ struct QuarterSession {
         replyEyes = GreetingEyes()
         replyingResident = nil
       }
-      if LivingStudy.enabled && before == restartCount {
+      if avenue.active && before == restartCount {
         let inside = layout.interiors[DistrictLayout.bootstrapRoomIndex]?.bounds.contains(scene.controlledPose.position) == true
-        avenue.step(dt,scene:scene,walkers:walkers.prefix(32).map(\.position),
-                    rain:weather.rain,dusk:dusk,inside:inside)
+        var people = walkers.prefix(32).map(\.position)
+        if avenue.isRegional {
+          people.append(contentsOf:householdLife.local.prefix(32).map { $0.pose.point })
+          people.append(contentsOf:regionalLife.local.prefix(16).map { $0.pose.position })
+        }
+        let sweep = avenue.isRegional ?
+          transfer.map { CityCircuit.doorSweep(car:scene.car,outside:$0.outside) } : nil
+        avenue.step(dt,scene:scene,walkers:people,
+                    rain:weather.rain,dusk:dusk,inside:inside,sweep:sweep)
       }
       if usesSurfaceAudio {
         let walking = !scene.driving && transfer == nil && jumpHeight == 0 && before == restartCount
@@ -876,6 +960,9 @@ struct QuarterSession {
     }
   }
   mutating func focusLost() {
+    awaitingAudioTick = true
+    harbourRun.interrupt()
+    if let trade = chaiExchange { chaiExchange?.interrupt(at:time-trade.started) }
     teaStudy.silenceContact()
     footfalls.advance(0, audible:false)
     input.loseFocus()
@@ -950,8 +1037,8 @@ struct QuarterSession {
       !(height > Self.shelfHeight && Self.shelf.contains(p, margin: radius))
     else { return false }
     if regionalLife.market.blocked(p, half:SIMD2(repeating:radius)) { return false }
-    if LivingStudy.enabled && (avenue.blocked(p,half:SIMD2(repeating:radius))
-        || DistrictPlanting.blocked(p,half:SIMD2(repeating:radius))) { return false }
+    if avenue.active && avenue.blocked(p,half:SIMD2(repeating:radius)) { return false }
+    if LivingStudy.enabled && DistrictPlanting.blocked(p,half:SIMD2(repeating:radius)) { return false }
     if car {
       let d = p - scene.car.position
       let f = scene.car.forward
@@ -964,8 +1051,8 @@ struct QuarterSession {
     let side = SIMD2(-f.y, f.x)
     let half = abs(f) * 2.18 + abs(side) * 0.90
     if regionalLife.market.blocked(pose.position, half:half) { return false }
-    if LivingStudy.enabled && (avenue.blocked(pose.position,half:half)
-        || DistrictPlanting.blocked(pose.position,half:half)) { return false }
+    if avenue.active && avenue.blocked(pose.position,half:half) { return false }
+    if LivingStudy.enabled && DistrictPlanting.blocked(pose.position,half:half) { return false }
     if layout.footprint == RegionalAtlas.bounds
       && KesarOutcrop.blocksCar(center: pose.position, forward: f, halfWidth: 0.90, halfLength: 2.18) {
       return false
@@ -976,6 +1063,7 @@ struct QuarterSession {
         where abs(pose.position.x-x) <= 1.45+half.x && abs(pose.position.y-RegionalAtlas.CoastMarket.front) <= half.y {
         return false
       }
+      if EasternGroves.blocksCar(pose) { return false }
       if RegionalAtlas.rebuilt && RegionalLandmarkPlan.blocked(pose.position,radius:2.36) { return false }
       for x: Float in [-0.90,0.90] { for z: Float in [-2.18,2.18] {
         if !RegionalAtlas.passable(pose.position + side*x + f*z,radius:0.05) { return false }
@@ -1625,6 +1713,7 @@ struct QuarterSession {
     case bungalowNeighbor(Int, name: String, canInvite: Bool)
     case greet(QuarterAdult)
     case greetRegional(Int)
+    case packChai, giveChai
     case greetHousehold(id: String, name: String)
     case patilBlind(lower: Bool)
     case enter
@@ -1635,6 +1724,8 @@ struct QuarterSession {
       case .bungalowDoor(let room, let opening): "E · \(opening ? "Open" : "Close") \(room.name) door"
       case .bungalowFixture(_, let action): "E · \(action)"
       case .bungalowNeighbor(_, let name, let canInvite): "E · Talk to \(name)" + (canInvite ? " · I invite" : "")
+      case .packChai: "E · Pack chai for Idris · Start The Last Launch"
+      case .giveChai: "E · Give Idris the chai"
       case .greetRegional(let i): "E · Greet \(RegionalResident.roster[i].name) · \(RegionalResident.roster[i].job)"
       case .patilBlind(let lower): lower ? "E · Lower blind" : "E · Raise blind"
       case .greetHousehold(_, let name): "E · Greet \(name)"
@@ -1683,6 +1774,14 @@ struct QuarterSession {
     let car = scene.car
     return car.position + SIMD2(-car.forward.y, car.forward.x) * 1.48
   }
+  private func carBlocksExchange(to end: SIMD2<Float>) -> Bool {
+    let car = scene.car, half = CityCircuit.extent(car.forward)
+    let box = Bounds(car.position-half,car.position+half)
+    let p = scene.player.position
+    return FollowCamera.clearDistance(from:p,toward:end,blockers:[box],padding:0.28)
+      < simd_distance(p,end)-0.001
+  }
+
   var parkedCarApproach: SIMD2<Float>? {
     guard !scene.driving, transfer == nil, clearWalk(driverDoor, height:1.66) else { return nil }
     return driverDoor
@@ -1711,7 +1810,24 @@ struct QuarterSession {
        PatilWindow.reachable(from:scene.player.position,facing:Pose(position:.zero,heading:yaw).forward) {
       return .patilBlind(lower:!blindDown)
     }
-    if !scene.driving, let i=regionalLife.eligible { return .greetRegional(i) }
+    if offersDelivery { return .packChai }
+    if !scene.driving, let i = regionalLife.eligible {
+      if i == 0 && chaiExchange != nil { return .unavailable("") }
+      if i == 0 && harbourRun.stage == .delivering,
+         let actor = regionalLife.local.first(where:{ $0.index == i }) {
+        guard phonePoseWeight <= 0.001 else { return .unavailable("Lower the phone to pass the flask") }
+        guard !input.crouch, !input.squat, squat < 0.05, crouch < 0.05 else {
+          return .unavailable("Stand up to pass the flask")
+        }
+        let delta = actor.pose.position-scene.player.position
+        guard simd_length(delta) >= 0.52 else { return .unavailable("Give Idris a little room") }
+        guard FollowCamera.clearDistance(from:scene.player.position,toward:actor.pose.position,
+            blockers:layout.pedestrianObstacles,padding:0.26) >= simd_length(delta)-0.001,
+              !carBlocksExchange(to:actor.pose.position) else { return .unavailable("Meet Idris on the open quay") }
+        return .giveChai
+      }
+      return .greetRegional(i)
+    }
     if canGreetDev { return .greet(.dev) }
     if let actor = householdCandidate {
       return .greetHousehold(id: actor.routine.person.id, name: actor.routine.person.name)
@@ -1736,6 +1852,7 @@ struct QuarterSession {
           blockers: layout.pedestrianObstacles, padding: 0.28) >= 1.479,
         clearWalk(door, height: 1.66)
       else { return .unavailable("Driver’s door is obstructed") }
+      if avenue.blockingTransfer(car:car,outside:door) { return .unavailable("Wait for passing traffic") }
       return .leave(door)
     }
     let p = scene.player.position
@@ -1750,6 +1867,7 @@ struct QuarterSession {
       clearWalk(door + car.forward * simd_dot(offset, car.forward), height: 1.66),
       simd_dot(offset, side) >= 0 || abs(simd_dot(offset, car.forward)) >= 2.17
     else { return .unavailable("Approach the driver’s door") }
+    if avenue.blockingTransfer(car:car,outside:p) { return .unavailable("Wait for passing traffic") }
     return .enter
   }
   var focusedBungalowNeighbor: Int? {
@@ -1855,7 +1973,23 @@ struct QuarterSession {
       message(lower ? "Blind lowered" : "Blind raised")
     case .unavailable(let reason):
       if !reason.isEmpty { message(reason) }
-    case .greetRegional(let i):
+    case .packChai:
+      harbourRun.accept()
+      teaFill = 0
+      message(devAtWork ? "Dev: Take this to Idris at Sagar. His crew’s been out all night."
+        : "Chai packed for Idris and the night crew at Sagar.", spoken: devAtWork)
+    case .giveChai:
+      guard chaiExchange == nil, regionalLife.eligible == 0,
+            let rigger = regionalLife.local.first(where:{ $0.index == 0 }),
+            let exchange = ChaiExchange(from:scene.player.position,to:rigger.pose.position,at:time)
+      else { return }
+      chaiExchange = exchange
+      regionalLife.takeChai(at:time)
+      lookAtSpeaker(exchange.customer,eyeHeight:RegionalResident.roster[0].eyeHeight,
+                    duration:ChaiExchange.transfer,resident:0)
+      message("Pass the flask to Idris · Stay close until he takes it")
+    case .greetRegional:
+      guard let i = regionalLife.eligible else { return }
       let reply = regionalLife.greet(i, time: time)
       let responseDuration = regionalLife.encounters[i].pause-time
       startGreetingGesture(idrisDuration:i == 0 ? max(0,responseDuration-0.40) : 0)
@@ -2060,12 +2194,14 @@ struct QuarterSession {
       let otherResidents = regionalLife.local
       let pedestrians = walkers
       let carPose = scene.car
+      let traffic = avenue.isRegional ? avenue.cars : []
       let walkLayout = layout
       householdLife.update(daylightSeconds: daylightSeconds, observer: observer, devDaylightSeconds: adjusted,
-        player: !scene.driving && transfer == nil ? scene.player.position : nil, step: dt) { from, to, id in
+        player: !scene.driving && transfer == nil ? scene.player.position : nil, step: dt, traffic:traffic) { from, to, id in
           // The whole sidestep must fit outdoors and be clear of static and
           // moving blockers. A rejected shoulder preserves the normal wait.
           guard InhabitedRooms.at(to) == nil,
+                !traffic.contains(where: { $0.covers(to,radius:0.34) || $0.covers((from+to)*0.5,radius:0.34) }),
                 RegionalAtlas.passable(to, radius:0.29),
                 RegionalAtlas.passable((from+to)*0.5, radius:0.29),
                 !KesarOutcrop.blocksWalk(from:from,to:to,radius:0.29),
@@ -2151,11 +2287,13 @@ struct QuarterSession {
       let line=regionalLife.tick(dt,time:time,observer:scene.controlledPose.position,
         onFoot:!scene.driving && transfer==nil,blockers:layout.pedestrianObstacles,weather:weather.consequences)
       if let line { message(line,spoken:true) }
+      advanceChaiExchange(dt,jumped:jumpPressed)
       updateRegionalMotion(dt)
     }
     landingRecovery = max(0, landingRecovery - dt)
     eventTime = max(0, eventTime - dt)
     if var active = transfer {
+      advanceHarbour(dt, jumped:true)
       phoneProgress = 0
       phoneFraming = 0
       let previous = active.progress
@@ -2208,6 +2346,7 @@ struct QuarterSession {
       phoneProgress = 0
       interact()
       if transfer != nil {
+        advanceHarbour(dt, jumped:true)
         phoneFraming = 0
         return
       }
@@ -2228,6 +2367,7 @@ struct QuarterSession {
     yaw += input.turn * dt * 2
     if input.turn != 0 { input.gazeFollowsTravel = false }
     updateTea(dt)
+    advanceHarbour(dt, jumped: jumpPressed)
     if scene.driving {
       drive(dt)
       return
@@ -2381,6 +2521,10 @@ struct QuarterSession {
       let diff = atan2(sin(wanted - facing), cos(wanted - facing))
       let turnRate: Float = regionalMovement ? (velocity > 1.0 ? 5.8 : 7.2) : 8
       facing += min(turnRate * dt, max(-turnRate * dt, diff))
+    } else if let point = harbourRun.handling?.bollard ?? (chaiExchange?.interrupted == nil ? chaiExchange?.customer : nil) {
+      let direction = point-p
+      let angle = atan2(direction.x,-direction.y)-facing
+      facing += simd_clamp(atan2(sin(angle),cos(angle)),-dt*6,dt*6)
     }
     if regionalMovement {
       let turn = atan2(sin(facing - previousFacing), cos(facing - previousFacing))

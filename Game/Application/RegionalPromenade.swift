@@ -14,7 +14,7 @@ extension QuarterStreetscape {
     }
   }
 
-  private mutating func coconutPalm(at soil: V3, index: Int) {
+  mutating func coconutPalm(at soil: V3, index: Int) {
     let up = V3(0,1,0)
     let angle = Float(index)*2.39996
     let height = 8.8+Float((index*5+3)%8)*0.69

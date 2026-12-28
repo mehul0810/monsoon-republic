@@ -92,6 +92,11 @@ extension QuarterStreetscape {
           }
         }
       }
+      if i == 1 && owns(av) {
+        // Close the open Sagar end over the same radial shoulder used by
+        // RegionalAtlas.surface. The normal points out of the first span.
+        terminalCap(center:av,altitude:a.y,axis:-direction(0),paved:true,cache:&terminalVertices)
+      }
       if i == road.count-1 && owns(bv) {
         terminalCap(center:bv,altitude:b.y,axis:direction(i-1),cache:&terminalVertices)
       }
@@ -174,7 +179,7 @@ extension QuarterStreetscape {
     batches[.regionalGround,default:[]] += vertices
   }
   private mutating func terminalCap(center:SIMD2<Float>,altitude:Float,axis:SIMD2<Float>,
-                                    cache:inout [V3:QuarterVertex]) {
+                                    paved:Bool = false,cache:inout [V3:QuarterVertex]) {
     let side=SIMD2(-axis.y,axis.x), count=32
     func p(_ radius:Float,_ angle:Float,_ y:Float) -> V3 {
       let q=center+(axis*cos(angle)+side*sin(angle))*radius
@@ -187,15 +192,28 @@ extension QuarterStreetscape {
       let innerA=p(5.5,a,altitude+0.061), innerB=p(5.5,b,altitude+0.061)
       func outer(_ angle:Float) -> V3 {
         let q=center+(axis*cos(angle)+side*sin(angle))*7.4
-        return [q.x,RegionalAtlas.surface(q),q.y]
+        return [q.x,paved ? RegionalAtlas.meshGround(q)+0.018 : RegionalAtlas.surface(q),q.y]
       }
       let outerA=outer(a), outerB=outer(b)
-      terrainRoadTriangle(middle,innerB,innerA,cache:&cache)
-      terrainRoadTriangle(innerA,innerB,outerB,cache:&cache)
-      terrainRoadTriangle(innerA,outerB,outerA,cache:&cache)
+      if paved {
+        for v in [middle,innerB,innerA] {
+          batches[.asphalt,default:[]].append(
+            QuarterVertex(v,[0,1,0],[v.x*0.5,v.z*0.5],[0.105,0.104,0.094]))
+        }
+        quad(innerA,innerB,outerB,outerA,.cement,[0.38,0.35,0.28])
+      } else {
+        terrainRoadTriangle(middle,innerB,innerA,cache:&cache)
+        terrainRoadTriangle(innerA,innerB,outerB,cache:&cache)
+        terrainRoadTriangle(innerA,outerB,outerA,cache:&cache)
+      }
     }
   }
   private mutating func nativeTree(_ g:RegionalAtlas.Grove) {
+    if g.palm {
+      let foot = V3(g.center.x,RegionalAtlas.meshGround(g.center),g.center.y)
+      coconutPalm(at:foot,index:Int(g.seed%173))
+      return
+    }
     // Both ordinary and enhanced routes use the same grounded, deterministic
     // canopy profile. In the ordinary route its cedar and mangrove budgets
     // remain comparable to the previous conical/solid crown geometry.

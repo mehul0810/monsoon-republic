@@ -70,6 +70,7 @@ struct RegionalTerrainGrid {
       * (1-simd_smoothstep(1160,1320,p.x))
     let crop = 0.5 + 0.5*sin((height+2*sin(p.x/79))*0.436)
     ground = mix(ground, mix([0.175,0.25,0.095], [0.36,0.36,0.16], crop), fields)
+    ground = EasternGroves.soil(at:p,base:ground)
     let stone = mix([0.20,0.19,0.16], [0.37,0.32,0.245], 0.5+0.5*strata)
     ground = mix(ground, stone, rock)
     if height < RegionalAtlas.waterLevel(p) + 35 {
@@ -121,10 +122,15 @@ extension QuarterStreetscape {
         if RegionalAtlas.bank(center) < 8 {
           func water(_ v: QuarterVertex) -> V3 { [v.p.x,RegionalAtlas.waterLevel([v.p.x,v.p.z]),v.p.z] }
           let port = (1660...2450).contains(center.x) && center.y > 400
-          if RegionalAtlas.enhanced {
+          let standardPort = port && !RegionalAtlas.rebuilt
+          if RegionalAtlas.enhanced || standardPort {
             for v in [a,b,c,a,c,d] {
               let q = water(v)
-              let depth = q.y-v.p.y
+              // The apron drops vertically onto a submerged shelf.
+              // Use the same bed height on both sides of a sector edge.
+              let shelf = standardPort && q.z == RegionalAtlas.berthLip.upper.y
+                && (RegionalAtlas.berthLip.lower.x...RegionalAtlas.berthLip.upper.x).contains(q.x)
+              let depth = shelf ? 0.65 : q.y-v.p.y
               batches[.harbourWater,default:[]].append(QuarterVertex(q,[0,1,0],[0,depth],[0.044,0.129,0.122]))
             }
           } else {

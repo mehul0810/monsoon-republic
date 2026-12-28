@@ -136,6 +136,26 @@ final class RegionalTerrainTests: XCTestCase {
     }
   }
 
+  func testPortWaterCarriesConsistentDepthOverTheSubmergedShelf() throws {
+    guard !RegionalAtlas.rebuilt else { throw XCTSkip("Standard harbour") }
+    var depths = [SIMD2<Float>:Float]()
+    for sector in [RegionalAtlas.Sector(25,17),.init(26,17),.init(25,18)] {
+      var kit = QuarterStreetscape()
+      kit.appendTerrain(sector)
+      for v in try XCTUnwrap(kit.batches[.harbourWater]) {
+        let p = SIMD2(v.p.x,v.p.z)
+        if let previous = depths[p] { XCTAssertEqual(previous,v.uv.y) }
+        depths[p] = v.uv.y
+        XCTAssertEqual(v.p.y,RegionalAtlas.waterLevel(p))
+        if p.y > 440 {
+          XCTAssertEqual(v.uv.y,v.p.y-RegionalAtlas.ground(p),accuracy:0.0001)
+        }
+      }
+    }
+    XCTAssertEqual(depths[[2200,440]],0.65)
+    XCTAssertGreaterThan(try XCTUnwrap(depths[[2200,470]]),3)
+  }
+
   func testQuayDeckKeepsFlatHardNormals() throws {
     for (sector, expectedCount) in [(RegionalAtlas.Sector(25, 17), 216),
                                     (RegionalAtlas.Sector(26, 17), 72)] {

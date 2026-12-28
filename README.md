@@ -201,9 +201,31 @@ The region uses twelve original adult character models, including playable Kavya
 | Restart | R |
 | Release mouse / close | Escape releases captured input. A second Escape closes the window. |
 
+### The Last Launch
+
+In the standard regional game, cross the avenue and enter Varsha Tea.
+Face the copper urn and hold **F** until the cup is full. Press **E** to
+pack the chai for Idris. You can also leave without taking the job.
+
+1. Walk to the hatchback and press **E**. Follow the turns east to Sagar
+   Harbour. Use **M** for the full map. A pin you select takes priority
+   until you clear it. The small driving map follows the car's heading.
+2. Stop by the quay and press **E** to get out. Approach Idris and press
+   **E** when prompted. Stay still while he takes the flask. If you step
+   away early, approach him again to finish the handoff.
+3. Walk around the crane and face either mooring bollard. Hold **F** for
+   1.25 seconds to release the line. Repeat at the other end of the launch.
+   You can let go and try again. Each released line stays free.
+4. Watch the launch turn into the channel. Keep exploring or press **R**
+   to restart. The job lasts for this session and uses no bungalow save data.
+
+### Harbour character preview
+
 For the private photo-cast playtest, launch the app with `--meet-idris` to start
 on foot at Sagar Harbour facing Idris. Press **E** to greet him, then step to
-one side to watch him walk to his covered work station. Rain wets the actors’
+one side to watch him walk to his covered work station. When you greet him
+from a standstill, Kavya smiles first and Idris responds. Moving again ends
+the gesture. Rain wets the actors’
 clothes outside, and a few seconds under the roof lets you see them begin to dry.
 Start the original 6 × 4 km region with `--full-world`. For a separate
 2 × 2 km coastal playtest at the same physical scale, run

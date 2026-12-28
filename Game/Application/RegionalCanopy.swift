@@ -7,6 +7,7 @@ import simd
 struct RegionalCanopy {
   enum Form: CaseIterable { case mangrove, orchard, fig, sal, cedar }
   let form: Form
+  private let coastal: Bool
   let root: SIMD2<Float>
   let height, spread, bearing: Float
   let pigment: V3
@@ -14,6 +15,7 @@ struct RegionalCanopy {
 
   init(_ tree: RegionalAtlas.Grove) {
     root = tree.center
+    coastal = tree.eastern && !tree.palm
     let samples = ProgressiveScatter2D(seed: UInt64(tree.seed))
     scatter = samples
     // A stand shares its growing conditions. A short second scale breaks
@@ -30,7 +32,7 @@ struct RegionalCanopy {
       height = 5.6 * scale
       spread = (6.4 + 3.4*lush) * scale
       green = [0.075,0.177,0.039]
-    } else if root.y > 260 || (root.x < -1250 && root.y > -450) {
+    } else if tree.eastern || root.y > 260 || (root.x < -1250 && root.y > -450) {
       form = .fig
       height = 12.5 * scale
       spread = (8.8 + 2.3*lush) * scale
@@ -130,6 +132,37 @@ struct RegionalCanopy {
     }
   }
 
+  /// Small cutout boughs rooted in the same crown as its depth-casting heart.
+  /// Each orientation lives in world space. Walking around a fig reveals
+  /// several layers, including a lower fan when looking up from the trunk.
+  private func coastalBoughs(center: V3, angle: Float, width: Float, span: Float, depth: Float,
+                             color: V3, key: UInt32, to kit: inout QuarterStreetscape) {
+    let up = V3(0,1,0)
+    for i in 0..<12 {
+      let sample = scatter.point(at:key+UInt32(i+1))
+      let azimuth = angle + Float(i)*2.39996 + (sample.y-0.5)*0.9
+      let out = ray(azimuth), tangent = simd_cross(up,out)
+      let radius: Float = i<3 ? 0.19 : 0.46+sample.x*0.22
+      let layer: Float = i<3 ? 0.56-Float(i)*0.45 : (i%2==0 ? 0.26 : -0.31)
+      let location = center + out*(span*radius) + up*(depth*(layer+(sample.y-0.5)*0.54))
+      let side = tangent*(width*(0.45+0.23*sample.y))
+      let lift = depth*(0.54+0.35*sample.x)
+      let drape: Float = i%3==1 ? -0.74 : (sample.y-0.4)*0.74
+      let crown = up*lift + out*(drape*span*0.58)
+      let tint = color * V3(3.35,2.32,4.06) * (0.94+0.43*sample.x)
+      let vertical = 0.58+layer*0.32
+      func vertex(_ horizontal: Float, _ top: Bool) -> QuarterVertex {
+        let p = location + side*horizontal + (top ? crown : -crown)
+        let n = simd_normalize(out*0.82 + tangent*(horizontal*0.63) + up*(top ? 0.91 : -0.35))
+        let light: Float = top ? vertical+0.48 : vertical-0.16
+        let uv = SIMD2<Float>((horizontal+1)*0.5, top ? 0 : 1)
+        return QuarterVertex(p,n,uv,tint*light)
+      }
+      let a = vertex(-1,false), b = vertex(1,false), c = vertex(1,true), d = vertex(-1,true)
+      kit.batches[.coastalBough,default:[]] += [a,b,c,a,c,d]
+    }
+  }
+
   func appendNear(to kit: inout QuarterStreetscape) {
     let p = V3(root.x,RegionalAtlas.meshGround(root),root.y)
     let up = V3(0,1,0)
@@ -203,13 +236,16 @@ struct RegionalCanopy {
       return
     }
 
+    // Keep a margin for the longest overhanging bough above the carriageway.
+    // The eastern windbreak owns the same trunk and stem layout at every LOD.
+    let clearance = coastal ? max(0,RegionalAtlas.carriageway(root).distance-8.7) : .infinity
+    let radius = min(spread,clearance/1.82)
     // Each leader has a closed inner crown and a fringe of leaf sprays.
-    // Keep the 20 triangles per clump and shade the underside on uphill views.
     let flat = form == .fig || form == .mangrove
     for i in 0..<6 {
       let seed = scatter.point(at: UInt32(i+2))
       let angle = bearing + Float(i) * 2.39996 + 0.61 * seed.y
-      let reach = spread * (i == 5 ? 0.18 : 0.29 + seed.x * 0.34)
+      let reach = radius * (i == 5 ? 0.18 : 0.29 + seed.x * 0.34)
       let aspect = scatter.point(at: 6).x
       let rise = i == 5 ? 0.83 : (flat ? 0.45 : 0.39) + 0.24 * seed.y + 0.10 * aspect
       let tip = p + ray(angle) * reach + up * (height * rise)
@@ -219,7 +255,7 @@ struct RegionalCanopy {
         let shape = scatter.point(at: key)
         let dir = ray(angle + (shape.y - 0.5) * 1.9)
         let side = simd_cross(up,dir)
-        let span = spread * (j == 0 ? 0.45 + 0.19 * shape.x : 0.28 + 0.17 * shape.y)
+        let span = radius * (j == 0 ? 0.45 + 0.19 * shape.x : 0.28 + 0.17 * shape.y)
         let width = span * (0.64 + 0.38 * seed.x)
         let aspect: Float = flat ? 0.70 : (form == .sal ? 1.06 : 0.94)
         let depth = height * aspect * (j == 0 ? 0.17 + 0.07 * shape.y : 0.12 + 0.05 * shape.x)
@@ -227,6 +263,10 @@ struct RegionalCanopy {
         let center = j == 0 ? tip : tip + spill
         let color = pigment * (0.79 + 0.41 * shape.x + 0.16 * seed.y)
                     + V3(0.012,0.022,0.001)*(shape.y*shape.y)
+        if coastal {
+          coastalBoughs(center:center,angle:angle,width:width,span:span,depth:depth,
+                        color:color,key:key,to:&kit)
+        }
         func leaf(_ offset: V3, _ normal: V3, _ gain: Float, _ weight: Float) -> QuarterVertex {
           let n = simd_normalize(normal)
           let uv = SIMD2<Float>(0.5 + 0.39 * simd_dot(side,n),weight)
@@ -234,7 +274,7 @@ struct RegionalCanopy {
           // shadowed heart are sampled consistently in the shader.
           let growth = max(0,n.y)*weight
           let tint = (color+V3(0.014,0.025,0.003)*growth)*gain
-          return QuarterVertex(center+offset,n,uv,tint)
+          return QuarterVertex(center+offset*(coastal ? 0.46 : 1),n,uv,tint)
         }
         let cap = leaf(up * depth + side * (width * (shape.y-0.5) * 0.59),up,1.24,0.29)
         let base = leaf(-up * depth - dir * (span * 0.19),-up,0.37,0.22)

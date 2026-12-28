@@ -419,8 +419,7 @@ final class RegionalSkeletalCastTests: XCTestCase {
     XCTAssertLessThan(airborne,0.085,"Walk should retain near-ground support")
   }
 
-  /// Small matched visual QA (six actual game-rendered views, not a retained
-  /// video or large capture set). Invoked explicitly on the target Mac.
+  /// Matched views from the running game renderer, requested explicitly on the target Mac.
   @MainActor func testRenderRegionalCastVisualEvidence() throws {
     guard RegionalSkinnedCast.enabled,
           let path = ProcessInfo.processInfo.environment["MONSOON_CAST_EVIDENCE"] else {
@@ -485,6 +484,25 @@ final class RegionalSkeletalCastTests: XCTestCase {
       let height = RegionalResident.roster[0].eyeHeight
       let facing = idris.pose.heading - 0.36
       let reply = try render(greeting,idris.pose.position,facing,"reply",distance:0.38,portrait:true,eyeHeight:height)
+      func luma(_ pixel: UInt32) -> Float {
+        let red = Float((pixel >> 16) & 255), green = Float((pixel >> 8) & 255)
+        return 0.2126*red + 0.7152*green + 0.0722*Float(pixel & 255)
+      }
+      // This fixed crop stays above both brows. A sharp sample across the
+      // sky/ground horizon drew a hard shifting band across the forehead.
+      if !RegionalAtlas.rebuilt && ProcessInfo.processInfo.environment["MR_REGIONAL_VISUALS"] != "0" {
+        var contrast = [Float]()
+        for y in 301..<348 {
+          for x in 613..<686 {
+            let i = y*d.width+x
+            contrast.append(abs(luma(reply[i])-luma(reply[i+4])))
+          }
+        }
+        contrast.sort()
+        let p95 = contrast[contrast.count*95/100]
+        XCTAssertLessThan(p95,4.5,"Direct environment edge in skin reflection")
+        print("Idris forehead | horizontal contrast p95 \(p95)")
+      }
       greeting.replyEyes = GreetingEyes()
       let rest = try render(greeting,idris.pose.position,facing,"rest",distance:0.38,portrait:true,eyeHeight:height)
       let difference = reply.indices.filter { reply[$0] != rest[$0] }
@@ -494,6 +512,29 @@ final class RegionalSkeletalCastTests: XCTestCase {
         XCTAssertGreaterThan(difference.filter { abs($0 % d.width - center) < 55 && abs($0 / d.width - d.height/2) < 105 }.count,10)
       }
       print("Reply eyes | changed pixels \(difference.count)")
+      if !RegionalSkinnedCast.highFidelityHero {
+        greeting.input.key(14,pressed:false)
+        for _ in 0..<38 { greeting.advance(StreetSimulation.fixedStep) }
+        XCTAssertGreaterThan(greeting.kavyaGreetingWeight,0.9)
+        XCTAssertGreaterThan(greeting.idrisGreetingWeight,0.75)
+        let next = try XCTUnwrap(greeting.regionalLife.local.first { $0.index == 0 })
+        let smile = try render(greeting,point,heading,"greeting-smile",distance:0.38,portrait:true)
+        if !RegionalAtlas.rebuilt && ProcessInfo.processInfo.environment["MR_REGIONAL_VISUALS"] != "0" {
+          // Same jawline across the nod. Before fitting, 122 of these
+          // 2,074 neighbours differed by more than 29 code values.
+          var largest: Float = 0
+          for y in 568..<602 {
+            for x in 646..<707 {
+              let i = y*d.width+x
+              largest = max(largest,abs(luma(smile[i])-luma(smile[i-d.width])))
+            }
+          }
+          XCTAssertLessThan(largest,29,"A silhouette normal lit the underside of the chin")
+          print("Kavya jaw | peak vertical contrast \(largest)")
+        }
+        try render(greeting,next.pose.position,next.pose.heading-0.36,"return-smile",
+                   distance:0.38,portrait:true,eyeHeight:height)
+      }
     }
     var player=QuarterSession(layout)
     player.scene.player.position=[-1,34];player.yaw=0;player.facing=0

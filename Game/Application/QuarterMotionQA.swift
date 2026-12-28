@@ -8,7 +8,7 @@ import simd
 
 enum QuarterMotionQA {
   enum Failure: Error { case route, image, gpu }
-  enum Route { case through, captureStudies, doorwayGreeting }
+  enum Route { case through, captureStudies, doorwayGreeting, lastLaunch }
 
   /// Explicit survey only. Sample every stored texel through a reader tied
   /// to this update, including both sides of the azimuth seam.
@@ -104,7 +104,7 @@ enum QuarterMotionQA {
       try sample(observer, name)
     }
     try steps(1, "idle")
-    if route == .doorwayGreeting {
+    if route == .doorwayGreeting || route == .lastLaunch {
       // Walk straight from spawn using the default shoulder camera. Once Dev sees
       // Kavya at the sill, step back onto the pavement and let him come to her.
       s.input.key(13, pressed: true)
@@ -308,6 +308,11 @@ enum QuarterMotionQA {
     guard s.teaFill == partial else { throw Failure.route }
     try hold(3, 125, "chai-ready")
     guard s.teaFill == 1 else { throw Failure.route }
+    if route == .lastLaunch {
+      guard s.offersDelivery else { throw Failure.route }
+      try hold(14,1,"chai-packed")
+      guard s.harbourRun.stage == .delivering else { throw Failure.route }
+    }
     for _ in 0..<walkBudget(180) where s.scene.player.position.y < 6.99 { try hold(2, 1) }
     // Return to the original road, then approach the car using camera-relative W.
     for _ in 0..<walkBudget(850) where s.scene.player.position.x > -0.98 { try hold(1, 1) }
@@ -340,6 +345,10 @@ enum QuarterMotionQA {
     for _ in 0..<150 where s.transfer != nil { try steps(1) }
     try steps(1, "seated")
     guard s.scene.driving else { throw Failure.route }
+    if route == .lastLaunch {
+      try HarbourRunQA.finish(&s) { state, name in try sample(state, name) }
+      return
+    }
     if let driverSample {
       // Branch after the real entry animation, keeping the regular route intact.
       // The second view is outside the windshield; it does not alter player input.
@@ -773,6 +782,20 @@ enum QuarterMotionQA {
     let steeringOnly = districtExport && environment["MONSOON_DRIVER_STEER_QA"] == "1"
     let driverStudies = districtExport && (gripOnly || environment["MONSOON_DRIVER_GLANCE_QA"] == "1")
     var timings = [Double]()
+    var clipChecks = 0, clipCulled = 0, avoided = 0
+    let traceCity = environment["MR_VISIBILITY_COUNTS"] == "1"
+    var cpuEncode = [Double]()
+    var passes = Array(repeating:CityDrawPlan.Report(),count:CityDrawPlan.Pass.allCases.count)
+    func reportCity() {
+      guard traceCity, let cpu = FrameStatistics(milliseconds:cpuEncode,budget:1000/60) else { return }
+      print(String(format:"City CPU encode | %d samples p50 %.3f p95 %.3f max %.3f ms",
+                   cpu.count,cpu.medianMilliseconds,cpu.p95Milliseconds,cpu.maxMilliseconds))
+      for pass in CityDrawPlan.Pass.allCases {
+        let row = passes[pass.rawValue]
+        print("City",pass,"draws",row.draws,"vertices",row.submittedVertices,
+              "groups",row.checked,"skipped",row.skipped,"avoided",row.avoidedVertices)
+      }
+    }
     var turnEncodeTimes = [Double]()
     var turnGPUTimes = [Double]()
     var regionalEncodeTimes = [Double]()
@@ -869,7 +892,20 @@ enum QuarterMotionQA {
           adaptive.submitted(cmd)
           print("Adaptive sample input=\(selected?.inputWidth ?? target.width)x\(selected?.inputHeight ?? target.height) output=\(target.width)x\(target.height) gpuMS=\(ms) detail=\(adaptive.tier) bloom=\(renderer.usedRegionalBloom)")
         }
-        if recordTiming && ms > 0 && ms.isFinite { timings.append(ms) }
+        if recordTiming && ms > 0 && ms.isFinite {
+          timings.append(ms)
+          if traceCity {
+            cpuEncode.append(encodeMilliseconds)
+            for i in passes.indices { passes[i].add(renderer.cityPasses[i]) }
+            if let name, name.hasPrefix("launch-") {
+              let draws = renderer.cityPasses.map { String($0.draws) }.joined(separator:"/")
+              print("City frame",name,"encodeMS",encodeMilliseconds,"gpuMS",ms,"draws",draws)
+            }
+          }
+          clipChecks += renderer.clipTested
+          clipCulled += renderer.clipRejected
+          avoided += renderer.clipVertices
+        }
         if name?.hasPrefix("turn-") == true {
           turnEncodeTimes.append(encodeMilliseconds)
           if ms > 0 && ms.isFinite { turnGPUTimes.append(ms) }
@@ -1106,6 +1142,74 @@ enum QuarterMotionQA {
       }
       report("Turn encode", turnEncodeTimes)
       report("Turn GPU", turnGPUTimes)
+      return
+    }
+    if regionalSurvey && environment["MR_STREAM_TRAVEL_QA"] == "1" {
+      guard traceCity, !renderer.useMetal4Scene, !profileRenderPasses else { throw Failure.route }
+      let requireReady = environment["MR_REQUIRE_READY_EDGES"] == "1"
+      var hits = 0, synchronous = 0, frames = 0, peakSectors = 0, geometry = 0, metal = 0
+      try RegionalCrossingQA.drive(layout:layout) { state, label, crossed in
+        let before = crossed ? renderer.groundSurvey?.0 : nil
+        try render(state,nil,timingOnly:true)
+        frames += 1
+        guard timings.count == frames, cpuEncode.count == frames else { throw Failure.gpu }
+        let usage = renderer.regionalBudget
+        peakSectors = max(peakSectors,usage.sectors)
+        geometry = max(geometry,usage.bytes)
+        metal = max(metal,Int(renderer.device.currentAllocatedSize))
+        guard crossed, let cpu = cpuEncode.last, let gpu = timings.last else { return }
+        if let before, let after = renderer.groundSurvey?.0 {
+          hits += after.consumed-before.consumed
+          synchronous += after.synchronous-before.synchronous
+        }
+        print("Ground crossing",label,"frame",frames,"encodeMS",cpu,"gpuMS",gpu)
+      }
+      guard peakSectors <= 25, let gpu = FrameStatistics(milliseconds:timings,budget:1000/60) else { throw Failure.route }
+      print("Ground route",frames,"peak sectors",peakSectors,"geometry",geometry,"sampled Metal",metal,
+            "gpu p50",gpu.medianMilliseconds,"gpu p95",gpu.p95Milliseconds)
+      if let (stats,usage) = renderer.groundSurvey {
+        print("Road preview",stats,"peak staging",usage.peakEstimatedByteCount,
+              "peak leases",usage.peakLiveLeaseCount,"crossing hits",hits,"on demand",synchronous)
+        guard stats.peakJobs <= RegionalGroundAhead.limit, usage.peakLiveLeaseCount <= RegionalGroundAhead.limit,
+              stats.uploadFailures == 0, stats.rolledBack == 0,
+              hits+synchronous == 30, !requireReady || synchronous == 0 else { throw Failure.route }
+      } else if requireReady { throw Failure.route }
+      renderer.discardGroundPreview()
+      reportCity()
+      return
+    }
+    if regionalSurvey && environment["MONSOON_LAUNCH_QA"] == "1", export != nil {
+      var checkpoints: Set<String> = ["idle","prompt","reply","pour","chai-packed","driver-latch","seated",
+        "first-turn","east-road","quay-approach","parked","idris","handle","handed-over","stern-line","stern-slack","bow-line","bow-slack","leaving","channel","reset"]
+      if PhotoCastPreview.isEnabled(in:layout) { checkpoints.insert("phone") }
+      checkpoints.formUnion(HarbourRunQA.crossings.map { "seam-\($0)" })
+      var seen = Set<String>()
+      let crossings = Set(HarbourRunQA.crossings.filter { $0 % 200 == 1 }.map { "seam-\($0)" })
+      var ready = 0, synchronous = 0
+      try replay(layout:layout,route:.lastLaunch) { state, label in
+        guard let label, checkpoints.contains(label) else { return }
+        let before = crossings.contains(label) ? renderer.groundSurvey?.0 : nil
+        try render(state,"launch-" + label)
+        if let before, let after = renderer.groundSurvey?.0 {
+          ready += after.consumed-before.consumed
+          synchronous += after.synchronous-before.synchronous
+        }
+        seen.insert(label)
+      }
+      guard seen == checkpoints else { throw Failure.route }
+      if !HarbourRunQA.crossings.isEmpty, let (stats,usage) = renderer.groundSurvey {
+        print("Road preview",stats,"peak staging",usage.peakEstimatedByteCount,
+              "peak leases",usage.peakLiveLeaseCount,"current",usage.liveLeaseCount,
+              "crossing hits",ready,"on demand",synchronous)
+        guard stats.peakJobs <= RegionalGroundAhead.limit, usage.peakLiveLeaseCount <= RegionalGroundAhead.limit,
+              stats.uploadFailures == 0, stats.rolledBack == 0,
+              ready+synchronous == 5*crossings.count else { throw Failure.route }
+        if environment["MR_REQUIRE_READY_EDGES"] == "1", synchronous > 0 { throw Failure.route }
+      } else if environment["MR_REQUIRE_READY_EDGES"] == "1" {
+        throw Failure.route
+      }
+      reportCity()
+      print("Last Launch replay · \(seen.count) player-camera checkpoints")
       return
     }
     if regionalSurvey && environment["MONSOON_SKY_QA"] == "1" {
@@ -1804,6 +1908,10 @@ enum QuarterMotionQA {
         try render(s, label)
         print(s.cityClock.display + " · " + label + " · " + (s.eventTime > 0 ? s.event : "Routine resumed"))
       }
+    }
+    if traceCity {
+      reportCity()
+      print("Clip checks",clipChecks,"rejections",clipCulled,"avoided elements",avoided)
     }
     if let stats = FrameStatistics(milliseconds: timings, budget: 1000 / 60) {
       print(

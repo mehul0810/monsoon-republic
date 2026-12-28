@@ -20,6 +20,9 @@ struct QuarterVertex {
 
 // Game-owned kit for the existing 43 surveyed lots. Sizes and recesses are metres.
 struct QuarterStreetscape {
+  // Shared by the lamp geometry and Metal's night lighting. Keep the pole
+  // bases on the full-height footway, clear of all dropped kerbs.
+  static let lampStations: [Float] = [-89,-57,-35,-19,-3,12,33,74,111]
   static let roadSurfaceY: Float = 0.036
   static let roadHalfExtent: SIMD2<Float> = [7.9, 250]
   enum Finish: Int, CaseIterable {
@@ -39,6 +42,7 @@ struct QuarterStreetscape {
     case bungalowDamp = 75
     case bungalowLawn = 80, gardenPaving, treeLeaves, treeTrunk
     case districtLeaf = 91, brocade, silkFascia
+    case coastalBough = 95
     case wovenBamboo = 35
     case sangamTerrazzo = 41
   }
@@ -51,13 +55,16 @@ struct QuarterStreetscape {
   var reflectedFacades: [ReflectedFacade] = []
   var batches: [Finish: [QuarterVertex]] = [:]
   var regionalPaintedPrefix: Int?
-  mutating func quad(_ a: V3, _ b: V3, _ c: V3, _ d: V3, _ finish: Finish, _ color: V3) {
+  mutating func quad(_ a: V3, _ b: V3, _ c: V3, _ d: V3, _ finish: Finish, _ color: V3,
+                     paving: Bool = false) {
     let n = simd_normalize(simd_cross(b - a, c - a))
     let points = [a, b, c, a, c, d]
     batches[finish, default: []] += points.map { p in
       let u: SIMD2<Float> =
         abs(n.y) > 0.7 ? [p.x, p.z] : abs(n.x) > 0.7 ? [p.z, p.y] : [p.x, p.y]
-      return QuarterVertex(p, n, u * 0.5, color)
+      var vertex = QuarterVertex(p,n,u*0.5,color)
+      if paving && finish == .cement { vertex.uv.z = 1 }
+      return vertex
     }
   }
   mutating func box(_ center: V3, _ size: V3, _ f: Finish, _ rgb: V3) {
@@ -210,13 +217,15 @@ struct QuarterStreetscape {
         for (x1, x2) in zip(edges, edges.dropFirst()) {
           // West and east kerbs mirror in x, but their top normals must
           // both face up. Keep the exact walking surface and grade cuts.
-          let shade = x1 == 7.54 ? curb * 1.09 : curb
+          let cut = CityPlan.avenueCrossings.contains { lo >= $0-3.2 && hi <= $0+3.2 }
+          let material: Finish = cut ? .asphalt : .cement
+          let shade: V3 = cut ? [0.082,0.089,0.089] : (x1 == 7.54 ? curb * 1.09 : curb)
           if side > 0 {
             quad(corner(x1, lo), corner(x1, hi), corner(x2, hi), corner(x2, lo),
-                 .cement, shade)
+                 material, shade, paving: !cut)
           } else {
             quad(corner(x2, lo), corner(x2, hi), corner(x1, hi), corner(x1, lo),
-                 .cement, shade)
+                 material, shade, paving: !cut)
           }
         }
       }
@@ -513,7 +522,7 @@ struct QuarterStreetscape {
     districtFacades(layout)
     ordinaryStreetSurfaces(layout)
     parkedVehicles()
-    for z in [-94, -63, -35, -19, -3, 12, 33, 79, 111] {
+    for z in Self.lampStations {
       for side: Float in [-1, 1] {
         box([side * 8.92, 2.45, Float(z)], [0.105, 4.54, 0.105], .metal, iron)
         box([side * 8.54, 4.68, Float(z)], [0.84, 0.105, 0.09], .metal, iron)

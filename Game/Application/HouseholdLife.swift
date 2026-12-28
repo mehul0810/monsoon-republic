@@ -135,6 +135,7 @@ struct HouseholdLife {
 
   mutating func update(daylightSeconds: Float, observer: SIMD2<Float>, devDaylightSeconds: Float? = nil,
                        player: SIMD2<Float>? = nil, step: Float = 0,
+                       traffic: [AvenueLife.Car] = [],
                        clearPassing: ((SIMD2<Float>, SIMD2<Float>, String) -> Bool)? = nil) {
     let previous = Dictionary(uniqueKeysWithValues: local.map { ($0.routine.person.id, $0.pose) })
     local.removeAll(keepingCapacity:true)
@@ -226,6 +227,15 @@ struct HouseholdLife {
             passing[id] = maneuver
           }
         }
+      }
+      // A walking neighbour can reach the side of a stopped car. Hold the
+      // schedule on first contact, but allow an existing overlap to clear.
+      if !traffic.isEmpty, let old = previous[id], step > 0 && step <= 0.1,
+         simd_distance_squared(old.point,pose.point) <= 4*step*step,
+         traffic.contains(where:{ $0.covers(pose.point,radius:0.34) && !$0.covers(old.point,radius:0.34) }) {
+        commuteDelay[id] = (delay + step).truncatingRemainder(dividingBy:720)
+        pose = HouseholdRoutine.Pose(point:old.point,heading:old.heading,speed:0,
+                                     cycle:old.cycle,activity:old.activity)
       }
       if let player, let old = previous[id], step > 0, step.isFinite, passing[id] == nil {
         let before = simd_distance_squared(old.point, player)

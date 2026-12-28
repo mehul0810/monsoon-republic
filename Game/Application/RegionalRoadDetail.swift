@@ -54,31 +54,48 @@ extension QuarterStreetscape {
     }
   }
 
+  /// A second, deeper band grows in irregular stands. Reuse the same
+  /// flexible blades, terrain fit, site clearance and 6 m strip ownership.
+  static func coastalScrub(segment:Int,strip:Int) -> [RoadVergeSample] {
+    guard (1...5).contains(segment),strip>=0 else { return [] }
+    let seed=UInt64(segment) &* 0x9239f8b9 ^ UInt64(strip) &* 0x73acd723
+    let scatter=ProgressiveScatter2D(seed:seed)
+    var result = [RoadVergeSample]()
+    for (i,sign) in [Float(-1),1].enumerated() {
+      let stand=scatter.point(at:UInt32(i))
+      if stand.y < 0.32 { continue }
+      let offset=11.5+4.6*stand.x
+      for j in 0..<(stand.y>0.82 ? 4 : 2) {
+        let a=scatter.point(at:UInt32(2+i*8+2*j))
+        let b=scatter.point(at:UInt32(3+i*8+2*j))
+        let height=0.38+1.12*b.x*stand.y
+        let tint=V3(0.027,0.077,0.018)+V3(0.134,0.098,0.008)*b.y
+        result.append(.init(progress:0.02+0.96*a.x,offset:sign*(offset+2.4*a.y),
+                            width:0.65+1.31*stand.y,height:height,angle:b.y*2*Float.pi,tint:tint))
+      }
+    }
+    return result
+  }
+
   mutating func roadVergeScrub(segment:Int,strip:Int,lo:Float,hi:Float,
                               point:(Float,Float,Float)->V3) {
-    for sample in Self.roadVergeSamples(segment:segment,strip:strip) {
+    var samples = Self.roadVergeSamples(segment:segment,strip:strip)
+    let center = point((lo+hi)/2,0,0)
+    if (320...2010).contains(center.x) && !RegionalAtlas.rebuilt {
+      samples += Self.coastalScrub(segment:segment,strip:strip)
+    }
+    for sample in samples {
       let world=point(lo+(hi-lo)*sample.progress,sample.offset,0)
       let p=SIMD2<Float>(world.x,world.z)
       guard !CityPlan.bounds.contains(p),RegionalAtlas.bounds.contains(p),
             RegionalAtlas.carriageway(p).distance>7.7,RegionalAtlas.bank(p)>18,
             !RegionalAtlas.sites.contains(where:{ $0.bounds.contains(p,margin:sample.width+0.25) }),
-            Self.clearOfRegionalFootways(p,radius:sample.width+0.95),
+            RegionalFootways.clear(p,radius:sample.width+0.95),
             RegionalAtlas.passable(p,radius:sample.width*0.5) else { continue }
       let patch=RegionalGroundCover.Scrub(center:p,width:sample.width,height:sample.height,
                                          angle:sample.angle,tint:sample.tint)
       patch.append(to:&batches[.districtLeaf,default:[]],distant:false)
     }
-  }
-
-  private static func clearOfRegionalFootways(_ p:SIMD2<Float>,radius:Float) -> Bool {
-    for route in RegionalFootways.routes {
-      for (a,b) in zip(route.points,route.points.dropFirst()) {
-        let d=b-a,size=simd_length_squared(d)
-        let fraction=size>0.000001 ? min(1,max(0,simd_dot(p-a,d)/size)) : 0
-        if simd_distance_squared(p,a+d*fraction)<radius*radius { return false }
-      }
-    }
-    return true
   }
 
   /// Site-owned trim follows the existing station canopy and warehouse roofs.

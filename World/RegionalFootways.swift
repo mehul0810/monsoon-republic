@@ -84,6 +84,12 @@ extension RegionalFootways {
     }
   }
 
+  /// Project onto the same authored segments used for walking directions.
+  public static func clear(_ point: SIMD2<Float>, radius: Float) -> Bool {
+    guard point.x.isFinite, point.y.isFinite, radius.isFinite, radius>=0 else { return false }
+    return !segments.contains { simd_distance_squared(point,$0.projection(point).point) < radius*radius }
+  }
+
   private static let junctions: [[SIMD2<Float>]] = {
     var cuts = segments.map { [$0.start, $0.end] }
     func cross(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float { a.x*b.y - a.y*b.x }

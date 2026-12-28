@@ -172,6 +172,8 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   }
   private let idrisStart: Bool
   private var guidance: TravelGuidance?
+  private var drivingDirections = DrivingDirections()
+  private let inset = DrivingInset(frame:.zero)
   var objective: StreetRouteObjective
   let summary = NSTextField(labelWithString: "")
   let hint = NSTextField(labelWithString: "")
@@ -281,6 +283,8 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     directions.font = .systemFont(ofSize: 13, weight: .medium)
     directions.textColor = .white
     directions.isHidden = true
+    directions.maximumNumberOfLines = 2
+    directions.lineBreakMode = .byWordWrapping
     urgeReadout.font = .monospacedDigitSystemFont(ofSize:12,weight:.medium)
     urgeReadout.textColor = .white
     urgeReadout.isHidden = true
@@ -305,6 +309,16 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       stack.topAnchor.constraint(equalTo: panel.topAnchor, constant: 8),
       stack.bottomAnchor.constraint(equalTo: panel.bottomAnchor, constant: -8),
     ])
+    if view.session.regionalMovement && !view.session.isDenseCoast && replay == nil && recordURL == nil {
+      inset.translatesAutoresizingMaskIntoConstraints = false
+      view.addSubview(inset)
+      NSLayoutConstraint.activate([
+        inset.trailingAnchor.constraint(equalTo:view.trailingAnchor,constant:-16),
+        inset.topAnchor.constraint(equalTo:view.topAnchor,constant:16),
+        inset.widthAnchor.constraint(equalToConstant:DrivingChart.size.width),
+        inset.heightAnchor.constraint(equalToConstant:DrivingChart.size.height)
+      ])
+    }
     view.openMap = { [weak self] in self?.showTravelMap() }
     if RegionalAtlas.CoastMarket.surfaceStudy, view.session.layout.footprint == RegionalAtlas.bounds,
        let path = ProcessInfo.processInfo.environment["MR_FINISH_DIRECTORY"], path.hasPrefix("/") {
@@ -585,6 +599,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
   private func showTravelMap() {
     guard replay == nil, map == nil else { return }
     view.releaseLook()
+    inset.isHidden = true
     let panel = TravelMapPanel(session:view.session, guidance:guidance,
       footways:view.session.isDenseCoast ? nil : CityFootways.shared,
       onClose:{ [weak self] in self?.closeTravelMap() },
@@ -656,6 +671,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     return .terminateNow
   }
   func windowWillClose(_ note: Notification) {
+    renderer.discardGroundPreview()
     teaAudio.stop()
     saveRelationships(retry: true)
     if replay != nil, !replayFinished { failReplay("window closed early") }
@@ -664,6 +680,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     NSApp.terminate(nil)
   }
   func applicationWillTerminate(_ note: Notification) {
+    renderer.discardGroundPreview()
     teaAudio.stop()
     refreshBungalowAudio(paused: true)
     if replay != nil, !replayFinished { failReplay("app quit early") }
@@ -679,13 +696,17 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     appearanceBackdrop.isHidden = true
     contextKeys.isHidden = true
     directions.isHidden = true
+    inset.isHidden = true
     summary.stringValue = "Rendering stopped. The game is paused."
     hint.stringValue = "Press Esc to close the game, then reopen it."
     hint.isHidden = false
   }
   private func setRenderingPaused(_ requested: Bool) {
     let paused = view.frameHealth.shouldPause(requested: requested)
-    if paused { teaAudio.stop() }
+    if paused {
+      renderer.discardGroundPreview()
+      teaAudio.stop()
+    }
     if let displayLink { displayLink.isPaused = paused }
     else { view.isPaused = paused }
   }
@@ -729,6 +750,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         teaAudio.stop()
         objective.reset()
         guidance = nil
+        drivingDirections = DrivingDirections()
       }
       if view.session.usesSurfaceAudio, recordURL == nil, !TeaStudy.capture, !idrisStart {
         teaAudio.update(view.session, active: NSApp.isActive && view.session.physicsFailure == nil)
@@ -748,7 +770,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     }
     let observer = s.scene.controlledPose.position
     let atMarket = s.isDenseCoast && DenseCoast.neighborhood.contains(observer)
-    let title =
+    let baseTitle =
       s.isDenseCoast ? coastHint(s, at: observer) :
       KavyaBungalow.isLayout(s.layout) ? "Explore Kavya’s bungalow and garden" :
       idrisStart && s.restartCount == 0 ? "Meet Idris at Sagar Harbour" :
@@ -758,6 +780,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
         ? "Stop and return to Varsha Tea"
         : (objective.stage == .driveToMarker && !s.scene.driving
           ? "Return to the hatchback" : objective.instruction)
+    let title = s.harbourTitle ?? baseTitle
     let help =
       s.scene.driving
       ? "\(s.scene.speed < -0.03 ? "R · " : "")\(Int((abs(s.scene.speed)*3.6).rounded())) km/h · W accelerate · S brake / reverse · A D steer"
@@ -769,7 +792,7 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       && s.layout.interiors[DistrictLayout.bootstrapRoomIndex]?.bounds.contains(
         s.scene.player.position, margin: -0.3) == true
     let service =
-      s.canServeTea
+      s.canServeTea && !s.offersDelivery
       ? (s.teaFill >= 1
         ? "Cutting chai ready · Hold G for counter view"
         : s.dispensing
@@ -782,12 +805,14 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     let spoken = s.eventTime > 0 && s.spokenLine ? s.event : nil
     let phone = s.photoCastEnabled && s.phoneIsHeld ? s.phoneReadout : nil
     let fallback = (s.eventTime > 0 ? s.event + "   ·   " : "")
-      + (visitingCounter && s.teaFill < 1 ? "Try the copper tea urn, or return to the car" : title)
+      + (visitingCounter && s.teaFill < 1 && s.harbourRun.stage == .available
+        ? (s.regionalMovement ? "The Last Launch · Find the copper tea urn and hold F, or return to your car"
+          : "Try the copper tea urn, or return to the car") : title)
     let homeEvent = KavyaBungalow.isLayout(s.layout) && s.eventTime > 0 && !s.event.isEmpty ? s.event : nil
     let routineStatus = s.activeHomeAction.map { $0.activityStatus + ($0 == .swim ? " · WASD swim" : "") }
     let text = s.physicsFailure != nil ? "Physics paused · R to restart"
       : (s.visitShot?.caption ?? s.bungalowIntimate.scene?.caption
-         ?? (s.bungalowPortraitTimer > 0 ? "Portrait in \(Int(ceil(s.bungalowPortraitTimer)))…" : nil) ?? homeEvent ?? routineStatus ?? boarding ?? spoken ?? phone ?? service ?? contextAction ?? fallback)
+         ?? (s.bungalowPortraitTimer > 0 ? "Portrait in \(Int(ceil(s.bungalowPortraitTimer)))…" : nil) ?? homeEvent ?? routineStatus ?? boarding ?? spoken ?? phone ?? s.harbourAction ?? service ?? contextAction ?? fallback)
     summary.maximumNumberOfLines = s.bungalowIntimate.scene != nil || s.spokenLine ? 7 : 2
     if summary.stringValue != text { summary.stringValue = text }
     let landmark =
@@ -804,9 +829,20 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
       + (view.captured ? " · Esc release" : " · Click street to look") + " · R reset"
     if s.scene.driving && guidance?.destination.id == TravelDestination.parkedCarID { guidance = nil }
     if !s.scene.driving { guidance?.update(at:observer) }
+    let roadStop = guidance?.destination ?? s.harbourStop
+    let usesRoad = s.regionalMovement && !s.isDenseCoast && s.scene.driving
+      && roadStop?.id.hasPrefix("stop/") == true
+    drivingDirections.track(s.scene.car, to: usesRoad ? roadStop : nil)
+    if inset.superview != nil {
+      let showInset = s.scene.driving && map == nil && view.bounds.width >= 760 && view.bounds.height >= 510
+      inset.track(s.scene.car,speed:s.scene.speed,directions:drivingDirections,buildings:s.layout.buildings,
+                  visible:showInset,time:CACurrentMediaTime())
+    }
+    let selectedHint = guidance?.hint(at:observer,driving:s.scene.driving)
+    let missionAtQuay = s.prioritizesQuay(over: guidance?.destination)
     let routeHint = KavyaBungalow.isLayout(s.layout)
       ? (s.visitShot == nil ? (s.teaObjective ?? "") : "")
-      : (guidance?.hint(at:observer,driving:s.scene.driving) ?? "")
+      : (drivingDirections.hint(s.scene.car) ?? (missionAtQuay ? nil : selectedHint) ?? s.harbourBearing ?? "")
     if directions.stringValue != routeHint { directions.stringValue = routeHint }
     directions.isHidden = routeHint.isEmpty
     let visibleHint = replay == nil ? controls + (KavyaBungalow.isLayout(s.layout) ? " · H controls" : " · M map") : "4K presentation replay · " + s.cityClock.display

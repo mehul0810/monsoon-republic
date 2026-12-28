@@ -15,6 +15,7 @@ final class TravelMapPanel: NSView {
   private let close = NSButton(title: "Close", target: nil, action: nil)
   private let footways: CityFootways?
   private let driving: Bool
+  private let roadCar: Pose?
   private let originRoom: Bounds?
   private let onClose: () -> Void
   private let onPin: (TravelGuidance?) -> Void
@@ -23,11 +24,13 @@ final class TravelMapPanel: NSView {
 
   init(session: QuarterSession, guidance: TravelGuidance?, footways: CityFootways?,
        onClose: @escaping () -> Void, onPin: @escaping (TravelGuidance?) -> Void) {
+    let initial = guidance?.destination ?? session.harbourStop
     let origin = session.scene.controlledPose.position
     let coast = session.isDenseCoast ? TravelDestination.coastLocations(for:session) : nil
     canvas = TravelMapCanvas(origin: origin, buildings: session.layout.buildings, coastLocations:coast)
     self.footways = footways
     driving = session.scene.driving
+    roadCar = driving && session.regionalMovement && !session.isDenseCoast ? session.scene.car : nil
     originRoom = session.layout.interiors.values.first(where: { $0.bounds.contains(origin) })?.bounds
     self.onClose = onClose
     self.onPin = onPin
@@ -74,12 +77,12 @@ final class TravelMapPanel: NSView {
     if session.isDenseCoast {
       scope.setLabel("Coast · 2 km", forSegment:0)
       scope.setLabel("Market · 250 m", forSegment:1)
-      scope.selectedSegment = DenseCoast.neighborhood.contains(guidance?.destination.point ?? origin) ? 1 : 0
+      scope.selectedSegment = DenseCoast.neighborhood.contains(initial?.point ?? origin) ? 1 : 0
     } else {
-      scope.selectedSegment = (guidance?.destination.scale ?? (CityPlan.bounds.contains(origin) ? .city : .region)).rawValue
+      scope.selectedSegment = (initial?.scale ?? (CityPlan.bounds.contains(origin) ? .city : .region)).rawValue
     }
     changeScope()
-    if let d = guidance?.destination, let i = locations.firstIndex(of:d) {
+    if let d = initial, let i = locations.firstIndex(of:d) {
       picker.selectItem(at:i)
       updateSelection()
     }
@@ -105,7 +108,8 @@ final class TravelMapPanel: NSView {
     let preciseThrough = originRoom.flatMap { room in
       canvas.route.firstIndex(where: { !room.contains($0) })
     }
-    onPin(TravelGuidance(destination:target,path:canvas.route,preciseThrough:preciseThrough))
+    // A driving line is not a safe pedestrian route after parking.
+    onPin(TravelGuidance(destination:target,path:driving ? [] : canvas.route,preciseThrough:preciseThrough))
     onClose()
   }
   @objc private func changeScope() {
@@ -121,7 +125,7 @@ final class TravelMapPanel: NSView {
   }
   @objc private func toggleRouteView() {
     canvas.regionalOverview.toggle()
-    routeView.title = canvas.regionalOverview ? "Show walking route" : "Show region"
+    routeView.title = canvas.regionalOverview ? (driving ? "Show road route" : "Show walking route") : "Show region"
   }
 
   @objc private func updateSelection() {
@@ -134,7 +138,9 @@ final class TravelMapPanel: NSView {
       canvas.needsDisplay = true
       return
     }
-    if !driving {
+    if let car = roadCar {
+      canvas.route = RoadItinerary.route(from: car, to: location) ?? []
+    } else if !driving {
       if location.scale == .region {
         let path = RegionalWalkingDirections.route(from:canvas.origin,to:location.point) ?? []
         canvas.route = canvas.isDenseCoast ? TravelDestination.coastRoute(path) : path
@@ -150,7 +156,7 @@ final class TravelMapPanel: NSView {
     var travel: String
     if !canvas.route.isEmpty {
       let length = zip(canvas.route,canvas.route.dropFirst()).reduce(Float(0)) { $0 + simd_distance($1.0,$1.1) }
-      travel = "Walking route · \(Int(length.rounded())) m"
+      travel = (driving ? "Road route" : "Walking route") + " · \(Int(length.rounded())) m"
     } else {
       let d = simd_distance(canvas.origin,location.point)
       travel = canvas.isDenseCoast && d < 1000

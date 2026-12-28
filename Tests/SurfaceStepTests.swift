@@ -38,6 +38,24 @@ final class SurfaceStepTests: XCTestCase {
     XCTAssertTrue(try resumed.block(s).allSatisfy { $0 == 0 })
   }
 
+  func testFocusLossSilencesAmbienceUntilTheFirstAcceptedTick() throws {
+    var s = QuarterSession(try DistrictLayout.loadRegion())
+    s.scene.player.position = [-1,34]
+    s.weather.advance(60)
+    var mixer = TeaSound()
+    XCTAssertTrue(try mixer.block(s).contains { $0 != 0 })
+    s.focusLost()
+    for _ in 0..<2 {
+      s.advance(0)
+      let samples = try mixer.block(s)
+      XCTAssertEqual(samples.count,TeaSound.rate/60*2)
+      XCTAssertTrue(samples.allSatisfy { $0 == 0 })
+    }
+    s.advance(1/60)
+    XCTAssertTrue(try mixer.block(s).contains { $0 != 0 })
+    XCTAssertNil(s.teaStudy.latest)
+  }
+
   func testRegionalStormRunAndLandingUseShelterAtContact() throws {
     let layout = try DistrictLayout.loadRegion()
     var s = QuarterSession(layout)
@@ -101,6 +119,41 @@ final class SurfaceStepTests: XCTestCase {
     let far = try output(.stone,0,distance:8)
     func power(_ block: [SIMD2<Float>]) -> Float { block.reduce(0) { $0 + $1.x * $1.x } }
     XCTAssertGreaterThan(power(dry),power(far))
+  }
+
+  func testRegionalTransferFollowsFootfallWithoutEnablingTheShopStudy() throws {
+    let layout = try DistrictLayout.loadRegion()
+    for storm in [false,true] {
+      var seen = Set<UInt64>(), indoor: [Float] = []
+      var u = PlayUniform()
+      try QuarterMotionQA.replay(layout:layout,route:.through,storm:storm,eachStep: { state, _ in
+        let study = state.teaStudy
+        guard let cue = study.latest, seen.insert(cue.id).inserted else { return }
+        study.applyTracks(to:&u)
+        XCTAssertEqual(u.teaStudy, [0,0,0,Float(min(8,study.trail.marks.count))])
+        XCTAssertEqual(u.teaPeople, .zero)
+        if !storm { XCTAssertEqual(u.teaStudy.w,0) }
+        for (index,mark) in study.trail.marks.prefix(8).enumerated() {
+          let data = index < 4 ? u.teaTracksA[index] : u.teaTracksB[index-4]
+          XCTAssertEqual(data,[mark.center.x,mark.center.y,mark.heading,mark.strength])
+          XCTAssertLessThanOrEqual(u.teaTrackBounds.x,mark.center.x-0.149)
+          XCTAssertGreaterThanOrEqual(u.teaTrackBounds.w,mark.center.y+0.149)
+          if mark.contactID == cue.id, mark.center.x > 9.5, mark.center.x < 18 {
+            XCTAssertEqual(mark.center,cue.center)
+            indoor.append(mark.strength)
+          }
+        }
+      }) { _,_ in }
+      XCTAssertFalse(seen.isEmpty)
+      if storm {
+        XCTAssertGreaterThan(indoor.count,3)
+        XCTAssertGreaterThan(try XCTUnwrap(indoor.first),try XCTUnwrap(indoor.last))
+      } else { XCTAssertTrue(indoor.isEmpty) }
+      TeaStudy().applyTracks(to:&u)
+      XCTAssertEqual(u.teaStudy.w,0)
+      XCTAssertGreaterThan(u.teaTrackBounds.x,u.teaTrackBounds.z)
+      XCTAssertGreaterThan(u.teaTrackBounds.y,u.teaTrackBounds.w)
+    }
   }
 
   func testWetWalkUsesSameContactForSoundAndMarks() throws {

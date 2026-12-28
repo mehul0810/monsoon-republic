@@ -541,6 +541,52 @@ Three original facade recipes bake linear R8 detail maps on Metal. Lime render u
 
 Regenerate the application icon with `Scripts/build-app-icon.sh` on macOS. It scales the approved square PNG at `Art/Identity/MonsoonRepublic.png` to Apple's standard icon sizes, preserving the canvas. The packager embeds the resulting ICNS before signing.
 
+## The Last Launch
+
+From a release build, run the standard coast with a new local output
+directory. The offscreen route drives gameplay through its input handlers.
+
+```sh
+MONSOON_LAUNCH_QA=1 .build/release/monsoon-republic --regional-survey --output-dir launch-route
+```
+
+Expect the tea counter, packing the order, getting in, turning east, driving
+to the harbour, parking, checking the handset with the standard cast, meeting
+Idris, handing over the flask, releasing both lines, the launch turning away
+and a reset. Failure to reach any required stop must fail the replay. The
+offscreen output excludes AppKit overlays. Check the small map separately
+in a supported native window. It should yield to the full map, disappear on
+foot and never intercept clicks.
+
+For matched streaming runs, add `MR_STREAM_QA=1 MR_VISIBILITY_COUNTS=1`.
+Compare `MR_GROUND_AHEAD=0` and `MR_GROUND_AHEAD=1` with separate new
+output directories and the same renderer settings. Check the images at
+x = 800, 1200 and 1600 metres, on both approaches and just after entry.
+Compare per-frame CPU encoding, GPU completion times and the number of jobs
+consumed. Preserve the synchronous fallback on missing pressure samples,
+cancellation, late delivery and budget denial. The staging estimate is a
+reservation and excludes the rendered ground window, GPU and driver memory.
+On the standard atlas the car can prepare ground in advance by default.
+For a continuous drive use `MR_STREAM_TRAVEL_QA=1` instead of
+`MR_STREAM_QA` with the regional survey command and no launch replay.
+Run with `MR_GROUND_AHEAD=0` first. On an unconstrained Mac, repeat with
+`MR_GROUND_AHEAD=1 MR_REQUIRE_READY_EDGES=1`. Compare all six moving
+crossings in both directions. The 30 entering tiles should be ready on the
+second run. Cold setup and the jump between roads are synchronous.
+Report staging reservations separately from sampled Metal allocations.
+
+Use `MR_GROUND_SURFACES=0` to inspect the previous paving and grass
+materials and `MR_CITY_VISIBILITY=0` to compare city draw ranges. Change
+one option at a time. This survey cannot measure presentation pacing.
+
+Set `MR_CITY_SKY=0` to compare the same street with open-sky fill.
+The standard quarter bakes four directional sky openings on four height
+planes from the drawn roofs. Check the tea doorway and adjacent pavement
+at noon and dusk. A missing or late bake keeps the ordinary hemisphere.
+On the Last Launch route, inspect the deck at sunset for repeating dark
+bands and the outgoing launch for a moving foam wake. Compare the
+greeting close-up through the nod, especially the underside of the jaw.
+
 ## Regional survey
 
 At Kesar Pass the survey measures the parked car and the player after exiting.

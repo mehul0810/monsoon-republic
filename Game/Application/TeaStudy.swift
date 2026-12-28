@@ -70,8 +70,17 @@ struct TeaStudy {
 
   func apply(to u: inout PlayUniform, player: SIMD2<Float>, resident: SIMD2<Float>, staffPresent: Bool) {
     // x distinguishes the empty shop (1) from a staffed shop (2).
-    u.teaStudy = [staffPresent ? 2 : 1, heat, 0, Float(min(8,trail.marks.count))]
+    u.teaStudy = [staffPresent ? 2 : 1, heat, 0, 0]
     u.teaPeople = [player.x,player.y,resident.x,resident.y]
+    applyTracks(to: &u)
+  }
+
+  /// The same fixed-step contacts feed footstep audio and transfer onto a dry floor.
+  /// Packing marks alone must not select the study's staff, heat or lighting.
+  func applyTracks(to u: inout PlayUniform) {
+    u.teaStudy.w = Float(min(8,trail.marks.count))
+    // An empty trail has inverted bounds, so even the origin is rejected.
+    guard !trail.marks.isEmpty else { u.teaTrackBounds = [1,1,-1,-1]; return }
     var low = SIMD2<Float>(repeating: .greatestFiniteMagnitude)
     var high = -low
     for (index, mark) in trail.marks.prefix(8).enumerated() {

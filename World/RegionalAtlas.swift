@@ -129,7 +129,11 @@ public enum RegionalAtlas {
     let original = mix(natural,shaped,(bank-5)/35)
     if p.y >= 360 && p.y <= 440 && p.x >= 2090 && p.x <= 2250 {
       let across = min(simd_smoothstep(2090,2110,p.x),1-simd_smoothstep(2230,2250,p.x))
-      return mix(original, berthDeck, across*simd_smoothstep(360,400,p.y))
+      // The Sagar terminal has a 7.4 m shoulder. Start the descent after
+      // it, keeping the actual apron mesh within the walker's grade limit.
+      // The quay, off-road grades and waterline stay at their original levels.
+      let terminal = simd_smoothstep(2110,2140,p.x) * (1 - simd_smoothstep(2160,2190,p.x))
+      return mix(original, berthDeck, across*simd_smoothstep(360+10*terminal,400,p.y))
     }
     return original
   }

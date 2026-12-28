@@ -1,4 +1,5 @@
 import MonsoonWorld
+import MonsoonMissions
 import simd
 
 extension QuarterStreetscape {
@@ -94,10 +95,10 @@ extension QuarterStreetscape {
              [xx+0.11,a+0.025,zz],.marking,[0.54,0.48,0.31])
       }
     }
-    mooredLaunch(at:[2168,sea,452.6])
   }
 
-  private mutating func mooredLaunch(at o: V3) {
+  mutating func passengerLaunch() {
+    let o = V3.zero
     let hull=V3(0.055,0.175,0.175), cream=V3(0.76,0.72,0.60)
     let teal=V3(0.085,0.235,0.225), rust=V3(0.30,0.16,0.106)
     let dark=V3(0.08,0.10,0.10), glass=V3(0.045,0.10,0.115)
@@ -140,12 +141,49 @@ extension QuarterStreetscape {
     spar(p(-4.12,5.07,0),p(-4.2,5.50,0),radius:0.48,sides:12,tint:dark)
     spar(p(2.1,4.68,0),p(2.1,6.95,0),radius:0.055,tint:cream)
     spar(p(2.1,6.48,-0.78),p(2.1,6.48,0.78),radius:0.045,tint:cream)
-    for pair: (Float,Float) in [(-9,-16),(8,16)] {
-      let a=p(pair.0,1.63,-2.45), b=V3(o.x+pair.1,RegionalAtlas.berthDeck+0.61,439.82)
-      // Fall towards the middle of the line under its own weight.
-      let m=(a+b)*0.5-[0,0.5,0]
-      spar(a,m,radius:0.038,tint:[0.38,0.30,0.18])
-      spar(m,b,radius:0.038,tint:[0.38,0.30,0.18])
+  }
+
+  // Origin at the centre of the folding bail. The two long uprights leave
+  // room for the giver and receiver to hold different ends simultaneously.
+  mutating func harbourFlask() {
+    let brass = V3(0.61,0.34,0.12), enamel = V3(0.51,0.068,0.03)
+    let steel = V3(0.33,0.32,0.28), dark = V3(0.04,0.026,0.019)
+    func neck(_ y: Float) -> V3 { [0,y,0] }
+    spar(neck(-0.312),neck(-0.116),radius:0.081,sides:24,finish:.painted,tint:enamel)
+    spar(neck(-0.320),neck(-0.301),radius:0.083,sides:24,tint:steel)
+    spar(neck(-0.130),neck(-0.107),radius:0.084,sides:24,tint:brass)
+    spar(neck(-0.108),neck(-0.091),radius:0.070,sides:24,tint:steel)
+    spar(neck(-0.094),neck(-0.080),radius:0.065,sides:24,finish:.painted,tint:dark)
+    for y: Float in [-0.271,-0.261,-0.152] {
+      spar(neck(y),neck(y+0.004),radius:0.0825,sides:24,tint:brass)
+    }
+    for sign: Float in [-1,1] {
+      spar([0,-0.15,sign*0.074],[0,-0.15,sign*0.099],radius:0.014,tint:steel)
+      spar([0,-0.15,sign*0.092],[0,0,sign*0.092],radius:0.005,tint:brass)
+    }
+    spar([0,0,-0.096],[0,0,0.096],radius:0.010,sides:12,finish:.wood,tint:dark)
+  }
+
+  mutating func ropeLink() {
+    spar([0,0,0],[0,1,0],radius:1,sides:8,finish:.painted,tint:[0.46,0.34,0.20])
+  }
+
+  mutating func mooring(_ line: HarbourRun.Line) {
+    let a = Mooring.fairlead(line,launch:HarbourRun().launch), b = Mooring.post(line)
+    let hemp = V3(0.46,0.34,0.20)
+    var last = a
+    for i in 1...10 {
+      let p = Mooring.sag(a,b,depth:0.50,at:Float(i)/10)
+      spar(last,p,radius:0.035,sides:8,finish:.painted,tint:hemp)
+      last = p
+    }
+    // A turn around the neck is visible from the approach to either end.
+    for i in 0..<16 {
+      func wrap(_ step: Int) -> V3 {
+        let t = Float(step)/16
+        return b+[0.202*cos(2 * .pi*t),-0.135+0.052*t,0.202*sin(2 * .pi*t)]
+      }
+      spar(wrap(i),wrap(i+1),radius:0.029,finish:.painted,tint:hemp)
     }
   }
 }
