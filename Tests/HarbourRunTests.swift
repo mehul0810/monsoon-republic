@@ -122,6 +122,8 @@ final class HarbourRunTests: XCTestCase {
         let idris = try XCTUnwrap(s.regionalLife.local.first { $0.index == 0 })
         XCTAssertFalse(try XCTUnwrap(s.flaskRecipient))
         XCTAssertEqual(handoff.weight(s.time-handoff.started),1)
+        XCTAssertGreaterThan(s.greetingEyes.angles.y,0.04)
+        XCTAssertGreaterThan(s.replyEyes.angles.y,0.04)
         XCTAssertLessThan(simd_distance(idris.pose.position,s.scene.player.position),1.1)
         XCTAssertEqual(s.harbourRun.stage,.delivering)
         // The handle must clear Kavya's torso in the actual follow view.
@@ -158,11 +160,23 @@ final class HarbourRunTests: XCTestCase {
     let pose = RegionalResident.roster[0].scheduled(s.time)
     let away = SIMD2(sin(pose.heading),-cos(pose.heading))
     s.scene.player.position = pose.position+away*1.57
+    s.facing = pose.heading + .pi
     s.yaw = pose.heading
     s.advance(dt)
     key(14,1)
     for _ in 0..<46 { s.advance(dt) }
     XCTAssertNotNil(s.chaiExchange)
+    // Check before the original speaker glance would expire on its own.
+    XCTAssertNotNil(s.greetingEyes.fixation)
+    XCTAssertNotNil(s.replyEyes.fixation)
+    var redirected = s
+    redirected.look(dx:12,dy:0)
+    for _ in 0..<10 { redirected.advance(dt) }
+    XCTAssertNil(redirected.greetingEyes.fixation)
+    XCTAssertNil(redirected.replyEyes.fixation)
+    XCTAssertNil(redirected.replyingResident)
+    XCTAssertNotNil(redirected.chaiExchange)
+    XCTAssertNil(redirected.chaiExchange?.interrupted)
     var last = try XCTUnwrap(s.regionalLife.local.first { $0.index == 0 }).pose.position
     s.input.key(13,pressed:true)
     for i in 0..<106 {
@@ -175,6 +189,8 @@ final class HarbourRunTests: XCTestCase {
       last = p
     }
     XCTAssertNil(s.chaiExchange)
+    XCTAssertNil(s.greetingEyes.fixation)
+    XCTAssertNil(s.replyEyes.fixation)
     s.scene.player.position = last+away*1.45
     s.advance(dt)
     XCTAssertEqual(s.interaction.prompt,"E · Give Idris the chai")

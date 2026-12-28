@@ -2591,21 +2591,46 @@ struct QuarterSession {
                       speaker: glance, travelDirection: input.gazeFollowsTravel ? path : nil)
     if regionalMovement {
       let distance = greetingLook.map { simd_distance(scene.player.position, SIMD2($0.eyes.x,$0.eyes.z)) }
-      let residual = speaker.map { target -> SIMD2<Float> in
+      // Follow the handle with the eyes while the head stays oriented to Idris.
+      // Retain the existing glance cancellation and let portrait acting ease out.
+      let handle: V3? = chaiExchange.flatMap { trade in
+        guard speaker != nil, replyingResident == 0, trade.interrupted == nil,
+              trade.weight(time - trade.started) > 0.04 else { return nil }
+        return trade.grip
+      }
+      func handleAim(from position: SIMD2<Float>, heading: Float, height: Float)
+        -> (angles: SIMD2<Float>, distance: Float)? {
+        guard let handle else { return nil }
+        let offset = SIMD2(handle.x,handle.z) - position
+        let distance = simd_length(offset)
+        let yaw = heading - atan2(offset.x,-offset.y)
+        guard cos(yaw) > 0, distance > 0.01 else { return nil }
+        let down = Self.floor(at: position) + height - handle.y
+        return ([atan2(sin(yaw),cos(yaw)),atan2(down,distance)],hypot(distance,down))
+      }
+      let playerAim = handleAim(from: scene.player.position, heading: facing, height: QuarterAdult.kavya.eyeHeight)
+      let targetAngles = playerAim?.angles ?? speaker.map { SIMD2(1.23 * $0.x,$0.y) }
+      let residual = targetAngles.map { target -> SIMD2<Float> in
         let yaw = upperBody.ribYaw + 0.55 * upperBody.angles.z + upperBody.headAngles.x
         let pitch = upperBody.angles.y + 0.45 * upperBody.angles.w + upperBody.headAngles.y
-        return [1.23 * target.x - yaw, target.y - pitch]
+        return [target.x - yaw, target.y - pitch]
       }
-      greetingEyes.advance(residual, distance: distance ?? 1, actorID: 1)
+      greetingEyes.advance(residual, distance: playerAim?.distance ?? distance ?? 1, actorID: 1)
       if let i = replyingResident {
         var reply: SIMD2<Float>?
+        var replyDistance = distance
         if let speaker, let actor = regionalLife.local.first(where: { $0.index == i }) {
           let offset = scene.player.position - actor.pose.position
           let heading = actor.surveyOverride ? actor.pose.heading : actorMotion("resident.\(i)")?.heading ?? actor.pose.heading
           let delta = heading - atan2(offset.x,-offset.y)
-          if cos(delta) > 0 { reply = [atan2(sin(delta),cos(delta)), -speaker.y] }
+          if let aim = handleAim(from: actor.pose.position, heading: heading, height: RegionalResident.roster[i].eyeHeight) {
+            reply = aim.angles
+            replyDistance = aim.distance
+          } else if cos(delta) > 0 {
+            reply = [atan2(sin(delta),cos(delta)), -speaker.y]
+          }
         }
-        replyEyes.advance(reply, distance: distance ?? 1, actorID: UInt64(i + 2))
+        replyEyes.advance(reply, distance: replyDistance ?? 1, actorID: UInt64(i + 2))
         if speaker == nil && replyEyes.fixation == nil { replyingResident = nil }
       }
     }
