@@ -836,6 +836,10 @@ enum QuarterMotionQA {
     var launchStart: TimeInterval?
     var launchCompletion: (elapsed:Double,encode:Double,avoided:Int)?
     var disabledMirror: [UInt32]?
+    // Keep PNG compression out of motion windows. Read back the same frame
+    // immediately, then encode at most six 4K images after the serial replay.
+    var pendingLaunchImages: [(pixels: [UInt32], width: Int, height: Int, name: String)] = []
+    var deferredNames = Set<String>()
     func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true, verifyWalk: Bool = false,
                 timingOnly: Bool = false, timingTarget: (any MTLTexture)? = nil, recordTiming: Bool = true,
                 observation: QuarterViewpoint? = nil, accumulate: Bool = false,
@@ -964,7 +968,12 @@ enum QuarterMotionQA {
             guard changes >= 64, changes < p.count/4 else { throw Failure.image }
             disabledMirror = nil
           }
-          try export.write(p, width: width, height: height, name: name + ".png")
+          if deferredNames.contains(name) {
+            guard pendingLaunchImages.count < 6, p.count <= 3840 * 2160 else { throw Failure.image }
+            pendingLaunchImages.append((p, width, height, name))
+          } else {
+            try export.write(p, width: width, height: height, name: name + ".png")
+          }
         }
       }
     }
@@ -1212,6 +1221,10 @@ enum QuarterMotionQA {
       // feedback sample and one image. Never advance the policy twice.
       let shared = ["handle":"motion-handoff","bow-line":"motion-bow","bow-slack":"motion-bow",
                     "stern-line":"motion-stern","stern-slack":"motion-stern"]
+      if target != nil && environment["MR_DEFER_MOTION_PNG"] == "1" {
+        deferredNames = Set(shared.keys.map { "launch-" + $0 })
+        deferredNames.insert("launch-idris")
+      }
       var motionCounts = [String:Int]()
       // Serial QA only. Stop before readback and PNG export. This interval
       // includes the simulation tick but has no drawable or display wait.
@@ -1245,6 +1258,12 @@ enum QuarterMotionQA {
         seen.insert(label)
       }
       guard seen == checkpoints else { throw Failure.route }
+      if !deferredNames.isEmpty {
+        guard let export, Set(pendingLaunchImages.map { $0.name }) == deferredNames else { throw Failure.image }
+        for image in pendingLaunchImages {
+          try export.write(image.pixels, width: image.width, height: image.height, name: image.name + ".png")
+        }
+      }
       if target != nil {
         guard motionCounts == ["motion-drive":90,"motion-handoff":43,"motion-bow":42,
                                "motion-stern":42,"motion-departure":90],
