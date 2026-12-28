@@ -8,7 +8,7 @@ import Metal
 /// The renderer remains responsible for its targets and maps detail tiers to
 /// game-authored work; the native AEGIS session owns MetalFX and feedback.
 final class RegionalResolution {
-  static let engineRevision = "64be122a2840e80d5d821d7eaeddc14302f1089b"
+  static let engineRevision = "9cdebcbd77aafff03d1ba4028f8279ea12385a6c"
   static let enabled = ProcessInfo.processInfo.environment["MR_ADAPTIVE_RENDERING"] == "1"
   /// The tested native-first policy is standard for normal regional play;
   /// diagnostic replays remain explicitly opt-in for comparable measurements.
