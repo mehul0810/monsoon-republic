@@ -243,6 +243,35 @@ final class CompactPortraitTests: XCTestCase {
       let parts = actor.parts.map(\.binding)
       let profiles = CompactPortrait.profiles(parts,highSockets:fit.highSockets)
       XCTAssertFalse(profiles.isEmpty,name)
+      let groove = profiles.filter { CompactPortrait.philtrumDepth($0.key,high:fit.highSockets) > 0 }
+      XCTAssertFalse(groove.isEmpty,name)
+      for part in parts {
+        let mesh = part.mesh
+        for sub in mesh.submeshes where sub.material.rawValue == 1 {
+          for raw in Set(mesh.indices[sub.indexRange]) {
+            let source = mesh.vertices[Int(raw)]
+            let p = source.position
+            let depth = CompactPortrait.philtrumDepth(p,high:fit.highSockets)
+            guard depth > 0 else { continue }
+            let prior = fit.highSockets ? CompactPortrait.nasalDepth(p) : CompactPortrait.contour(source).position
+            let fitted = try XCTUnwrap(profiles[p]).apply(to:source)
+            XCTAssertEqual(fitted.position.z,prior.z-depth,accuracy:0.000001)
+            XCTAssertEqual(fitted.uv,source.uv)
+          }
+        }
+      }
+      for (p,profile) in groove {
+        let depth = CompactPortrait.philtrumDepth(p,high:fit.highSockets)
+        XCTAssertLessThanOrEqual(depth,0.00055)
+        XCTAssertLessThan(profile.position.z,p.z)
+        XCTAssertEqual(profile.position.x,p.x)
+        XCTAssertEqual(profile.position.y,p.y)
+      }
+      let center: Float = fit.highSockets ? 0.005 : 0.001
+      let mouth: Float = fit.highSockets ? 1.6026 : 1.4896
+      for y in [mouth,mouth+0.007,mouth+0.023] {
+        XCTAssertEqual(CompactPortrait.philtrumDepth([center,y,0.15],high:fit.highSockets),0)
+      }
       let brows = CompactPortrait.brows(parts,highSockets:fit.highSockets)
       XCTAssertEqual(brows.count,28,name)
       XCTAssertEqual(brows.values.filter { $0.vertex.uv.y == 1 }.count,14)

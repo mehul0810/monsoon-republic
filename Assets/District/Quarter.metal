@@ -175,6 +175,7 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
                  device const PackedPose *faceA,device const PackedPose *faceB,device const PackedPose *faceRest) {
     Vtx a=v[id];float3 p=a.p.xyz,n=a.n.xyz;
     float3x2 held=float3x2(0.);
+    float3 hairAcross=0.;
     if(u.skeletal.y>0.5) {
         p=mix(float3(homeA[id].pos),float3(homeB[id].pos),u.skeletal.z)*.001;
         float3 normal=mix(float3(homeA[id].norm),float3(homeB[id].norm),u.skeletal.z)/32767.;
@@ -256,6 +257,12 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
             +palette[influence.joints.y]*influence.weights.y
             +palette[influence.joints.z]*influence.weights.z
             +palette[influence.joints.w]*influence.weights.w;
+        if(u.surface.z==38. && u.refinement.y==13. && u.teaStudy.x<=.5) {
+            // Rotate the across-lock direction with the head. Use the flat
+            // patch-light channel only outside the tea-room lighting pass.
+            float3 across=float3(1.,0.,mix(.32,2.2*p.x,smoothstep(1.48,1.62,p.y)));
+            hairAcross=(u.model*(matrix*float4(across,0.))).xyz;
+        }
         // The two greeting heads store their measured response in bind
         // space. The face material still receives the undeformed landmarks.
         if(u.refinement.y==13. && u.surface.z==40. && u.refinement.z==1. && a.tint.w<0. && u.skeletal.w>0.) {
@@ -761,7 +768,7 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
         p.xy=float2(19.71,1.16)+float2(d.x*cos(angle)-d.y*sin(angle),d.x*sin(angle)+d.y*cos(angle));
     }
     VertexOut o;
-    o.backsplash=0;
+    o.backsplash=hairAcross;
     if(finish==91 || finish==95) p=districtLeafPosition(p,finish==95 ? 1.-a.uv.y : a.uv.y,u);
     o.world=(u.model*float4(p,1)).xyz;
     if(u.teaStudy.x>.5 && finish==37) {
@@ -2305,6 +2312,11 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float spall=smoothstep(.53,.77,.46*stain+.54*salt+.14*(sand-.5));
             float edge=1.-smoothstep(.018,.18+aa,min(edges.x,edges.y));
             base*=1.+resolved*(.23*(sand-.5)+.24*(salt-.5)-.29*spall-.16*edge);
+            // Shallow water lingers in the broken edges of the pour bays.
+            // Use the same aggregate and footprint for colour and roughness.
+            float damp=resolved*saturate(u.weather.z)*edge*smoothstep(.22,.66,salt+.18*spall);
+            base*=1.-.18*damp;
+            rough=mix(rough,.23+.08*sand,damp);
             float stripe=abs(abs(q.y)-1.75);
             float ink=quayStripCoverage(stripe,.052,max(.018,footprint.y));
             float endFade=1.-smoothstep(11.,11.1+aa,abs(q.x-8.));
@@ -2777,7 +2789,14 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float seam=smoothstep(0.,.045,min(i.uv.x,1.-i.uv.x));
             float tension=visible*seam*smoothstep(.22,.71,gather);
             float ridge=cos(phase);
-            foldSlope=tension*float2(.065*cos(panel.x)*ridge,.18*ridge);
+            // A smaller diagonal crease gathers against each broad fold.
+            // Keep it on the cloth chart and fade before it aliases.
+            float tuck=2.*phase-3.*panel.x;
+            float fineFold=tension*(1.-smoothstep(.45,2.2,fwidth(tuck)));
+            float pinch=fineFold*smoothstep(.08,.94,sin(phase));
+            foldSlope=tension*float2(.065*cos(panel.x)*ridge,.18*ridge)
+                     +pinch*float2(-.047,.092)*cos(tuck);
+            base*=1.-.092*pinch*(.5+.5*sin(tuck));
             base*=1.-.14*tension*max(0.,sin(phase));
             // Larger dye variation remains visible after yarn-scale normals
             // have correctly mip-filtered out, like woven, dyed garment cloth.
@@ -2858,6 +2877,23 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float2 nose=float2(x/.013,(bind.y-(high?1.647:1.534))/.024);
             float bridge=front*exp2(-dot(nose,nose));
             rough=clamp(rough+.035*brow-.093*lid-.066*bridge,.36,.82);
+            // Bind-space philtrum and paired ridges join the existing
+            // cupid's bow. Keep the groove clear of the lip and nostrils.
+            float above=y-height;
+            float philtrum=front*smoothstep(.0,.002,above)*(1.-smoothstep(.006,.012,above));
+            float groove=1.-smoothstep(.0006,.0036,side);
+            float column=1.-smoothstep(.0004,.0024,abs(side-(.0048-.14*above)));
+            base*=1.+philtrum*(.067*column-.12*groove);
+            // Broad, low-contrast mottling remains attached through a smile.
+            // Filter finer variation in metres, independent of atlas seams.
+            float2 patch=bind.xy+float2(.31,-.23)*bind.z;
+            float footprint=max(length(dfdx(patch)),length(dfdy(patch)));
+            float visibleSkin=front*(1.-lip)*(1.-cavity)*(1.-smoothstep(.00085,.003,footprint));
+            float tone=visibleSkin>0. ? (noise2(patch*176.)-.5)*visibleSkin : 0.;
+            float grainFade=1.-smoothstep(.00023,.00084,footprint);
+            float pore=grainFade*visibleSkin>0. ? (noise2(patch*791.)-.5)*grainFade*visibleSkin : 0.;
+            base*=1.+tone*float3(.055,.089,.096)+.061*pore;
+            rough=clamp(rough+.055*tone+.10*pore-.025*philtrum*column,.36,.82);
             rough=mix(rough,.49-.10*under+.018*ridges*detail,lip);
         }
         if(kind==45) {
@@ -4436,14 +4472,17 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float swept=rest.x+.35*rest.z*rest.x*6.3+.009*sin(rest.z*21.+rest.y*23.);
             float braid=rest.x-.018*sin(18.*rest.y)+.32*rest.z;
             lane=mix(braid,swept,crown);
-            axis=py*dfdx(lane)-px*dfdy(lane);
+            // World-space derivatives of subpixel cards lose precision at
+            // regional coordinates. Keep the old fallback for tea lighting.
+            axis=u.teaStudy.x>.5 ? py*dfdx(lane)-px*dfdy(lane) : cross(n,i.backsplash);
         }
         axis-=n*dot(axis,n);
         float extent=dot(axis,axis);
         float denom=max(1.e-16, extent);
         float axial=abs(dot(axis,h))*rsqrt(denom);
         float strand=exp2(-18.*axial*axial);
-        float flow=smoothstep(2.e-17,2.e-16,extent);
+        float flow=tiedHair && u.teaStudy.x<=.5 ? smoothstep(.003,.05,extent)
+                                                : smoothstep(2.e-17,2.e-16,extent);
         float light=ndl*shade*shopSun*(1.-.79*u.weather.x);
         float3 direct=mix(float3(.93,.75,.59),float3(.70,.41,.25),u.sunlight.w);
         rgb=base*amb+light*(base*.8+mix(f*ggx*vis*.33,direct*.043*strand,flow));

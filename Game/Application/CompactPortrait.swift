@@ -192,6 +192,15 @@ enum CompactPortrait {
     }
   }
 
+  // Shallow midline groove between the cupid's bow and nasal base.
+  // Restrict the displacement to the front skin of each fitted reduction.
+  static func philtrumDepth(_ p: V3, high: Bool) -> Float {
+    let x = p.x - (high ? 0.005 : 0.001)
+    let height = p.y - (high ? 1.6026-0.051*x : 1.4896+0.111*x)
+    let vertical = ramp(0.009,0.013,height)*(1-ramp(0.015,0.020,height))
+    return 0.00055*vertical*(1-ramp(0,0.0055,abs(x)))*ramp(0.112,0.135,p.z)
+  }
+
   /// Fit normals to the actual reduced triangles. Differentiating a
   /// continuous contour at individual vertices misses long triangles
   /// spanning a ridge. Average local corners only on the corrected skin.
@@ -200,7 +209,7 @@ enum CompactPortrait {
     var normals = [V3:V3](), samples = [V3:SceneMesh.Vertex]()
     var adjacent = [V3:Set<V3>]()
     var triangles = 0
-    let low: Float = high ? 1.614 : 1.477, top: Float = high ? 1.673 : 1.557
+    let low: Float = high ? 1.611 : 1.477, top: Float = high ? 1.673 : 1.557
     for part in parts {
       let mesh = part.mesh
       for s in mesh.submeshes where s.material.rawValue == 1 {
@@ -216,8 +225,10 @@ enum CompactPortrait {
           let keys = [a.position,b.position,c.position]
           let v = [a,b,c].map { source -> V3 in
             if let point = samples[source.position] { return point.position }
-            let vertex = high ? SceneMesh.Vertex(position:nasalDepth(source.position),normal:source.normal,uv:source.uv)
+            let fitted = high ? SceneMesh.Vertex(position:nasalDepth(source.position),normal:source.normal,uv:source.uv)
                               : contour(source)
+            let depth = philtrumDepth(source.position,high:high)
+            let vertex = SceneMesh.Vertex(position:fitted.position-V3(0,0,depth),normal:fitted.normal,uv:fitted.uv)
             samples[source.position] = vertex
             return vertex.position
           }
@@ -249,8 +260,9 @@ enum CompactPortrait {
         blend = ramp(1.485,1.505,p.y)*(1-ramp(1.536,1.549,p.y))*ramp(0.087,0.121,z)*coverage
       }
       guard blend > 0 || v.position != p else { continue }
+      let weight = max(blend,philtrumDepth(p,high:high)/0.00055)
       var n = v.normal
-      if blend > 0, let sum = normals[p], simd_length_squared(sum)>1e-10 {
+      if weight > 0, let sum = normals[p], simd_length_squared(sum)>1e-10 {
         let center = simd_normalize(sum)
         var smoothed = center*3
         // Deterministic across processes, including vertices split for UVs.
@@ -261,7 +273,7 @@ enum CompactPortrait {
           smoothed += direction*ramp(0.24,0.82,simd_dot(direction,center))
         }
         let fitted = simd_normalize(smoothed)
-        let candidate = (1-blend)*n + blend*fitted
+        let candidate = (1-weight)*n + weight*fitted
         if simd_length_squared(candidate)>1e-10 { n = simd_normalize(candidate) }
       }
       out[p] = Profile(position:v.position,normal:n)

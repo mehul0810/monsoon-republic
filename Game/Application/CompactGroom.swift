@@ -176,7 +176,13 @@ struct CompactGroom {
       let n = anchor.vertex.normal
       let height = simd_dot(center-anchor.vertex.position,n)
       let t = strip.reduce(Float.zero) { $0+$1.uv.y }/(4*0.18)
-      let lift = min(height,0.00012+0.00126*t)
+      // Keep the short cards close to the bed at the exposed hairline.
+      // Vary the crown lift in bind space so adjacent locks cluster in
+      // small groups instead of forming a uniform second shell.
+      let crown = simd_smoothstep(Float(0.12),0.72,anchor.root)
+      let wave = sin(center.x*330 + center.z*148 + center.y*91)
+      let relief: Float = 0.00012 + 0.00126*t
+      let lift = min(height,relief*(0.44+crown*(0.44+0.12*wave)))
       // Apply one positive affine compression along the bed normal to the
       // entire lock. Fitting four corners independently can invert a face.
       for v in strip {
