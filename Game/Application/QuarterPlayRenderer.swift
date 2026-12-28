@@ -339,6 +339,7 @@ final class QuarterPlayRenderer {
   private let foregroundDepth: (any MTLRenderPipelineState)?
   private let marketVariants: MaterialPipelineVariants<any MTLRenderPipelineState>?
   private let districtVariants: MaterialPipelineVariants<any MTLRenderPipelineState>?
+  private let castVariants: MaterialPipelineVariants<any MTLRenderPipelineState>?
   private let districtExtraVariants: MaterialPipelineVariants<any MTLRenderPipelineState>?
   private struct RigidColorPipelines {
     let ordinary: any MTLRenderPipelineState
@@ -886,6 +887,14 @@ final class QuarterPlayRenderer {
         print("Extra district HDR variants ready", tags.count - (districtExtraVariants?.unavailable.count ?? tags.count))
       } else { districtExtraVariants = nil }
     } else { districtVariants = nil; districtExtraVariants = nil }
+    // Keep skin on the general pipeline for stable facial shading during
+    // gaze changes. Hair and clothing retain their original cutouts.
+    if districtVariants != nil, ProcessInfo.processInfo.environment["MR_CAST_VARIANTS"] != "0" {
+      castVariants = try MaterialPipelineVariants(keys: [38, 45]) { key in
+        try pipeline("quarterVertex", "quarterSurface", finish: key)
+      }
+      print("Cast HDR variants ready", 2 - (castVariants?.unavailable.count ?? 2))
+    } else { castVariants = nil }
     if districtVariants != nil, ProcessInfo.processInfo.environment["MR_RIGID_COLOR"] != "0",
        let ordinary = try? pipeline("quarterRigidVertex", "quarterSurface") {
       // Use the same fragment specialization keys and equations. An unavailable
@@ -2758,6 +2767,7 @@ final class QuarterPlayRenderer {
       let activeVariants = uniforms.shopFloors.z > 0
         ? (marketHistory ? marketVariants : nil) : districtVariants
       let extraVariants = uniforms.shopFloors.z > 0 ? nil : districtExtraVariants
+      let cast = uniforms.shopFloors.z > 0 ? nil : castVariants
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
         primeDepth: Bool = false, transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil,
@@ -2867,7 +2877,7 @@ final class QuarterPlayRenderer {
             // Blended draws always keep their own pipeline.
             if !transparent {
               let tag = item.surface.z
-              let variant = activeVariants?[tag] ?? extraVariants?[tag]
+              let variant = activeVariants?[tag] ?? extraVariants?[tag] ?? (regionalSkin ? cast?[tag] : nil)
               let solid = Int(exactly: tag).map(Self.isSolidFinish) ?? false
               let fallback = solid ? opaqueShading ?? localShading : localShading
               let admitted = rigidWorld && animatedCount == 0 && item.refinement == .zero
