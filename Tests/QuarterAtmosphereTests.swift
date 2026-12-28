@@ -52,6 +52,35 @@ final class QuarterAtmosphereTests: XCTestCase {
     XCTAssertLessThanOrEqual(peak, 0.002)
   }
 
+  func testQuayJointPreservesCoverageAsTheCameraMoves() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires Metal") }
+    let library = try QuarterShader.makeLibrary(device, extra: """
+      kernel void quayCoverage(device float *out [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+        float span=i<16 ? .04 : .24;
+        float offset=float(i%16)/16.;
+        float sum=0.;
+        for(int j=-2;j<=2;++j)
+          sum+=quayStripCoverage(abs(float(j)-offset)*span,.012,span);
+        out[i]=sum*span;
+      }
+      """)
+    let fn = try XCTUnwrap(library.makeFunction(name:"quayCoverage"))
+    let pipeline = try device.makeComputePipelineState(function:fn)
+    let queue = try XCTUnwrap(device.makeCommandQueue())
+    let output = try XCTUnwrap(device.makeBuffer(length:32*MemoryLayout<Float>.stride,options:.storageModeShared))
+    let command = try XCTUnwrap(queue.makeCommandBuffer())
+    let encoder = try XCTUnwrap(command.makeComputeCommandEncoder())
+    encoder.setComputePipelineState(pipeline)
+    encoder.setBuffer(output,offset:0,index:0)
+    encoder.dispatchThreads(.init(width:32,height:1,depth:1),threadsPerThreadgroup:.init(width:16,height:1,depth:1))
+    encoder.endEncoding()
+    command.commit()
+    command.waitUntilCompleted()
+    XCTAssertEqual(command.status,.completed)
+    let measured = output.contents().bindMemory(to:Float.self,capacity:32)
+    for i in 0..<32 { XCTAssertEqual(measured[i],0.024,accuracy:0.00001,"sample \(i)") }
+  }
+
   func testAirAndStripAgainstReferences() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires Metal") }
     let library = try QuarterShader.makeLibrary(device, extra: """

@@ -50,6 +50,14 @@ inline float3 districtLeafPosition(float3 p,float mobility,constant Uniforms &u)
 
 
 float hash2(float2 p) { return fract(sin(dot(p,float2(127.1,311.7)))*4375.5453); }
+// Fraction of a pixel's projected span overlapping a strip in metres.
+// Unlike a widened smoothstep, the two edges cancel for subpixel lines.
+inline float quayStripCoverage(float distanceToCenter, float halfWidth, float footprint) {
+    float span=max(.0001,footprint);
+    float nearEdge=distanceToCenter-.5*span;
+    float farEdge=distanceToCenter+.5*span;
+    return saturate((min(farEdge,halfWidth)-max(nearEdge,-halfWidth))/span);
+}
 float noise2(float2 p) {
     float2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
     return mix(mix(hash2(i),hash2(i+float2(1,0)),f.x),mix(hash2(i+float2(0,1)),hash2(i+1),f.x),f.y);
@@ -2239,8 +2247,11 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         // Four-metre pour bays with worn joints and coarse exposed aggregate.
         float2 bay=i.world.xz/float2(4.,6.);
         float2 edges=(.5-abs(fract(bay)-.5))*float2(4.,6.);
-        float aa=max(.001,length(fwidth(i.world.xz))*.55);
-        float joint=1.-smoothstep(.008-aa,.016+aa,min(edges.x,edges.y));
+        float2 footprint=abs(pixelX.xz)+abs(pixelY.xz);
+        float aa=max(.001,length(footprint)*.55);
+        float across=quayStripCoverage(edges.x,.012,max(.008,footprint.x));
+        float along=quayStripCoverage(edges.y,.012,max(.008,footprint.y));
+        float joint=across+along-across*along;
         float grit=lime.sample(tile,i.world.xz*.4).r;
         if(u.quality.w>.5) {
             // Rotate the existing aggregate map off the slab axes and use
@@ -2266,13 +2277,15 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float resolved=1.-smoothstep(.025,.17,aa);
         if(resolved>0.) {
             float2 q=i.world.xz-float2(2144.,383.);
-            float sand=noise2(q*13.6)*(1.-smoothstep(.009,.046,aa));
+            // Unresolved sand converges to its mean instead of black.
+            float sand=.5;
+            if(aa<.046) sand=mix(noise2(q*13.6),.5,smoothstep(.009,.046,aa));
             float salt=noise2(q*1.63+stain*2.);
             float spall=smoothstep(.53,.77,.46*stain+.54*salt+.14*(sand-.5));
             float edge=1.-smoothstep(.018,.18+aa,min(edges.x,edges.y));
             base*=1.+resolved*(.23*(sand-.5)+.24*(salt-.5)-.29*spall-.16*edge);
             float stripe=abs(abs(q.y)-1.75);
-            float ink=1.-smoothstep(.043-aa,.061+aa,stripe);
+            float ink=quayStripCoverage(stripe,.052,max(.018,footprint.y));
             float endFade=1.-smoothstep(11.,11.1+aa,abs(q.x-8.));
             float paint=resolved*endFade*ink*smoothstep(.22,.63,.6*salt+.4*sand);
             base=mix(base,float3(.59,.36,.085)*(1.-.33*u.weather.z),paint*.86);
