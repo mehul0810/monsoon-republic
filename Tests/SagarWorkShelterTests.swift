@@ -98,6 +98,16 @@ final class SagarWorkShelterTests: XCTestCase {
     var mesh = QuarterStreetscape()
     mesh.sagarWorkShelter()
     let vertices = mesh.batches.values.flatMap { $0 }
+    let boards = try XCTUnwrap(mesh.batches[.wood])
+    XCTAssertEqual(boards.count,6*36)
+    XCTAssertTrue(boards.allSatisfy {
+      SagarWorkShelter.windbreak.contains([$0.p.x,$0.p.z],margin:0.001)
+    })
+    let bands = try XCTUnwrap(mesh.batches[.painted])
+    XCTAssertEqual(bands.count,SagarWorkShelter.posts.count*2*36)
+    XCTAssertTrue(bands.allSatisfy { v in
+      SagarWorkShelter.posts.contains { $0.contains([v.p.x,v.p.z]) }
+    })
     XCTAssertGreaterThan(vertices.count,100)
     XCTAssertLessThan(vertices.count,4000)
     XCTAssertTrue(vertices.allSatisfy { $0.p.x.isFinite && $0.p.y.isFinite && $0.p.z.isFinite

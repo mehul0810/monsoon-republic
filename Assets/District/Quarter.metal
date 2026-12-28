@@ -2070,7 +2070,12 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float r=length(i.uv);
             float rim=max(.035,min(.20,fwidth(r)*.85));
             float3 pigment=albedo.sample(tile,clamp(.5+.5*i.uv,.002,.998)).rgb;
-            float3 white=float3(.57,.49,.42)*(1.-.20*smoothstep(.88,1.94,r));
+            // Keep the limbal shadow attached to the moving iris. Fade it
+            // when the dark rim would be narrower than a screen pixel.
+            float limbus=(1.-smoothstep(.025,.14,abs(r-.87)))*(1.-smoothstep(.06,.19,rim));
+            pigment*=1.-.32*limbus;
+            float edge=smoothstep(.88,1.94,r);
+            float3 white=mix(float3(.51,.455,.40),float3(.395,.308,.265),edge);
             float occlusion=(.68+.32*smoothstep(.0,.20,i.color.x))*(1.-.55*smoothstep(.52,.99,i.color.x));
             base=mix(pigment,white,smoothstep(.97-rim,.97+rim,r))*occlusion;
             rough=.19;
@@ -2725,11 +2730,25 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             pigment=regionalCloth ? albedo.sample(materialSampler,mapUV).rgb : albedo.sample(tile,i.uv).rgb;
         }
         base*=pigment;
+        float2 foldSlope=0.;
         if(fittedTextile) {
+            // Follow the garment's cylindrical UVs. Broad changes in tension
+            // survive the distance at which individual threads disappear.
+            float2 panel=i.uv*float2(7.,5.);
+            float2 span=fwidth(panel);
+            float gather=noise2(panel+float2(0.,.35*sin(panel.x*1.7)));
+            float phase=6.283185*(panel.y+.42*gather+.18*sin(panel.x));
+            float visible=1.-smoothstep(.08,.38,max(span.x,span.y));
+            // The rear UV cut duplicates the same edge at U=0 and U=1.
+            float seam=smoothstep(0.,.045,min(i.uv.x,1.-i.uv.x));
+            float tension=visible*seam*smoothstep(.22,.71,gather);
+            float ridge=cos(phase);
+            foldSlope=tension*float2(.065*cos(panel.x)*ridge,.18*ridge);
+            base*=1.-.14*tension*max(0.,sin(phase));
             // Larger dye variation remains visible after yarn-scale normals
             // have correctly mip-filtered out, like woven, dyed garment cloth.
             float dye=noise2(i.uv*float2(11.,23.));
-            base*=mix(.91,1.07,dye);
+            base*=mix(1.,mix(.91,1.07,dye),seam);
             if(u.refinement.z==3.) {
                 // Distance along the turned cloth. Fold and two rows of
                 // thread follow the bound neckline through all animations.
@@ -2796,6 +2815,15 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                         /float2(high?.0065:.0047,high?.0028:.0026);
             float underWing=exp2(-1.7*dot(wing,wing))*front*(1.-smoothstep(-.35,.18,n.y));
             base*=1.-.72*underWing;
+            // Skin under the orbital rim receives less sky than the cheek.
+            // Keep the highlight along the lower lid on the moving head.
+            float rimY=socket.y+.67-.29*socket.x*socket.x;
+            float lid=front*exp2(-9.*rimY*rimY-1.8*socket.x*socket.x);
+            float brow=front*exp2(-2.7*(socket.y-.61)*(socket.y-.61)-.88*socket.x*socket.x);
+            base*=1.-.16*brow+.064*lid;
+            float2 nose=float2(x/.013,(bind.y-(high?1.647:1.534))/.024);
+            float bridge=front*exp2(-dot(nose,nose));
+            rough=clamp(rough+.035*brow-.093*lid-.066*bridge,.36,.82);
             rough=mix(rough,.49-.10*under+.018*ridges*detail,lip);
         }
         if(kind==45) {
@@ -2839,7 +2867,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                     float footprint=max(max(length(dx),length(dy))/u.textile.x,64.*max(length(ux),length(uy)));
                     strength=u.textile.y*(1.-smoothstep(.25,.5,footprint));
                 }
-                n=normalize(n*max(.35,detail.z)+strength*(t*detail.x+b*detail.y));
+                float2 relief=strength*detail.xy+foldSlope;
+                n=normalize(n*max(.35,detail.z)+t*relief.x+b*relief.y);
             }
         }
     } else if(surfaceCutouts && (kind==39)) {
@@ -4392,9 +4421,17 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float3 sheen=lobes.x*float3(.044,.035,.029)+lobes.y*float3(.016,.009,.006);
             float rim=i.color.w>=1. ? saturate(2.-i.color.w) : 0.;
             float3 scalp=u.refinement.w==2. ? float3(.128,.048,.025) : float3(.21,.092,.055);
-            float fringe=rim*rim*mix(.13,.32,.5+.5*strandTint*resolved);
+            // Broader locks remain legible when the fine strands mip out.
+            float2 bundle=float2(lane*152.,i.color.y*11.+i.color.z*15.);
+            float lockFade=1.-smoothstep(.18,.65,fwidth(bundle.x));
+            float lock=(noise2(bundle)-.5)*2.*lockFade;
+            float fringe=rim*rim*clamp(.26+.14*strandTint*resolved+.085*lock,.08,.48);
             float3 root=mix(base,scalp,fringe);
-            rgb=root*amb*(1.36+.09*strandTint*resolved)+light*(root*.76+flow*sheen*(1.-.56*rim)*(1.+.42*strandTint*resolved));
+            float skyFiber=flow*(1.-.56*rim)*(.55+.45*n.y)*(1.-u.sunlight.w);
+            float graze=1.-saturate(ndv);
+            rgb=root*amb*(1.36+.09*strandTint*resolved+.12*lock)
+                +light*(root*.76+flow*sheen*(1.-.56*rim)*(1.+.42*strandTint*resolved+.23*lock))
+                +amb*float3(.032,.028,.024)*skyFiber*(.28+graze*graze)*(1.+.35*lock);
         }
         if(u.refinement.y==1.) {
             float across=kind==36 ? i.uv.y : i.uv.x;

@@ -47,8 +47,12 @@ extension QuarterStreetscape {
       let base = RegionalAtlas.surface(p)
       let t = (p.x-roof.lower.x)/(roof.upper.x-roof.lower.x)
       let top = low+(high-low)*t
-      box([p.x,(base+top)/2,p.y],[0.2,top-base,0.2],.metal,iron)
-      box([p.x,base+0.05,p.y],[0.2,0.10,0.2],.metal,[0.32,0.31,0.26])
+      let sleeve = base+0.26
+      box([p.x,(sleeve+top)/2,p.y],[0.174,top-sleeve,0.174],.metal,iron)
+      box([p.x,base+0.13,p.y],[0.2,0.26,0.2],.metal,[0.16,0.13,0.10])
+      for h: Float in [0.81,1.02] {
+        box([p.x,base+h,p.y],[0.183,0.104,0.183],.painted,[0.68,0.39,0.067])
+      }
     }
 
     // Wooden windbreak stays within its collision footprint.
@@ -59,11 +63,31 @@ extension QuarterStreetscape {
                    RegionalAtlas.surface(windbreak.upper))
     let top = max(RegionalAtlas.surface(windbreak.lower),
                   RegionalAtlas.surface(windbreak.upper))+1.20
-    box([center.x,(base+top)/2,center.y],[span.x,top-base,span.y],.wood,[0.29,0.24,0.17])
-    for row in 0..<5 {
-      let y = base+0.14+Float(row)*0.23
-      box([center.x,y,windbreak.lower.y+0.01],[span.x-0.02,0.035,0.02],
-          .metal,[0.31,0.29,0.23])
+    // Inset the boards so the straps and bolt heads stay inside the blocker.
+    let plank = (top-base)/6
+    let zinc = V3(0.37,0.39,0.35)
+    for row in 0..<6 {
+      let y = base+(Float(row)+0.5)*plank
+      let tint: Float = [0.83,1.04,0.94,1.12,0.90,1.02][row]
+      box([center.x,y,center.y],[span.x,plank-0.008,span.y-0.054],
+          .wood,V3(0.29,0.21,0.135)*tint)
+    }
+    for i in 0...3 {
+      let x = center.x+(Float(i)/3-0.5)*(span.x-0.68)
+      for side: Float in [-1,1] {
+        let face = center.y+side*span.y*0.5
+        box([x,(top+base)/2,face-side*0.017],[0.082,top-base,0.021],.metal,iron*0.69)
+        for row in [0,2,5] {
+          box([x,base+(Float(row)+0.5)*plank,face-side*0.004],[0.029,0.029,0.008],.metal,zinc)
+        }
+      }
+    }
+    // Purlins fit inside the existing roof camera volume.
+    for i in 0...4 {
+      let t = 0.035+Float(i)*0.2325
+      let x = roof.lower.x+(roof.upper.x-roof.lower.x)*t
+      let y = low+(high-low)*t
+      box([x,y-0.069,SagarWorkShelter.center.y],[0.064,0.058,width-0.04],.metal,iron*0.68)
     }
   }
 }
