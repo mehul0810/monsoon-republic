@@ -1,4 +1,5 @@
 import Metal
+import simd
 import AegisCore
 import MonsoonWorld
 import MonsoonMissions
@@ -6,6 +7,24 @@ import XCTest
 @testable import MonsoonApplication
 
 final class RegionalResolutionTests: XCTestCase {
+  func testMirrorScissorKeepsPaddedEdgesAndUsesDownwardViewportY() throws {
+    let vp = matrix_identity_float4x4
+    let crop = QuarterPlayRenderer.mirrorVisibility(vp,scissor:.init(x:20,y:10,width:40,height:20),
+                                                     width:100,height:100)
+    let planes = try XCTUnwrap(StaticClipPlanes(worldToClip:crop))
+    for (x,y,excluded) in [(18,8,false),(62,32,false),(40,20,false),(10,20,true),(40,80,true),(80,12,true)] {
+      let point = SIMD3<Float>(Float(x)/50-1,1-Float(y)/50,0.5)
+      let box = try XCTUnwrap(StaticClipBounds(minimum:point,maximum:point))
+      XCTAssertEqual(box.outside(crop),excluded)
+      XCTAssertEqual(planes.excludes(box),excluded)
+    }
+    for rect in [MTLScissorRect(x:0,y:0,width:100,height:100),.init(x:0,y:0,width:0,height:1),
+                 .init(x:99,y:80,width:2,height:10)] {
+      let result = QuarterPlayRenderer.mirrorVisibility(vp,scissor:rect,width:100,height:100)
+      for i in 0..<4 { XCTAssertEqual(result[i],vp[i]) }
+    }
+  }
+
   func testLaunchCaptureOnlyAcceptsBoundedOutputSizes() throws {
     XCTAssertNil(try HarbourRunQA.outputSize(nil))
     XCTAssertEqual(try HarbourRunQA.outputSize("1080"),[1920,1080])

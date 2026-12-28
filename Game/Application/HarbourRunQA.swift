@@ -26,7 +26,7 @@ enum HarbourRunQA {
     }
   }
 
-  static func finish(_ s: inout QuarterSession, motion: Bool = false,
+  static func finish(_ s: inout QuarterSession, motion: Bool = false, stepBegan: (() -> Void)? = nil,
                      sample: (QuarterSession,String) throws -> Void) throws {
     guard let stop = s.harbourStop, let route = RoadItinerary.route(from:s.scene.car,to:stop),
           route.count > 2, s.scene.driving, s.transfer == nil else {
@@ -66,6 +66,7 @@ enum HarbourRunQA {
         s.input.key(1,pressed:s.scene.speed>limit+0.85)
         s.input.key(0,pressed:error < -0.015)
         s.input.key(2,pressed:error > 0.015)
+        if motion && highway && roadFrames < 90 { stepBegan?() }
         s.advance(dt)
         distance += simd_distance(car.position,s.scene.car.position)
         if !firstTurn && i == 2 && along > 9 { try sample(s,"first-turn"); firstTurn = true }
@@ -142,12 +143,14 @@ enum HarbourRunQA {
         for _ in 0..<25 { s.advance(dt) }
         try sample(s,"idris")
         for tick in 26...68 {
+          if motion { stepBegan?() }
           s.advance(dt)
           if motion && (45...67).contains(tick) { try sample(s,"motion-handoff") }
         }
         guard s.chaiExchange != nil && s.flaskRecipient == false else { throw fault("Missed the handoff") }
         try sample(s,"handle")
         for tick in 69...97 {
+          if motion { stepBegan?() }
           s.advance(dt)
           if motion && tick <= 87 { try sample(s,"motion-handoff") }
           if motion && tick == 87 && s.flaskRecipient != true { throw fault("Missed flask transfer") }
@@ -172,12 +175,14 @@ enum HarbourRunQA {
       guard s.reachableLine == line else { throw fault("Unreachable \(line.name)") }
       s.input.key(3,pressed:true)
       for tick in 1...42 {
+        if motion { stepBegan?() }
         s.advance(dt)
         if motion && (35...41).contains(tick) { try sample(s,"motion-" + line.name) }
       }
       guard (0.48...0.63).contains(s.harbourRun.progress) else { throw fault("No release progress") }
       try sample(s,line.name+"-line")
       for tick in 43...76 {
+        if motion { stepBegan?() }
         s.advance(dt)
         if motion && tick < 76 { try sample(s,"motion-" + line.name) }
       }
@@ -188,6 +193,7 @@ enum HarbourRunQA {
     guard s.harbourRun.stage == .departing else { throw fault("Launch held") }
     for tick in 1...850 {
       face(s.harbourRun.launch.center)
+      if motion { stepBegan?() }
       s.advance(dt)
       if motion && (210...299).contains(tick) { try sample(s,"motion-departure") }
       if tick == 300 { try sample(s,"leaving") }

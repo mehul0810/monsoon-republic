@@ -61,6 +61,7 @@ enum QuarterMotionQA {
 
   static func replay(
     layout: StreetLayout, route: Route = .captureStudies, storm: Bool = false, launchMotion: Bool = false,
+    launchStepBegan: (() -> Void)? = nil,
     eachStep: ((QuarterSession, StreetRouteObjective) throws -> Void)? = nil,
     glanceSample: ((QuarterSession, Int, QuarterViewpoint) throws -> Void)? = nil,
     driverSample: ((QuarterSession, Int, QuarterViewpoint) throws -> Void)? = nil,
@@ -346,7 +347,7 @@ enum QuarterMotionQA {
     try steps(1, "seated")
     guard s.scene.driving else { throw Failure.route }
     if route == .lastLaunch {
-      try HarbourRunQA.finish(&s,motion:launchMotion) { state, name in try sample(state, name) }
+      try HarbourRunQA.finish(&s,motion:launchMotion,stepBegan:launchStepBegan) { state, name in try sample(state, name) }
       return
     }
     if let driverSample {
@@ -832,6 +833,8 @@ enum QuarterMotionQA {
       else { throw Failure.route }
     }
     var coastBytes = 0, coastSectors = 0
+    var launchStart: TimeInterval?
+    var launchCompletion: (elapsed:Double,encode:Double,avoided:Int)?
     var disabledMirror: [UInt32]?
     func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true, verifyWalk: Bool = false,
                 timingOnly: Bool = false, timingTarget: (any MTLTexture)? = nil, recordTiming: Bool = true,
@@ -884,6 +887,10 @@ enum QuarterMotionQA {
           guard frame.waitForCompletion(timeout: .now() + 5) else { throw Failure.gpu }
         } else { cmd.waitUntilCompleted() }
         guard cmd.status == .completed else { throw Failure.gpu }
+        if let start = launchStart {
+          launchCompletion = ((ProcessInfo.processInfo.systemUptime-start)*1000,encodeMilliseconds,renderer.clipVertices)
+          launchStart = nil
+        }
         if environment["MR_REGION_CULLING"] == "lod" { renderer.collectLODCounts() }
         let ms = renderer.useMetal4Scene
           ? (ProcessInfo.processInfo.systemUptime - encodeStart) * 1000
@@ -1206,7 +1213,12 @@ enum QuarterMotionQA {
       let shared = ["handle":"motion-handoff","bow-line":"motion-bow","bow-slack":"motion-bow",
                     "stern-line":"motion-stern","stern-slack":"motion-stern"]
       var motionCounts = [String:Int]()
-      try replay(layout:layout,route:.lastLaunch,launchMotion:target != nil) { state, label in
+      // Serial QA only. Stop before readback and PNG export. This interval
+      // includes the simulation tick but has no drawable or display wait.
+      try replay(layout:layout,route:.lastLaunch,launchMotion:target != nil,launchStepBegan:{
+        launchStart = ProcessInfo.processInfo.systemUptime
+        launchCompletion = nil
+      }) { state, label in
         guard let label else { return }
         let capture = checkpoints.contains(label)
         let motion = label.hasPrefix("motion-") ? label : shared[label]
@@ -1218,6 +1230,9 @@ enum QuarterMotionQA {
           guard timings.count == count+1, let ms = timings.last,
                 policy == nil || policy?.lastDecision != nil else { throw Failure.gpu }
           if let motion {
+            guard let frame = launchCompletion, frame.elapsed.isFinite, frame.elapsed > 0 else { throw Failure.gpu }
+            print("Launch serial",motion,"stepToCompletionMS",frame.elapsed,"encodeMS",frame.encode,"avoided",frame.avoided)
+            launchCompletion = nil
             motionCounts[motion,default:0] += 1
             print("Launch motion",motion,motionCounts[motion,default:0],"gpuMS",ms)
           }

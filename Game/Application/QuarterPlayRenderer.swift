@@ -2054,6 +2054,27 @@ final class QuarterPlayRenderer {
     return Targets(hdr: hdr, depth: depth)
   }
 
+  private static let limitMirrorDraws = ProcessInfo.processInfo.environment["MR_MIRROR_CLIP"] != "0"
+
+  /// Tighten only the CPU visibility test. The GPU retains the original
+  /// projection, coverage and reflection target. Metal viewport Y points down.
+  static func mirrorVisibility(_ vp: simd_float4x4, scissor: MTLScissorRect,
+                               width: Int, height: Int) -> simd_float4x4 {
+    guard width > 0, height > 0, width <= 1920, height <= 1920,
+          scissor.x >= 0, scissor.y >= 0, scissor.width > 0, scissor.height > 0,
+          scissor.x <= width-scissor.width, scissor.y <= height-scissor.height else { return vp }
+    // Pad the scissor by two pixels for edge quads and rounding.
+    let left = max(0,scissor.x-2), right = min(width,scissor.x+scissor.width+2)
+    let top = max(0,scissor.y-2), bottom = min(height,scissor.y+scissor.height+2)
+    guard right-left < width || bottom-top < height else { return vp }
+    var crop = matrix_identity_float4x4
+    crop[0].x = Float(width)/Float(right-left)
+    crop[1].y = Float(height)/Float(bottom-top)
+    crop[3].x = Float(width-right-left)/Float(right-left)
+    crop[3].y = Float(top+bottom-height)/Float(bottom-top)
+    return crop * vp
+  }
+
   private func reflectionScissor(
     _ viewProjection: simd_float4x4, width: Int, height: Int
   ) -> MTLScissorRect? {
@@ -2713,7 +2734,7 @@ final class QuarterPlayRenderer {
       return args
     }
     func scene(_ enc: SceneDrawEncoder, pass: CityDrawPlan.Pass, depthOnly: Bool, uniforms: PlayUniform,
-               arguments: (any MTLBuffer)?, rockDepth: simd_float4x4? = nil,
+               arguments: (any MTLBuffer)?, mirrorClip: simd_float4x4? = nil, rockDepth: simd_float4x4? = nil,
                depthPipelines: (ordinary: any MTLRenderPipelineState, rigid: any MTLRenderPipelineState)? = nil) {
       enc.setVertexBytes(&joints, length: MemoryLayout<PlayerJointUniform>.stride, index: 5)
       var defaultPalette = identity
@@ -2728,8 +2749,9 @@ final class QuarterPlayRenderer {
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 13)
       enc.setVertexBuffer(poseBuffer, offset: 0, index: 14)
       let clipMatrix = rockDepth ?? uniforms.vp
+      let staticMatrix = mirrorClip ?? clipMatrix
       let usePlanes = Self.planeRegion
-      let clipPlanes = (usePlanes || Self.cityVisibility(layout)) ? StaticClipPlanes(worldToClip: clipMatrix) : nil
+      let clipPlanes = (usePlanes || Self.cityVisibility(layout)) ? StaticClipPlanes(worldToClip: staticMatrix) : nil
       var currentSurface = localShading
       var currentDepth = depthPipelines?.ordinary
       let rigidColor = rigidColorPasses
@@ -2816,7 +2838,7 @@ final class QuarterPlayRenderer {
           if indirectIndex == nil, let bounds = item.clipBounds {
             clipTested += 1
             let outside = usePlanes
-              ? (clipPlanes?.excludes(bounds) ?? false) : bounds.outside(clipMatrix)
+              ? (clipPlanes?.excludes(bounds) ?? false) : bounds.outside(staticMatrix)
             if outside {
               clipRejected += 1
               clipVertices += item.count
@@ -3617,7 +3639,11 @@ final class QuarterPlayRenderer {
         reflectedFacades.withUnsafeBytes { data in
           enc.setFragmentBytes(data.baseAddress!, length: data.count, index: 2)
         }
-        scene(enc, pass:targets.depth === main.depth ? .color : .mirror, depthOnly: false, uniforms: uniforms, arguments:args)
+        let crop = Self.limitMirrorDraws ? scissor.map {
+          Self.mirrorVisibility(uniforms.vp,scissor:$0,width:targets.hdr.width,height:targets.hdr.height)
+        } : nil
+        scene(enc, pass:targets.depth === main.depth ? .color : .mirror, depthOnly: false,
+              uniforms: uniforms, arguments:args, mirrorClip:crop)
         if scissor == nil && rain > 0.01 {
           var droplets = uniforms
           // A drop is always within 10.5 m of the eye in each horizontal axis.
