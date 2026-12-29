@@ -122,6 +122,19 @@ final class PhotoCastTests: XCTestCase {
                          "Sprint pose should differ from run")
   }
 
+  func testFittedShirtLagsAirflowAndSettlesWithoutDrivingLegacyGestures() {
+    var cloth = CastClimate()
+    let weather = QuarterWeather()
+    cloth.advance(weather:weather,covered:false,dt:1/60,velocity:[5,0])
+    XCTAssertGreaterThan(cloth.rigUniforms.w,0)
+    XCTAssertLessThan(cloth.rigUniforms.w,simd_length(cloth.wind))
+    for _ in 0..<90 { cloth.advance(weather:weather,covered:false,dt:1/60,velocity:[5,0]) }
+    XCTAssertGreaterThan(cloth.rigUniforms.w,0.45)
+    XCTAssertEqual(cloth.uniforms.w,0)
+    for _ in 0..<120 { cloth.advance(weather:weather,covered:true,dt:1/60) }
+    XCTAssertLessThan(cloth.rigUniforms.w,0.01)
+  }
+
   func testApparentWindTrailsTheMovingActorAndSettlesAtRest() {
     let weather = QuarterWeather()
     var moving = CastClimate()

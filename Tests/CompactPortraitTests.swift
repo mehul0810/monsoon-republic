@@ -293,10 +293,10 @@ final class CompactPortraitTests: XCTestCase {
       let lens = eyesMesh.points.filter { $0.tint.w == CompactEyes.Surface.cornea.rawValue }
       let lids = eyesMesh.points.filter { $0.tint.w == CompactEyes.Surface.lid.rawValue }
       XCTAssertEqual(lens.count,2*33*9)
-      XCTAssertEqual(lids.count,2*33*10)
+      XCTAssertEqual(lids.count,2*33*14)
       XCTAssertTrue(lens.allSatisfy { $0.tint == V4(eyes[$0.p.x < 0 ? 0 : 1].axis,0) })
       for col in 0..<66 {
-        let lower = lids[col*10], upper = lids[col*10+5]
+        let lower = lids[col*14], upper = lids[col*14+7]
         XCTAssertGreaterThan(upper.p.y,lower.p.y)
         XCTAssertGreaterThan(lower.p.y+lower.tint.y,upper.p.y+upper.tint.y)
       }

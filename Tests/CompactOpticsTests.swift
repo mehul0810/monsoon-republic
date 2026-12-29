@@ -79,6 +79,8 @@ final class CompactOpticsTests: XCTestCase {
       let chart = PupilLine(lens)
       let cornea = chart.points.filter { $0.tint.w == 0 }
       XCTAssertEqual(cornea.count,594)
+      XCTAssertEqual(chart.points.filter { $0.tint.w == CompactEyes.Surface.lid.rawValue }.count,2*2*33*7)
+      XCTAssertTrue(chart.ids.allSatisfy { Int($0) < chart.points.count })
       var covered = [Int]()
       for blink: Float in [0,0.25,0.5,0.75,1] {
         let depths = cornea.map { v in chart.lidDepth(at:V3(v.p.x,v.p.y,v.p.z),blink:blink) }

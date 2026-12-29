@@ -288,7 +288,8 @@ struct RegionalSkeletalMotion: Sendable {
     // interaction poses and the captured leg/root timing.
     if input.weight > 0.15 && input.gesture < 0.01 && input.seat < 0.01 &&
        abs(input.jump) < 0.02 && input.crouch < 0.1 && input.squat < 0.1 {
-      result = clearanceFitted(result)
+      result = clearanceFitted(result,run:clamp(gait)*clamp(input.weight),
+                               engagement:simd_smoothstep(Float(0.15),0.45,input.weight))
     }
     if input.model != nil && input.jump < 0.02 && input.seat < 0.02 {
       result = groundFitted(result,input:input,onDoubleSupport:onDoubleSupport)
@@ -352,6 +353,25 @@ struct RegionalSkeletalMotion: Sendable {
     let effort = min(1,max(0,input.weight)) * min(1,max(0,input.gait))
     let phase = (input.cycle - floor(input.cycle)) * 2 * Float.pi
     var locals = pose.locals
+    // The retargeted wrist orientation can lag behind a clearance-corrected
+    // elbow. In forearm space, rotate the palm towards the forearm without
+    // twisting it around its long axis. Preserve small bends and action poses.
+    for (tip,middle) in [(9,28),(13,43)] where effort>0 {
+      let wrist = locals[tip]
+      let rotation = simd_quatf(vector:wrist.rotationXYZW)
+      let forward = wrist.translation
+      let palm = rotation.act(locals[middle].translation)
+      guard simd_length_squared(forward)>1e-8, simd_length_squared(palm)>1e-8 else { continue }
+      let a = simd_normalize(palm), b = simd_normalize(forward)
+      let alignment = simd_dot(a,b)
+      let weight = 0.65*effort*(1-max(0,locked))*(1-simd_smoothstep(Float(0.90),0.98,alignment))
+      guard weight>0, alignment > -0.99 else { continue }
+      let target = simd_quatf(from:a,to:b)*rotation
+      if let adjusted = Skeleton.Transform(translation:forward,
+          rotationXYZW:simd_slerp(rotation,target,weight).vector,scale:wrist.scale) {
+        locals[tip] = adjusted
+      }
+    }
     for digit in 0..<10 {
       let offset = Float(digit / 5) * Float.pi + Float(digit % 5) * 0.5
       let weight = (1 - max(0,locked)) * (1 + 0.10*sin(phase + offset)) / 1.10
@@ -387,7 +407,7 @@ struct RegionalSkeletalMotion: Sendable {
     return skeleton.pose(localTransforms:locals)
   }
 
-  private func clearanceFitted(_ source:Skeleton.Pose) -> Skeleton.Pose {
+  private func clearanceFitted(_ source:Skeleton.Pose, run:Float, engagement:Float) -> Skeleton.Pose {
     var fitted=source
     guard let rest=skeleton.globalMatrices(for:skeleton.restPose) else {return source}
     // Shoulder span gives each actor an independent conservative torso
@@ -402,12 +422,17 @@ struct RegionalSkeletalMotion: Sendable {
       let wrist=p(m[tip]),elbow=p(m[tip-1]),shoulder=p(m[tip-2])
       let chest=m[3]
       let local=chest.inverse*SIMD4(wrist,1)
-      // A wrist safely ahead or behind the chest does not require a lateral
-      // correction. Near the torso, preserve the natural swing height/depth
-      // and move only across the minimum clearance plane.
-      guard abs(local.z)<0.24,local.y > -0.56,local.y < 0.22,
-            sign*local.x < clearance else {continue}
-      let target=chest*SIMD4(sign*clearance,local.y,local.z,1)
+      // A bent running arm needs room for the forearm and curled fingers
+      // even when the wrist has swung ahead of the chest. Taper that extra
+      // clearance with depth to avoid a snap at the front of the swing.
+      let depth = abs(local.z)
+      let near = 1-simd_smoothstep(Float(0.24),0.39,depth)
+      let runningMargin = min(0.055,span*0.14)*run
+      let walking = 1-simd_smoothstep(Float(0.19),0.24,depth)
+      let correction = max(0,clearance+runningMargin-sign*local.x)
+        * (walking+(near-walking)*run)*engagement
+      guard correction > 0, local.y > -0.56,local.y < 0.22 else {continue}
+      let target=chest*SIMD4(local.x+sign*correction,local.y,local.z,1)
       let goal=SIMD3(target.x,target.y,target.z)
       let axis=simd_normalize(goal-shoulder)
       guard simd_length_squared(axis)>0.5 else {continue}
@@ -415,6 +440,9 @@ struct RegionalSkeletalMotion: Sendable {
       if simd_length_squared(pole)<0.000001 {
         pole=SIMD3(chest.columns.0.x,chest.columns.0.y,chest.columns.0.z)*sign
       }
+      // Steer the elbow away from the ribs without altering bone lengths.
+      let side = SIMD3(chest.columns.0.x,chest.columns.0.y,chest.columns.0.z)*sign
+      pole += (side-axis*simd_dot(side,axis))*(0.065*run*near*simd_smoothstep(Float(0),0.045,correction))
       guard simd_length_squared(pole)>0.000001 else {continue}
       fitted=skeleton.fitting(fitted,tip:tip,to:goal,bendDirection:simd_normalize(pole),
         tipOrientation:simd_quatf(m[tip]).vector) ?? fitted

@@ -289,6 +289,18 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
                 if(a.tint.w==1.) p.z+=a.uv.z*4.*blink*(1.-blink);
             }
         }
+        if(u.skeletal.x>1.5 && u.surface.z==45. && u.refinement.z==3. && u.castClimate.w>0.) {
+            // Move the shirt before skinning so all depth and colour passes
+            // agree. Pin the tucked waist, collar and sleeves. The outward
+            // offset never pulls the cloth back through the torso.
+            float waist=smoothstep(1.00,1.10,p.y)*(1.-smoothstep(1.24,1.34,p.y));
+            float panel=(1.-smoothstep(.14,.205,abs(p.x)))*(1.-smoothstep(.0,.01,a.uv.w));
+            float wave=48.*p.y+16.*p.x-5.*u.weather.w;
+            float travel=.008*waist*panel*saturate(u.castClimate.w);
+            p+=n*(travel*(.72+.28*sin(wave)));
+            float3 slope=float3(16.,48.,0.)*(travel*.28*cos(wave));
+            n-=slope-n*dot(n,slope);
+        }
         p=(matrix*float4(p,1.)).xyz;
         float3 skinnedNormal=(matrix*float4(n,0.)).xyz;
         // Linear blends can cancel an interpolated direction at a joint.
@@ -4488,7 +4500,10 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rgb=base*amb+light*(base*.8+mix(f*ggx*vis*.33,direct*.043*strand,flow));
         if(tiedHair) {
             float frequency=lane*730.;
-            float resolved=1.-smoothstep(.18,.60,fwidth(frequency));
+            // Estimate metres per pixel from this pass's projection and
+            // reciprocal clip W. Subpixel cards may lack stable neighbours.
+            float width=u.textile.w/(max(.00001,i.position.w)*max(.32,ndv));
+            float resolved=1.-smoothstep(.18,.60,width*730.);
             float strandTint=sin(6.283185*frequency+1.1*sin(frequency*1.73));
             float2 lobes=aegis::fiber_lobes(dot(axis,h)*rsqrt(denom),rough);
             float3 sheen=lobes.x*float3(.044,.035,.029)+lobes.y*float3(.016,.009,.006);
@@ -4496,7 +4511,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float3 scalp=u.refinement.w==2. ? float3(.128,.048,.025) : float3(.21,.092,.055);
             // Broader locks remain legible when the fine strands mip out.
             float2 bundle=float2(lane*152.,i.color.y*11.+i.color.z*15.);
-            float lockFade=1.-smoothstep(.18,.65,fwidth(bundle.x));
+            float lockFade=1.-smoothstep(.18,.65,width*152.);
             float lock=(noise2(bundle)-.5)*2.*lockFade;
             float fringe=rim*rim*clamp(.26+.14*strandTint*resolved+.085*lock,.08,.48);
             float3 root=mix(base,scalp,fringe);

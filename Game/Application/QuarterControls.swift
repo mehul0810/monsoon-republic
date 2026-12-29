@@ -420,8 +420,8 @@ struct QuarterSession {
   // on departure, but a brief range crossing must not dry a garment.
   private var garments: [String: (climate: CastClimate, time: Float)] = [:]
   func actorClimate(_ id: String) -> SIMD4<Float> {
-    if id == "resident.0" { return idrisClimate.uniforms }
-    return garments[id]?.climate.uniforms ?? .zero
+    if id == "resident.0" { return idrisClimate.rigUniforms }
+    return garments[id]?.climate.rigUniforms ?? .zero
   }
 
   private mutating func updateRegionalMotion(_ dt: Float) {

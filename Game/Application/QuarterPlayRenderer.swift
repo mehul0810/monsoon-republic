@@ -2743,7 +2743,7 @@ final class QuarterPlayRenderer {
       return args
     }
     func scene(_ enc: SceneDrawEncoder, pass: CityDrawPlan.Pass, depthOnly: Bool, uniforms: PlayUniform,
-               arguments: (any MTLBuffer)?, mirrorClip: simd_float4x4? = nil, rockDepth: simd_float4x4? = nil,
+               arguments: (any MTLBuffer)?, mirrorClip: simd_float4x4? = nil, hairPixelScale: Float = 0, rockDepth: simd_float4x4? = nil,
                depthPipelines: (ordinary: any MTLRenderPipelineState, rigid: any MTLRenderPipelineState)? = nil) {
       enc.setVertexBytes(&joints, length: MemoryLayout<PlayerJointUniform>.stride, index: 5)
       var defaultPalette = identity
@@ -2861,6 +2861,7 @@ final class QuarterPlayRenderer {
           material.surface = item.surface
           material.refinement = item.refinement
           material.textile = item.textile
+          if regionalSkin && item.surface.z == 38 { material.textile.w = hairPixelScale }
           enc.setVertexBuffer(item.vertices, offset: 0, index: 0)
           enc.setVertexBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
           if depthOnly, let depthPipelines {
@@ -3269,7 +3270,7 @@ final class QuarterPlayRenderer {
                gait:homeGait.map { ($0.sample.blend,$0.weight) })
         }
       } else if !hidePlayer, let newPlayer {
-        drawRegional(newPlayer,model:modelPlayer,climate:s.kavyaClimate.uniforms,smile:facialResponse(s.kavyaGreetingWeight,recipient:false))
+        drawRegional(newPlayer,model:modelPlayer,climate:s.kavyaClimate.rigUniforms,smile:facialResponse(s.kavyaGreetingWeight,recipient:false))
         if let local = deliveryHandset {
           draw(phoneProp,modelPlayer*local,0,
                phone:V4(0,0,Float(s.cityClock.minute),Float(s.phoneWeatherCode)))
@@ -3652,8 +3653,12 @@ final class QuarterPlayRenderer {
         let crop = Self.limitMirrorDraws ? scissor.map {
           Self.mirrorVisibility(uniforms.vp,scissor:$0,width:targets.hdr.width,height:targets.hdr.height)
         } : nil
+        // Vertical projection scale is invariant under camera rotation.
+        let vp = uniforms.vp.columns
+        let focal = simd_length(V3(vp.0.y,vp.1.y,vp.2.y))
+        let hairPixelScale = 2 / (Float(targets.hdr.height)*max(0.001,focal))
         scene(enc, pass:targets.depth === main.depth ? .color : .mirror, depthOnly: false,
-              uniforms: uniforms, arguments:args, mirrorClip:crop)
+              uniforms: uniforms, arguments:args, mirrorClip:crop,hairPixelScale:hairPixelScale)
         if scissor == nil && rain > 0.01 {
           var droplets = uniforms
           // A drop is always within 10.5 m of the eye in each horizontal axis.

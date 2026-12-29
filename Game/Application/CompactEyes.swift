@@ -35,6 +35,8 @@ struct CompactEyes {
       let width = anatomy.lidHalfWidth
       let radius = anatomy.globeRadius
       let steps = 32
+      let lidSegments = 6
+      let columnStride = UInt16(9 + 2*(lidSegments+1))
       // The margin, sclera and skin return share the same stations.
       for col in 0...steps {
         let a = (Float(col)/Float(steps)*2-1)*0.91
@@ -52,19 +54,19 @@ struct CompactEyes {
           // The globe is stationary. Store the measured iris direction in
           // the three channels that carry blink offsets on the moving lids.
           append(v.position,v.normal,.cornea,opticalAxis,[axis.x,axis.y,axis.z,t])
-          connect(col,row,stride:19,reverse:side < 0)
+          connect(col,row,stride:columnStride,reverse:side < 0)
         }
         for upper in [false,true] {
           let h: Float = upper ? 1 : -1
           let raised = upper ? open.x : open.y
           let lowered = upper ? shut.x : shut.y
-          // Four contact rings follow the fitted cornea before turning
+          // Six contact rings follow the fitted cornea before turning
           // behind the face. A straight chord between the two margins
           // would expose the iris through the middle of a blink.
-          for row in 0...4 {
-            let t = Float(row)*0.25
+          for row in 0...lidSegments {
+            let t = Float(row)/Float(lidSegments)
             func drape(_ margin: Float) -> V3? {
-              if row == 4 { return center + V3(x*1.32,h*0.009,-0.002-0.003*a*a) }
+              if row == lidSegments { return center + V3(x*1.32,h*0.009,-0.002-0.003*a*a) }
               let edge = h*min(0.009,0.94*sqrt(max(0,radius*radius-x*x)))
               let y = margin+(edge-margin)*t
               guard let v = cap(y) else { return nil }
@@ -75,7 +77,7 @@ struct CompactEyes {
             let arch = max(0,mid.z-(position.z+end.z)*0.5)
             let normal = simd_normalize(V3(0.35*side*a,h*(t-0.42),1))
             append(position,normal,.lid,end-position,[t,h,arch,0])
-            connect(col,row,stride:19,reverse:(side < 0) == upper)
+            connect(col,row,stride:columnStride,reverse:(side < 0) == upper)
           }
         }
       }

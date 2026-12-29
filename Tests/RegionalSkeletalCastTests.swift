@@ -253,6 +253,52 @@ final class RegionalSkeletalCastTests: XCTestCase {
     XCTAssertEqual(try DistrictDecoration.bundledQuarterRaster("regional-eye-iris",size:128).count,128*128*4)
   }
 
+  func testGaitArmLegCoordinationAndElbowTravel() throws {
+    guard RegionalSkinnedCast.enabled, let cast = try RegionalSkinnedCast.load() else {
+      throw XCTSkip("Regional cast unavailable")
+    }
+    for name in cast.actors.keys.sorted() {
+      let motion = try XCTUnwrap(cast.actors[name]).motion
+      for gait: Float in [0,0.5,1,2] {
+        var maxWrist: Float = 0, wristSum: Float = 0
+        var bend: Float = 0, arm = [Float](), leg = [Float]()
+        var last = [SIMD4<Float>](), peak: Float = 0
+        for i in 0...60 {
+          let input = RegionalSkeletalMotion.Input(cycle:Float(i%60)/60,weight:1,gait:gait)
+          let pose = try XCTUnwrap(motion.pose(input:input))
+          let m = try XCTUnwrap(motion.skeleton.globalMatrices(for:pose))
+          let root = m[1].inverse
+          let joints = [8,9,12,13].map { root*m[$0].columns.3 }
+          for (a,b) in zip(last,joints) { peak = max(peak,simd_distance(a,b)) }
+          last = joints
+          if i == 60 { break }
+          for tip in [9,13] {
+            let upper = simd_normalize(m[tip-1].columns.3-m[tip-2].columns.3)
+            let lower = simd_normalize(m[tip].columns.3-m[tip-1].columns.3)
+            let palm = simd_normalize(m[tip == 9 ? 28 : 43].columns.3-m[tip].columns.3)
+            let wrist = acos(min(1,max(-1,simd_dot(lower,palm))))*180/Float.pi
+            maxWrist = max(maxWrist,wrist)
+            wristSum += wrist
+            bend += acos(min(1,max(-1,simd_dot(upper,lower))))*180/Float.pi
+          }
+          arm.append((root*(m[9].columns.3-m[13].columns.3)).z)
+          leg.append((root*(m[16].columns.3-m[20].columns.3)).z)
+        }
+        let a = arm.reduce(0,+)/60, b = leg.reduce(0,+)/60
+        var xy: Float = 0, xx: Float = 0, yy: Float = 0
+        for (x,y) in zip(arm,leg) { xy += (x-a)*(y-b); xx += (x-a)*(x-a); yy += (y-b)*(y-b) }
+        let correlation = xy/sqrt(xx*yy)
+        XCTAssertLessThan(correlation,-0.65,name)
+        XCTAssertLessThan(peak,0.04,name)
+        XCTAssertTrue((5...145).contains(bend/120),name)
+        XCTAssertLessThan(maxWrist,22,name)
+        if gait == 0 { XCTAssertLessThan(bend/120,50,name) }
+        if gait >= 1 { XCTAssertGreaterThan(bend/120,65,name) }
+        print("Gait audit",name,gait,"flexion",bend/120,"correlation",correlation,"peak",peak,"wrist",wristSum/120,maxWrist)
+      }
+    }
+  }
+
   func testRunWristClearanceImprovesFittedCastWithoutChangingBoneLength() throws {
     guard RegionalSkinnedCast.enabled else { throw XCTSkip("Legacy comparison selected") }
     guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("Optional fitted cast") }
@@ -274,6 +320,8 @@ final class RegionalSkeletalCastTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(sign*q.x,sign*p.x-0.002,identity)
             if sign*(q.x-p.x)>0.01 {improved+=1}
           }
+          XCTAssertEqual(simd_distance(before[tip-1].columns.3,before[tip-2].columns.3),
+                         simd_distance(after[tip-1].columns.3,after[tip-2].columns.3),accuracy:0.0001,identity)
           XCTAssertEqual(simd_distance(before[tip].columns.3,before[tip-1].columns.3),
                          simd_distance(after[tip].columns.3,after[tip-1].columns.3),accuracy:0.0001,identity)
         }
@@ -602,12 +650,42 @@ final class RegionalSkeletalCastTests: XCTestCase {
     var player=QuarterSession(layout)
     player.scene.player.position=[-1,34];player.yaw=0;player.facing=0
     try render(player,player.scene.player.position,player.facing,"01-player-idle")
+    if ProcessInfo.processInfo.environment["MONSOON_STRIDE_EVIDENCE"] == "1" {
+      // Follow the actual controller through walk, acceleration, run and stop.
+      // Independent state keeps the standard checkpoint sequence unchanged.
+      var stride = player
+      stride.input.key(13,pressed:true)
+      for frame in 0..<120 {
+        if frame == 36 { stride.input.option = true }
+        if frame == 100 { stride.input.clear() }
+        for _ in 0..<2 { stride.advance(1/60) }
+        try render(stride,stride.scene.player.position,stride.facing+0.55,
+                   String(format:"stride-%03d",frame),distance:2.8)
+      }
+    }
     player.input.key(13,pressed:true)
     for _ in 0..<38 { player.advance(1/60) }
     try render(player,player.scene.player.position,player.facing,"02-player-walk")
     player.input.option=true
     for _ in 0..<45 { player.advance(1/60) }
     try render(player,player.scene.player.position,player.facing,"03-player-run")
+    if player.photoCastEnabled {
+      // The same dry wind is fully established after 1/6 s, while the
+      // shirt takes longer to respond. Hold camera, pose and hair fixed.
+      var cloth = player
+      let air = QuarterWeather()
+      cloth.kavyaClimate = CastClimate()
+      cloth.kavyaClimate.advance(weather:air,covered:false,dt:1/6,velocity:[6,0])
+      let start = cloth.kavyaClimate
+      let early = try render(cloth,cloth.scene.player.position,cloth.facing,"shirt-start",distance:1.3)
+      cloth.kavyaClimate.advance(weather:air,covered:false,dt:1,velocity:[6,0])
+      XCTAssertEqual(start.uniforms,cloth.kavyaClimate.uniforms)
+      XCTAssertGreaterThan(cloth.kavyaClimate.rigUniforms.w,start.rigUniforms.w)
+      let late = try render(cloth,cloth.scene.player.position,cloth.facing,"shirt-settled",distance:1.3)
+      let moved = early.indices.filter { early[$0] != late[$0] }.count
+      XCTAssertGreaterThan(moved,100,"The fitted shirt must move on the rendered actor")
+      print("Shirt response | changed pixels",moved)
+    }
     player.input.clear();player.input.control=true;player.input.key(13,pressed:true)
     for _ in 0..<55 { player.advance(1/60) }
     try render(player,player.scene.player.position,player.facing,"04-player-crouch",crouched:true)

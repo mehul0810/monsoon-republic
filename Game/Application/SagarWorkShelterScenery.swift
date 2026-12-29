@@ -17,6 +17,27 @@ enum SagarWorkShelterView {
 }
 
 extension QuarterStreetscape {
+  mutating func sagarGutter() {
+    let roof = SagarWorkShelter.roof, low = SagarWorkShelter.lowRoof
+    let width = roof.upper.y-roof.lower.y
+    let iron: V3 = [0.24,0.29,0.27]
+    // Open zinc gutter along the low eave. Keep the folded lips, end
+    // caps and hangers inside the existing roof camera envelope.
+    let gutterX = roof.lower.x+0.081
+    let gutterZ = SagarWorkShelter.center.y
+    let zincEdge = V3(0.42,0.45,0.41)
+    box([gutterX,low-0.077,gutterZ],[0.154,0.012,width-0.016],.metal,iron*0.65)
+    for side: Float in [-1,1] {
+      box([gutterX+side*0.071,low-0.036,gutterZ],[0.012,0.075,width-0.016],.metal,zincEdge)
+      box([gutterX,low-0.036,gutterZ+side*(width/2-0.014)],[0.132,0.075,0.012],.metal,iron)
+    }
+    for i in 0..<7 {
+      let z = roof.lower.y+(Float(i)+0.5)*width/7
+      box([gutterX+0.035,low-0.091,z],[0.213,0.016,0.035],.metal,iron*0.56)
+      box([gutterX+0.13,low-0.076,z],[0.022,0.024,0.035],.metal,iron)
+    }
+  }
+
   mutating func sagarWorkShelter() {
     let roof = SagarWorkShelter.roof
     let low = SagarWorkShelter.lowRoof, high = SagarWorkShelter.highRoof
@@ -42,6 +63,7 @@ extension QuarterStreetscape {
       let cross = V3(0,0,0.035)
       quad(left-cross,left+cross,right+cross,right-cross,.metal,iron)
     }
+    sagarGutter()
     for post in SagarWorkShelter.posts {
       let p = (post.lower+post.upper)/2
       let base = RegionalAtlas.surface(p)

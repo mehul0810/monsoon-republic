@@ -45,6 +45,31 @@ final class HarbourGripTests: XCTestCase {
     }
   }
 
+  func testPartialRunAndFlaskBlendKeepArmPathsContinuous() throws {
+    let directory = try XCTUnwrap(DistrictDecoration.regionalCastDirectory)
+    let url = try DistrictDecoration.quarterResource("RegionalMotion",extension:"json")
+    let cast = try RegionalSkinnedCast(directory:directory,motionURL:url,useHighFidelityHero:false)
+    for name in ["kavya","idris"] {
+      let motion = try XCTUnwrap(cast.actors[name]).motion
+      let recipient = name == "idris"
+      let wrist = recipient ? 13 : 9
+      for cycle: Float in [0,0.25,0.5,0.75] {
+        var prior: V3?
+        for i in 0...60 {
+          let t = Float(i)/60
+          let input = RegionalSkeletalMotion.Input(cycle:cycle,weight:1-t,gait:1-t)
+          let grip = try XCTUnwrap(HarbourGrip(motion,input:input,
+            action:.flask(recipient:recipient,reach:nil,amount:0,blend:t)))
+          let m = try XCTUnwrap(motion.skeleton.globalMatrices(for:grip.pose))
+          let p = m[wrist].columns.3
+          let point = V3(p.x,p.y,p.z)
+          if let prior { XCTAssertLessThan(simd_distance(point,prior),0.04,name) }
+          prior = point
+        }
+      }
+    }
+  }
+
   @MainActor func testCheckingThePhoneDoesNotMoveTheFlaskOrReplaceTheActor() throws {
     let directory = try XCTUnwrap(DistrictDecoration.regionalCastDirectory)
     let motion = try DistrictDecoration.quarterResource("RegionalMotion", extension:"json")

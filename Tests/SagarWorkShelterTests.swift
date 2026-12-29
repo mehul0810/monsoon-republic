@@ -108,6 +108,15 @@ final class SagarWorkShelterTests: XCTestCase {
     XCTAssertTrue(bands.allSatisfy { v in
       SagarWorkShelter.posts.contains { $0.contains([v.p.x,v.p.z]) }
     })
+    let roof = SagarWorkShelter.roof
+    var drainage = QuarterStreetscape()
+    drainage.sagarGutter()
+    let gutter = try XCTUnwrap(drainage.batches[.metal])
+    XCTAssertEqual(gutter.count,19*36)
+    XCTAssertTrue(gutter.allSatisfy { $0.p.y >= SagarWorkShelter.lowRoof-0.10 })
+    XCTAssertTrue(gutter.allSatisfy {
+      roof.contains([$0.p.x,$0.p.z],margin:0.001) && $0.p.y <= SagarWorkShelter.highRoof+0.10
+    })
     XCTAssertGreaterThan(vertices.count,100)
     XCTAssertLessThan(vertices.count,4000)
     XCTAssertTrue(vertices.allSatisfy { $0.p.x.isFinite && $0.p.y.isFinite && $0.p.z.isFinite
