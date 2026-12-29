@@ -419,9 +419,9 @@ struct QuarterSession {
   // Only fixed roster IDs enter this table. Animation clocks are evicted
   // on departure, but a brief range crossing must not dry a garment.
   private var garments: [String: (climate: CastClimate, time: Float)] = [:]
-  func actorClimate(_ id: String) -> SIMD4<Float> {
-    if id == "resident.0" { return idrisClimate.rigUniforms }
-    return garments[id]?.climate.rigUniforms ?? .zero
+  func actorClimate(_ id: String) -> CastClimate {
+    if id == "resident.0" { return idrisClimate }
+    return garments[id]?.climate ?? CastClimate()
   }
 
   private mutating func updateRegionalMotion(_ dt: Float) {

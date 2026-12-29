@@ -59,20 +59,19 @@ struct CastClimate {
   private var retained: Double = 0
   var moisture: Float { Float(retained) }
   private(set) var wind = SIMD2<Float>.zero
-  private var billow: Float = 0
-  private var billowRate: Float = 0
+  private var cloth = DampedResponse3()
+  private var billow: Float { min(1,simd_length(cloth.value)) }
 
-  // Only the regional skeletal draw consumes this fourth channel.
-  // Legacy characters reserve it for a greeting pose.
-  var rigUniforms: SIMD4<Float> { [wind.x,wind.y,moisture,billow] }
+  // Only shirt draws receive delayed displacement. Hair keeps the current
+  // airflow and legacy characters reserve the fourth channel for a greeting.
+  var rigUniforms: SIMD4<Float> { [cloth.value.x,cloth.value.y,moisture,billow] }
 
   init() {}
 
   // Combine two observed states for a matched material or groom comparison.
   init(windFrom air: Self, moistureFrom fabric: Self) {
     wind = air.wind
-    billow = air.billow
-    billowRate = air.billowRate
+    cloth = air.cloth
     retained = fabric.retained
   }
 
@@ -92,16 +91,10 @@ struct CastClimate {
     let airflow = SIMD2<Float>(cos(bearing), sin(bearing)) * force - velocity * 0.12
     let desired = airflow / max(1, simd_length(airflow))
     wind += (desired - wind) * min(1, dt * 6)
-    // Exact critically damped response to the current airflow. Wet cloth
-    // carries more mass and has less available travel. Settle long gaps.
-    let target = min(1,simd_length(wind))*(1-0.62*moisture)
-    let omega = 14-5*moisture
-    let step = min(dt,4)
-    let decay = exp(-omega*step)
-    let offset = billow-target
-    let drift = billowRate+omega*offset
-    billow = min(1,max(0,target+(offset+step*drift)*decay))
-    billowRate = (billowRate-omega*step*drift)*decay
+    // Track signed fabric displacement. A gust from the opposite side
+    // must unload the panel before it can billow in the new direction.
+    let target = SIMD3<Float>(wind,0)*(1-0.62*moisture)
+    cloth.advance(toward:target,angularFrequency:14-5*moisture,seconds:min(dt,4))
   }
 
   var uniforms: SIMD4<Float> { [wind.x,wind.y,moisture,0] }

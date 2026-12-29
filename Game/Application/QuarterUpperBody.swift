@@ -3,12 +3,12 @@ import Foundation
 import simd
 
 struct QuarterUpperBody {
-  private var lean = SIMD2<Float>.zero
+  private var lean = DampedResponse3()
   // X is yaw, Y is pitch and Z is roll, in model space.
   private var cervical = DampedResponse3()
   private var gaze = DampedResponse3()
   private var thoracic = DampedResponse3()
-  var angles: V4 { V4(lean.x, lean.y, cervical.value.x, cervical.value.y) }
+  var angles: V4 { V4(lean.value.x, lean.value.y, cervical.value.x, cervical.value.y) }
   var neckRoll: Float { cervical.value.z }
   var ribYaw: Float { thoracic.value.x }
   var headAngles: V3 { gaze.value }
@@ -22,7 +22,9 @@ struct QuarterUpperBody {
     let longitudinal = simd_dot(acceleration, forward)
     let leanTarget = SIMD2(max(-0.075, min(0.075, lateral * 0.009)),
                            max(-0.09, min(0.09, longitudinal * 0.008)))
-    lean += ((reaching ? .zero : leanTarget) - lean) * min(1, 8 * dt)
+    // Carry torso velocity through a braking or turning impulse. Use the
+    // same bounded target as before, independent of simulation step size.
+    lean.advance(toward: reaching ? .zero : V3(leanTarget,0), angularFrequency:16, seconds:dt)
 
     // Looking behind returns smoothly through neutral at the camera's ±π seam.
     // Small glances retain their sensitivity. A full side look recruits more

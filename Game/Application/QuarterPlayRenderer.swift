@@ -2794,7 +2794,7 @@ final class QuarterPlayRenderer {
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
         primeDepth: Bool = false, transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil,
         scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1], climate: V4 = .zero,
-        phone: V4 = .zero, skeletal: Bool = false, regionalSkin: Bool = false, replaceEyes: Bool = false, expression: Float = 0, homeBlend: Float? = nil,
+        shirtClimate: V4? = nil, phone: V4 = .zero, skeletal: Bool = false, regionalSkin: Bool = false, replaceEyes: Bool = false, expression: Float = 0, homeBlend: Float? = nil,
         neighborExpression: (value: Float, eyeHeight: Float)? = nil, garmentDynamics: V4 = .zero, garmentGrip: V4 = .zero,
         face: (blend: Float, strength: Float)? = nil, gait: (blend: Float, weight: Float)? = nil,
         neighborMotion: V4 = .zero, neighborPosture: V4 = .zero, photoCastPosture: V4 = .zero,
@@ -2883,6 +2883,9 @@ final class QuarterPlayRenderer {
           material.surface = item.surface
           material.refinement = item.refinement
           material.textile = item.textile
+          if let shirtClimate {
+            material.castClimate = item.surface.z == 45 && item.refinement.z == 3 ? shirtClimate : climate
+          }
           if regionalSkin && item.surface.z == 38 { material.textile.w = hairPixelScale }
           enc.setVertexBuffer(item.vertices, offset: 0, index: 0)
           enc.setVertexBytes(&material, length: MemoryLayout<PlayUniform>.stride, index: 1)
@@ -2951,12 +2954,12 @@ final class QuarterPlayRenderer {
         }
       }
       func drawRegional(_ sample: (RegionalRigActor,[simd_float4x4]),
-                        model: simd_float4x4, tint: V3 = [1,1,1], climate: V4 = .zero,
+                        model: simd_float4x4, tint: V3 = [1,1,1], climate: CastClimate = CastClimate(),
                         smile: Float = 0) {
         // Cull only this pass. Keep the pose, grip and flask independent of visibility.
         if Self.clipRigDraws, uniforms.quality.z <= 0.5,
            let bounds = RegionalSkeletalMotion.drawBounds(radius:sample.0.bindRadius,
-             palette:sample.1,model:model,wind:[climate.x,climate.y]),
+             palette:sample.1,model:model,wind:climate.wind),
            bounds.outside(clipMatrix) {
           if Self.traceCity { clipVertices += sample.0.parts.reduce(0) { n,part in
             n + part.draws.reduce(0) { $0 + $1.count }
@@ -2978,7 +2981,8 @@ final class QuarterPlayRenderer {
           enc.setVertexBuffer(part.influences,offset:0,index:8)
           // Zero animatedCount switches off the legacy pose/leg/upper-body
           // sampling; all runtime motion is already in the skin palette.
-          draw(part.draws,model,0,tint:tint,climate:climate,regionalSkin:true,replaceEyes:optics != nil,expression:smile)
+          draw(part.draws,model,0,tint:tint,climate:climate.uniforms,shirtClimate:climate.rigUniforms,
+               regionalSkin:true,replaceEyes:optics != nil,expression:smile)
         }
         if let optics {
           enc.setVertexBuffer(optics.influences,offset:0,index:8)
@@ -3307,7 +3311,7 @@ final class QuarterPlayRenderer {
                gait:homeGait.map { ($0.sample.blend,$0.weight) })
         }
       } else if !hidePlayer, let newPlayer {
-        drawRegional(newPlayer,model:modelPlayer,climate:s.kavyaClimate.rigUniforms,smile:facialResponse(s.kavyaGreetingWeight,recipient:false))
+        drawRegional(newPlayer,model:modelPlayer,climate:s.kavyaClimate,smile:facialResponse(s.kavyaGreetingWeight,recipient:false))
         if let local = deliveryHandset {
           draw(phoneProp,modelPlayer*local,0,
                phone:V4(0,0,Float(s.cityClock.minute),Float(s.phoneWeatherCode)))

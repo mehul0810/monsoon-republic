@@ -160,7 +160,7 @@ final class RegionalLocomotionTests: XCTestCase {
     let start = RegionalResident.roster[1].start
     s.scene.player.position = start + [0,5]
     for _ in 0..<120 { s.advance(1/60) }
-    let wet = s.actorClimate("resident.1").z
+    let wet = s.actorClimate("resident.1").rigUniforms.z
     XCTAssertGreaterThan(wet,0.3)
     s.scene.player.position = .zero
     s.advance(1/60)
@@ -168,7 +168,7 @@ final class RegionalLocomotionTests: XCTestCase {
     s.scene.player.position = start + [0,5]
     s.advance(1/60)
     XCTAssertNotNil(s.actorMotion("resident.1"))
-    XCTAssertGreaterThanOrEqual(s.actorClimate("resident.1").z,wet)
+    XCTAssertGreaterThanOrEqual(s.actorClimate("resident.1").rigUniforms.z,wet)
   }
 
   func testRegionalRainFollowsActiveWearersAndResets() throws {
@@ -176,13 +176,14 @@ final class RegionalLocomotionTests: XCTestCase {
     var session = QuarterSession(try DistrictLayout.loadRegion())
     session.weather.advance(44)
     for _ in 0..<120 { session.advance(1/60) }
-    XCTAssertGreaterThan(session.actorClimate("street.mei").z,0.3)
-    XCTAssertEqual(session.actorClimate("resident.0"),session.idrisClimate.uniforms)
-    XCTAssertEqual(session.actorClimate("street.absent"),.zero)
+    XCTAssertGreaterThan(session.actorClimate("street.mei").rigUniforms.z,0.3)
+    XCTAssertEqual(session.actorClimate("resident.0").uniforms,session.idrisClimate.uniforms)
+    XCTAssertEqual(session.actorClimate("resident.0").rigUniforms,session.idrisClimate.rigUniforms)
+    XCTAssertEqual(session.actorClimate("street.absent").rigUniforms,.zero)
     session.input.key(15,pressed:true)
     session.advance(1/60)
     XCTAssertEqual(session.restartCount,1)
-    XCTAssertEqual(session.actorClimate("street.mei"),.zero)
+    XCTAssertEqual(session.actorClimate("street.mei").rigUniforms,.zero)
   }
 
   func testFabricMoistureIsIndependentOfStepSizeAndRejectsInvalidTime() {

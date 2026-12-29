@@ -135,6 +135,27 @@ final class PhotoCastTests: XCTestCase {
     XCTAssertLessThan(cloth.rigUniforms.w,0.01)
   }
 
+  func testShirtUnloadsOnReversalWithoutLosingTheSteadyLift() {
+    var cloth = CastClimate()
+    let weather = QuarterWeather()
+    for _ in 0..<120 { cloth.advance(weather:weather,covered:true,dt:1/60,velocity:[5,0]) }
+    let steady = cloth.rigUniforms.w
+    XCTAssertLessThan(cloth.rigUniforms.x,0)
+    var minimum = steady
+    var lagged = false
+    for _ in 0..<120 {
+      cloth.advance(weather:weather,covered:true,dt:1/60,velocity:[-5,0])
+      minimum = min(minimum,cloth.rigUniforms.w)
+      if cloth.uniforms.x > 0 && cloth.rigUniforms.x < 0 { lagged = true }
+    }
+    XCTAssertTrue(lagged)
+    XCTAssertGreaterThan(cloth.rigUniforms.x,0)
+    XCTAssertGreaterThan(steady,0.5)
+    XCTAssertLessThan(minimum,steady*0.1)
+    XCTAssertEqual(cloth.rigUniforms.w,steady,accuracy:0.02)
+    XCTAssertEqual(cloth.uniforms.w,0)
+  }
+
   func testApparentWindTrailsTheMovingActorAndSettlesAtRest() {
     let weather = QuarterWeather()
     var moving = CastClimate()

@@ -138,6 +138,30 @@ final class QuarterGaitSamplingTests: XCTestCase {
     XCTAssertEqual(s.upperBody.ribYaw, 0)
   }
 
+  func testTorsoCarriesMomentumThroughBrakingAtDifferentStepSizes() {
+    func sample(_ hz: Int) -> [Float] {
+      var body = QuarterUpperBody()
+      var values = [Float]()
+      for load: Float in [12,-12,0] {
+        for _ in 0..<(hz/5) {
+          body.advance(1/Float(hz),acceleration:[0,-load],facing:0,turnRate:0,stride:1,
+                       viewYaw:0,viewPitch:0.21,reaching:false)
+          values.append(body.angles.y)
+        }
+      }
+      return values
+    }
+    let coarse = sample(30), fine = sample(120)
+    for i in coarse.indices {
+      XCTAssertEqual(coarse[i],fine[4*i+3],accuracy:0.00001)
+      XCTAssertLessThanOrEqual(abs(coarse[i]),0.09)
+    }
+    XCTAssertGreaterThan(coarse[5],0.06)
+    XCTAssertGreaterThan(coarse[6],0)
+    XCTAssertLessThan(coarse[11],-0.04)
+    XCTAssertLessThan(abs(coarse[17]),0.02)
+  }
+
   func testSkullLeadsNeckAndSettlesWithoutSnappingOnReversal() throws {
     var s = QuarterSession(try DistrictLayout.loadQuarter())
     s.look(dx: 400, dy: 100)
