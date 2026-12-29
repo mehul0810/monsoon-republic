@@ -38,6 +38,29 @@ final class RegionalMarketTests: XCTestCase {
     }
   }
 
+  func testSurveyReachesTheFarEndOfTheMarketAtWalkingSpeed() throws {
+    var walk = QuarterSession(try DistrictLayout.loadRegion())
+    walk.scene.player.position = [1140,283]
+    walk.look(dx:(Float.pi/2-walk.yaw)/0.0028,dy:0)
+    walk.input.key(13,pressed:true)
+    let interval = QuarterMotionQA.marketSampleTicks
+    XCTAssertLessThanOrEqual(interval,90)
+    var replay = walk
+    var samples = 0
+    for tick in 0..<(60*interval) {
+      walk.advance(StreetSimulation.fixedStep)
+      replay.advance(StreetSimulation.fixedStep)
+      if tick.isMultiple(of:interval) {
+        samples += 1
+        XCTAssertEqual(QuarterMotionQA.marketState(walk),QuarterMotionQA.marketState(replay))
+        if samples == 60 { XCTAssertGreaterThanOrEqual(walk.scene.player.position.x-1140,88) }
+      }
+    }
+    XCTAssertEqual(samples,60)
+    XCTAssertGreaterThanOrEqual(walk.scene.player.position.x-1140,88)
+    XCTAssertEqual(walk.scene.player.position.y,283,accuracy:0.2)
+  }
+
   func testWalkThroughMarketBothDirections() throws {
     let layout = try DistrictLayout.loadRegion()
     var session = QuarterSession(layout)

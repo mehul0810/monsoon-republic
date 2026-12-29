@@ -17,7 +17,7 @@ inline float4 districtProject(float4x4 vp,float4 point,int finish=-1) {
 }
 
 struct Vtx { float4 p,n,uv,tint; };
-struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds, refinement, regionalWindow, districtStudy, shopFloors, timber, timberLayer, timberDetail, stone, stoneLayer, stoneDetail, living, trafficA, trafficB, quality; float4x4 shoes, walkers; float4 marketCar, marketAxle; float4 textile; float4x4 playerSoles; float4 launch, wheelPlane; float4x4 commuterFrames, vehicleClip, washNear, washFar; };
+struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds, refinement, regionalWindow, terrainWindow, districtStudy, shopFloors, timber, timberLayer, timberDetail, stone, stoneLayer, stoneDetail, living, trafficA, trafficB, quality; float4x4 shoes, walkers; float4 marketCar, marketAxle; float4 textile; float4x4 playerSoles; float4 launch, wheelPlane; float4x4 commuterFrames, vehicleClip, washNear, washFar; };
 inline float4 objectClip(float3 local,float3 world,constant Uniforms &u) {
     if(u.quality.z>.5) return u.vehicleClip*float4(local,1.);
     return districtProject(u.vp,float4(world,1.),int(u.surface.z));
@@ -2179,6 +2179,9 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     ) {
         if(region) {
             if(all(i.world.xz>=u.regionalWindow.xy) && all(i.world.xz<u.regionalWindow.zw)) discard_fragment();
+        } else if(u.terrainWindow.z>u.terrainWindow.x) {
+            // The standard terrain and the resident grid share a ten-metre rim.
+            if(all(i.world.xz>=u.terrainWindow.xy) && all(i.world.xz<u.terrainWindow.zw)) discard_fragment();
         } else if(distance(i.world.xz,u.eye.xz)<385.) discard_fragment();
     }
     if(kind==28 && u.quality.y>.5) {
@@ -2195,7 +2198,7 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(kind==83 && !optical) base=albedo.sample(tile,i.uv).rgb*base;
     // Distant water shares the terrain draw for sector masking. Shade
     // it through the near water path after clipping the resident window.
-    if(region && kind==28 && i.uv.x<0.) kind=30;
+    if((region || u.terrainWindow.z>u.terrainWindow.x) && kind==28 && i.uv.x<0.) kind=30;
     float rough=u.surface.x, metal=u.surface.y, alpha=u.surface.w;
     if(optical) {
         // The eye chart is centred on the measured pupil. Keep the iris

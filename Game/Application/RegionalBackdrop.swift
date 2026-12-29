@@ -5,7 +5,7 @@ import simd
 extension QuarterStreetscape {
   /// A 40 m fan has a 10 m rim wherever it borders a streamed sector.
   /// Each patch shares the same raw heights and normal halo with the near grid.
-  static func regionalBackdrop() -> Self {
+  static func regionalBackdrop(terrainOnly: Bool = false) -> Self {
     var kit = Self()
     let grid = RegionalTerrainGrid(origin: RegionalAtlas.bounds.lower,columns:600,rows:400,step:10)
     var land = [QuarterVertex]()
@@ -34,14 +34,25 @@ extension QuarterStreetscape {
           func sea(_ i: Int,_ j: Int) -> QuarterVertex {
             let p = grid[i,j].p
             return QuarterVertex([p.x,RegionalAtlas.waterLevel([p.x,p.z]),p.z],
-              [0,1,0],[-1,RegionalAtlas.enhanced ? RegionalAtlas.waterLevel([p.x,p.z])-p.y : 0],[0.039,0.162,0.176])
+              [0,1,0],[-1,terrainOnly || RegionalAtlas.enhanced ? RegionalAtlas.waterLevel([p.x,p.z])-p.y : 0],[0.039,0.162,0.176])
           }
           let a = sea(x,z), b = sea(x,z+4), c = sea(x+4,z+4), d = sea(x+4,z)
-          land += [a,b,c,a,c,d]
+          // The river levels out halfway across the last sloping patch.
+          // Keep this crease on the near lattice instead of bridging it.
+          let middle = sea(x,z+2)
+          if abs(middle.p.y - (a.p.y+b.p.y)*0.5) > 0.001 {
+            let opposite = sea(x+4,z+2)
+            land += [a,middle,opposite,a,opposite,d,middle,b,c,middle,c,opposite]
+          } else {
+            land += [a,b,c,a,c,d]
+          }
         }
       }
     }
     kit.batches[.distantLand] = land
+    // Standard play uses only the same heightfield as its collision grid.
+    // Landmark geometry belongs to the alternative layout's obstacle map.
+    if terrainOnly { return kit }
     kit.regionalLandmarks()
     if RegionalAtlas.landscape { kit.settlementShells() }
     kit.regionalSeafront()

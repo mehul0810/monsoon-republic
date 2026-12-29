@@ -122,6 +122,45 @@ final class RegionalTerrainTests: XCTestCase {
     XCTAssertGreaterThan(colors.count, 5)
   }
 
+  func testStandardBackdropJoinsEverySectorAndUsesTheExistingWaterLevel() throws {
+    guard !RegionalAtlas.rebuilt else { throw XCTSkip("Standard world only") }
+    let kit = QuarterStreetscape.regionalBackdrop(terrainOnly:true)
+    XCTAssertEqual(kit.batches.count,1)
+    let vertices = try XCTUnwrap(kit.batches[.distantLand])
+    XCTAssertLessThanOrEqual(vertices.count,400_000)
+    var edges = Set<SIMD2<Float>>(), water = 0, crease = false
+    var area: Double = 0
+    for i in stride(from:0,to:vertices.count,by:3) where vertices[i].uv.x >= 0 {
+      let a = vertices[i].p, b = vertices[i+1].p-a, c = vertices[i+2].p-a
+      area += Double(b.z*c.x-b.x*c.z)/2
+    }
+    XCTAssertEqual(area,24_000_000,accuracy:0.001)
+    for v in vertices {
+      let p = SIMD2(v.p.x,v.p.z)
+      if v.uv.x < 0 {
+        water += 1
+        if p == SIMD2<Float>(-1400,-260) {
+          XCTAssertEqual(v.p.y,-4)
+          crease = true
+        }
+        XCTAssertEqual(v.p.y,RegionalAtlas.waterLevel(p))
+        XCTAssertEqual(v.uv.y,v.p.y-RegionalAtlas.ground(p),accuracy:0.001)
+      } else if (Int(p.x)%200 == 0 || Int(p.y)%200 == 0) && edges.insert(p).inserted {
+        XCTAssertEqual(v.p.y,RegionalAtlas.meshGround(p),accuracy:0.001)
+      }
+    }
+    XCTAssertGreaterThan(water,0)
+    // A water vertex can be correct while its triangle spans the estuary
+    // crease and leaves an open vertical slit against the next sector.
+    for i in stride(from:0,to:vertices.count,by:3) where vertices[i].uv.x < 0 {
+      let a = vertices[i].p, b = vertices[i+1].p, c = vertices[i+2].p
+      XCTAssertFalse(min(a.z,b.z,c.z) < -260 && max(a.z,b.z,c.z) > -260)
+    }
+    XCTAssertTrue(crease)
+    XCTAssertEqual(edges.count,31*401+21*601-31*21)
+    print("Standard horizon",vertices.count,"vertices",water,"water",edges.count,"edge samples")
+  }
+
   func testHorizonHasBoundedGroundedTriangles() throws {
     let vertices = try XCTUnwrap(QuarterStreetscape.regionalHorizon().batches[.distantLand])
     XCTAssertGreaterThan(vertices.count, 0)

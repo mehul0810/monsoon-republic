@@ -749,6 +749,11 @@ enum QuarterMotionQA {
     }
   }
 
+  // Sample the full market frontage at the live regional pace. Include two
+  // seconds for acceleration, with identical ticks in the capture and replay.
+  static let marketSampleTicks = Int(ceil((88 / Double(RegionalLocomotion.walkSpeed) + 2)
+    / (60 * StreetSimulation.fixedStep)))
+
   // Exact bits for the controlled walk and local actors, in stable route order.
   static func marketState(_ session: QuarterSession) -> [UInt32] {
     let p = session.scene.player.position
@@ -1710,13 +1715,14 @@ enum QuarterMotionQA {
         let initial = route
         var recorded = [[UInt32]]()
         let start = timings.count
-        for step in 0..<3600 {
+        let interval = marketSampleTicks
+        for step in 0..<(60*interval) {
           route.advance(StreetSimulation.fixedStep)
-          if step.isMultiple(of:60) {
+          if step.isMultiple(of:interval) {
             if audit { recorded.append(marketState(route)) }
             let p = route.scene.player.position
             let eye = V3(p.x,RegionalAtlas.surface(p)+1.65,p.y)
-            let name = step.isMultiple(of:720) ? "street-\(step)" : nil
+            let name = step.isMultiple(of:12*interval) ? "street-\(step)" : nil
             try render(route,name,timingOnly:name == nil,observation:QuarterViewpoint(eye:eye,target:eye+[11,0.4,-4]),accumulate:true)
             guard !renderer.teaPaired else { throw Failure.image }
           }
@@ -1725,11 +1731,11 @@ enum QuarterMotionQA {
         if audit {
           var playback = initial
           guard recorded.count == 60 else { throw Failure.route }
-          for step in 0..<3600 {
+          for step in 0..<(60*interval) {
             playback.advance(StreetSimulation.fixedStep)
-            if step.isMultiple(of:60) {
+            if step.isMultiple(of:interval) {
               let snapshot = marketState(playback)
-              guard snapshot == recorded[step/60] else {
+              guard snapshot == recorded[step/interval] else {
                 print("Market replay diverged at tick \(step+1)")
                 throw Failure.route
               }

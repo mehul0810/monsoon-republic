@@ -69,6 +69,7 @@ struct PlayUniform {
   var teaTrackBounds = V4.zero
   var refinement = V4.zero
   var regionalWindow = V4.zero
+  var terrainWindow = V4.zero
   var districtStudy = V4.zero
   var shopFloors = V4.zero
   var timber = V4.zero, timberLayer = V4.zero, timberDetail = V4.zero
@@ -689,6 +690,7 @@ final class QuarterPlayRenderer {
     guard let ahead = groundAhead else { return nil }
     return (ahead.receipt,ahead.usage)
   }
+  private var standardTerrainWindow = V4.zero
   private(set) var sectorAnchor: SIMD2<Int>?
   private var regionalDraws: [PlayDraw] = []
   private struct LaunchDraws {
@@ -1835,7 +1837,12 @@ final class QuarterPlayRenderer {
     }
     if layout.footprint.contains(PatilWindow.center) { patilBlind = try upload(PatilWindow.blindMesh) }
     if layout.footprint == RegionalAtlas.bounds {
-      ridgeDraws = try uploadClipped(RegionalAtlas.rebuilt ? .regionalBackdrop() : .regionalHorizon())
+      if RegionalAtlas.rebuilt {
+        ridgeDraws = try uploadClipped(.regionalBackdrop())
+      } else {
+        ridgeDraws = try uploadClipped(Self.continuousTerrain
+          ? .regionalBackdrop(terrainOnly:true) : .regionalHorizon())
+      }
       if RegionalAtlas.landscape { ridgeDraws += try uploadClipped(.landscapeRim()) }
       landmarkCasters = ridgeDraws.filter { $0.surface.z != Float(QuarterStreetscape.Finish.distantLand.rawValue) }
     }
@@ -1882,6 +1889,8 @@ final class QuarterPlayRenderer {
     bungalowPhotoTexture = texture
   }
 
+  private static let continuousTerrain = !RegionalAtlas.rebuilt
+    && ProcessInfo.processInfo.environment["MR_CONTINUOUS_TERRAIN"] != "0"
   private static let lateHorizon = RegionalAtlas.landscape
     && ProcessInfo.processInfo.environment["MR_OCCLUDE_HORIZON"] == "1"
   private static let cityVisibilityEnabled = ProcessInfo.processInfo.environment["MR_CITY_VISIBILITY"] != "0"
@@ -1938,7 +1947,7 @@ final class QuarterPlayRenderer {
       for start in stride(from:0,to:vertices.count,by:chunk) {
         let batch = Array(vertices[start..<min(start+chunk,vertices.count)])
         var part = QuarterStreetscape()
-        let indexed = DenseCoast.enabled && finish == .distantLand ? HorizonBatch(batch) : nil
+        let indexed = (Self.continuousTerrain || DenseCoast.enabled) && finish == .distantLand ? HorizonBatch(batch) : nil
         part.batches[finish] = indexed?.vertices ?? batch
         guard var draw = try upload(part).first else { throw QuarterDrawError.allocation }
         if let indexed {
@@ -2069,6 +2078,12 @@ final class QuarterPlayRenderer {
         do { performer = try Self.uploadPerformer(pack,device:device) }
         catch { print("Market upload declined. Retaining the original cast.") }
       }
+    }
+    // Derive the mask from the same committed row-major rectangle as the
+    // near draws. Failed loads leave both the previous mask and draws intact.
+    if Self.continuousTerrain, let first = order.first, let last = order.last {
+      let lo = first.lower, hi = last.lower + RegionalAtlas.sectorSize
+      standardTerrainWindow = [lo.x,lo.y,hi.x,hi.y]
     }
     activeSectors = staged
     published = true
@@ -2368,6 +2383,7 @@ final class QuarterPlayRenderer {
     u.quality.x = Float(detail.rawValue)
     u.quality.y = Self.regionalLook(layout) ? 1 : 0
     u.quality.w = u.quality.y > 0 && Self.regionalSurfaces ? 1 : 0
+    u.terrainWindow = standardTerrainWindow
     if RegionalAtlas.rebuilt, let anchor = sectorAnchor {
       let lo = RegionalAtlas.Sector(anchor.x-2,anchor.y-2).lower
       let hi = RegionalAtlas.Sector(anchor.x+3,anchor.y+3).lower
