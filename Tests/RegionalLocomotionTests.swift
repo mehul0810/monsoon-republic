@@ -6,6 +6,18 @@ import simd
 @testable import MonsoonApplication
 
 final class RegionalLocomotionTests: XCTestCase {
+  func testGarmentAirflowUsesOnlyContinuousTravel() {
+    var motion = RegionalLocomotion()
+    let dt: Float = 1/60
+    XCTAssertEqual(motion.garmentVelocity(to:[0.02,0],seconds:dt),.zero)
+    _ = motion.advance(root:Pose(position:.zero,heading:0),seconds:dt,cycleDistance:1.4,
+                       seedCycle:0,idleOffset:0,expectedWeight:1)
+    XCTAssertEqual(motion.garmentVelocity(to:[2*dt,0],seconds:dt),[2,0])
+    XCTAssertEqual(motion.garmentVelocity(to:[8,4],seconds:dt),.zero)
+    XCTAssertEqual(motion.garmentVelocity(to:[0.02,0],seconds:0),.zero)
+    XCTAssertEqual(motion.garmentVelocity(to:[0.02,0],seconds:0.2),.zero)
+  }
+
   func testSteadyWalkMatchesDistanceAndStopsWithoutMarching() {
     var motion = RegionalLocomotion()
     let dt: Float = 1/60, length: Float = 1.4

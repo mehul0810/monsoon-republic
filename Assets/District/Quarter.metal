@@ -212,10 +212,18 @@ inline void poseRig(thread Vtx &a,thread float3 &p,thread float3 &n,thread float
         // offset never pulls the cloth back through the torso.
         float waist=smoothstep(1.00,1.10,p.y)*(1.-smoothstep(1.24,1.34,p.y));
         float panel=(1.-smoothstep(.14,.205,abs(p.x)))*(1.-smoothstep(.0,.01,a.uv.w));
-        float wave=48.*p.y+16.*p.x-5.*u.weather.w;
-        float travel=.008*waist*panel*saturate(u.castClimate.w);
+        // Project apparent airflow onto the posed panel. The windward side
+        // presses flat while the lee side lifts. Smoothly release on reversal.
+        float3 panelNormal=(u.model*(matrix*float4(n,0.))).xyz;
+        float2 air=u.castClimate.xy;
+        float pressure=dot(air,panelNormal.xz)*rsqrt(max(.0001,dot(panelNormal,panelNormal)));
+        float lift=.22+.78*smoothstep(-.18,.24,pressure);
+        float across=dot(air,u.model[0].xz);
+        float frequency=16.-12.*across;
+        float wave=48.*p.y+frequency*p.x-5.*u.weather.w;
+        float travel=.008*waist*panel*lift*saturate(u.castClimate.w);
         p+=n*(travel*(.72+.28*sin(wave)));
-        float3 slope=float3(16.,48.,0.)*(travel*.28*cos(wave));
+        float3 slope=float3(frequency,48.,0.)*(travel*.28*cos(wave));
         n-=slope-n*dot(n,slope);
     }
     p=(matrix*float4(p,1.)).xyz;

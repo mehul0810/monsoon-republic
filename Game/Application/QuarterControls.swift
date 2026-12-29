@@ -444,7 +444,8 @@ struct QuarterSession {
         // reentry using current exposure, bounded to one engine interval.
         let gap = time - (prior?.time ?? time)
         let elapsed = gap > dt*1.5 ? min(Float(SceneAtmosphereExposure.maximumElapsedSeconds),gap) : dt
-        climate.advance(weather:weather,covered:covered,dt:elapsed)
+        let travel = gap > dt*1.5 || !walking ? .zero : motion.garmentVelocity(to:position,seconds:dt)
+        climate.advance(weather:weather,covered:covered,dt:elapsed,velocity:travel)
         garments[id] = (climate,time)
       }
       let seed = Float(id.utf8.reduce(UInt32(0)) { ($0 &* 31) &+ UInt32($1) } % 101) / 101
@@ -468,14 +469,16 @@ struct QuarterSession {
     for actor in regionalLife.market.walkers {
       let p = actor.pose
       let resident = RegionalResident.roster[actor.index]
-      let length = RegionalSkinnedCast.cycleDistance(resident.name.lowercased()) ?? resident.walkCycleDistance
+      let gait = RegionalLocomotion.gait(for:simd_length(p.velocity))
+      let length = RegionalSkinnedCast.cycleDistance(resident.name.lowercased(),gait:gait) ?? resident.walkCycleDistance
       ingest("market.\(actor.index)", p.position, p.heading, length, p.cycle, p.pace)
     }
     for actor in regionalLife.local {
       let p = actor.pose
       let resident = RegionalResident.roster[actor.index]
       let fallback: Float = actor.index == 0 && photoCastEnabled ? 1.22 * 0.86 : resident.walkCycleDistance
-      let distance = RegionalSkinnedCast.cycleDistance(resident.name.lowercased()) ?? fallback
+      let gait = RegionalLocomotion.gait(for:simd_length(p.velocity))
+      let distance = RegionalSkinnedCast.cycleDistance(resident.name.lowercased(),gait:gait) ?? fallback
       let seedCycle = p.cycle * RegionalResident.roster[actor.index].walkCycleDistance / distance
       ingest("resident.\(actor.index)", p.position, p.heading, distance, seedCycle, p.pace, walking: !actor.surveyOverride)
     }

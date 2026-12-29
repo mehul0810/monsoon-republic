@@ -455,6 +455,95 @@ final class RegionalSkeletalCastTests: XCTestCase {
     XCTAssertGreaterThan(paired,0)
   }
 
+  func testGroundedStrideWrapAndReleaseIntoPivot() throws {
+    guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("Optional fitted cast") }
+    for actor in cast.actors.values {
+      let motion = actor.motion
+      var model = matrix_identity_float4x4
+      model.columns.3.y = QuarterSession.floor(at:.zero)
+      func joints(_ cycle:Float,_ amount:Float) throws -> [simd_float4x4] {
+        let pose = try XCTUnwrap(motion.pose(input:.init(cycle:cycle,weight:amount,gait:0.5,
+          turn:1-amount,model:model)))
+        return try XCTUnwrap(motion.skeleton.globalMatrices(for:pose))
+      }
+      var last = try joints(-0.001,1)
+      let wrapped = try joints(0.999,1)
+      for i in [0,16,20] {
+        XCTAssertLessThan(simd_distance(last[i].columns.3,wrapped[i].columns.3),0.0001)
+      }
+      for step in 0...40 {
+        let t = Float(step)/40
+        let current = try joints(t*0.15,1-t)
+        for i in [0,16,20] {
+          XCTAssertLessThan(simd_distance(last[i].columns.3,current[i].columns.3),0.08)
+        }
+        last = current
+      }
+      XCTAssertEqual(last,try joints(0.15,0))
+    }
+  }
+
+  func testPlantedShoeTravelAndWeightTransfer() throws {
+    guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("Optional fitted cast") }
+    for gait: Float in [0,1,2] {
+      var samples = 0
+      var drift: Float = 0
+      var peakHipStep: Float = 0
+      var coreDrift: Float = 0, coreGap: Float = 0
+      var coreSamples = 0
+      var loaded = 0
+      for actor in cast.actors.values {
+        let motion = actor.motion
+        let distance = motion.cycleDistance(gait:gait)
+        var previous: simd_float4x4?
+        var lastHip: SIMD3<Float>?
+        for frame in 0...64 {
+          let phase = Float(frame)/64
+          var model = matrix_identity_float4x4
+          model.columns.3 = [0,QuarterSession.floor(at:[0,phase*distance]),phase*distance,1]
+          let input = RegionalSkeletalMotion.Input(cycle:phase,weight:1,gait:gait,model:model)
+          let pose = try XCTUnwrap(motion.pose(input:input))
+          let palette = try XCTUnwrap(motion.skeleton.skinningMatrices(for:pose))
+          var shoes = motion.shoeContacts(palette,model:model)
+          for i in 0..<4 { shoes[i].y -= QuarterSession.floor(at:[shoes[i].x,shoes[i].z]) }
+          if let last = previous {
+            // Same six mid-stance intervals per leg across all three clips.
+            // Count them even if a shoe floats outside the near-ground band.
+            if (6...11).contains(frame%32) {
+              let foot = frame < 32 ? 0 : 2
+              let step = shoes[foot]-last[foot]
+              coreDrift += simd_length(SIMD2(step.x,step.z))
+              coreGap += min(abs(shoes[foot].y),abs(shoes[foot+1].y))
+              coreSamples += 1
+            }
+            for i in 0..<4 where abs(last[i].y)<0.012 && abs(shoes[i].y)<0.012 {
+              let step = shoes[i]-last[i]
+              drift += simd_length(SIMD2(step.x,step.z))
+              samples += 1
+            }
+          }
+          let hip = pose.locals[0].translation
+          if let lastHip { peakHipStep = max(peakHipStep,simd_distance(hip,lastHip)) }
+          if frame == 16 || frame == 48 {
+            if (frame == 16 ? hip.x : -hip.x) > 0.006 { loaded += 1 }
+          }
+          lastHip = hip
+          previous = shoes
+        }
+      }
+      let meanMM = 1000*drift/Float(max(samples,1))
+      print("Support motion",gait,samples,meanMM,"hip step",peakHipStep,"loaded",loaded)
+      XCTAssertEqual(coreSamples,144)
+      print("Mid-stance mm",gait,1000*coreDrift/Float(coreSamples),1000*coreGap/Float(coreSamples))
+      XCTAssertLessThan(coreDrift/Float(coreSamples),0.002)
+      XCTAssertLessThan(coreGap/Float(coreSamples),0.005)
+      XCTAssertGreaterThan(samples,gait == 0 ? 650 : 340)
+      XCTAssertLessThan(meanMM,gait == 0 ? 8 : 9)
+      XCTAssertEqual(loaded,24)
+      XCTAssertLessThan(peakHipStep,0.045)
+    }
+  }
+
   func testRetargetedWalkKeepsSupportShoesNearGround() throws {
     guard RegionalSkinnedCast.enabled else { throw XCTSkip("Legacy comparison selected") }
     guard let cast = try RegionalSkinnedCast.load() else { throw XCTSkip("Optional fitted character packs not installed") }

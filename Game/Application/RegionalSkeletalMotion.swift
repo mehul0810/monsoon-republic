@@ -113,6 +113,7 @@ struct RegionalSkeletalMotion: Sendable {
   private let soles: [[SIMD3<Float>]]
   private let footIndices = [16,20]
   private let stanceBody: SkeletalBody
+  private var anchors = [simd_float4x4]()
   private let toeIndices = [17,21]
 
   init(rig: Skeleton, parts: [SkinnedMeshPack.Asset], library: Library) throws {
@@ -190,6 +191,9 @@ struct RegionalSkeletalMotion: Sendable {
       let ankle = rest[side == 0 ? 16 : 20].columns.3
       let foot = SIMD3<Float>(ankle.x,ankle.y,ankle.z)
       return Self.soleOffsets(shoePoints[side], ankle: foot)
+    }
+    if let walk = plantTargets("walk",gait:0), let run = plantTargets("run",gait:1) {
+      anchors = [walk,run,plantTargets("sprint",gait:2) ?? run]
     }
   }
 
@@ -542,22 +546,91 @@ struct RegionalSkeletalMotion: Sendable {
       reserveMetres:0, maximumDropMetres:0.015, positionToleranceMetres:0.002, angleToleranceRadians:0.01)
   }
 
+  // The fitted clips alternate strikes half a cycle apart. Recover the two
+  // contact patches from each retargeted shoe, in distance-from-strike space.
+  // No mutable foot history survives a reset, camera pass or actor replacement.
+  private func plantTargets(_ name: String, gait: Float) -> simd_float4x4? {
+    guard let clip = clips[name] else { return nil }
+    var targets = matrix_identity_float4x4
+    for leg in 0..<2 {
+      for end in 0..<2 {
+        let t: Float = end == 0 ? 0.19 : (gait == 0 ? 0.48 : 0.34)
+        let phase = t + Float(leg)*0.5
+        guard let pose = clip.sample(at:Double(phase)*clip.durationSeconds,wrap:.loop),
+              let palette = skeleton.skinningMatrices(for:pose) else { return nil }
+        let i = leg*2+end
+        targets[i] = shoeContacts(palette,model:matrix_identity_float4x4)[i]
+        targets[i].z += t*cycleDistance(gait:gait)
+      }
+    }
+    return targets
+  }
+
+  private func transferWeight(_ pose: Skeleton.Pose, input: Input,
+                              matrices: [simd_float4x4], gapAt: (Int,SIMD2<Float>) -> Float) -> SkeletalBody.Stance? {
+    guard anchors.count == 3 else { return nil }
+    let gait = min(2,max(0,input.gait))
+    let run = min(1,gait)
+    let distance = cycleDistance(gait:gait)
+    let phase = input.cycle-floor(input.cycle)
+    let lower = gait < 1 ? 0 : 1
+    let blend = gait-Float(lower)
+    let release: Float = 0.55-0.15*run-0.025*max(0,gait-1)
+    let load = sin(2*Float.pi*(phase+0.045*run))
+    let lateral = (0.022-0.012*run)*load
+    var contacts = [SkeletalBody.Contact]()
+    for leg in 0..<2 {
+      let tip = footIndices[leg]
+      let ankle = matrices[tip]
+      let p = ankle.columns.3
+      let relative = phase-Float(leg)*0.5
+      let t = relative-floor(relative+0.06)
+      let strike = simd_smoothstep(Float(-0.055),0.065,t)
+      let roll = simd_smoothstep(Float(0.35)-0.17*run,0.50-0.20*run,t)
+      let push = simd_smoothstep(release-0.04,release+0.055,t)
+      let hold = strike*(1-push)
+      func correction(_ end: Int) -> SIMD2<Float> {
+        let i = leg*2+end
+        let a = anchors[lower][i], b = anchors[lower+1][i]
+        let target = a+(b-a)*blend
+        let point = solePoint(leg,end,matrices)
+        return [target.x-point.x,target.z-t*distance-point.z]
+      }
+      let heel = correction(0), toe = correction(1)
+      var offset = (heel+(toe-heel)*roll)*hold
+      offset *= min(1,0.075/max(0.0001,simd_length(offset)))
+      // Clear the road during recovery and leave captured flight intact.
+      // Fade the recovery arc to zero before wrapping around the next strike.
+      let swing = simd_smoothstep(release,release+0.13,t)*(1-simd_smoothstep(Float(0.82),0.94,t))
+      let clearance = (0.046+0.024*run)*swing
+      let gap = gapAt(leg,offset)
+      guard abs(gap)<0.55 else { return nil }
+      let settle = (1-simd_smoothstep(Float(0.04),0.105,gap))*hold
+      let lift = max(clearance-gap,-gap*settle)
+      guard abs(lift)<0.16, let contact = SkeletalBody.Contact(landmarkID:skeleton.joints[tip].id,
+          target:[p.x+offset.x,p.y+lift,p.z+offset.y],orientationXYZW:simd_quatf(ankle).vector,
+          bendDirection:[0,0,1]) else { return nil }
+      contacts.append(contact)
+    }
+    return stanceBody.fittingStance(pose,contacts:contacts,horizontalShiftMetres:[lateral,0],
+      reserveMetres:0,maximumDropMetres:0.075,positionToleranceMetres:0.002,angleToleranceRadians:0.01)
+  }
+
+  private func solePoint(_ leg:Int,_ end:Int,_ matrices:[simd_float4x4]) -> SIMD4<Float> {
+    let ankle = footIndices[leg]
+    let joint = end == 0 ? ankle : toeIndices[leg]
+    let bind = skeleton.inverseBindMatrices[ankle].inverse.columns.3 + SIMD4(soles[leg][end],0)
+    return matrices[joint] * (skeleton.inverseBindMatrices[joint]*bind)
+  }
+
   private func groundFitted(_ source: Skeleton.Pose, input: Input,
                             onDoubleSupport: ((SkeletalBody.Stance) -> Void)?) -> Skeleton.Pose {
-    var pose = source
     // The current fitted shoe is predicted in actor space. Hold a stance
     // against the actual local floor, not a single y=0 flat plane.
-    func footGap(_ leg:Int, _ matrices:[simd_float4x4]) -> Float {
-      let ankle = matrices[footIndices[leg]]
-      let toe = matrices[toeIndices[leg]]
-      let restToeMatrix = skeleton.inverseBindMatrices[toeIndices[leg]]
-      let restFoot = skeleton.inverseBindMatrices[footIndices[leg]].inverse.columns.3
-      let rest = SIMD3<Float>(restFoot.x,restFoot.y,restFoot.z)
+    func footGap(_ leg:Int, _ matrices:[simd_float4x4], offset: SIMD2<Float> = .zero) -> Float {
       var gaps:[Float] = []
-      for (index, point) in soles[leg].enumerated() {
-        // Toe phalanx has its own roll through the captured strike.
-        let local = index == 0 ? ankle * SIMD4(point,1)
-          : toe * restToeMatrix * SIMD4(rest+point,1)
+      for end in 0..<2 {
+        let local = solePoint(leg,end,matrices) + SIMD4(offset.x,0,offset.y,0)
         let world = input.model.map { $0 * local } ?? local
         let nominal = input.model?.columns.3.y ?? 0
         let height = input.model == nil ? 0 : QuarterSession.floor(at:[world.x,world.z])
@@ -566,7 +639,28 @@ struct RegionalSkeletalMotion: Sendable {
       }
       return gaps.min() ?? 0
     }
-    guard let first = skeleton.globalMatrices(for:pose) else { return source }
+    guard let first = skeleton.globalMatrices(for:source) else { return source }
+    let action = max(input.crouch,input.squat,input.seat,abs(input.jump),input.gesture,input.turn)
+    let weight = simd_smoothstep(Float(0.30),0.92,input.weight)*(1-simd_smoothstep(Float(0),0.45,action))
+    if weight > 0, input.jump == 0, input.seat == 0,
+       let stance = transferWeight(source,input:input,matrices:first,gapAt:{footGap($0,first,offset:$1)}) {
+      if weight >= 1 {
+        if let report = onDoubleSupport, let fitted = skeleton.globalMatrices(for:stance.pose),
+           abs(footGap(0,fitted)) <= 0.015, abs(footGap(1,fitted)) <= 0.015 {
+          report(stance)
+        }
+        return stance.pose
+      }
+      let base = verticalFit(source,input:input,first:first,footGap:{footGap($0,$1)},onDoubleSupport:nil)
+      return skeleton.blendedPose(from:base,to:stance.pose,weight:weight) ?? base
+    }
+    return verticalFit(source,input:input,first:first,footGap:{footGap($0,$1)},onDoubleSupport:onDoubleSupport)
+  }
+
+  private func verticalFit(_ source: Skeleton.Pose,input: Input,first:[simd_float4x4],
+                           footGap:(Int,[simd_float4x4])->Float,
+                           onDoubleSupport: ((SkeletalBody.Stance) -> Void)?) -> Skeleton.Pose {
+    var pose = source
     let gaps = (0..<2).map { footGap($0,first) }
     // Flight in run/sprint and leg recovery must remain airborne; correct only
     // contact or penetration. At idle/slow walk at least one foot supports.

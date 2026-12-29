@@ -15,6 +15,12 @@ struct RegionalLocomotion {
   }
   private var response = DampedResponse3()
   private var previous: Pose?
+  // Apparent wind uses accepted world travel, never a stream-in or a teleport.
+  func garmentVelocity(to point: SIMD2<Float>, seconds: Float) -> SIMD2<Float> {
+    guard let previous, seconds > 0, seconds <= 0.1 else { return .zero }
+    let velocity = (point - previous.position) / seconds
+    return simd_length_squared(velocity) <= 36 ? velocity : .zero
+  }
   private var phase: Float = 0
   private(set) var stepped = false
   private var shoe: SurfaceStep?
