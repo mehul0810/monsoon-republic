@@ -18,6 +18,38 @@ final class RegionalAtlasTests: XCTestCase {
     XCTAssertEqual(RegionalAtlas.stops.count,5)
     for stop in RegionalAtlas.stops { XCTAssertLessThan(RegionalAtlas.carriageway(stop.point).distance,0.1,stop.name) }
   }
+  func testStandardWorldBuildsEverySectorWithinTheStreamingBudget() throws {
+    guard !RegionalAtlas.rebuilt else { throw XCTSkip("Standard region only") }
+    var cells = 0, wet = 0, peak = 0, leaves = 0
+    var water = [SIMD2<Float>: Float]()
+    for z in 0..<20 {
+      for x in 0..<30 {
+        let sector = RegionalAtlas.Sector(x,z)
+        let kit = QuarterStreetscape(region:sector)
+        let count = kit.batches.values.reduce(0) { $0 + $1.count }
+        let bytes = count * MemoryLayout<QuarterVertex>.stride
+        XCTAssertLessThanOrEqual(bytes,RegionalGroundWindow<Int>.sectorBytes,"Sector \(x),\(z)")
+        peak = max(peak,bytes)
+        cells += 1
+        if let vertices = kit.batches[.harbourWater], !vertices.isEmpty {
+          wet += 1
+          for v in vertices {
+            let point = SIMD2(v.p.x,v.p.z)
+            let rel = point-sector.lower
+            guard rel.x == 0 || rel.y == 0 || rel.x == 200 || rel.y == 200 else { continue }
+            if let depth = water[point] { XCTAssertEqual(depth,v.uv.y,accuracy:0.0001) }
+            else { water[point] = v.uv.y }
+          }
+        }
+        if let foliage = kit.batches[.districtLeaf], !foliage.isEmpty { leaves += 1 }
+      }
+    }
+    XCTAssertEqual(cells,600)
+    XCTAssertGreaterThan(wet,60)
+    XCTAssertGreaterThan(leaves,20)
+    print("Regional sector survey",cells,"water",wet,"foliage",leaves,"peak geometry bytes",peak)
+  }
+
   func testWalkAcrossBothBridgesAndStopAtOpenWater() throws {
     let layout=try DistrictLayout.loadRegion()
     func walk(_ start: SIMD2<Float>, _ dest: SIMD2<Float>, _ count: Int) -> SIMD2<Float> {

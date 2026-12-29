@@ -73,6 +73,63 @@ final class HarbourRunTests: XCTestCase {
     XCTAssertGreaterThan(far.y, 900)
   }
 
+  func testHullMotionPinsBothFairleadsAndWashFollowsTheStern() {
+    var job = HarbourRun()
+    job.accept()
+    job.handOver()
+    for line in HarbourRun.Line.allCases {
+      for time: Float in [0,2.4,49,72,165,180] {
+        let model = Mooring.hullTransform(job,weatherSeconds:time,rain:1)
+        let end = model * V4(line == .bow ? 8 : -9,1.63,-2.45,1)
+        XCTAssertLessThan(simd_distance(end,V4(Mooring.fairlead(line,launch:job.launch),1)),0.0005)
+      }
+      for _ in 0..<75 { job.tick(1/60,holding:line) }
+    }
+    var history = [HarbourRun.LaunchPose]()
+    for i in 0...18 {
+      let current = job.launch
+      history.append(current)
+      let (a,b) = Mooring.wash(job)
+      for (k,age) in [0,1,2,3,4,6,8,11].enumerated() {
+        let sample = k<4 ? a[k] : b[k-4]
+        let prior = history[max(0,i-age)]
+        let stern = prior.center - SIMD2(cos(prior.heading),sin(prior.heading))*11.5
+        XCTAssertLessThan(simd_distance(SIMD2(sample.x,sample.y),stern),0.001)
+        XCTAssertEqual(sample.z,Float(age))
+        XCTAssertEqual(sample.w,prior.speed,accuracy:0.0002)
+      }
+      let model = Mooring.hullTransform(job,weatherSeconds:Float(i),rain:0.66)
+      XCTAssertEqual(simd_determinant(model),1,accuracy:0.00001)
+      XCTAssertLessThan(abs(model.columns.3.y-RegionalAtlas.waterLevel(current.center)),0.15)
+      for _ in 0..<10 { job.tick(0.1,holding:nil) }
+    }
+    XCTAssertEqual(job.launch(secondsAgo:.nan).center,job.launch.center)
+    XCTAssertEqual(job.launch(secondsAgo:-1).center,job.launch.center)
+    XCTAssertEqual(job.launch(secondsAgo:99).center,HarbourRun.origin)
+    for _ in 0..<1200 { job.tick(0.1,holding:nil) }
+    XCTAssertEqual(job.launch.speed,0)
+    XCTAssertGreaterThan(job.launch.center.y,900)
+  }
+
+  func testLaunchFittingsAreFiniteAndBounded() throws {
+    var kit = QuarterStreetscape()
+    kit.passengerLaunch()
+    let vertices = kit.batches.values.flatMap { $0 }
+    XCTAssertLessThan(vertices.count * MemoryLayout<QuarterVertex>.stride,2 << 20)
+    for v in vertices {
+      XCTAssertTrue((-11.7...11.7).contains(v.p.x))
+      XCTAssertTrue((-1.1...7.1).contains(v.p.y))
+      XCTAssertLessThan(abs(v.p.z),3.2)
+      XCTAssertEqual(simd_length(V3(v.n.x,v.n.y,v.n.z)),1,accuracy:0.0001)
+    }
+    let steel = try XCTUnwrap(kit.batches[.metal])
+    for side: Float in [-1,1] {
+      let shelf = steel.filter { abs($0.p.x-8)<0.32 && abs($0.p.y-1.54)<0.055 }
+      XCTAssertTrue(shelf.contains { side*$0.p.z>2.48 })
+      XCTAssertTrue(shelf.contains { side*$0.p.z<2 && side*$0.p.z>1.8 })
+    }
+  }
+
   func testAccessToEitherLineGoesAroundTheCrane() throws {
     let layout = try DistrictLayout.loadRegion()
     for line in HarbourRun.Line.allCases {

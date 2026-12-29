@@ -139,6 +139,12 @@ public enum RegionalAtlas {
   }
   /// Barycentric height of the exact 10 m triangles emitted by RegionalScenery.
   public static func meshGround(_ p:Point) -> Float {
+    meshGround(p,sampling:ground)
+  }
+
+  /// Dense decorations can cache the lattice heights for their patch
+  /// without maintaining a second copy of the triangle split rule.
+  package static func meshGround(_ p:Point, sampling ground:(Point)->Float) -> Float {
     let o=Point(floor(p.x/10)*10,floor(p.y/10)*10), f=(p-o)/10
     let a=ground(o),c=ground(o+[10,10])
     if f.x<=f.y {

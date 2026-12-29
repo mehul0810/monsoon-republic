@@ -136,6 +136,21 @@ final class RegionalTerrainTests: XCTestCase {
     }
   }
 
+  func testStandardOpenWaterUsesMeasuredDepthOutsideThePort() throws {
+    guard !RegionalAtlas.rebuilt else { throw XCTSkip("Standard coast") }
+    for x in [2,11,20,28] {
+      var coast = QuarterStreetscape()
+      coast.appendTerrain(RegionalAtlas.Sector(x,19))
+      let water = try XCTUnwrap(coast.batches[.harbourWater])
+      XCTAssertNil(coast.batches[.window])
+      for vertex in water {
+        let p = SIMD2(vertex.p.x,vertex.p.z)
+        XCTAssertEqual(vertex.p.y,RegionalAtlas.waterLevel(p))
+        XCTAssertEqual(vertex.uv.y,vertex.p.y-RegionalAtlas.ground(p),accuracy:0.0001)
+      }
+    }
+  }
+
   func testPortWaterCarriesConsistentDepthOverTheSubmergedShelf() throws {
     guard !RegionalAtlas.rebuilt else { throw XCTSkip("Standard harbour") }
     var depths = [SIMD2<Float>:Float]()

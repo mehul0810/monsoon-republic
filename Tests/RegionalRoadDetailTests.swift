@@ -23,6 +23,48 @@ final class RegionalRoadDetailTests: XCTestCase {
     XCTAssertGreaterThan(distinct.count,20)
   }
 
+  func testReedsStayInTheClearedPatchAndUseOnlyTheScrubBudget() {
+    let p = SIMD2<Float>(-1616.4264,-543.4257)
+    for sample in QuarterStreetscape.roadVergeSamples(segment:10,strip:18)
+      + QuarterStreetscape.coastalScrub(segment:3,strip:1) {
+      var kit = QuarterStreetscape()
+      kit.vergeReeds(sample,at:p)
+      let patch = kit.batches[.districtLeaf,default:[]]
+      XCTAssertEqual(patch.count,96)
+      for (i,v) in patch.enumerated() {
+        XCTAssertLessThan(simd_distance(SIMD2(v.p.x,v.p.z),p),sample.width)
+        XCTAssertEqual(simd_length(V3(v.n.x,v.n.y,v.n.z)),1,accuracy:0.00001)
+        XCTAssertEqual(v.uv.y,i%3 == 2 ? 1 : 0)
+        let ground = RegionalAtlas.meshGround([v.p.x,v.p.z])
+        if i%3 == 2 { XCTAssertGreaterThan(v.p.y,ground) }
+        else { XCTAssertEqual(v.p.y,ground-0.095,accuracy:0.0001) }
+      }
+    }
+  }
+
+  func testWheelWearFollowsBothRoadEndsRightUpToTheGravel() throws {
+    let road = RegionalAtlas.road
+    for i in [0,road.count-1] {
+      let p = road[i], start = SIMD2(p.x,p.z)
+      let d = i == 0 ? road[1]-p : p-road[i-1]
+      let side = simd_normalize(SIMD2(-d.z,d.x))
+      let cell = (start-RegionalAtlas.bounds.lower)/RegionalAtlas.sectorSize
+      let kit = QuarterStreetscape(region:.init(Int(cell.x),Int(cell.y)))
+      let vertices = try XCTUnwrap(kit.batches[.asphalt])
+      var interior = 0
+      for v in vertices {
+        let offset = SIMD2(v.p.x,v.p.z)-start
+        guard simd_length(offset) < 24 else { continue }
+        let across = simd_dot(offset,side)
+        XCTAssertEqual(v.tint.w-8,across,accuracy:0.001)
+        XCTAssertEqual(v.uv.x,v.p.x*0.5)
+        XCTAssertEqual(v.uv.y,v.p.z*0.5)
+        if abs(across) < 5.4 { interior += 1 }
+      }
+      XCTAssertGreaterThan(interior,20)
+    }
+  }
+
   func testPaintFollowsGradeAndStaysInsideDeck() {
     for bridge in [false,true] {
       var kit = QuarterStreetscape()

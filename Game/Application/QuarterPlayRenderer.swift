@@ -83,6 +83,7 @@ struct PlayUniform {
   var wheelPlane = V4.zero
   var commuterFrames = simd_float4x4(diagonal:.zero)
   var vehicleClip = identity
+  var washNear = simd_float4x4(diagonal:.zero), washFar = simd_float4x4(diagonal:.zero)
 
   /// Keep the plate, lamp lenses and body on one clip-space origin. At the
   /// harbour the plate clears its backing by 4 mm, less than the depth
@@ -2506,6 +2507,7 @@ final class QuarterPlayRenderer {
     }
     if launchDraws != nil {
       u.launch = [launch.center.x, launch.center.y, launch.heading, launch.speed]
+      if launch.speed > 0 { (u.washNear, u.washFar) = Mooring.wash(s.harbourRun) }
     }
     u.weather = [cover, rain, wetness, s.weather.seconds]
     let lightTarget = V3(round(target.x * 16) / 16, QuarterSession.floor(at:[target.x,target.z])+2, round(target.z * 16) / 16)
@@ -3050,10 +3052,7 @@ final class QuarterPlayRenderer {
       }
       draw(regionalDraws, identity, 0, rigidWorld: true)
       if let boat = launchDraws {
-        let p = launch.center
-        let heave = 0.042 * sin(s.time * 1.68) * min(1, launch.speed)
-        let origin = V3(p.x, RegionalAtlas.waterLevel(p) + heave, p.y)
-        let model = translate(origin) * rotate(-launch.heading, [0,1,0])
+        let model = Mooring.hullTransform(s.harbourRun,weatherSeconds:s.weather.seconds,rain:rain)
         draw(boat.hull, model, 0)
         for (end, line) in boat.lines where s.harbourRun.attached(end) {
           draw(line, identity, 0, rigidWorld: true)

@@ -1,10 +1,46 @@
 import AegisMetal
+import simd
 import Metal
 import MonsoonAssets
 @testable import MonsoonApplication
 import XCTest
 
 final class QuarterLightingLookupTests: XCTestCase {
+  func testWashReadsBothTrackBuffersAndInterpolatesAroundTheTurn() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
+    let library = try QuarterShader.makeLibrary(device,extra:"""
+      kernel void sampleWash(device float4 *out [[buffer(0)]],constant Uniforms &u [[buffer(1)]]) {
+          out[0]=float4(sternWash(float2(0.,1.),u.washNear,u.washFar),1.);
+          out[1]=float4(sternWash(float2(3.,-3.),u.washNear,u.washFar),1.);
+          out[2]=float4(sternWash(float2(5.,-7.),u.washNear,u.washFar),1.);
+          out[3]=float4(sternWash(float2(0.),float4x4(0.),float4x4(0.)),1.);
+      }
+      """)
+    var u = PlayUniform()
+    u.washNear = simd_float4x4(columns:([0,0,0,4],[1,0,1,4],[2,0,2,4],[3,0,3,4]))
+    u.washFar = simd_float4x4(columns:([3,-2,4,4],[3,-4,6,3],[3,-6,8,2],[3,-9,11,0]))
+    let pipeline = try device.makeComputePipelineState(function:XCTUnwrap(library.makeFunction(name:"sampleWash")))
+    let data = try XCTUnwrap(device.makeBuffer(length:4*MemoryLayout<V4>.stride,options:.storageModeShared))
+    let command = try XCTUnwrap(device.makeCommandQueue()?.makeCommandBuffer())
+    let encoder = try XCTUnwrap(command.makeComputeCommandEncoder())
+    encoder.setComputePipelineState(pipeline)
+    encoder.setBuffer(data,offset:0,index:0)
+    encoder.setBytes(&u,length:MemoryLayout<PlayUniform>.stride,index:1)
+    let one = MTLSize(width:1,height:1,depth:1)
+    encoder.dispatchThreads(one,threadsPerThreadgroup:one)
+    encoder.endEncoding()
+    command.commit()
+    command.waitUntilCompleted()
+    XCTAssertEqual(command.status,.completed)
+    let hit = data.contents().assumingMemoryBound(to:V4.self)
+    XCTAssertEqual(hit[0],[1,0,4,1])
+    XCTAssertEqual(hit[1],[0,5,3.5,1])
+    XCTAssertEqual(hit[2].x,2,accuracy:0.0001)
+    XCTAssertEqual(hit[2].y,9,accuracy:0.0001)
+    XCTAssertEqual(hit[2].z,Float(4)/3,accuracy:0.0001)
+    XCTAssertEqual(hit[3],[0,0,0,1])
+  }
+
   func testFabricFootprintPreservesMagnificationAndBoundsAnisotropy() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
     let library = try QuarterShader.makeLibrary(device,extra:"""

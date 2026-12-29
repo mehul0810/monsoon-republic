@@ -129,13 +129,68 @@ extension QuarterStreetscape {
       }
       for j in 0..<8 {
         let x = -9.7+Float(j)*2.45
-        spar(p(x,1.59,s*2.6),p(x,2.27,s*2.6),radius:0.045,tint:cream)
+        let railZ: Float = j == 7 ? 2.19 : 2.6
+        spar(p(x,1.47,s*railZ),p(x,2.27,s*railZ),radius:0.045,tint:cream)
       }
-      spar(p(-9.7,2.27,s*2.6),p(7.45,2.27,s*2.6),radius:0.052,tint:cream)
+      spar(p(-9.7,2.27,s*2.6),p(5,2.27,s*2.6),radius:0.052,tint:cream)
+      spar(p(5,2.27,s*2.6),p(7.45,2.27,s*2.19),radius:0.052,tint:cream)
+    }
+    // Service hardware follows the hull. Closed fenders hang against
+    // the gunwale and the rails carry two white-banded life rings.
+    let canvas = V3(0.79,0.68,0.44), rescue = V3(0.91,0.12,0.021)
+    for sign: Float in [-1,1] {
+      for j in 0..<4 {
+        let x = -6.35 + Float(j)*2.77
+        let center = p(x,0.89,sign*2.96)
+        for k in 0..<12 {
+          func rim(_ index: Int) -> V3 {
+            let a = Float(index)*Float.pi/6
+            return center + V3(0.33*cos(a),0.33*sin(a),0)
+          }
+          spar(rim(k),rim(k+1),radius:0.112,sides:6,finish:.painted,tint:dark)
+        }
+        for dir:Float in [-1,1] {
+          spar(center+[dir*0.13,0.31,0],p(x+dir*0.22,1.47,sign*2.88),radius:0.024,tint:canvas)
+        }
+      }
+      for x: Float in [-5.45,3.65] {
+        let center = p(x,2.02,sign*2.71)
+        for k in 0..<16 {
+          func ring(_ index: Int) -> V3 {
+            let a = Float(index)*Float.pi/8
+            return center + V3(0.365*cos(a),0.365*sin(a),0)
+          }
+          spar(ring(k),ring(k+1),radius:0.083,sides:6,finish:.painted,
+               tint:k.isMultiple(of:4) ? cream : rescue)
+        }
+      }
+      for j in 0..<8 {
+        let x = -5.95 + Float(j)*1.43
+        box(p(x,2.63,sign*2.22),[0.047,0.88,0.033],.metal,teal)
+        box(p(x,2.155,sign*2.21),[1.27,0.038,0.15],.metal,teal)
+      }
+      for x: Float in [-6.85,-3.1,0.66,4.93] {
+        spar(p(x,1.48,sign*2.38),p(x,3.34,sign*2.29),radius:0.047,tint:cream)
+      }
+      // The bow narrows inboard of the fairlead. Tie the outer roller
+      // to the topsides with a shelf and a diagonal knee.
+      box(p(8,1.54,sign*2.22),[0.60,0.10,0.66],.metal,teal)
+      spar(p(8,1.03,sign*1.96),p(8,1.53,sign*2.46),radius:0.066,tint:teal)
+      box(p(-9,1.53,sign*2.45),[0.60,0.12,0.28],.metal,teal)
+      for x: Float in [-9,8] {
+        box(p(x,1.63,sign*2.45),[0.54,0.14,0.17],.metal,dark)
+      }
     }
     box(p(2.65,3.98,0),[3.8,1.28,3.5],.painted,cream)
     box(p(4.57,4.13,0),[0.08,0.73,3.15],.window,glass)
     for s:Float in [-1,1] { box(p(2.7,4.12,s*1.77),[2.9,0.70,0.08],.window,glass) }
+    for sign:Float in [-1,1] {
+      for x: Float in [1.96,2.72,3.48] {
+        box(p(x,4.12,sign*1.82),[0.065,0.76,0.048],.painted,cream)
+      }
+      spar(p(2.1,6.44,sign*0.71),p(4.42,4.76,sign*1.74),radius:0.021,tint:dark)
+      spar(p(2.1,6.44,sign*0.71),p(-6.42,3.49,sign*2.04),radius:0.021,tint:dark)
+    }
     box(p(2.65,4.68,0),[4.15,0.16,3.89],.painted,teal)
     spar(p(-3.8,3.38,0),p(-4.15,5.25,0),radius:0.47,sides:12,tint:rust)
     spar(p(-4.12,5.07,0),p(-4.2,5.50,0),radius:0.48,sides:12,tint:dark)

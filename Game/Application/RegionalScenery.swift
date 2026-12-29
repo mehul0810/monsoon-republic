@@ -50,12 +50,18 @@ extension QuarterStreetscape {
         if terminal {
           wornTerminalRoad(lo:lo,hi:hi,segmentLength:segmentLength,point:point,cache:&terminalVertices)
         } else {
-          quad(point(lo,-5.5,0.061), point(lo,5.5,0.061),point(hi,5.5,0.061),point(hi,-5.5,0.061),.asphalt,[0.105,0.104,0.094])
+          let a = point(lo,-5.5,0.061), b = point(lo,5.5,0.061)
+          let c = point(hi,5.5,0.061), d = point(hi,-5.5,0.061)
+          let normal = simd_normalize(simd_cross(b-a,c-a))
+          let left = pavementVertex(a,normal,-5.5), right = pavementVertex(c,normal,5.5)
+          batches[.asphalt,default:[]] += [left,pavementVertex(b,normal,5.5),right,
+                                           left,right,pavementVertex(d,normal,-5.5)]
           quad(point(lo,-0.065,0.069),point(lo,0.065,0.069),point(mid,0.065,0.069),point(mid,-0.065,0.069),.marking,[0.72,0.64,0.46])
           // Reuse the already grade-matched road paint in the regular world.
           // The terminal remains unpainted gravel and no collision geometry changes.
           laneEdgeDetail(lo:lo,hi:hi,bridge:RegionalAtlas.bank(center)<44,point:point)
-          if !RegionalAtlas.landscape && j.isMultiple(of:2) && RegionalAtlas.bank(center)>=44 {
+          let lowland = !RegionalAtlas.rebuilt && (320...2010).contains(center.x) && (1...5).contains(i)
+          if !RegionalAtlas.landscape && (lowland || j.isMultiple(of:2)) && RegionalAtlas.bank(center)>=44 {
             roadVergeScrub(segment:i,strip:j,lo:lo,hi:hi,point:point)
           }
         }
@@ -132,6 +138,14 @@ extension QuarterStreetscape {
     }
     if RegionalAtlas.landscape { marketStreetDetails(sector) }
   }
+  /// Preserve the scans' world-space UVs. Quarter.metal reads the biased
+  /// distance across the road from tint.w, leaving ordinary asphalt at 1.
+  private func pavementVertex(_ p:V3,_ normal:V3,_ across:Float) -> QuarterVertex {
+    var vertex = QuarterVertex(p,normal,[p.x*0.5,p.z*0.5],[0.105,0.104,0.094])
+    vertex.tint.w = 8 + across
+    return vertex
+  }
+
   /// The pavement and gravel meet at a shared edge on the existing road plane.
   private mutating func wornTerminalRoad(lo:Float, hi:Float, segmentLength:Float,
                                          point:(Float,Float,Float)->V3,cache:inout [V3:QuarterVertex]) {
@@ -147,14 +161,14 @@ extension QuarterStreetscape {
       let startLeft = point(lo,left,0.061), startRight = point(lo,right,0.061)
       let tipLeft = point(endLeft,left,0.061), tipRight = point(endRight,right,0.061)
       let finalLeft = point(hi,left,0.061), finalRight = point(hi,right,0.061)
-      var pavement: [V3] = [], gravel: [V3] = []
-      if endRight > lo { pavement += [startLeft,startRight,tipRight] }
-      if endLeft > lo { pavement += [startLeft,tipRight,tipLeft] }
+      var pavement: [(V3,Float)] = [], gravel: [V3] = []
+      if endRight > lo { pavement += [(startLeft,left),(startRight,right),(tipRight,right)] }
+      if endLeft > lo { pavement += [(startLeft,left),(tipRight,right),(tipLeft,left)] }
       if endRight < hi { gravel += [tipLeft,tipRight,finalRight] }
       if endLeft < hi { gravel += [tipLeft,finalRight,finalLeft] }
-      for p in pavement {
-        batches[.asphalt,default:[]].append(
-          QuarterVertex(p,normal,[p.x*0.5,p.z*0.5],[0.105,0.104,0.094]))
+      for (p,offset) in pavement {
+        let vertex = pavementVertex(p,normal,offset)
+        batches[.asphalt,default:[]].append(vertex)
       }
       for p in gravel {
         let vertex=terrainRoadVertex(p,cache:&cache)
@@ -197,8 +211,10 @@ extension QuarterStreetscape {
       let outerA=outer(a), outerB=outer(b)
       if paved {
         for v in [middle,innerB,innerA] {
-          batches[.asphalt,default:[]].append(
-            QuarterVertex(v,[0,1,0],[v.x*0.5,v.z*0.5],[0.105,0.104,0.094]))
+          // The start cap's outward axis is opposite to the road tangent.
+          let across = -simd_dot(SIMD2(v.x,v.z)-center,side)
+          let vertex = pavementVertex(v,[0,1,0],across)
+          batches[.asphalt,default:[]].append(vertex)
         }
         quad(innerA,innerB,outerB,outerA,.cement,[0.38,0.35,0.28])
       } else {

@@ -5,6 +5,42 @@ import simd
 /// A hanging line has one fixed reel on the launch and a second end which
 /// comes off the quay cap. The hand works the free tail on the inland side.
 enum Mooring {
+  /// Sample the stern, not the centre of rotation. Eight fixed samples
+  /// span eleven seconds, more closely spaced near the propeller.
+  static func wash(_ run: HarbourRun) -> (simd_float4x4, simd_float4x4) {
+    func station(_ age: Float) -> V4 {
+      let pose = run.launch(secondsAgo:age)
+      let stern = pose.center - SIMD2(cos(pose.heading),sin(pose.heading))*11.5
+      return [stern.x,stern.y,age,pose.speed]
+    }
+    return (simd_float4x4(columns:(station(0),station(1),station(2),station(3))),
+            simd_float4x4(columns:(station(4),station(6),station(8),station(11))))
+  }
+
+  /// Roll around the two fairleads while tied up so neither end slips.
+  /// As the last line falls clear, lift the bow under power and bank out
+  /// of the turn. Integer cycles close over the 180 second weather clock.
+  static func hullTransform(_ run: HarbourRun, weatherSeconds: Float, rain: Float) -> simd_float4x4 {
+    let pose = run.launch
+    let phase = weatherSeconds * (2 * Float.pi / 180)
+    let strength = 1 + 0.65 * rain
+    let free = simd_smoothstep(0.95,3.7,run.elapsed)
+    let turn = 1 - simd_smoothstep(1.26,Float.pi/2,pose.heading)
+    let speed = pose.speed * 0.25
+    let roll = strength * (0.011*sin(39*phase) + 0.006*sin(61*phase+1))
+      - free * turn * speed * speed * 0.036
+    let pitch = free * (strength * 0.005*sin(47*phase+0.42) + 0.009*speed)
+    let lift = free * strength * (0.052*sin(31*phase)+0.018*sin(53*phase))
+    let yaw = simd_quatf(angle:-pose.heading,axis:[0,1,0])
+    let tilt = simd_quatf(angle:pitch,axis:[0,0,1]) * simd_quatf(angle:roll,axis:[1,0,0])
+    let pivot = V3(0,1.63,-2.45) * (1-free)
+    let p = pose.center
+    let origin = V3(p.x,RegionalAtlas.waterLevel(p)+lift,p.y)
+    var transform = simd_float4x4(yaw*tilt)
+    transform.columns.3 = V4(origin + yaw.act(pivot-tilt.act(pivot)),1)
+    return transform
+  }
+
   static func post(_ line: HarbourRun.Line) -> V3 {
     [line.bollard.x, RegionalAtlas.berthDeck + 0.61, line.bollard.y]
   }

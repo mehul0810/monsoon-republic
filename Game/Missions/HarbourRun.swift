@@ -107,13 +107,21 @@ public struct HarbourRun {
 
     /// Integrate uniform acceleration for the first eight seconds. Turn at
     /// constant radius through the channel, then head out past the breakwater.
-    public var launch: LaunchPose {
+    public var launch: LaunchPose { launch(secondsAgo: 0) }
+
+    /// Replay the same path at a past instant. The wash stays on the
+    /// course already travelled even while the vessel turns or streams out.
+    public func launch(secondsAgo age: Float) -> LaunchPose {
+        let elapsed = max(0, self.elapsed - (age.isFinite ? max(0, age) : 0))
         let ramp = min(elapsed, 8)
-        let distance = 0.25 * ramp * ramp + 4 * (elapsed - ramp)
+        // Ease down to rest on the far reach rather than churning water
+        // forever once the bounded trip clock stops.
+        let braking = max(0, elapsed - (Self.endTime - 8))
+        let distance = 0.25 * ramp * ramp + 4 * (elapsed - ramp) - 0.25 * braking * braking
         let radius: Float = 24
         let angle = min(distance / radius, .pi / 2)
         let straight = max(0, distance - radius * (.pi / 2))
         let offset = SIMD2(radius * sin(angle), radius * (1 - cos(angle)) + straight)
-        return LaunchPose(center: Self.origin + offset, heading: angle, speed: ramp * 0.5)
+        return LaunchPose(center: Self.origin + offset, heading: angle, speed: (ramp - braking) * 0.5)
     }
 }

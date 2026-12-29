@@ -123,7 +123,9 @@ extension QuarterStreetscape {
           func water(_ v: QuarterVertex) -> V3 { [v.p.x,RegionalAtlas.waterLevel([v.p.x,v.p.z]),v.p.z] }
           let port = (1660...2450).contains(center.x) && center.y > 400
           let standardPort = port && !RegionalAtlas.rebuilt
-          if RegionalAtlas.enhanced || standardPort {
+          // Ordinary rivers and coastlines carry the same depth as the
+          // harbour. A window finish gave the rest of the sea flat glass.
+          if RegionalAtlas.enhanced || !RegionalAtlas.rebuilt {
             for v in [a,b,c,a,c,d] {
               let q = water(v)
               // The apron drops vertically onto a submerged shelf.
@@ -134,7 +136,7 @@ extension QuarterStreetscape {
               batches[.harbourWater,default:[]].append(QuarterVertex(q,[0,1,0],[0,depth],[0.044,0.129,0.122]))
             }
           } else {
-            quad(water(a),water(b),water(c),water(d),(port || RegionalAtlas.rebuilt) ? .harbourWater : .window,
+            quad(water(a),water(b),water(c),water(d),.harbourWater,
                  port ? [0.044,0.129,0.122] : [0.075,0.29,0.29])
           }
         }

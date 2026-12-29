@@ -92,10 +92,53 @@ extension QuarterStreetscape {
             !RegionalAtlas.sites.contains(where:{ $0.bounds.contains(p,margin:sample.width+0.25) }),
             RegionalFootways.clear(p,radius:sample.width+0.95),
             RegionalAtlas.passable(p,radius:sample.width*0.5) else { continue }
-      let patch=RegionalGroundCover.Scrub(center:p,width:sample.width,height:sample.height,
-                                         angle:sample.angle,tint:sample.tint)
-      patch.append(to:&batches[.districtLeaf,default:[]],distant:false)
+      vergeReeds(sample, at:p)
     }
+  }
+
+  /// Keep each patch within the existing 32-triangle scrub budget. Bases
+  /// are buried on the ground mesh and fixed against the wind. Each fan
+  /// leans out from a separate crown and has a sun-bleached upper surface.
+  mutating func vergeReeds(_ sample: RoadVergeSample, at p: SIMD2<Float>) {
+    let origin = V3(p.x,0,p.y)
+    var lattice = [SIMD2<Float>:Float]()
+    func seated(_ v:V3) -> V3 {
+      let ground = RegionalAtlas.meshGround([v.x,v.z]) { q in
+        if let h = lattice[q] { return h }
+        let h = RegionalAtlas.ground(q)
+        lattice[q] = h
+        return h
+      }
+      return V3(v.x,v.y+ground,v.z)
+    }
+    let w = sample.width
+    let straw = V3(0.32,0.235,0.095)
+    var leaves = [QuarterVertex]()
+    leaves.reserveCapacity(96)
+    for group in 0..<8 {
+      let heading = sample.angle + Float(group)*2.39996
+      let outward = V3(cos(heading),0,sin(heading))
+      let radial = 0.08 + 0.48 * Float(group) / 7
+      let root = origin + outward * (radial*w) - V3(0,0.095,0)
+      let dry = 0.5 + 0.5 * sin(heading*3.1 + p.x*0.09)
+      let tone = sample.tint*(1-0.52*dry) + straw*(0.35*dry)
+      for j in 0..<4 {
+        let angle = heading + Float(j)*0.83 - 1.22
+        let dir = V3(cos(angle),0,sin(angle))
+        let tangent = V3(-dir.z,0,dir.x)
+        let reach = 0.5+0.5*cos(3.73*angle+heading)
+        let base = root + tangent*((Float(j)-1.5)*0.043*w)
+        let tip = base + dir*((0.16+0.19*reach)*w)
+          + V3(0,0.095+sample.height*(0.43+0.57*reach)*(1.04-0.45*radial),0)
+        let half = tangent*(w*(0.049+0.048*dry))
+        let a = seated(base-half), b = seated(base+half), c = seated(tip)
+        let normal = simd_normalize(simd_cross(b-a,c-a))
+        leaves.append(QuarterVertex(a,normal,[0,0],tone*0.38))
+        leaves.append(QuarterVertex(b,normal,[1,0],tone*0.61))
+        leaves.append(QuarterVertex(c,normal,[0.5,1],tone*(1.29+0.35*reach)))
+      }
+    }
+    batches[.districtLeaf,default:[]] += leaves
   }
 
   /// Site-owned trim follows the existing station canopy and warehouse roofs.
