@@ -1954,6 +1954,29 @@ constant bool surfaceCutouts [[function_constant(0)]];
 constant bool surfaceStudy [[function_constant(3)]];
 constant bool fiberLighting [[function_constant(2)]];
 constant bool marketLighting [[function_constant(1)]];
+// One UV footprint for all three square garment maps. Evaluate before any
+// tangent-frame rejection. Four symmetric taps preserve up to 4:1 anisotropy
+// without implicit mip selection or a discontinuity when the major axis flips.
+struct FabricFootprint { float2 axis; float mip; };
+inline FabricFootprint fabricFootprint(float2 dx,float2 dy,float edge) {
+    float xx=dx.x*dx.x+dy.x*dy.x, yy=dx.y*dx.y+dy.y*dy.y;
+    float xy=dx.x*dx.y+dy.x*dy.y;
+    float disc=length(float2(xx-yy,2.*xy));
+    float major=.5*(xx+yy+disc);
+    float minor=max(.5*(xx+yy-disc),major/16.);
+    float width=max(minor,1./(edge*edge));
+    float2 v=xx>=yy ? float2(major-yy,xy) : float2(xy,major-xx);
+    float2 axis=v*sqrt(max(0.,major-width)/max(dot(v,v),1.e-22));
+    return FabricFootprint{axis,.5*log2(width*edge*edge)};
+}
+inline float4 fabricSample(texture2d<float> map,float2 uv,FabricFootprint f) {
+    constexpr sampler s(coord::normalized,address::repeat,filter::linear,mip_filter::linear);
+    float2 d=f.axis*.125;
+    float4 inner=map.sample(s,uv-d,level(f.mip))+map.sample(s,uv+d,level(f.mip));
+    float4 outer=map.sample(s,uv-3.*d,level(f.mip))+map.sample(s,uv+3.*d,level(f.mip));
+    return (inner+outer)*.25;
+}
+
 fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[buffer(1)]],
                              texture2d<float> albedo [[texture(0)]], depth2d<float> shadow [[texture(1)]],
                              texture2d<float> roughMap [[texture(2)]], texture2d<float> complexion [[texture(3)]],
@@ -2797,6 +2820,9 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         // atlases keep their authored UV semantics.
         bool regionalCloth=kind==45 && u.skeletal.x>1.5;
         float2 mapUV=regionalCloth ? i.uv*float2(12.,16.) : i.uv;
+        float2 ux=dfdx(mapUV), uy=dfdy(mapUV);
+        FabricFootprint clothFilter={float2(0.),0.};
+        if(fittedTextile) clothFilter=fabricFootprint(ux,uy,float(albedo.get_width()));
         if(skinMaterial) {
             float3 fine = albedo.sample(materialSampler,i.uv).rgb;
             float3 broad = albedo.sample(materialSampler,i.uv,bias(2.)).rgb;
@@ -2829,7 +2855,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 pigment=max(pigment,0.);
             }
         } else {
-            pigment=regionalCloth ? albedo.sample(materialSampler,mapUV).rgb : albedo.sample(tile,i.uv).rgb;
+            pigment=fittedTextile ? fabricSample(albedo,mapUV,clothFilter).rgb
+                   : regionalCloth ? albedo.sample(materialSampler,mapUV).rgb : albedo.sample(tile,i.uv).rgb;
         }
         base*=pigment;
         float2 foldSlope=0.;
@@ -2873,7 +2900,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         } else if(fittedLeather) {
             base*=mix(.90,1.06,noise2(i.uv*float2(8.,12.)));
         }
-        float packedRoughness=regionalCloth ? castRoughness.sample(materialSampler,mapUV).g
+        float packedRoughness=fittedTextile ? fabricSample(castRoughness,mapUV,clothFilter).g
+                              : regionalCloth ? castRoughness.sample(materialSampler,mapUV).g
                                              : castRoughness.sample(tile,i.uv).g;
         rough=clamp(packedRoughness,.32,.9);
         if(kind==40) {
@@ -2966,7 +2994,6 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             }
         }
         float3 dx=dfdx(i.world), dy=dfdy(i.world);
-        float2 ux=dfdx(mapUV), uy=dfdy(mapUV);
         float det=ux.x*uy.y-ux.y*uy.x;
         if(abs(det)>1.e-10) {
             float3 projected=(dx*uy.y-dy*ux.y)*sign(det);
@@ -2979,7 +3006,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 if(dot(b,bitangent)<0.) b=-b;
                 // A UV seam can reject only part of a fragment quad. Use the
                 // gradients evaluated before the tangent validity branches.
-                float3 detail=(regionalCloth ? castNormal.sample(materialSampler,mapUV,gradient2d(ux,uy)).xyz
+                float3 detail=(fittedTextile ? fabricSample(castNormal,mapUV,clothFilter).xyz
+                              : regionalCloth ? castNormal.sample(materialSampler,mapUV,gradient2d(ux,uy)).xyz
                                              : castNormal.sample(tile,i.uv,gradient2d(ux,uy)).xyz)*2.-1.;
                 if((u.refinement.y==9. || u.refinement.y==10.)) {
                     float2 texel=float2(1./1024.,0);

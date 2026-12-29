@@ -5,6 +5,41 @@ import MonsoonAssets
 import XCTest
 
 final class QuarterLightingLookupTests: XCTestCase {
+  func testFabricFootprintPreservesMagnificationAndBoundsAnisotropy() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
+    let library = try QuarterShader.makeLibrary(device,extra:"""
+      kernel void probeFabric(device float4 *result [[buffer(0)]],uint i [[thread_position_in_grid]]) {
+          float2 a=float2(16.,0.)/512., b=float2(0.,2.)/512.;
+          FabricFootprint f=fabricFootprint(a,b,512.);
+          if(i==0) f=fabricFootprint(float2(0.),float2(0.),512.);
+          if(i==1) f=fabricFootprint(a*.25,b*2.,512.);
+          if(i==3) f=fabricFootprint(b,-a,512.);
+          if(i==4) f=fabricFootprint(a.yx,b.yx,512.);
+          result[i]=float4(f.axis*512.,f.mip,0.);
+      }
+      """)
+    let pipeline = try device.makeComputePipelineState(function:XCTUnwrap(library.makeFunction(name:"probeFabric")))
+    let data = try XCTUnwrap(device.makeBuffer(length:5*MemoryLayout<SIMD4<Float>>.stride,options:.storageModeShared))
+    let command = try XCTUnwrap(device.makeCommandQueue()?.makeCommandBuffer())
+    let encoder = try XCTUnwrap(command.makeComputeCommandEncoder())
+    encoder.setComputePipelineState(pipeline)
+    encoder.setBuffer(data,offset:0,index:0)
+    encoder.dispatchThreads(.init(width:5,height:1,depth:1),threadsPerThreadgroup:.init(width:5,height:1,depth:1))
+    encoder.endEncoding()
+    command.commit()
+    command.waitUntilCompleted()
+    XCTAssertEqual(command.status,.completed)
+    let samples = data.contents().assumingMemoryBound(to:SIMD4<Float>.self)
+    XCTAssertEqual(samples[0],.zero)
+    XCTAssertEqual(samples[1],[0,0,2,0])
+    XCTAssertEqual(samples[2],samples[3])
+    XCTAssertEqual(samples[2].x,sqrt(Float(240)),accuracy:0.001)
+    XCTAssertEqual(samples[2].y,0)
+    XCTAssertEqual(samples[2].z,2,accuracy:0.001)
+    XCTAssertEqual(samples[4].y,samples[2].x,accuracy:0.001)
+    XCTAssertEqual(samples[4].x,0)
+  }
+
   func testWeatherUpdatesStayBoundToTheirOwnSky() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
     let peaks = try QuarterMotionQA.verifyWeatherUpdates(queue:XCTUnwrap(device.makeCommandQueue()))
