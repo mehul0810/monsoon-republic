@@ -18,8 +18,8 @@ struct TeaSound {
 
   private var regionalRoom = RegionalRoomSound()
   private var room: EarlyReflections?
-  private var motors = Array(repeating: DirectSoundPath.Filter(), count: 8)
-  private var phase = [Float](repeating:0,count:8)
+  private var motors = Array(repeating: DirectSoundPath.Filter(), count: CityCircuit.commuterCount)
+  private var phase = [Float](repeating:0,count:CityCircuit.commuterCount)
   private let trafficAudio: Bool
 
   init(living: Bool? = nil) {

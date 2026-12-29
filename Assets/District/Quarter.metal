@@ -65,6 +65,62 @@ float noise2(float2 p) {
     float2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
     return mix(mix(hash2(i),hash2(i+float2(1,0)),f.x),mix(hash2(i+float2(0,1)),hash2(i+1),f.x),f.y);
 }
+// Shared by the near mesh and the horizon. Plot lines and drainage follow
+// world metres, so a sector swap cannot move a furrow or a concrete joint.
+inline void districtSoil(thread float3 &base, thread float &rough, float2 p,
+                         float up, float footprint, float rain) {
+    float2 station=abs(p-float2(720.,-1251.))-float2(35.,10.);
+    float2 freight=abs(p-float2(1881.,376.))-float2(64.,12.);
+    float edge=min(max(station.x,station.y),max(freight.x,freight.y));
+    // Match the eight staggered plots in RegionalSites. Join the paved
+    // approaches at the foot of the blocks, leaving green strips between.
+    float courtyard=1.e4;
+    if(p.x>981. && p.x<1445. && p.y>181. && p.y<297.) {
+        float lot=clamp(round((p.x-1010.)/58.),0.,7.);
+        float2 local=p-float2(1010.+58.*lot,210.+23.*fmod(lot,3.));
+        float walk=max(abs(local.x)-2.6,max(13.-local.y,p.y-285.));
+        float path=max(abs(p.y-284.)-3.2,abs(p.x-1213.)-211.);
+        courtyard=min(max(abs(local.x)-16.5,abs(local.y)-18.),min(walk,path));
+        edge=min(edge,courtyard);
+    }
+    float aa=max(.01,footprint);
+    if(edge<2.+aa) {
+        float grit=noise2(p*.54);
+        float apron=1.-smoothstep(-.8-aa,.8+aa,edge+.59*(grit-.5));
+        float2 bay=courtyard<2.+aa ? float2(1.4,.92) : float2(3.75,5.);
+        float2 joints=(.5-abs(fract(p/bay)-.5))*bay;
+        float groove=quayStripCoverage(min(joints.x,joints.y),.016,aa);
+        float damp=rain*(.58+.42*noise2(p*.19));
+        float3 slab=float3(.237,.218,.186)*(.78+.29*grit+.14*hash2(floor(p/bay)))
+                   *(1.-groove*.49)*(1.-damp*.38);
+        if(courtyard<2.+aa) {
+            slab*=float3(1.16,1.08,.98);
+            slab*=.76+.24*smoothstep(.12,.54,min(joints.x,joints.y)+aa);
+        }
+        base=mix(base,slab,apron);
+        rough=mix(rough,mix(.85,.27,damp),apron);
+        if(apron>.99) return;
+    }
+    if(p.y > -700. || p.y < -2020. || p.x < -1420. || p.x > 1320. || up<.89 || aa>=24.) return;
+    float farm=smoothstep(-2020.,-1890.,p.y)*(1.-smoothstep(-820.,-700.,p.y))
+        *smoothstep(-1420.,-1130.,p.x)*(1.-smoothstep(1160.,1320.,p.x))
+        *smoothstep(.89,.985,up)*(1.-smoothstep(6.,24.,aa))*smoothstep(0.,18.,edge);
+    // Follow the valley and divide successive terraces at different points.
+    float2 field=p+float2(19.*sin(p.y*.024),11.*sin(p.x*.018)+4.*sin(p.x*.035));
+    float band=floor(field.y/33.);
+    float2 parcel=float2(34.+48.*hash2(float2(2.,band)),33.);
+    field.x+=64.*hash2(float2(band,1.));
+    float2 cell=floor(field/parcel);
+    float2 side=(.5-abs(fract(field/parcel)-.5))*parcel;
+    float bund=quayStripCoverage(min(side.x,side.y),.54,aa);
+    float crop=hash2(cell);
+    float rows=sin((crop<.49 ? field.x : field.y)*6.2)*(1.-smoothstep(.12,.57,aa));
+    float3 leaf=mix(float3(.079,.154,.029),float3(.392,.333,.094),crop);
+    float patch=noise2(p*.061+crop)*.32+noise2(p*.24)*.12*(1.-smoothstep(.5,3.,aa));
+    float3 earth=mix(leaf*(.79+patch+rows*.14),float3(.19,.123,.052),bund);
+    base=mix(base,earth*(1.-.26*rain),farm*.66);
+    rough=mix(rough,.82-rain*(.19+bund*.23),farm);
+}
 // Find the nearest point on the actual stern track. Width grows with age.
 // Speed is sampled at emission, so a stationary launch cannot leave a trail.
 inline float3 sternWash(float2 p,float4x4 nearTrack,float4x4 farTrack) {
@@ -2192,7 +2248,10 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float exposure=smoothstep(.20,.66,1.-geometricNormal.y);
         float3 soil=mix(float3(.11,.19,.085),float3(.285,.24,.16),mineral);
         float3 rock=mix(float3(.16,.145,.13),float3(.40,.35,.30),mineral);
-        base=mix(base,mix(soil,rock,exposure),.42);
+        // The standard horizon shares its rim with the resident terrain.
+        float fade=u.terrainWindow.z>u.terrainWindow.x ?
+            smoothstep(460.,1050.,length(i.world.xz-u.eye.xz)) : 1.;
+        base=mix(base,mix(soil,rock,exposure),.42*fade);
     }
     bool optical=kind==83 && u.refinement.y==12.;
     if(kind==83 && !optical) base=albedo.sample(tile,i.uv).rgb*base;
@@ -2658,6 +2717,19 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float3 bump=mix(first,second,weight);
         float3 tangent=normalize(float3(n.y,-n.x,0.));
         n=normalize(tangent*bump.x+cross(n,tangent)*bump.y+n*bump.z);
+    } else if(kind==7 && i.color.w>1.5 && u.quality.w>.5) {
+        // Cylindrical coordinates in turns and metres. Evaluate bark on a
+        // circle to keep both lips of the UV seam continuous in close-up.
+        float angle=i.uv.x*6.2831853;
+        float2 ring=float2(cos(angle),sin(angle));
+        float2 foot=fwidth(i.uv);
+        float coarse=noise2(ring*4.9+float2(i.uv.y*.66,0.));
+        float fine=noise2(ring*21.+float2(coarse*2.1,i.uv.y*3.3));
+        float relief=(fine-.5)*(1.-smoothstep(.015,.065,foot.x));
+        float fissure=1.-smoothstep(.21,.46,coarse+relief*.45);
+        base*=float3(.89,.95,.91)*(.73+.55*coarse+.66*relief-.27*fissure)*(1.-.3*u.weather.z);
+        rough=mix(.89,.61,u.weather.z);
+        n=normalize(n+float3(n.z,0.,-n.x)*relief*.5);
     } else if(surfaceCutouts && (kind==7 && i.color.w<.5)) {
         // UVs are local to the box and use half-metre scaling. Grain and seams
         // therefore move with the crate as it translates and tumbles.
@@ -3397,6 +3469,10 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         }
 #endif
         rough=mix(.64,.31,u.weather.z);
+    }
+    if(surfaceCutouts && u.quality.w>.5 && u.terrainWindow.z>u.terrainWindow.x
+        && (kind==32 || kind==28)) {
+        districtSoil(base,rough,i.world.xz,geometricNormal.y,length(abs(pixelX.xz)+abs(pixelY.xz)),u.weather.z);
     }
     if(surfaceCutouts && region && (kind==32 || kind==28)) {
         float2 p=i.world.xz;
@@ -5148,6 +5224,17 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         alpha=.18+.54*powr(1.-saturate(ndv),4.)+.19*lip;
     }
     if(kind==12) rgb+=base*1.65;
+    // The eleven existing Sangam fixtures share a canopy. Evaluate just
+    // the closest bay on the lower ticket wall and paved approach at dusk.
+    if(u.quality.w>.5 && u.terrainWindow.z>u.terrainWindow.x && u.sunlight.w>.45
+       && abs(i.world.x-720.)<33. && i.world.z>=-1256.5 && i.world.z< -1248.
+       && (kind==32 || kind==7 || kind==8 || kind==27)) {
+        float x=i.world.x-720.;
+        float bay=clamp(round(x/5.6),-5.,5.);
+        float2 delta=float2(x-5.6*bay,i.world.z+1254.3);
+        float pool=saturate(1.-dot(delta,delta)/20.);
+        rgb+=base*float3(1.45,.86,.38)*smoothstep(.45,.95,u.sunlight.w)*pool*pool;
+    }
     if((district || u.wheelPlane.w>0.) && kind==14) rgb+=float3(1.04,.032,.006)*max(.38*u.weather.y,u.sunlight.w);
     if(kind==14 && u.color.w>.5) rgb+=float3(1.68,.035,.013);
     if(kind==15 && u.color.w>.5) rgb+=float3(1.22,1.17,.97);

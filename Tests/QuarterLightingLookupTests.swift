@@ -6,6 +6,37 @@ import MonsoonAssets
 import XCTest
 
 final class QuarterLightingLookupTests: XCTestCase {
+  func testDistrictSoilRespondsToRainAndFiltersDistantPlots() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
+    let library = try QuarterShader.makeLibrary(device,extra:"""
+      kernel void sampleSoil(device float4 *out [[buffer(0)]],uint id [[thread_position_in_grid]]) {
+          float2 sites[7]={float2(721.,-1251.),float2(1881.,376.),float2(-405.,-1490.),
+                           float2(-405.,-1490.),float2(0.),float2(-405.,-1490.),float2(1184.,248.)};
+          float3 base=float3(.4);
+          float rough=.9;
+          districtSoil(base,rough,sites[id/2],id/2==5 ? .64 : 1.,id/2==3 ? 25. : .03,float(id%2));
+          out[id]=float4(base,rough);
+      }
+      """)
+    let pipeline = try device.makeComputePipelineState(function:XCTUnwrap(library.makeFunction(name:"sampleSoil")))
+    let data = try XCTUnwrap(device.makeBuffer(length:14*MemoryLayout<V4>.stride,options:.storageModeShared))
+    let command = try XCTUnwrap(device.makeCommandQueue()?.makeCommandBuffer())
+    let encoder = try XCTUnwrap(command.makeComputeCommandEncoder())
+    encoder.setComputePipelineState(pipeline)
+    encoder.setBuffer(data,offset:0,index:0)
+    encoder.dispatchThreads(MTLSize(width:14,height:1,depth:1),threadsPerThreadgroup:MTLSize(width:14,height:1,depth:1))
+    encoder.endEncoding()
+    command.commit()
+    command.waitUntilCompleted()
+    XCTAssertEqual(command.status,.completed)
+    let samples = data.contents().bindMemory(to:V4.self,capacity:14)
+    for i in [0,2,4,12] {
+      XCTAssertLessThan(samples[i+1].x,samples[i].x)
+      XCTAssertLessThan(samples[i+1].w,samples[i].w)
+    }
+    for i in 6..<12 { XCTAssertEqual(samples[i],V4(0.4,0.4,0.4,0.9)) }
+  }
+
   func testWashReadsBothTrackBuffersAndInterpolatesAroundTheTurn() throws {
     guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("Requires a Metal GPU") }
     let library = try QuarterShader.makeLibrary(device,extra:"""

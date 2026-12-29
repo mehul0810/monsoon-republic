@@ -225,6 +225,7 @@ extension QuarterStreetscape {
     }
   }
   private mutating func nativeTree(_ g:RegionalAtlas.Grove) {
+    if g.eastern && !RegionalAtlas.rebuilt { groveUnderstory(g) }
     if g.palm {
       let foot = V3(g.center.x,RegionalAtlas.meshGround(g.center),g.center.y)
       coconutPalm(at:foot,index:Int(g.seed%173))
@@ -239,11 +240,11 @@ extension QuarterStreetscape {
   private mutating func regionalSite(_ site: RegionalAtlas.Site) {
     let p=site.center, size=site.bounds.upper-site.bounds.lower, h=site.height
     let y=RegionalAtlas.ground(p), stone=V3(0.54,0.396,0.28), teal=V3(0.13,0.255,0.225)
-    if RegionalAtlas.enhanced { regionalArchitecture(site) }
-    if RegionalAtlas.landscape {
-      tradeAttachments(site)
-      districtApron(site)
+    if RegionalAtlas.enhanced || !RegionalAtlas.rebuilt {
+      regionalArchitecture(site, streetDetail: !RegionalAtlas.rebuilt)
     }
+    if RegionalAtlas.landscape { tradeAttachments(site) }
+    districtApron(site)
     let bottom=min(y-1,RegionalAtlas.ground(site.bounds.lower)-1,RegionalAtlas.ground(site.bounds.upper)-1)
     func block(_ dx:Float,_ level:Float,_ dz:Float,_ w:Float,_ height:Float,_ d:Float,_ f:Finish,_ rgb:V3) {
       box([p.x+dx,y+level,p.y+dz],[w,height,d],f,rgb)
@@ -313,7 +314,8 @@ extension QuarterStreetscape {
     default:
       let residential=site.kind == .courtyard || site.kind == .hut
       wall(site.bounds,bottom,y+h,residential ? .firedBrick : .castConcrete,residential ? stone : [0.50,0.52,0.49])
-      let levels=max(1,Int(h/3.3))
+      // Upper storeys have individual recessed rooms instead of the strip.
+      let levels = site.kind == .tower && !RegionalAtlas.rebuilt ? 1 : max(1,Int(h/3.3))
       for j in 0..<levels {
         block(0,Float(j)*3.2+1.84,size.y/2+0.02,size.x*0.80,1.24,0.08,.window,teal)
       }

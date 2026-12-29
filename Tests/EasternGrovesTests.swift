@@ -5,6 +5,32 @@ import simd
 @testable import MonsoonApplication
 
 final class EasternGrovesTests: XCTestCase {
+  func testUnderstoryFollowsTerrainAndStaysInsideTheClearRootArea() throws {
+    guard !RegionalAtlas.rebuilt else { return }
+    var trees = 0
+    for z in -5...12 { for x in 10...63 {
+      guard let tree = RegionalAtlas.tree(cellX:x,cellZ:z), tree.eastern else { continue }
+      var kit = QuarterStreetscape()
+      kit.groveUnderstory(tree)
+      let leaves = try XCTUnwrap(kit.batches[.districtLeaf])
+      XCTAssertTrue((3...5).contains(leaves.count/96))
+      for v in leaves {
+        let p = SIMD2(v.p.x,v.p.z)
+        XCTAssertLessThan(simd_distance(p,tree.center),6)
+        if v.uv.y == 0 {
+          XCTAssertEqual(v.p.y,RegionalAtlas.meshGround(p)-0.095,accuracy:0.001)
+        }
+      }
+      if trees % 23 == 0 {
+        var replay = QuarterStreetscape()
+        replay.groveUnderstory(tree)
+        XCTAssertEqual(replay.batches[.districtLeaf]?.map(\.p),leaves.map(\.p))
+      }
+      trees += 1
+    }}
+    XCTAssertGreaterThan(trees,110)
+  }
+
   func testCoastalBoughsAreRootedRepeatableAndClearOfTheRoad() throws {
     guard !RegionalAtlas.rebuilt else { return }
     var checked = 0
@@ -14,6 +40,13 @@ final class EasternGrovesTests: XCTestCase {
         guard let tree = RegionalAtlas.tree(cellX:x,cellZ:z), tree.eastern, !tree.palm else { continue }
         var kit = QuarterStreetscape()
         RegionalCanopy(tree).appendNear(to:&kit)
+        let trunk = try XCTUnwrap(kit.batches[.wood])
+        guard trunk.count == 264 else { return XCTFail("Unexpected trunk vertex count") }
+        XCTAssertEqual(trunk[0].p,trunk[47].p)
+        XCTAssertEqual(trunk[0].n,trunk[47].n)
+        XCTAssertEqual(trunk[0].uv.x,0)
+        XCTAssertEqual(trunk[47].uv.x,1)
+        XCTAssertTrue(trunk.allSatisfy { $0.tint.w == 2 && abs(simd_length($0.n)-1)<0.0001 })
         let sprays = try XCTUnwrap(kit.batches[.coastalBough])
         XCTAssertEqual(sprays.count,12*12*6)
         let ground = RegionalAtlas.meshGround(tree.center)

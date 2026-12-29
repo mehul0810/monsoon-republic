@@ -5,7 +5,7 @@ extension QuarterStreetscape {
   /// Aprons belong to the loaded building, including the short strip of yard
   /// beyond its host cell. All raised fittings attach to an existing wall or roof.
   mutating func districtApron(_ site: RegionalAtlas.Site) {
-    guard RegionalAtlas.landscape else { return }
+    guard RegionalAtlas.landscape || !RegionalAtlas.rebuilt else { return }
     switch site.kind {
     case .warehouse where abs(site.center.x-1881)<49:
       freightApron(site)

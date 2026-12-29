@@ -54,7 +54,7 @@ extension QuarterStreetscape {
 
   /// The eight existing plots share floor heights and doorway clearances.
   /// Alternate shaded residential bays, vertical blades and glazed setbacks.
-  mutating func coastTower(_ site: RegionalAtlas.Site, origin: V3) {
+  mutating func coastTower(_ site: RegionalAtlas.Site, origin: V3, rooms: Bool = false) {
     let lot = Int((site.center.x-1010)/58)
     let floors = min(16,Int(site.height/3.3))
     let h = site.height
@@ -64,7 +64,8 @@ extension QuarterStreetscape {
     let trim = palettes[lot % palettes.count]
     let style = lot%3
     let glass = V3(0.093,0.205,0.232)*(0.67+Float(lot%4)*0.12)
-    for normal: V3 in [[0,0,1],[1,0,0],[0,0,-1],[-1,0,0]] {
+    let normals: [V3] = [[0,0,1],[1,0,0],[0,0,-1],[-1,0,0]]
+    for (face,normal) in normals.enumerated() {
       let front = normal.z == 1
       let width: Float = normal.x == 0 ? 23 : 25
       let f = Elevation(anchor:origin+normal*(normal.x == 0 ? 12.5 : 11.5),normal:normal)
@@ -79,8 +80,17 @@ extension QuarterStreetscape {
         let y = Float(j)*3.2+1.84
         let depth: Float = style == 1 ? 0.48 : 0.84
         let accent = (j+lot).isMultiple(of:3)
-        // The stock shell already carries the narrower south pane.
-        if !front || style == 0 {
+        if rooms && j > 0 {
+          // Reuse the city's furnished rooms. Address each elevation separately
+          // so opposite neighbours never share a mirrored pattern of lights.
+          let height: Float = style == 0 ? 2.22 : 1.4
+          for column in 0..<8 {
+            let center = f.point((Float(column)-3.5)*step,y,0.084)
+            apartmentPane(center:center, outward:normal, width:step-0.14, height:height,
+                          sill:1.84-height/2, bay:step, storey:3.2, building:900+lot*4+face,
+                          floor:j, column:column, returnElevation:true)
+          }
+        } else if !front || style == 0 {
           panel(f,0,y,8*step,style == 0 ? 2.22 : 1.4,0.084,.window,glass)
         }
         let span: Float = style == 1 ? 5.9 : 8.15
@@ -360,9 +370,11 @@ extension QuarterStreetscape {
     panel(f,0,3.11,5.54,0.31,4.476,.painted,index.isMultiple(of:2) ? blue : tealEnamel)
     panel(f,0,2.97,5.54,0.05,4.489,.painted,yellow)
     if index == 0 {
-      box(f.point(0,5.07,0.71),[9.44,2.06,0.23],.metal,blue)
-      panel(f,0,5.07,9.19,1.88,0.85,.painted,yellow)
-      enamel("SANGAM",face:f,y:5.07,depth:0.889,pitch:0.217,color:blue)
+      // Leave enough depth between backing, enamel and lettering for the
+      // oblique approach. A 25 mm inset lost the last letter to the backing.
+      box(f.point(0,5.07,0.48),[9.95,2.28,0.22],.metal,blue)
+      panel(f,0,5.07,9.19,1.88,0.75,.painted,yellow)
+      enamel("SANGAM",face:f,y:5.07,depth:0.94,pitch:0.217,color:blue)
     }
   }
 

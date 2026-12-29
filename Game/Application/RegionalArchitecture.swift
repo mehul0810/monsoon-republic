@@ -4,7 +4,7 @@ import simd
 extension QuarterStreetscape {
   /// Original fittings on closed regional shells. Ground-level details sit
   /// against their walls. Deep projections are above pedestrian head height.
-  mutating func regionalArchitecture(_ site: RegionalAtlas.Site) {
+  mutating func regionalArchitecture(_ site: RegionalAtlas.Site, streetDetail: Bool = false) {
     switch site.kind {
     case .tower, .warehouse, .station: break
     default: return
@@ -20,8 +20,8 @@ extension QuarterStreetscape {
     }
     switch site.kind {
     case .tower:
-      if RegionalAtlas.landscape {
-        coastTower(site,origin:origin)
+      if RegionalAtlas.landscape || streetDetail {
+        coastTower(site,origin:origin, rooms:streetDetail)
         return
       }
       let trim = Int(p.x).isMultiple(of:4) ? oxide : jade
@@ -144,7 +144,7 @@ extension QuarterStreetscape {
         }
       }
     case .station:
-      if RegionalAtlas.landscape {
+      if RegionalAtlas.landscape || streetDetail {
         // Folded rain hood, turquoise fascia and clerestory over the public arcade.
         let sea = V3(0.052,0.184,0.265)
         for j in -5...5 {
@@ -158,6 +158,8 @@ extension QuarterStreetscape {
           quad(a-dx,b-dx,b+dx,a+dx,.metal,j.isMultiple(of:3) ? sea : sea*1.26)
           part([x,3.26,z+4.35],[5.60,0.26,0.14],.painted,sea)
           for side: Float in [-1,1] {
+            // Suspend the canopy from either side of the central name board.
+            if j == 0 || (abs(j) == 1 && Float(j)*side < 0) { continue }
             let pin = dx*(side*0.94)
             let top = a+pin+[0,1.1,0], foot = b+pin
             let w = V3(0.035,0,0)
@@ -173,7 +175,7 @@ extension QuarterStreetscape {
       for bay in -5...5 {
         let x = Float(bay)*5.6
         let entrance = bay.isMultiple(of:3)
-        if RegionalAtlas.landscape {
+        if RegionalAtlas.landscape || streetDetail {
           stationBay(at:origin+V3(x,0,face),index:bay)
         } else {
           part([x,1.4,face+0.08],[4.95,2.8,0.075],.firedBrick,[0.43,0.172,0.073])
@@ -189,7 +191,7 @@ extension QuarterStreetscape {
       }
       part([0,3.10,face+4.42],[66,0.41,0.10],.painted,oxide)
       part([0,5.66,face+0.21],[66,0.23,0.48],.limeRender,cream)
-      if RegionalAtlas.landscape {
+      if RegionalAtlas.landscape || streetDetail {
         stationCrown(at:origin+V3(0,h+0.24,0))
         return
       }

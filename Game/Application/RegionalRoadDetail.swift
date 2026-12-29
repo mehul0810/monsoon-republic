@@ -96,6 +96,25 @@ extension QuarterStreetscape {
     }
   }
 
+  /// The eastern grove already reserves 7 m clear of walks and 14.5 m
+  /// from the road. Keep the entire understory within 6 m of its host tree.
+  /// The trunk owns the clumps even when they extend across a cell edge.
+  mutating func groveUnderstory(_ tree: RegionalAtlas.Grove) {
+    let scatter = ProgressiveScatter2D(seed:UInt64(tree.seed) ^ 0x9b76104e)
+    let stand = scatter.point(at:0)
+    for j in 0..<(3 + Int(stand.x*3)) {
+      let a = scatter.point(at:UInt32(j*2+1))
+      let b = scatter.point(at:UInt32(j*2+2))
+      let angle = (stand.y+a.x*0.81)*2*Float.pi
+      let offset = 1.1+2.9*a.y
+      let p = tree.center + SIMD2(cos(angle),sin(angle))*offset
+      let tint = V3(0.027,0.075,0.013)+V3(0.054,0.069,0.015)*b.x
+      let patch = RoadVergeSample(progress:0,offset:offset,width:0.72+0.94*b.y,
+        height:(tree.palm ? 0.51 : 0.30)+0.72*b.x,angle:angle,tint:tint)
+      vergeReeds(patch,at:p)
+    }
+  }
+
   /// Keep each patch within the existing 32-triangle scrub budget. Bases
   /// are buried on the ground mesh and fixed against the wind. Each fan
   /// leans out from a separate crown and has a sun-bleached upper surface.

@@ -37,7 +37,16 @@ final class CityCircuitTests: XCTestCase {
     let person = SIMD2<Float>(3.65,-63)
     var traffic = AvenueLife(regional:true)
     let start = traffic.cars
-    XCTAssertEqual(start.count,8)
+    XCTAssertEqual(start.count,12)
+    for side: Float in [-1,1] {
+      let offsets = start.filter { $0.direction == side }.compactMap(\.progress).sorted()
+      XCTAssertEqual(offsets.count,6)
+      let wrapped = offsets.dropFirst() + [CityCircuit.length + (offsets.first ?? 0)]
+      for (a,b) in zip(offsets,wrapped) {
+        XCTAssertGreaterThan(b-a,80)
+        XCTAssertLessThan(b-a,250)
+      }
+    }
     var laps = [Int](repeating:0,count:start.count)
     var leastSeparation: Float = .infinity
     var highestLateral: Float = 0
@@ -118,7 +127,7 @@ final class CityCircuitTests: XCTestCase {
     let path = try XCTUnwrap(DistrictDecoration.regionalCastDirectory)
     let file = try DistrictDecoration.quarterResource("RegionalMotion",extension:"json")
     let cast = try RegionalSkinnedCast(directory:path,motionURL:file,useHighFidelityHero:false)
-    for name in ["kavya"] + (0..<8).map(CityCircuit.driver) {
+    for name in ["kavya"] + (0..<CityCircuit.commuterCount).map(CityCircuit.driver) {
       let actor = try XCTUnwrap(cast.actors[name])
       for i in -5...5 {
         let steering = QuarterSession.lowSpeedSteeringLock * Float(i) / 5
@@ -134,6 +143,20 @@ final class CityCircuitTests: XCTestCase {
         }
       }
     }
+  }
+
+  func testAdditionalCommuterIsAudibleOutsideTheOriginalMotorPool() throws {
+    var s = QuarterSession(try DistrictLayout.loadRegion())
+    try XCTSkipUnless(!DenseCoast.enabled && ProcessInfo.processInfo.environment["MR_AVENUE_TRAFFIC"] != "0",
+                      "Requires the regional traffic simulation")
+    let extra = try XCTUnwrap(s.avenue.cars.dropFirst(8).first)
+    s.scene.player.position = extra.position + [4,0]
+    s.advance(StreetSimulation.fixedStep)
+    XCTAssertTrue(s.avenue.cars.prefix(8).allSatisfy {
+      simd_distance($0.position,s.scene.player.position)>58
+    })
+    var live = TeaSound(), quiet = TeaSound(living:false)
+    XCTAssertNotEqual(try live.block(s),try quiet.block(s))
   }
 
   func testLiveTrafficAndAudioStayOutOfTheReferenceRoute() throws {

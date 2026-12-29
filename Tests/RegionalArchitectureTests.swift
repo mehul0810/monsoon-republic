@@ -4,6 +4,64 @@ import XCTest
 @testable import MonsoonApplication
 
 final class RegionalArchitectureTests: XCTestCase {
+  func testStandardStreetsStreamFurnishedTowersAndStationInBudget() throws {
+    guard !RegionalAtlas.rebuilt else { return }
+    var expected = [RegionalAtlas.Sector:Int]()
+    var station: RegionalAtlas.Sector?
+    for site in RegionalAtlas.sites {
+      let index = (site.center-RegionalAtlas.bounds.lower)/RegionalAtlas.sectorSize
+      let cell = RegionalAtlas.Sector(Int(index.x),Int(index.y))
+      switch site.kind {
+      case .tower: expected[cell,default:0] += 32*(min(16,Int(site.height/3.3))-1)
+      case .station: station = cell
+      default: break
+      }
+    }
+    var rooms = 0, lamps = 0
+    for (cell,count) in expected {
+      let kit = QuarterStreetscape(region:cell)
+      let panes = try XCTUnwrap(kit.batches[.apartmentWindow])
+      XCTAssertEqual(panes.count,6*count)
+      XCTAssertEqual(Set(panes.map { SIMD2($0.n.x,$0.n.z) }).count,4)
+      let replay = QuarterStreetscape(region:cell)
+      XCTAssertEqual(replay.batches[.apartmentWindow]?.map(\.tint),panes.map(\.tint))
+      for i in stride(from:0,to:panes.count,by:6) {
+        let style = Int(panes[i].tint.w)
+        XCTAssertNotEqual(style & 0x10000,0)
+        if style & 0x8000 != 0 { lamps += 1 }
+        rooms += 1
+      }
+    }
+    let terminal = QuarterStreetscape(region:try XCTUnwrap(station))
+    XCTAssertGreaterThanOrEqual(terminal.batches[.lampDiffuser]?.count ?? 0,11*36)
+    let bytes = terminal.batches.values.reduce(0) { $0+$1.count } * MemoryLayout<QuarterVertex>.stride
+    XCTAssertLessThanOrEqual(bytes,RegionalGroundWindow<Int>.sectorBytes)
+    XCTAssertGreaterThan(rooms,1_000)
+    XCTAssertGreaterThan(lamps,0)
+    XCTAssertLessThan(lamps,rooms)
+    print("Coastal rooms",rooms,"evening lamps",lamps,"station sector bytes",bytes)
+  }
+
+  func testStationEnamelClearsItsBackingAcrossTheWholeName() throws {
+    var kit = QuarterStreetscape()
+    kit.stationBay(at:.zero,index:0)
+    let frame = try XCTUnwrap(kit.batches[.metal]?.filter { $0.p.y > 4 })
+    let backing = try XCTUnwrap(frame.map { $0.p.z }.max())
+    let board = try XCTUnwrap(kit.batches[.painted]?.filter { $0.p.y > 4 })
+    let enamel = try XCTUnwrap(board.map { $0.p.z }.min())
+    let letters = board.filter { $0.p.z > enamel }
+    XCTAssertGreaterThan(enamel-backing,0.12)
+    let reach = try XCTUnwrap(frame.map { $0.p.x }.max())
+    for v in board {
+      // From either end of the taxi rank, the projected face must still
+      // land inside the frame even at a 60-degree angle to the normal.
+      XCTAssertLessThan(abs(v.p.x)+(v.p.z-backing)*sqrt(3),reach)
+    }
+    XCTAssertTrue(letters.allSatisfy { $0.p.z-enamel > 0.12 })
+    XCTAssertTrue(letters.contains { $0.p.x > 3.6 })
+    XCTAssertTrue(letters.contains { $0.p.x < -3.6 })
+  }
+
   func testRegionFittingsRemainWithinFacadeAndSectorBudgets() throws {
     var bySector = [RegionalAtlas.Sector:Int]()
     var towers = 0, sheds = 0, stations = 0

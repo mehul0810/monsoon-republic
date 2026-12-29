@@ -1406,6 +1406,13 @@ enum QuarterMotionQA {
           ("road",[1990,road+3.5,324],[1950,road+0.8,313.84]),
           ("dusk",[1872,shed+6,355],[1881,shed+4,403.9])
         ]
+        if environment["MR_DISTRICT_STUDY"] == "1" && !RegionalAtlas.rebuilt {
+          views += views.filter { $0.0 == "towers" || $0.0 == "station" }
+            .map { ($0.0+"-evening",$0.1,$0.2) }
+          for name in ["commute","commute-later"] {
+            views.append((name,[116.7,1.66,62],[120.1,1.11,76]))
+          }
+        }
         if RegionalAtlas.landscape && environment["MR_REGIONAL_TRADE_VIEWS"] == "1" {
           let siding = RegionalAtlas.meshGround([655,-1278])
           let gallery = RegionalAtlas.meshGround([-2398,-1288])
@@ -1444,7 +1451,10 @@ enum QuarterMotionQA {
             guard simd_length_squared(direction) > 0.001 else { throw Failure.route }
             probe.scene.player.position -= simd_normalize(direction) * 2.5
           }
-          if name == "dusk" || name == "monsoon" || name == "rainfront" {
+          if name == "commute-later" {
+            for _ in 0..<90 { probe.advance(StreetSimulation.fixedStep) }
+          }
+          if name == "dusk" || name == "monsoon" || name == "rainfront" || name.hasSuffix("-evening") {
             probe.weather.advance(60)
             probe.daylightSeconds = 360
           }

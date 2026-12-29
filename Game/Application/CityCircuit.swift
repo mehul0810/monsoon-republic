@@ -56,10 +56,12 @@ enum CityCircuit {
 }
 
 extension CityCircuit {
+  // Paired offsets on the opposing loops. Append new shifts so the original
+  // drivers keep their identities, paint and starting positions.
+  private static let starts: [Float] = [101,148,192,233,415,481,698,746,555,613,868,894]
+  static var commuterCount: Int { starts.count }
+
   static func commuters() -> [AvenueLife.Car] {
-    // Stagger the two directions and the gaps between shifts. Start in
-    // motion instead of releasing a row of stationary vehicles at spawn.
-    let starts: [Float] = [101,148,192,233,415,481,698,746]
     return starts.enumerated().map { i, s in
       let side: Float = i.isMultiple(of:2) ? 1 : -1
       let lane = sample(s,side:side)

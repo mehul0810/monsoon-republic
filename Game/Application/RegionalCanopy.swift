@@ -181,11 +181,29 @@ struct RegionalCanopy {
         let angle = Float(i % sides) * (2 * .pi / Float(sides))
         return x * cos(angle) + z * sin(angle)
       }
+      let length = simd_distance(a,b)
+      func skin(_ i: Int, _ tip: Bool) -> QuarterVertex {
+        let radial = ring(i)
+        let point = tip ? b+radial*end : a+radial*radius
+        // Smooth the tapered ring but keep the original silhouette, face
+        // count and collision. One UV turn wraps exactly at the last seam.
+        let normal = simd_normalize(radial + direction*((radius-end)/length))
+        let uv = SIMD2(Float(i)/Float(sides),tip ? length : 0)
+        var v = QuarterVertex(point,normal,uv,bark)
+        v.tint.w = 2
+        return v
+      }
       for i in 0..<sides {
-        let normal = ring(i), next = ring(i+1)
-        let tint = bark * (0.86 + 0.11 * Float(i % 3))
-        kit.quad(a + normal * radius, b + normal * end, b + next * end,
-                 a + next * radius, .wood, tint)
+        if coastal && !RegionalAtlas.rebuilt {
+          let lo = skin(i,false), hi = skin(i,true)
+          let loNext = skin(i+1,false), hiNext = skin(i+1,true)
+          kit.batches[.wood,default:[]] += [lo,hi,hiNext,lo,hiNext,loNext]
+        } else {
+          let normal = ring(i), next = ring(i+1)
+          let tint = bark * (0.86 + 0.11 * Float(i % 3))
+          kit.quad(a + normal * radius, b + normal * end, b + next * end,
+                   a + next * radius, .wood, tint)
+        }
       }
     }
 

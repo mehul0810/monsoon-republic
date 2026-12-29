@@ -44,7 +44,7 @@ final class RegionalDistrictCraftTests: XCTestCase {
         }
       }
     }
-    XCTAssertEqual(hosts,RegionalAtlas.landscape ? 4 : 0)
+    XCTAssertEqual(hosts,RegionalAtlas.landscape || !RegionalAtlas.rebuilt ? 4 : 0)
     XCTAssertLessThanOrEqual(total,12_000)
     for (owner,points) in expected {
       let mesh = QuarterStreetscape(region:owner)

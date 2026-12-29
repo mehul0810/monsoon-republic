@@ -1778,7 +1778,8 @@ final class QuarterPlayRenderer {
     reflectedFacades = kit.reflectedFacades
     // Streamed upper-storey rooms are absent from the initial backdrop kit.
     apartmentRooms = try ApartmentRoomMaps.load(queue: queue,
-        needed: kit.batches[.apartmentWindow] != nil || (useMarket && RegionalAtlas.landscape))
+        needed: kit.batches[.apartmentWindow] != nil || (useMarket && RegionalAtlas.landscape)
+          || (layout.footprint == RegionalAtlas.bounds && !RegionalAtlas.rebuilt))
     let city = layout.footprint == RegionalAtlas.bounds && !DenseCoast.enabled
     district += try upload(kit,city:city)
     if KavyaBungalow.isLayout(layout) {
