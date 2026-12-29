@@ -1095,10 +1095,13 @@ final class QuarterPlayRenderer {
     var cachedPhotoMaps = [String:SurfaceMaps]()
     func vertexBuffer(_ vertices: [SceneMesh.Vertex], plan: TriangleRefinement? = nil,
                       roots: [Int:Float] = [:], trim: [V3:Float] = [:],
-                      response: [Int:V3] = [:]) throws -> any MTLBuffer {
+                      response: [Int:V3] = [:], elbows: [Int:V3] = [:],
+                      undercoat: [Int:Float] = [:]) throws -> any MTLBuffer {
       var packed = vertices.map { QuarterVertex($0.position, $0.normal, $0.uv, [1, 1, 1]) }
       for (i,travel) in response { packed[i].tint = V4(travel,-1) }
       for (index,root) in roots { packed[index].uv.z = 1+root }
+      for (index,density) in undercoat { packed[index].uv.w = density }
+      for (index,radius) in elbows { packed[index].tint = V4(radius,-2) }
       if !trim.isEmpty {
         for (i,v) in vertices.enumerated() {
           if let arc = trim[v.position] { packed[i].uv.w = max(0,0.040-arc) }
@@ -1329,6 +1332,18 @@ final class QuarterPlayRenderer {
           }
           var fitted = mesh.vertices
           var roots = [Int:Float]()
+          var undercoat = [Int:Float]()
+          var elbows = [Int:V3]()
+          if let lead = actor.motion.lead, tailored != nil {
+            for sub in mesh.submeshes where sub.material.rawValue == 0 || sub.material.rawValue == 3 {
+              for index in Set(mesh.indices[sub.indexRange]) {
+                let i = Int(index)
+                if let radius = lead.elbowRadius(fitted[i].position,influence:binding.influences[i]) {
+                  elbows[i] = radius
+                }
+              }
+            }
+          }
           if !eyes.isEmpty {
             if let fit, fit.fittedLids {
               if let groom {
@@ -1358,6 +1373,7 @@ final class QuarterPlayRenderer {
                   let jaw = CompactPortrait.jaw(v.position,binding.influences[i],highSockets:fit.highSockets)
                   influences[i] = .init(joints:jaw.jointIndices,weights:jaw.weights)
                   fitted[i] = fit.lid(skin)
+                  if let density = groom?.undercoat[v.position] { undercoat[i] = density }
                 }
               }
             }
@@ -1394,9 +1410,11 @@ final class QuarterPlayRenderer {
           }
           for (i,v) in fitted.enumerated() {
             let extent = simd_length(v.position) + simd_length(response[i] ?? .zero)
-            bindRadius = max(bindRadius,extent + 0.01) // 8 mm maximum shirt travel
+            // Allow for the 8 mm shirt response and bent elbow correction.
+            bindRadius = max(bindRadius,extent + (elbows[i] == nil ? 0.01 : 0.017))
           }
-          let vertices = try vertexBuffer(fitted,roots:roots,trim:trim ?? [:],response:response)
+          let vertices = try vertexBuffer(fitted,roots:roots,trim:trim ?? [:],response:response,
+                                          elbows:elbows,undercoat:undercoat)
           let materials = Dictionary(uniqueKeysWithValues: mesh.materials.map { ($0.handle,$0) })
           rigVertexCount += mesh.vertices.count
           let surfaces = try mesh.submeshes.map { sub -> PlayDraw in

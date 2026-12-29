@@ -15,6 +15,77 @@ final class LeadFitTests: XCTestCase {
 
   private func standardCast() throws -> RegionalSkinnedCast { try cast(hero:false) }
 
+  func testStrideGathersDigitsWithoutChangingTheInteractionGrip() throws {
+    let cast = try standardCast()
+    for name in ["kavya","idris"] {
+      let motion = try XCTUnwrap(cast.actors[name]).motion
+      let rig = motion.skeleton
+      let idle = try XCTUnwrap(motion.pose(input:.init()))
+      for (wrist,first) in [(9,22),(13,37)] {
+        let index = first+5, little = first+14
+        let grip = try XCTUnwrap(motion.closing(idle,wrist:wrist))
+        let wheel = try XCTUnwrap(motion.steeringPose(.init(seat:1)))
+        // Reference local joint angles in the approved b024938 full grip.
+        // Matching two callers alone would miss a shared change in hand shape.
+        let bends: [Float] = [0.583,0.781,0.429]
+        for offset in 0..<15 {
+          let i = first+offset
+          let reference = simd_quatf(vector:rig.restPose.locals[i].rotationXYZW)
+          let current = simd_quatf(vector:grip.locals[i].rotationXYZW)
+          let expected = bends[offset%3] * (offset<3 ? Float(0.6) : 1)
+          XCTAssertEqual((reference.inverse*current).angle,expected,accuracy:0.0001)
+          XCTAssertEqual(wheel.locals[i],grip.locals[i])
+        }
+        let relaxed = try XCTUnwrap(rig.globalMatrices(for:idle))
+        let span = simd_distance(relaxed[index].columns.3,relaxed[little].columns.3)
+        var widest: Float = 0
+        for frame in 0..<24 {
+          let run = try XCTUnwrap(motion.pose(input:.init(cycle:Float(frame)/24,weight:1,gait:1)))
+          let g = try XCTUnwrap(rig.globalMatrices(for:run))
+          let distance = simd_distance(g[index].columns.3,g[little].columns.3)
+          widest = max(widest,distance)
+          XCTAssertGreaterThan(distance,0.042,name)
+          let closed = try XCTUnwrap(motion.closing(run,wrist:wrist))
+          for i in first..<(first+15) { XCTAssertEqual(closed.locals[i],grip.locals[i]) }
+        }
+        print("Digit span",name,wrist,span,widest)
+        XCTAssertLessThan(widest,span-0.004,name)
+      }
+    }
+  }
+
+  func testElbowFalloffAndScalpCoverageUseLocalSurfaces() throws {
+    let cast = try standardCast()
+    for name in ["kavya","idris"] {
+      let actor = try XCTUnwrap(cast.actors[name])
+      let lead = try XCTUnwrap(actor.motion.lead)
+      let original = actor.parts.map { $0.binding }
+      let garment = try XCTUnwrap(CompactGarment.dressed(original,highSockets:name=="idris"))
+      let fitted = try XCTUnwrap(lead.refit(garment.bindings))
+      let groom = try XCTUnwrap(CompactGroom(fitted))
+      XCTAssertGreaterThan(groom.undercoat.count,40)
+      for (p,value) in groom.undercoat {
+        XCTAssertTrue(value > 0 && value <= 1)
+        if let distance = groom.hairline.distance(at:p) { XCTAssertGreaterThan(distance,0.001) }
+        // The measured eye openings and brow ribbons must remain clear.
+        let y: Float = name=="idris" ? 1.662 : 1.551
+        XCTAssertFalse(abs(p.x)<0.056 && p.z>0.107 && p.y<y+0.030)
+        let earTop: Float = name=="idris" ? 1.695 : 1.577
+        XCTAssertFalse(abs(p.x)>0.078 && (0.015...0.071).contains(p.z) && p.y<earTop)
+      }
+      var left = 0, right = 0
+      for binding in fitted {
+        for (i,v) in binding.mesh.vertices.enumerated() {
+          guard let r = lead.elbowRadius(v.position,influence:binding.influences[i]) else { continue }
+          XCTAssertLessThan(simd_length(r),0.095)
+          XCTAssertTrue((0.96...1.31).contains(v.position.y))
+          if v.position.x>0 { left += 1 } else { right += 1 }
+        }
+      }
+      XCTAssertGreaterThan(min(left,right),20,name)
+    }
+  }
+
   func testAlternateHeroKeepsItsOwnRigAndOutfit() throws {
     let hero = try XCTUnwrap(try cast(hero:true).actors["kavya"])
     XCTAssertNil(hero.motion.lead)
@@ -213,7 +284,16 @@ final class LeadFitTests: XCTestCase {
         let weights = part.influences.map { w in (0..<4).map { w.weights[$0] } }
         var indices = [String:[Int]]()
         for sub in mesh.submeshes { indices[String(sub.material.rawValue)] = mesh.indices[sub.indexRange].map(Int.init) }
-        parts.append(["vertices":points,"indices":indices,"bones":bones,"weights":weights])
+        var radii = [String:[Float]]()
+        for sub in mesh.submeshes where sub.material.rawValue == 0 || sub.material.rawValue == 3 {
+          for raw in Set(mesh.indices[sub.indexRange]) {
+            let i = Int(raw)
+            if let r = motion.lead?.elbowRadius(mesh.vertices[i].position,influence:part.influences[i]) {
+              radii[String(i)] = [r.x,r.y,r.z]
+            }
+          }
+        }
+        parts.append(["vertices":points,"indices":indices,"bones":bones,"weights":weights,"elbows":radii])
       }
       let rest = try XCTUnwrap(rig.globalMatrices(for:rig.restPose))
       var poses = [[String:Any]]()

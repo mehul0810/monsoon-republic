@@ -307,7 +307,7 @@ struct RegionalSkeletalMotion: Sendable {
   // Solve the two maximum shapes once per fitted rig. Playback only blends
   // these rotations, so the palm solve never scales with the frame rate.
   private struct HandShapes: Sendable {
-    let relaxed, running: Skeleton.Pose
+    let relaxed, running, stride: Skeleton.Pose
 
     init(_ rig: Skeleton, fittedLead:Bool) throws {
       let invalid = RegionalSkinnedCast.Failure.invalidMotion
@@ -324,7 +324,7 @@ struct RegionalSkeletalMotion: Sendable {
         landmarks:wrists.map { .init(id:rig.joints[$0].id,jointID:rig.joints[$0].id,
           localPoint:.zero,localAxis:[0,0,1]) }, jointLimits:limits) else { throw invalid }
 
-      func shape(_ bends: [Float], relaxedPalm:Bool = false) throws -> Skeleton.Pose {
+      func shape(_ bends: [Float], relaxedPalm:Bool = false, gathering:Bool = false) throws -> Skeleton.Pose {
         var pose = rig.restPose
         for (side,wrist) in wrists.enumerated() {
           var curls = [SkeletalBody.DigitCurl]()
@@ -339,10 +339,16 @@ struct RegionalSkeletalMotion: Sendable {
             // A resting hand closes progressively from index to little finger.
             // Keep the thumb and the interaction/steering grip unchanged.
             let cascade:Float = relaxedPalm ? 0.88 + Float(digit-1)*0.115 : 1
-            let gain:Float = digit == 0 ? 0.60 : cascade
+            // A loose running fist cups from the little finger towards the index.
+            // Fan around the palm normal, with opposite signs on mirrored hands.
+            // Keep grip targets separate so the wheel and flask stay calibrated.
+            let cup: [Float] = [0.69,0.93,1,1.04,1.08]
+            let fan: [Float] = [0,-0.17,-0.06,0.05,0.20]
+            let gain:Float = gathering ? cup[digit] : (digit == 0 ? 0.60 : cascade)
+            let spread = gathering ? fan[digit] * (side == 0 ? 1 : -1) : 0
             guard let curl = SkeletalBody.DigitCurl(tipJointID:rig.joints[first+2].id,
               bendAxis:axis,bendsRadians:bends.map { $0 * gain * 1.10 },
-              spreadAxis:simd_normalize(inward),spreadRadians:0) else { throw invalid }
+              spreadAxis:simd_normalize(inward),spreadRadians:spread) else { throw invalid }
             curls.append(curl)
           }
           guard let shaped = body.curlingDigits(pose,palmJointID:rig.joints[wrist].id,curls:curls)
@@ -353,6 +359,7 @@ struct RegionalSkeletalMotion: Sendable {
       }
       relaxed = try shape([0.21,0.33,0.17],relaxedPalm:fittedLead)
       running = try shape([0.53,0.71,0.39])
+      stride = fittedLead ? try shape([0.62,0.70,0.42],gathering:true) : running
     }
   }
 
@@ -405,6 +412,8 @@ struct RegionalSkeletalMotion: Sendable {
     }
     for digit in 0..<10 {
       let offset = Float(digit / 5) * Float.pi + Float(digit % 5) * 0.5
+      let walking = min(1,max(0,input.weight))
+      let close = lead == nil ? effort : 0.17*walking + 0.83*effort
       let first = RegionalSkinnedCast.bodyJointCount + digit*3
       for index in first..<(first+3) {
         // Let the distal joints follow the knuckle. Fade the swing away
@@ -413,7 +422,7 @@ struct RegionalSkeletalMotion: Sendable {
         let pulse = 0.10*min(1,max(0,input.weight))*sin(phase + offset - lag)
         let weight = (1 - max(0,locked)) * (1 + pulse) / 1.10
         let target = simd_slerp(simd_quatf(vector:hands.relaxed.locals[index].rotationXYZW),
-          simd_quatf(vector:hands.running.locals[index].rotationXYZW),effort)
+          simd_quatf(vector:hands.stride.locals[index].rotationXYZW),close)
         let old = locals[index]
         let rotation = simd_slerp(simd_quatf(vector:old.rotationXYZW),target,weight)
         guard let value = Skeleton.Transform(translation:old.translation,

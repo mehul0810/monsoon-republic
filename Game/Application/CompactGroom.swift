@@ -11,6 +11,7 @@ struct CompactGroom {
     let head, root: Float
   }
   let samples: [V3:Sample]
+  let undercoat: [V3:Float]
   let hairline: HairlineGuide
   let roots: Int
   let lockCount: Int
@@ -121,14 +122,22 @@ struct CompactGroom {
     // Use the nearest skin's head/neck split so the edge follows the temple
     // as the wearer turns instead of lifting with the rigid skull joint.
     let positions = bed.keys.sorted(by:Self.first)
+    // Match the scalp to the actual cap. Through small gaps in the reduced
+    // cards the viewer should see roots rather than bare skin. Distances
+    // outside the signed perimeter must never tint the face or ears.
+    var coverage = [V3:Float]()
     for p in positions {
       guard let v = bed[p] else { return nil }
+      let root = simd_smoothstep(-0.001,0.012,guide.distance(at:p) ?? 0.012)
       var closest = Float.infinity, head: Float = 1
       for (q,w) in skin {
         let d = simd_distance_squared(q,p)
         if d < closest { closest = d; head = w }
+        if root > 0.2 && d < 0.017*0.017 {
+          let density = root * (1-simd_smoothstep(Float(0.007*0.007),0.017*0.017,d))
+          if density > coverage[q,default:0] { coverage[q] = density }
+        }
       }
-      let root = simd_smoothstep(-0.001,0.012,guide.distance(at:p) ?? 0.012)
       result[p] = Sample(vertex:v,head:head,root:root)
     }
     // Keep the measured perimeter fixed. A small interior allowance keeps
@@ -168,12 +177,20 @@ struct CompactGroom {
       guard strip.allSatisfy({ simd_distance_squared($0.position,center)<0.018*0.018 }) else { continue }
       var closest = Float.infinity
       var anchor = bedSamples[0]
+      var patch = V3.zero
       for sample in bedSamples {
         let d = simd_distance_squared(sample.vertex.position,center)
         if d < closest { closest = d; anchor = sample }
+        // Let neighbouring cards share the curvature of the scalp. Keep the
+        // nearest point as the attachment, independent of the light response.
+        if d < 0.018*0.018 {
+          let w = 1-d/(0.018*0.018)
+          patch += sample.vertex.normal*(w*w)
+        }
       }
       guard closest < 0.028*0.028 else { continue }
       let n = anchor.vertex.normal
+      let flow = simd_dot(patch,n)>0.01 ? simd_normalize(patch) : n
       let height = simd_dot(center-anchor.vertex.position,n)
       let t = strip.reduce(Float.zero) { $0+$1.uv.y }/(4*0.18)
       // Keep the short cards close to the bed at the exposed hairline.
@@ -189,7 +206,7 @@ struct CompactGroom {
         let p = v.position
         let depth = simd_dot(p-center,n)
         let corrected = p+n*(lift-height-0.74*depth)+clearance(anchor)
-        let normal = simd_normalize(n*0.81+v.normal*0.19)
+        let normal = simd_normalize(flow*0.68+n*0.22+v.normal*0.10)
         let copy = SceneMesh.Vertex(position:corrected,normal:normal,uv:v.uv)
         result[p] = Sample(vertex:copy,head:anchor.head,root:anchor.root)
       }
@@ -204,5 +221,18 @@ struct CompactGroom {
     }
     lockCount = fitted
     samples = result
+    var fittedSkin = [V3:Float]()
+    // The ear helix can be closer to a lock than the scalp itself, and
+    // signed distance alone cannot separate these neighbouring surfaces.
+    let earTop: Float = positions.contains(where: { $0.y > 1.72 }) ? 1.696 : 1.578
+    for (p,value) in coverage {
+      let depth = guide.distance(at:p) ?? 0.012
+      let side = simd_smoothstep(Float(0.061),0.077,abs(p.x))
+      let behindTemple = 1-simd_smoothstep(Float(0.072),0.096,p.z)
+      let ear = side*behindTemple*(1-simd_smoothstep(earTop,earTop+0.012,p.y))
+      let weight = value*(1-ear)*simd_smoothstep(Float(0.001),0.009,depth)
+      if weight > 0 { fittedSkin[p] = weight }
+    }
+    undercoat = fittedSkin
   }
 }

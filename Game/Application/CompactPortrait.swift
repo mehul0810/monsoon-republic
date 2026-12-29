@@ -264,13 +264,19 @@ enum CompactPortrait {
       var n = v.normal
       if weight > 0, let sum = normals[p], simd_length_squared(sum)>1e-10 {
         let center = simd_normalize(sum)
-        var smoothed = center*3
+        // The nasal wings lost the most support loops in the reduction.
+        // Ease just this ridge into its cheeks. Protect the nostril opening,
+        // central tip, philtrum and the edges of the eyelids.
+        let wingX = ramp(0.006,0.012,x)*(1-ramp(0.019,0.029,x))
+        let wingY = p.y-(high ? 1.631 : 1.516)
+        let wing = wingX*(1-ramp(0.005,0.013,abs(wingY)))
+        var smoothed = center*(3-2.15*wing)
         // Deterministic across processes, including vertices split for UVs.
         let ring = (adjacent[p] ?? []).sorted { ($0.x,$0.y,$0.z) < ($1.x,$1.y,$1.z) }
         for q in ring {
           guard let next = normals[q], simd_length_squared(next)>1e-10 else { continue }
           let direction = simd_normalize(next)
-          smoothed += direction*ramp(0.24,0.82,simd_dot(direction,center))
+          smoothed += direction*ramp(0.24-0.16*wing,0.82-0.24*wing,simd_dot(direction,center))
         }
         let fitted = simd_normalize(smoothed)
         let candidate = (1-weight)*n + weight*fitted

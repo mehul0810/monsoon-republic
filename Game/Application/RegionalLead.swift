@@ -44,7 +44,10 @@ enum RegionalLead: String, CaseIterable {
       let fold = sin(x*74+z*22+h*19)*0.002 + sin(x*41-z*12-h*23)*0.002
       let drape = waist*side
       point.x += sign*x*drape*0.035
-      point.z += z*drape*(0.085+fold*6)
+      // Let the back panel hang closer to the seat. The rear cut is already
+      // flared in the source garment. Extra ease there forms a rigid shelf.
+      let back = (1-ramp(-0.146,-0.075,z))*(1-ramp(0.52,0.585,h))
+      point.z += z*drape*(0.085+fold*6-0.119*back)
       point.y -= drape*ramp(0.045,0.10,x/height)*0.008
     }
     let limb = ramp(0.35,0.85,armWeight)
@@ -78,6 +81,29 @@ enum RegionalLead: String, CaseIterable {
     if small { offset -= inward*(0.017*forearm+0.005*(1-palm)) }
     offset.x *= sign
     return point + offset*arm
+  }
+
+  // The reduced elbow section is eccentric to the fitted bone, especially
+  // along the bend. Store the tapered radial vector once, in metres. The
+  // renderer uses the current skin matrix to restore lost cross-section.
+  func elbowRadius(_ point: V3, influence: SkinBinding.Influences) -> V3? {
+    let left = point.x > 0
+    let upper: UInt16 = left ? 7 : 11
+    var pair: Float = 0
+    for k in 0..<4 where influence.jointIndices[k] == upper || influence.jointIndices[k] == upper+1 {
+      pair += influence.weights[k]
+    }
+    guard pair > 0.65 else { return nil }
+    let mirror: V3 = [left ? 1 : -1,1,1]
+    let center: V3 = self == .kavya ? [0.2695,1.083,-0.029] : [0.300,1.170,0.002]
+    let axis = simd_normalize(self == .kavya ? V3(0.193,-0.380,0.027) : V3(0.191,-0.408,0.028))
+    let delta = point*mirror-center
+    let along = simd_dot(delta,axis)
+    let side = delta-axis*along
+    let region = 1-simd_smoothstep(Float(0.025),0.110,abs(along))
+    let fit = region * simd_smoothstep(Float(0.65),0.93,pair)
+    guard fit > 0, simd_length_squared(side)<0.095*0.095 else { return nil }
+    return side*mirror*fit
   }
 
   func refit(_ bindings: [SkinBinding]) -> [SkinBinding]? {

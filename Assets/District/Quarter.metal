@@ -228,6 +228,18 @@ inline void poseRig(thread Vtx &a,thread float3 &p,thread float3 &n,thread float
     }
     p=(matrix*float4(p,1.)).xyz;
     float3 skinnedNormal=(matrix*float4(n,0.)).xyz;
+    if(a.tint.w==-2. && (u.surface.z==40. || u.surface.z==45.)) {
+        // One polar iteration on just the radial component of the elbow.
+        // A rigid transform contributes zero. Leave axial travel and the
+        // animated centre alone, and cap recovery on deep flexion.
+        float3x3 m=float3x3(matrix[0].xyz,matrix[1].xyz,matrix[2].xyz);
+        float3 radial=m*a.tint.xyz;
+        float3 delta=.5*(radial-m*(transpose(m)*radial));
+        p+=delta*min(1.,.007*rsqrt(max(1.e-12,dot(delta,delta))));
+        float fade=smoothstep(0.,.030,length(a.tint.xyz));
+        skinnedNormal+=.5*fade*(skinnedNormal-m*(transpose(m)*skinnedNormal));
+        a.tint=float4(1.);
+    }
     // Linear blends can cancel an interpolated direction at a joint.
     // Retain a finite geometric normal rather than shading NaNs.
     if(dot(skinnedNormal,skinnedNormal)>1.e-10) n=normalize(skinnedNormal);
@@ -851,6 +863,7 @@ inline VertexOut finishVertex(Vtx a,float3 p,float3 n,float3 hairAcross,int fini
     if(finish==23) o.color.w=teaHand;
     if(u.refinement.y==13. && (finish==40 || finish==38)) o.color.xyz=a.p.xyz;
     if(u.refinement.y==13. && finish==38) o.color.w=a.uv.z;
+    if(u.refinement.y==13. && finish==40) o.color.w=1.-a.uv.w;
     if(finish==83 && u.refinement.y==12.) {
         // AEGIS lash ribbons store the two edges in separate halves of V.
         float edge=step(.5,a.uv.y);
@@ -2206,7 +2219,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             // Fade unresolved fibres into the eyelid. The thicker continuous
             // margin above remains independent of the projected lash width.
             float width=1./max(.25,length(float2(dfdx(i.color.y),dfdy(i.color.y))));
-            float coverage=saturate(width)*mix(.92,.44,saturate(i.color.z));
+            // A fractional-pixel tip should not read as a black dot in the sky light.
+            float coverage=smoothstep(.12,1.08,width)*mix(.86,.28,saturate(i.color.z));
             float3 lid=u.refinement.w==2. ? float3(.093,.036,.025) : float3(.188,.079,.054);
             base=mix(lid,float3(.018,.009,.006),coverage);
             rough=.65;
@@ -2896,6 +2910,14 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 float stitch=.75+.25*sin(6.283185*i.uv.x*180.);
                 base=mix(base,base*.58+float3(.003,.005,.006),edge)
                     +threadMask*stitch*float3(.34,.22,.095);
+                // The turned lower edge shares the shirt chart. Darken the
+                // inside of the return and let the change in dye follow the
+                // fabric instead of shading an unbroken bright rim.
+                float facing=1.-smoothstep(.508,.553,i.uv.y);
+                float joined=smoothstep(.06,.11,min(i.uv.x,1.-i.uv.x));
+                float tensionLine=visible*joined*sin(i.uv.x*87.+gather*4.);
+                base*=1.-facing*(.15+.043*tensionLine);
+                foldSlope.y+=.075*facing*tensionLine;
             }
         } else if(fittedLeather) {
             base*=mix(.90,1.06,noise2(i.uv*float2(8.,12.)));
@@ -2979,6 +3001,32 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             base*=1.+tone*float3(.055,.089,.096)+.061*pore;
             rough=clamp(rough+.055*tone+.10*pore-.025*philtrum*column,.36,.82);
             rough=mix(rough,.49-.10*under+.018*ridges*detail,lip);
+            // Follow the eye socket and the resting corner of the mouth.
+            // A broad roll catches light above the crease. Fine bands
+            // disappear together when a pixel spans more than 2 mm.
+            float nearFace=front*(1.-smoothstep(.00075,.0022,footprint));
+            float line=socket.y-.89+.36*socket.x*socket.x;
+            float eyeBand=nearFace*exp2(-2.6*socket.x*socket.x);
+            float crease=eyeBand*exp2(-54.*line*line);
+            float roll=eyeBand*exp2(-22.*(line-.19)*(line-.19));
+            float2 corner=float2((across-.98)*7.,y/.0024);
+            float dimple=nearFace*exp2(-dot(corner,corner));
+            float chin=nearFace*exp2(-1.7*across*across-12.*powr(abs(y+.010)*65.,2.));
+            // A shallow fold fans from the side of the nose toward the
+            // mouth. Its course is in head space, before the smile offset.
+            float travel=saturate((.025-y)/.027);
+            float foldX=(high?.018:.014)+travel*(.022-.006*travel);
+            float shadeLine=(side-foldX)/.0032;
+            float foldWeight=nearFace*travel*(1.-travel)*4.;
+            float hollow=exp2(-shadeLine*shadeLine)*foldWeight;
+            float cheekRoll=exp2(-.64*(shadeLine-1.55)*(shadeLine-1.55))*foldWeight;
+            base*=1.-.28*crease+.10*roll-.27*dimple-.16*chin-.12*hollow+.047*cheekRoll;
+            // Irradiance and oil vary across the T-zone and cheeks.
+            float oil=max(bridge,eyeBand*.35);
+            rough=clamp(rough+nearFace*(.038*flush-.07*oil)+.052*crease,.34,.82);
+            float rootDensity=1.-saturate(i.color.w);
+            base=mix(base,float3(.014,.008,.006),smoothstep(.04,.80,rootDensity));
+            rough=mix(rough,.68,rootDensity);
         }
         if(kind==45) {
             float wet=saturate(u.castClimate.z);
@@ -4016,6 +4064,13 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     // of the jaw into direct sky and sun.
     if(portrait) n=normalize(n+v*max(0.,.015-dot(v,n)));
     else if(!terrain && dot(v,n)<0)n=-n;
+    // Fine lash tips cover only a fraction of a pixel. Borrow the facing
+    // of the underlying lid as a ribbon turns edge-on. Preserve the dark
+    // continuous root and never change the aperture or moving iris.
+    if(optical && i.color.w>3.5) {
+        float tip=smoothstep(.08,.92,i.color.z);
+        n=normalize(mix(n,v,.54*tip));
+    }
     float3 r=reflect(-v,n);
     float3 env=float3(.115,.13,.111);
     if (r.y>-.05) env=mix(env,reflectedSky(skyLight,r),smoothstep(-.05,.33,r.y));
@@ -4528,6 +4583,13 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         rgb+=float3(.048,.036,.028)*fuzz*(amb+ndl*shade*shopSun);
     }
     float3 grazingReflectance=(terrain || skinMaterial || (kind==91 && u.quality.y>.5)) ? max(f0,float3(1.-rough)) : float3(1.);
+    if(fittedTextile) {
+        // The woven surface already has a fibre sheen. The folded edges
+        // occlude the broad environment lobe, especially when dry. Full
+        // dielectric sky reflection would outline the entire turned hem.
+        float exposure=mix(.10,.38,saturate(u.castClimate.z));
+        grazingReflectance=mix(f0,max(f0,float3(1.-rough)),exposure);
+    }
     if(fittedSkin || (optical && i.color.w>.5)) {
         // The broad lobe is substantially masked at grazing angles,
         // especially on the narrow lash strips and the lower eyelid.
@@ -4573,7 +4635,11 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         float3 direct=mix(float3(.93,.75,.59),float3(.70,.41,.25),u.sunlight.w);
         rgb=base*amb+light*(base*.8+mix(f*ggx*vis*.33,direct*.043*strand,flow));
         if(tiedHair) {
-            float frequency=lane*730.;
+            // Vary the parting and clump sizes in the head's local frame.
+            // Keep the low-frequency sweep readable as fine fibres fade.
+            float sweep=i.color.z*22.+i.color.y*17.;
+            float group=sin(295.*lane+1.3*sin(sweep))+ .46*sin(495.*lane-sweep);
+            float frequency=(lane+.00068*group)*730.;
             // Estimate metres per pixel from this pass's projection and
             // reciprocal clip W. Subpixel cards may lack stable neighbours.
             float width=u.textile.w/(max(.00001,i.position.w)*max(.32,ndv));
@@ -4587,12 +4653,13 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float2 bundle=float2(lane*152.,i.color.y*11.+i.color.z*15.);
             float lockFade=1.-smoothstep(.18,.65,width*152.);
             float lock=(noise2(bundle)-.5)*2.*lockFade;
-            float fringe=rim*rim*clamp(.26+.14*strandTint*resolved+.085*lock,.08,.48);
+            float cluster=group*lockFade;
+            float fringe=rim*rim*clamp(.27+.095*strandTint*resolved+.18*lock+.06*cluster,.035,.62);
             float3 root=mix(base,scalp,fringe);
             float skyFiber=flow*(1.-.56*rim)*(.55+.45*n.y)*(1.-u.sunlight.w);
             float graze=1.-saturate(ndv);
-            rgb=root*amb*(1.36+.09*strandTint*resolved+.12*lock)
-                +light*(root*.76+flow*sheen*(1.-.56*rim)*(1.+.42*strandTint*resolved+.23*lock))
+            rgb=root*amb*(1.30+.11*strandTint*resolved+.21*lock+.10*cluster)
+                +light*(root*.76+flow*sheen*(1.-.56*rim)*(1.+.34*strandTint*resolved+.26*lock+.14*cluster))
                 +amb*float3(.032,.028,.024)*skyFiber*(.28+graze*graze)*(1.+.35*lock);
         }
         if(u.refinement.y==1.) {
