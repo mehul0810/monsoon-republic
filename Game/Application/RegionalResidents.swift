@@ -8,7 +8,7 @@ struct RegionalResident {
   let speed, dwell, phase, patience, eyeHeight: Float
   /// Both endpoints lie on the same accessible apron or field margin.
   static let roster: [Self] = [
-    .init(name:"Idris",job:"Harbour rigger",goal:"Inspect the quay bollards",reply:"The next launch ties up here at slack water.",start:[2144,383],end:[2160,383],speed:1.13,dwell:7,phase:2,patience:1.3,eyeHeight:1.654),
+    .init(name:RegionalLead.idris.rawValue,job:"Harbour rigger",goal:"Inspect the quay bollards",reply:"The next launch ties up here at slack water.",start:[2144,383],end:[2160,383],speed:1.13,dwell:7,phase:2,patience:1.3,eyeHeight:1.654),
     .init(name:"Elena",job:"Textile designer",goal:"Sketch the old courtyard frontage",reply:"See how the lintel shades the cloth? That's the colour I'm after.",start:[-2144,-1156],end:[-2128,-1156],speed:0.86,dwell:10,phase:12,patience:3.3,eyeHeight:1.579),
     .init(name:"Mahesh",job:"Stone craftsperson",goal:"Inspect the Sangam lodge masonry",reply:"You can still see the chisel marks below the coping.",start:[-1351,-1360],end:[-1351,-1348],speed:0.76,dwell:11,phase:1.2,patience:2.8,eyeHeight:1.623),
     .init(name:"Lin",job:"Rail commuter",goal:"Check the platform entrance",reply:"I'm waiting for the coast train. It'll be along shortly.",start:[697,-1251],end:[717,-1251],speed:1.22,dwell:14,phase:21,patience:1.8,eyeHeight:1.421),

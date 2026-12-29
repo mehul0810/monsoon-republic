@@ -18,7 +18,7 @@ enum QuarterAdult: Int, CaseIterable {
     case .mei: "Mei"
     case .amara: "Amara"
     case .ritu: "Ritu"
-    case .kavya: "Kavya"
+    case .kavya: RegionalLead.kavya.rawValue
     }
   }
   /// Standing pupil centers in the first idle poses, measured from the sole.

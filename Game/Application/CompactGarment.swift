@@ -57,6 +57,75 @@ enum CompactGarment {
     }
   }
 
+  // The outer fabric still follows the original triangle cut even after the
+  // skin seam is fitted. Work on paired fold/shell samples, leaving the seam,
+  // cuffs and pocket alone. The keys are bind positions across UV splits.
+  private static func easeEdges(_ shirt: Surface, high: Bool, neckFold: Set<Point>,
+                                neckShell: Set<Point>, moved: [Point:Point]) -> [Point:Point] {
+    let hem = shirt.boundary.filter { $0.y < (high ? 0.95 : 0.90) }
+    guard hem.count == 36 else { return [:] }
+    let hemFold = shirt.nextRing(hem)
+    let hemShell = shirt.nextRing(hem.union(hemFold))
+    guard hemFold.count == 36, hemShell.count == 36 else { return [:] }
+
+    var shifts = [Point:Point]()
+    for (fold, shell, neckline) in [(hemFold,hemShell,false),(neckFold,neckShell,true)] {
+      var neighbors = [Point:[Point]]()
+      var paired = [Point:Point]()
+      for edge in shirt.edges.keys {
+        let a = edge.a, b = edge.b
+        if fold.contains(a) && fold.contains(b) {
+          neighbors[a,default:[]].append(b)
+          neighbors[b,default:[]].append(a)
+        } else if shirt.weights[a] == shirt.weights[b] {
+          if fold.contains(a) && shell.contains(b) { paired[a] = b }
+          if fold.contains(b) && shell.contains(a) { paired[b] = a }
+        }
+      }
+      guard paired.count == fold.count, Set(paired.values) == shell,
+            fold.allSatisfy({ neighbors[$0]?.count == 2 }) else { return [:] }
+      // Separate input and output for each pass. The result must be
+      // independent of dictionary traversal and identical at UV duplicates.
+      var smooth = paired
+      for _ in 0..<5 {
+        let last = smooth
+        for p in fold {
+          guard let n = neighbors[p], let a = last[n[0]], let b = last[n[1]], let q = last[p] else { return [:] }
+          smooth[p] = q*0.45 + (a+b)*0.275
+        }
+      }
+      for (p,q) in paired {
+        guard let target = smooth[p] else { return [:] }
+        let amount: Float = neckline
+          ? simd_smoothstep(0.06,0.09,q.z)*(1-simd_smoothstep(0.10,0.12,abs(q.x))) : 1
+        guard amount > 0 else { continue }
+        var shift = (target-q)*amount
+        if !neckline { shift *= Point(0.26,1,0.26) }
+        shift *= min(1,0.015/max(0.00001,simd_length(shift)))
+        shifts[q] = shift
+        shifts[p] = shift * (neckline ? 0.42 : 1)
+      }
+    }
+    let affected = shirt.triangles.filter { $0.contains { shifts[$0] != nil } }
+    // Back off at narrow corners. Never invert an adjacent face to obtain a
+    // straighter contour, even on a reduction with the same vertex counts.
+    for _ in 0..<8 {
+      var tight = Set<Point>()
+      for f in affected {
+        let a = f.map { moved[$0] ?? $0 }
+        let b = (0..<3).map { a[$0] + (shifts[f[$0]] ?? .zero) }
+        let old = simd_cross(a[1]-a[0],a[2]-a[0])
+        let new = simd_cross(b[1]-b[0],b[2]-b[0])
+        if simd_dot(new,old) < 0.25*simd_length_squared(old) {
+          for p in f where shifts[p] != nil { tight.insert(p) }
+        }
+      }
+      if tight.isEmpty { return shifts }
+      for p in tight { shifts[p]? *= 0.5 }
+    }
+    return [:]
+  }
+
   struct Dressed {
     let bindings: [SkinBinding]
     // Physical arc length of the narrow woven edge, in metres.
@@ -185,7 +254,6 @@ enum CompactGarment {
       moved[q] = point
       moved[center] = point
     }
-    var trim = [Point:Float]()
     for p in rim {
       guard let prev = reverse[p], let next = along[p], let a = moved[prev], let b = moved[next],
             let start = moved[p], let q = line[p], let neighbor = line[next],
@@ -197,9 +265,22 @@ enum CompactGarment {
       let rolled = start+across*0.42+simd_normalize(normal)*lift
       guard simd_distance(middle,rolled) <= 0.075 else { return nil }
       moved[middle] = rolled
-      trim[start] = 0
-      trim[rolled] = simd_distance(start,rolled)
-      trim[end] = simd_distance(start,rolled)+simd_distance(rolled,end)
+    }
+    if let rig = parts.first?.skeleton, RegionalLead(rig:rig) != nil {
+      let shifts = easeEdges(shirt, high:high, neckFold:fold, neckShell:shell, moved:moved)
+      for (p,change) in shifts {
+        moved[p] = (moved[p] ?? p) + change
+        refitNormals.insert(p)
+      }
+    }
+    // Address trim by its final bind position, including UV duplicates.
+    var trim = [Point:Float]()
+    for p in rim {
+      guard let a = moved[p], let t = turn[p], let b = moved[t], let end = outer[p] else { return nil }
+      let c = moved[end] ?? end
+      trim[a] = 0
+      trim[b] = simd_distance(a,b)
+      trim[c] = simd_distance(a,b)+simd_distance(b,c)
     }
     refitNormals.formUnion(fittedRing)
     refitNormals.formUnion(rim)

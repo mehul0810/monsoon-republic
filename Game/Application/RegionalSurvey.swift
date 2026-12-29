@@ -160,6 +160,8 @@ enum RegionalSurvey {
   /// Reproducible close checks at the resident's own destination. These seed Kavya
   /// beside each errand independently; the continuous harbour drive remains separate.
   static func meetResidents(_ layout:StreetLayout, sample:(QuarterSession,String)throws->Void)throws {
+    let leads = RegionalLead.allCases.map { "\($0.rawValue) (\($0.age))" }
+    print("Lead cast · "+leads.joined(separator:" and "))
     for (i,person) in RegionalResident.roster.enumerated() {
       var visitor=QuarterSession(layout)
       let period=2*(simd_distance(person.start,person.end)/person.speed+person.dwell)

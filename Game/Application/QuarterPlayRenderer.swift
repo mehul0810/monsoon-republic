@@ -1312,7 +1312,8 @@ final class QuarterPlayRenderer {
         let originals = actor.parts.map { $0.binding }
         let dressed = fit?.fittedLids == true
           ? CompactGarment.dressed(originals,highSockets:fit?.highSockets == true) : nil
-        let bindings = dressed?.bindings ?? CompactGarment.fitted(originals,compact:fit?.compact == true) ?? originals
+        let tailored = dressed.flatMap { actor.motion.lead?.refit($0.bindings) }
+        let bindings = tailored ?? dressed?.bindings ?? CompactGarment.fitted(originals,compact:fit?.compact == true) ?? originals
         let brows = fit?.fittedLids == true
           ? CompactPortrait.brows(bindings,highSockets:fit?.highSockets == true) : [:]
         let groom = fit?.fittedLids == true ? CompactGroom(bindings) : nil
@@ -2651,7 +2652,7 @@ final class QuarterPlayRenderer {
     let newPlayer = regionalPlayerEligible ? sampleRegional("kavya",id:"player",
       .init(cycle:s.gait/(2 * .pi),weight:s.stride,gait:s.gaitBlend,idlePhase:s.time/3.4,
             turn:s.regionalTurnWeight,crouch:s.crouch,jump:s.legPosePhase,
-            squat:s.squat,gesture:s.kavyaGreetingWeight,model:fitTerrainFeet ? modelPlayer : nil,
+            landingHandWeight:s.landingHandWeight,squat:s.squat,gesture:s.kavyaGreetingWeight,model:fitTerrainFeet ? modelPlayer : nil,
             bodyAngles:s.upperBody.angles,headAngles:s.upperBody.headAngles,
             neckRoll:s.upperBody.neckRoll,ribYaw:s.upperBody.ribYaw),
       hand:s.harbourGrip(recipient:false,model:modelPlayer)) : driver

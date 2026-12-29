@@ -402,6 +402,11 @@ struct QuarterSession {
   // Keep the actor beneath the 2.35 m doorway heads throughout the home.
   private static let homeJumpClearance: Float = 0.60
   private static let landingDuration: Float = 0.22
+  // The leg phase changes sign at contact. Hold open hands through the
+  // compression, then release them with the same clock as the knees.
+  var landingHandWeight: Float {
+    simd_smoothstep(Float(0), 0.75, landingRecovery / Self.landingDuration)
+  }
   var legPosePhase: Float {
     if jumpHeight > 0 {
       return min(1, max(0.001, (activeJumpSpeed - verticalSpeed) / (2 * activeJumpSpeed)))

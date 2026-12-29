@@ -15,6 +15,7 @@ struct RegionalSkeletalMotion: Sendable {
     var turn: Float = 0
     var crouch: Float = 0
     var jump: Float = 0
+    var landingHandWeight: Float = 0
     var squat: Float = 0
     var seat: Float = 0
     var gesture: Float = 0
@@ -107,6 +108,7 @@ struct RegionalSkeletalMotion: Sendable {
   let skeleton: Skeleton
   let clips: [String: SkeletalClip]
   let distances: [String: Float]
+  let lead: RegionalLead?
   private let hands: HandShapes?
   /// Two sole sample points for each side, measured from the actual boot mesh
   /// in bind space. Do not assume every character's ankle clearance is equal.
@@ -118,6 +120,7 @@ struct RegionalSkeletalMotion: Sendable {
 
   init(rig: Skeleton, parts: [SkinnedMeshPack.Asset], library: Library) throws {
     self.skeleton = rig
+    lead = parts.count == 5 ? RegionalLead(rig:rig) : nil
     guard RegionalSkinnedCast.validHierarchy(rig) else {
       throw RegionalSkinnedCast.Failure.invalidMotion
     }
@@ -129,7 +132,7 @@ struct RegionalSkeletalMotion: Sendable {
       landmarks:ankles.map { .init(id:$0,jointID:$0,localPoint:.zero,localAxis:[0,0,1]) })
     else { throw RegionalSkinnedCast.Failure.invalidMotion }
     stanceBody = body
-    hands = rig.joints.count == RegionalSkinnedCast.articulatedJointCount ? try HandShapes(rig) : nil
+    hands = rig.joints.count == RegionalSkinnedCast.articulatedJointCount ? try HandShapes(rig, fittedLead:lead != nil) : nil
     // The approved legacy captured clips have 22 semantic body joints.
     // Retarget on that exact hierarchy, then lift the resulting key times
     // to the complete actor rig; fingers stay at bind pose until the
@@ -242,7 +245,7 @@ struct RegionalSkeletalMotion: Sendable {
 
   func pose(input: Input, onDoubleSupport: ((SkeletalBody.Stance) -> Void)? = nil) -> Skeleton.Pose? {
     let values = [input.cycle,input.weight,input.gait,input.idlePhase,input.turn,
-                  input.crouch,input.jump,input.squat,input.seat,input.gesture]
+                  input.crouch,input.jump,input.landingHandWeight,input.squat,input.seat,input.gesture]
     guard values.allSatisfy(\.isFinite) else { return nil }
     func clamp(_ value:Float) -> Float { min(1, max(0,value)) }
     func cycle(_ value:Float) -> Double { Double(value - floor(value)) }
@@ -298,7 +301,7 @@ struct RegionalSkeletalMotion: Sendable {
     if input.model != nil && input.jump < 0.02 && input.seat < 0.02 {
       result = groundFitted(result,input:input,onDoubleSupport:onDoubleSupport)
     }
-    return articulateHands(result,input:input)
+    return clearClothes(articulateHands(result,input:input),input:input)
   }
 
   // Solve the two maximum shapes once per fitted rig. Playback only blends
@@ -306,7 +309,7 @@ struct RegionalSkeletalMotion: Sendable {
   private struct HandShapes: Sendable {
     let relaxed, running: Skeleton.Pose
 
-    init(_ rig: Skeleton) throws {
+    init(_ rig: Skeleton, fittedLead:Bool) throws {
       let invalid = RegionalSkinnedCast.Failure.invalidMotion
       let wrists = [9,13]
       // Normalized wrist weights for kinematic sampling only. No mass or
@@ -321,7 +324,7 @@ struct RegionalSkeletalMotion: Sendable {
         landmarks:wrists.map { .init(id:rig.joints[$0].id,jointID:rig.joints[$0].id,
           localPoint:.zero,localAxis:[0,0,1]) }, jointLimits:limits) else { throw invalid }
 
-      func shape(_ bends: [Float]) throws -> Skeleton.Pose {
+      func shape(_ bends: [Float], relaxedPalm:Bool = false) throws -> Skeleton.Pose {
         var pose = rig.restPose
         for (side,wrist) in wrists.enumerated() {
           var curls = [SkeletalBody.DigitCurl]()
@@ -333,7 +336,10 @@ struct RegionalSkeletalMotion: Sendable {
             let inward = simd_cross(link,SIMD3<Float>(0,0,1)) * (side == 0 ? Float(1) : -1)
             guard simd_length_squared(inward) > 1e-10 else { throw invalid }
             let axis = simd_normalize(simd_cross(link,inward))
-            let gain: Float = digit == 0 ? 0.60 : 1
+            // A resting hand closes progressively from index to little finger.
+            // Keep the thumb and the interaction/steering grip unchanged.
+            let cascade:Float = relaxedPalm ? 0.88 + Float(digit-1)*0.115 : 1
+            let gain:Float = digit == 0 ? 0.60 : cascade
             guard let curl = SkeletalBody.DigitCurl(tipJointID:rig.joints[first+2].id,
               bendAxis:axis,bendsRadians:bends.map { $0 * gain * 1.10 },
               spreadAxis:simd_normalize(inward),spreadRadians:0) else { throw invalid }
@@ -345,7 +351,7 @@ struct RegionalSkeletalMotion: Sendable {
         }
         return pose
       }
-      relaxed = try shape([0.21,0.33,0.17])
+      relaxed = try shape([0.21,0.33,0.17],relaxedPalm:fittedLead)
       running = try shape([0.53,0.71,0.39])
     }
   }
@@ -373,7 +379,7 @@ struct RegionalSkeletalMotion: Sendable {
 
   private func articulateHands(_ pose: Skeleton.Pose, input: Input) -> Skeleton.Pose {
     guard let hands else { return pose }
-    let locked = max(input.gesture,input.seat,abs(input.jump),input.squat,input.crouch)
+    let locked = max(input.gesture,input.seat,abs(input.jump),input.squat,input.crouch,input.landingHandWeight)
     guard locked < 1 else { return pose }
     let effort = min(1,max(0,input.weight)) * min(1,max(0,input.gait))
     let phase = (input.cycle - floor(input.cycle)) * 2 * Float.pi
@@ -434,6 +440,49 @@ struct RegionalSkeletalMotion: Sendable {
     var locals = seated.locals
     for i in RegionalSkinnedCast.bodyJointCount..<locals.count { locals[i] = hands.running.locals[i] }
     return skeleton.pose(localTransforms:locals)
+  }
+
+  /// Steer the whole chain after finger curl. Wrist-only IK misses the
+  /// thumb inside the shirt and the little finger against the same-side thigh.
+  /// A shoulder rotation keeps the captured elbow flex and all joint lengths.
+  private func clearClothes(_ pose:Skeleton.Pose,input:Input) -> Skeleton.Pose {
+    guard let lead, input.seat < 1, let m=skeleton.globalMatrices(for:pose) else { return pose }
+    var locals=pose.locals
+    // Jump is a phase, not a blend. It reaches one just as the arms
+    // return to idle, then resets on landing. Only release for the seat.
+    let release = 1-simd_smoothstep(Float(0),1,input.seat)
+    let scale:Float = lead == .kavya ? 1 : 1.045
+    let hip=m[1].columns.3, chest=m[3].columns.3
+    // Idris's open thumb approaches the raised thigh in the jump clip.
+    // Ease an extra 1.4 degrees into the swing, returning to zero at both ends.
+    let flight = simd_smoothstep(Float(0),0.15,min(input.jump,1-input.jump))
+    let thumbRoom:Float = lead == .idris ? 0.025*flight : 0
+    for (tip,sign,first) in [(9,Float(1),22),(13,Float(-1),37)] {
+      let shoulder=m[tip-2].columns.3
+      var angle:Float=0
+      for i in (first-2)..<(first+15) {
+        let joint = i < first ? tip+i-first+1 : i
+        let point=m[joint].columns.3
+        let drop=shoulder.y-point.y
+        guard drop>0.075 else { continue }
+        let center=hip+(chest-hip)*simd_smoothstep(hip.y,chest.y,point.y)
+        let depth=abs(point.z-center.z)
+        let near=1-simd_smoothstep(0.125*scale,0.30*scale,depth)
+        let radius: Float = joint == tip-1 ? 0.224 : (joint == tip ? 0.265 : 0.235)
+        let gap=radius*scale-sign*(point.x-center.x)
+        angle=max(angle,near*gap/max(0.19,drop))
+      }
+      angle += thumbRoom
+      guard angle>0 else { continue }
+      let delta=simd_quatf(angle:sign*min(0.30,angle)*release,axis:[0,0,1])
+      let parent=simd_quatf(m[tip-3])
+      let upper=locals[tip-2]
+      let rotation=parent.inverse*delta*parent*simd_quatf(vector:upper.rotationXYZW)
+      guard let rotated=Skeleton.Transform(translation:upper.translation,rotationXYZW:rotation.vector,scale:upper.scale)
+        else { return pose }
+      locals[tip-2]=rotated
+    }
+    return skeleton.pose(localTransforms:locals) ?? pose
   }
 
   private func clearanceFitted(_ source:Skeleton.Pose, run:Float, engagement:Float) -> Skeleton.Pose {

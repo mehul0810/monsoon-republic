@@ -1,0 +1,229 @@
+import AegisCore
+import Foundation
+import MonsoonAssets
+import MonsoonWorld
+import XCTest
+import simd
+@testable import MonsoonApplication
+
+final class LeadFitTests: XCTestCase {
+  private func cast(hero:Bool) throws -> RegionalSkinnedCast {
+    let directory = try XCTUnwrap(DistrictDecoration.regionalCastDirectory)
+    let motion = try DistrictDecoration.quarterResource("RegionalMotion",extension:"json")
+    return try RegionalSkinnedCast(directory:directory,motionURL:motion,useHighFidelityHero:hero)
+  }
+
+  private func standardCast() throws -> RegionalSkinnedCast { try cast(hero:false) }
+
+  func testAlternateHeroKeepsItsOwnRigAndOutfit() throws {
+    let hero = try XCTUnwrap(try cast(hero:true).actors["kavya"])
+    XCTAssertNil(hero.motion.lead)
+    XCTAssertNil(RegionalLead.kavya.refit(hero.parts.map { $0.binding }))
+  }
+
+  func testJumpHandsReleaseAcrossTheRealLandingInsteadOfPopping() throws {
+    let motion = try XCTUnwrap(try standardCast().actors["kavya"]).motion
+    var player = QuarterSession(try DistrictLayout.loadRegion())
+    player.scene.player.position = [-1,34]
+    let rest = try XCTUnwrap(motion.pose(input:.init()))
+    var previous = rest
+    var tookOff = false, landed = false, recovering = false
+    player.input.key(49,pressed:true)
+    for _ in 0..<100 {
+      player.advance(StreetSimulation.fixedStep)
+      let jump = player.legPosePhase
+      tookOff = tookOff || jump > 0
+      landed = landed || jump < 0
+      let contact = player.landingHandWeight
+      recovering = recovering || (contact > 0 && contact < 1)
+      let current = try XCTUnwrap(motion.pose(input:.init(jump:jump,landingHandWeight:contact)))
+      for joint in 22..<52 {
+        let before = simd_quatf(vector:previous.locals[joint].rotationXYZW)
+        let after = simd_quatf(vector:current.locals[joint].rotationXYZW)
+        XCTAssertLessThan((before.inverse*after).angle,0.10,"jump \(jump) finger \(joint)")
+      }
+      previous = current
+    }
+    XCTAssertTrue(tookOff && landed && recovering)
+    XCTAssertEqual(player.landingHandWeight,0)
+    XCTAssertEqual(previous.locals.dropFirst(22),rest.locals.dropFirst(22))
+  }
+
+  func testShirtEdgesAreEasedWithoutChangingTheSkinSeamOrFoldingFaces() throws {
+    let cast = try standardCast()
+    for name in ["kavya","idris"] {
+      let actor = try XCTUnwrap(cast.actors[name])
+      let original = actor.parts.map { $0.binding }
+      let garment = try XCTUnwrap(CompactGarment.dressed(original,highSockets:name == "idris"))
+      let lead = try XCTUnwrap(actor.motion.lead)
+      let fitted = try XCTUnwrap(lead.refit(garment.bindings))
+      var lower = 0, upper = 0
+      for (i,part) in fitted.enumerated() {
+        let mesh = part.mesh, before = original[i].mesh
+        for sub in mesh.submeshes where sub.material.rawValue == 3 {
+          for raw in Set(mesh.indices[sub.indexRange]) {
+            let j = Int(raw), v = mesh.vertices[j], p = before.vertices[j].position
+            if garment.trim[v.position] == 0 { XCTAssertEqual(v.position,garment.bindings[i].mesh.vertices[j].position) }
+            // These outside front samples are separate from the rolled inner
+            // folds. Neither arm fitting nor garment ease changes their height.
+            guard abs(p.x)<0.105, p.z>0.125, abs(v.position.y-p.y)>0.001 else { continue }
+            if p.y < 0.95 { lower += 1 }
+            if p.y > 1.25 && garment.trim[v.position] != nil { upper += 1 }
+          }
+          for k in stride(from:sub.indexRange.lowerBound,to:sub.indexRange.upperBound,by:3) {
+            let ids = mesh.indices[k..<(k+3)].map(Int.init)
+            func area(_ m:SceneMesh) -> V3 {
+              let p = ids.map { m.vertices[$0].position }
+              return simd_cross(p[1]-p[0],p[2]-p[0])
+            }
+            let old = area(garment.bindings[i].mesh)
+            XCTAssertGreaterThan(simd_dot(old,area(mesh)),0.1*simd_length_squared(old))
+          }
+        }
+      }
+      XCTAssertGreaterThan(lower,0,name)
+      XCTAssertGreaterThan(upper,0,name)
+    }
+  }
+
+  func testOnlyStandardLeadsUseTheFittedProfile() throws {
+    let cast = try standardCast()
+    XCTAssertEqual(RegionalLead.kavya.age,25)
+    XCTAssertEqual(RegionalLead.idris.age,25)
+    XCTAssertEqual(QuarterAdult.kavya.name,RegionalLead.kavya.rawValue)
+    XCTAssertEqual(RegionalResident.roster.first?.name,RegionalLead.idris.rawValue)
+    for (name,actor) in cast.actors {
+      let expected = RegionalLead.allCases.first { $0.rawValue.lowercased()==name }
+      XCTAssertEqual(actor.motion.lead,expected)
+      guard let lead=expected else { continue }
+      let original=try XCTUnwrap(CompactGarment.dressed(actor.parts.map { $0.binding },highSockets:lead == .idris)).bindings
+      let fitted=try XCTUnwrap(lead.refit(original))
+      var changes = Set<UInt16>()
+      for (old,new) in zip(original,fitted) {
+        XCTAssertEqual(old.influences,new.influences)
+        XCTAssertEqual(old.mesh.indices,new.mesh.indices)
+        for sub in old.mesh.submeshes {
+          for idx in Set(old.mesh.indices[sub.indexRange]) {
+            let a=old.mesh.vertices[Int(idx)], b=new.mesh.vertices[Int(idx)]
+            guard a.position != b.position else { continue }
+            changes.insert(sub.material.rawValue)
+            XCTAssertEqual(a.uv,b.uv)
+            XCTAssertEqual(simd_length(b.normal),1,accuracy:0.0001)
+            if sub.material.rawValue == 3 && a.position.y < 0.96 {
+              XCTAssertLessThan(simd_distance(a.position,b.position),0.022)
+            }
+          }
+        }
+      }
+      XCTAssertEqual(changes,Set([0,3,4]))
+    }
+  }
+
+  func testRelaxedHandsStayOutsideDressedHips() throws {
+    let cast=try standardCast()
+    for name in ["kavya","idris"] {
+      let motion=try XCTUnwrap(cast.actors[name]).motion
+      let rig=motion.skeleton
+      for i in 0..<24 {
+        let t=Float(i)/24
+        for weight:Float in [0,0.08,0.16,0.30] {
+          let input=RegionalSkeletalMotion.Input(cycle:t,weight:weight,idlePhase:t)
+          let pose=try XCTUnwrap(motion.pose(input:input))
+          let m=try XCTUnwrap(rig.globalMatrices(for:pose))
+          for (tip,sign) in [(9,Float(1)),(13,Float(-1))] {
+            let wrist=m[tip].columns.3-m[1].columns.3
+            if abs(wrist.z)<0.125 {
+              XCTAssertGreaterThan(sign*wrist.x,0.248,name)
+            }
+            for j in [tip-1,tip] {
+              XCTAssertEqual(simd_distance(m[j].columns.3,m[j-1].columns.3),
+                             simd_length(rig.joints[j].restLocal.translation),accuracy:0.0001)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  func testLeadHandsRelaxProgressivelyAndKeepClearanceThroughLanding() throws {
+    let cast = try standardCast()
+    for name in ["kavya","idris"] {
+      let motion = try XCTUnwrap(cast.actors[name]).motion
+      let rig = motion.skeleton
+      let relaxed = try XCTUnwrap(motion.pose(input:.init()))
+      let standing = try XCTUnwrap(rig.globalMatrices(for:relaxed))
+      let touchdown = try XCTUnwrap(motion.pose(input:.init(jump:1)))
+      let landed = try XCTUnwrap(rig.globalMatrices(for:touchdown))
+      for (tip,first) in [(9,22),(13,37)] {
+        // The last jump sample has returned to the standing clip. The wrists
+        // should not pop back out of the hips on the next simulation tick.
+        XCTAssertLessThan(simd_distance(landed[tip].columns.3,standing[tip].columns.3),0.012,name)
+        func bend(_ i:Int) -> Float {
+          let initial = simd_quatf(vector:rig.joints[i].restLocal.rotationXYZW)
+          return (initial.inverse * simd_quatf(vector:relaxed.locals[i].rotationXYZW)).angle
+        }
+        let curls = (1...4).map { bend(first+$0*3+1) }
+        for (a,b) in zip(curls,curls.dropFirst()) {
+          XCTAssertGreaterThan(b,a+0.01)
+        }
+        XCTAssertLessThan(curls[3],0.55)
+      }
+    }
+  }
+
+  static func states() -> [(String,RegionalSkeletalMotion.Input)] {
+    var list = [(String,RegionalSkeletalMotion.Input)]()
+    for i in 0..<24 {
+      let t = Float(i)/24
+      list.append(("idle",.init(idlePhase:t)))
+      list.append(("start",.init(cycle:t,weight:t)))
+      list.append(("walk",.init(cycle:t,weight:1)))
+      list.append(("run",.init(cycle:t,weight:1,gait:1)))
+      list.append(("sprint",.init(cycle:t,weight:1,gait:2)))
+      list.append(("turn",.init(cycle:t,weight:0.4,turn:1,bodyAngles:[0.2,0.1,0.05,0])))
+      list.append(("low",.init(cycle:t,weight:1,crouch:1)))
+      list.append(("wave",.init(gesture:t)))
+      list.append(("jump",.init(cycle:t,jump:t)))
+      list.append(("recover",.init(cycle:t,jump:-t)))
+      let impact = min(t/0.25,(1-t)/0.75)
+      list.append(("impact",.init(jump:-impact,landingHandWeight:simd_smoothstep(0,0.75,1-t))))
+    }
+    return list
+  }
+
+  // Local-only geometry for independent BVH checks in Blender.
+  func testLeadPoseReview() throws {
+    guard let path = ProcessInfo.processInfo.environment["MR_LEAD_REVIEW"] else {
+      throw XCTSkip("Private lead review only")
+    }
+    let cast = try standardCast()
+    func cols(_ m:simd_float4x4) -> [[Float]] {
+      (0..<4).map { i in [m[i].x,m[i].y,m[i].z,m[i].w] }
+    }
+    for name in ["kavya","idris"] {
+      let actor = try XCTUnwrap(cast.actors[name])
+      let motion = actor.motion, rig = motion.skeleton
+      let dressed = try XCTUnwrap(CompactGarment.dressed(actor.parts.map { $0.binding },highSockets:name=="idris"))
+      let bindings = try XCTUnwrap(motion.lead?.refit(dressed.bindings))
+      var parts = [[String:Any]]()
+      for part in bindings {
+        let mesh = part.mesh
+        let points = mesh.vertices.map { [$0.position.x,$0.position.y,$0.position.z,$0.uv.x,$0.uv.y] }
+        let bones = part.influences.map { w in (0..<4).map { Int(w.jointIndices[$0]) } }
+        let weights = part.influences.map { w in (0..<4).map { w.weights[$0] } }
+        var indices = [String:[Int]]()
+        for sub in mesh.submeshes { indices[String(sub.material.rawValue)] = mesh.indices[sub.indexRange].map(Int.init) }
+        parts.append(["vertices":points,"indices":indices,"bones":bones,"weights":weights])
+      }
+      let rest = try XCTUnwrap(rig.globalMatrices(for:rig.restPose))
+      var poses = [[String:Any]]()
+      for (tag,state) in Self.states() {
+        let palette = try XCTUnwrap(motion.palette(input:state))
+        poses.append(["tag":tag,"m":palette.map(cols)])
+      }
+      let payload:[String:Any] = ["parts":parts,"poses":poses,"rest":rest.map(cols),
+        "parents":rig.joints.map { $0.parentIndex ?? -1 },"names":RegionalSkinnedCast.jointNames]
+      try JSONSerialization.data(withJSONObject:payload).write(to:URL(fileURLWithPath:path).appendingPathComponent(name+".json"),options:.withoutOverwriting)
+    }
+  }
+}
