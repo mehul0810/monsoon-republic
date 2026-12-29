@@ -15,6 +15,17 @@ struct CompactEyes {
   private(set) var points: [QuarterVertex] = []
   private(set) var indices: [UInt16] = []
 
+  // Corneal channels encode directions. Only moving vertices carry offsets,
+  // and only the lids use the extra mid-blink forward displacement.
+  var bindRadius: Float {
+    points.reduce(Float(0)) { radius, v in
+      let p = simd_length(V3(v.p.x,v.p.y,v.p.z))
+      if v.tint.w == Surface.cornea.rawValue { return max(radius,p) }
+      let blink = simd_length(V3(v.tint.x,v.tint.y,v.tint.z))
+      return max(radius,p + blink + (v.tint.w == Surface.lid.rawValue ? abs(v.uv.z) : 0))
+    }
+  }
+
   init?(_ fit: QuarterPlayRenderer.PortraitFit) {
     guard fit.fittedLids,
           let anatomy = fit.anatomy.fittingTearLine(heightMetres:0.00030,radiusMetres:0.00046),

@@ -167,6 +167,24 @@ final class RegionalSkeletalCastTests: XCTestCase {
     }
   }
 
+  func testRigBoundsIncludeJointBlendsWindAndOffCameraCasters() throws {
+    let identity = matrix_identity_float4x4
+    var shifted = identity
+    shifted.columns.0.x = 2
+    shifted.columns.3.x = 8
+    let bounds = try XCTUnwrap(RegionalSkeletalMotion.drawBounds(radius:1,palette:[identity,shifted],
+      model:identity,wind:[-2,1]))
+    XCTAssertLessThanOrEqual(bounds.minimum.x,-1.14)
+    XCTAssertGreaterThanOrEqual(bounds.maximum.x,10.14)
+    XCTAssertFalse(bounds.outside(identity))
+    let remote = try XCTUnwrap(RegionalSkeletalMotion.drawBounds(radius:1,palette:[shifted],
+      model:identity,wind:.zero))
+    XCTAssertTrue(remote.outside(identity))
+    XCTAssertFalse(remote.outside(shifted.inverse))
+    shifted.columns.2.x = .nan
+    XCTAssertNil(RegionalSkeletalMotion.drawBounds(radius:1,palette:[shifted],model:identity,wind:.zero))
+  }
+
   func testArticulatedHandsPreserveFittedDigitLengthsAndChangePose() throws {
     guard RegionalSkinnedCast.enabled else {throw XCTSkip("Legacy comparison selected")}
     guard let cast=try RegionalSkinnedCast.load() else {throw XCTSkip("Optional fitted cast")}
@@ -176,6 +194,11 @@ final class RegionalSkeletalCastTests: XCTestCase {
       let motion=actor.motion,rig=motion.skeleton
       let rest=try XCTUnwrap(rig.globalMatrices(for:rig.restPose))
       let idle=try XCTUnwrap(motion.pose(input:.init()))
+      let stopped=try XCTUnwrap(motion.pose(input:.init(cycle:0.53,weight:0,gait:1)))
+      XCTAssertEqual(idle.locals.dropFirst(22),stopped.locals.dropFirst(22))
+      let step=try XCTUnwrap(motion.pose(input:.init(cycle:0.25,weight:1)))
+      let opposite=try XCTUnwrap(motion.pose(input:.init(cycle:0.75,weight:1)))
+      XCTAssertNotEqual(step.locals[23].rotationXYZW,opposite.locals[23].rotationXYZW)
       let run=try XCTUnwrap(motion.pose(input:.init(cycle:0.35,weight:1,gait:1)))
       let m=try XCTUnwrap(rig.globalMatrices(for:run))
       var used=Set<Int>()

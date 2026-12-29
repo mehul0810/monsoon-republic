@@ -76,6 +76,9 @@ final class CompactOpticsTests: XCTestCase {
       let fit = try XCTUnwrap(QuarterPlayRenderer.PortraitFit(eyes:eyes,skin:actor.skin,hero:false))
       let lens = try XCTUnwrap(CompactEyes(fit))
       XCTAssertEqual(lens.closureHeight,0.224,accuracy:0.001)
+      let restRadius = try XCTUnwrap(lens.points.map { simd_length(V3($0.p.x,$0.p.y,$0.p.z)) }.max())
+      XCTAssertGreaterThanOrEqual(lens.bindRadius,restRadius)
+      XCTAssertLessThan(lens.bindRadius,restRadius+0.03)
       let chart = PupilLine(lens)
       let cornea = chart.points.filter { $0.tint.w == 0 }
       XCTAssertEqual(cornea.count,594)

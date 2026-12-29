@@ -346,6 +346,27 @@ struct RegionalSkeletalMotion: Sendable {
     }
   }
 
+  /// Each skinned point is a convex blend of palette-transformed bind points.
+  /// Enclose each joint sphere by the row norms, including any nonuniform scale.
+  static func drawBounds(radius: Float, palette: [simd_float4x4], model: simd_float4x4,
+                         wind: SIMD2<Float>) -> StaticClipBounds? {
+    guard radius.isFinite, radius > 0, (1...54).contains(palette.count) else { return nil }
+    var lo = SIMD3<Float>(repeating:.infinity), hi = -lo
+    for joint in palette {
+      let m = (model * joint).columns
+      let r = (m.0*m.0 + m.1*m.1 + m.2*m.2).squareRoot() * radius
+      let center = SIMD3(m.3.x,m.3.y,m.3.z)
+      let pad = SIMD3(r.x,r.y,r.z)
+      guard (center+pad).max().isFinite, (center-pad).min().isFinite,
+            center.x.isFinite,center.y.isFinite,center.z.isFinite,
+            r.x.isFinite,r.y.isFinite,r.z.isFinite else { return nil }
+      lo = simd_min(lo,center-pad)
+      hi = simd_max(hi,center+pad)
+    }
+    let margin = SIMD3<Float>(abs(wind.x),0,abs(wind.y))*0.07 + SIMD3(repeating:0.02)
+    return StaticClipBounds(minimum:lo-margin,maximum:hi+margin)
+  }
+
   private func articulateHands(_ pose: Skeleton.Pose, input: Input) -> Skeleton.Pose {
     guard let hands else { return pose }
     let locked = max(input.gesture,input.seat,abs(input.jump),input.squat,input.crouch)
@@ -374,9 +395,13 @@ struct RegionalSkeletalMotion: Sendable {
     }
     for digit in 0..<10 {
       let offset = Float(digit / 5) * Float.pi + Float(digit % 5) * 0.5
-      let weight = (1 - max(0,locked)) * (1 + 0.10*sin(phase + offset)) / 1.10
       let first = RegionalSkinnedCast.bodyJointCount + digit*3
       for index in first..<(first+3) {
+        // Let the distal joints follow the knuckle. Fade the swing away
+        // at rest so stopping on either foot gives the same relaxed hand.
+        let lag = Float(index-first)*0.18
+        let pulse = 0.10*min(1,max(0,input.weight))*sin(phase + offset - lag)
+        let weight = (1 - max(0,locked)) * (1 + pulse) / 1.10
         let target = simd_slerp(simd_quatf(vector:hands.relaxed.locals[index].rotationXYZW),
           simd_quatf(vector:hands.running.locals[index].rotationXYZW),effort)
         let old = locals[index]

@@ -339,6 +339,8 @@ final class QuarterPlayRenderer {
   private let foregroundDepth: (any MTLRenderPipelineState)?
   private let marketVariants: MaterialPipelineVariants<any MTLRenderPipelineState>?
   private let districtVariants: MaterialPipelineVariants<any MTLRenderPipelineState>?
+  private let rigPasses: (skin: any MTLRenderPipelineState, shadow: any MTLRenderPipelineState,
+                          contact: any MTLRenderPipelineState, variants: MaterialPipelineVariants<any MTLRenderPipelineState>)?
   private let castVariants: MaterialPipelineVariants<any MTLRenderPipelineState>?
   private let districtExtraVariants: MaterialPipelineVariants<any MTLRenderPipelineState>?
   private struct RigidColorPipelines {
@@ -510,6 +512,7 @@ final class QuarterPlayRenderer {
   }
 
   private struct RegionalRigActor {
+    let bindRadius: Float
     let eyes: [FittedEye]
     let fittedLids: Bool
     let optics: RegionalRigPart?
@@ -895,6 +898,17 @@ final class QuarterPlayRenderer {
       }
       print("Cast HDR variants ready", 2 - (castVariants?.unavailable.count ?? 2))
     } else { castVariants = nil }
+    // Use the same material and deformation functions without the legacy
+    // pose streams and subdivision path on fitted regional draws.
+    if castVariants != nil, ProcessInfo.processInfo.environment["MR_RIG_VERTEX"] != "0",
+       let skin = try? pipeline("quarterRigVertex", "quarterSurface"),
+       let shadow = try? pipeline("quarterRigShadow", nil),
+       let contact = try? pipeline("quarterRigContact", nil) {
+      let variants = try MaterialPipelineVariants(keys:[0,38,45,83]) { key in
+        try pipeline("quarterRigVertex","quarterSurface",finish:key)
+      }
+      rigPasses = (skin,shadow,contact,variants)
+    } else { rigPasses = nil }
     if districtVariants != nil, ProcessInfo.processInfo.environment["MR_RIGID_COLOR"] != "0",
        let ordinary = try? pipeline("quarterRigidVertex", "quarterSurface") {
       // Use the same fragment specialization keys and equations. An unavailable
@@ -1304,6 +1318,7 @@ final class QuarterPlayRenderer {
         let groom = fit?.fittedLids == true ? CompactGroom(bindings) : nil
         let profiles = fit?.fittedLids == true
           ? CompactPortrait.profiles(bindings,highSockets:fit?.highSockets == true) : [:]
+        var bindRadius: Float = 0
         let parts = try bindings.map { binding -> RegionalRigPart in
           let mesh = binding.mesh
           guard binding.skeleton.joints.count == joints, binding.influences.count == mesh.vertices.count
@@ -1376,6 +1391,10 @@ final class QuarterPlayRenderer {
               }
             }
           }
+          for (i,v) in fitted.enumerated() {
+            let extent = simd_length(v.position) + simd_length(response[i] ?? .zero)
+            bindRadius = max(bindRadius,extent + 0.01) // 8 mm maximum shirt travel
+          }
           let vertices = try vertexBuffer(fitted,roots:roots,trim:trim ?? [:],response:response)
           let materials = Dictionary(uniqueKeysWithValues: mesh.materials.map { ($0.handle,$0) })
           rigVertexCount += mesh.vertices.count
@@ -1410,6 +1429,7 @@ final class QuarterPlayRenderer {
           guard let lens = CompactEyes(fit) else { throw QuarterDrawError.invalidPose }
           let weights = Array(repeating:KavyaSkeletalPlayer.Influence(joints:[4,5,0,0],
             weights:[0.43,0.57,0,0]),count:lens.points.count)
+          bindRadius = max(bindRadius,lens.bindRadius)
           guard let points = dev.makeBuffer(bytes:lens.points,
                   length:lens.points.count*MemoryLayout<QuarterVertex>.stride),
                 let indices = dev.makeBuffer(bytes:lens.indices,
@@ -1424,7 +1444,7 @@ final class QuarterPlayRenderer {
         }
         let seatFit = name == "dev" ? calibratedTeaSeat(actor) : nil
         if name == "dev" { print("Regional tea seat contact · \(String(describing:seatFit))") }
-        regionalRigDraws[name] = RegionalRigActor(eyes:eyes,fittedLids:fit?.fittedLids == true,optics:optics,
+        regionalRigDraws[name] = RegionalRigActor(bindRadius:bindRadius,eyes:eyes,fittedLids:fit?.fittedLids == true,optics:optics,
           blinkPhase:name == "kavya" ? 0 : Float(name.utf8.reduce(0) { $0+Int($1) }%103)*0.067,
           parts:parts,motion:actor.motion,jointCount:joints,seatOffset:seatFit)
       }
@@ -1850,6 +1870,8 @@ final class QuarterPlayRenderer {
   }
   private static let planeRegion = RegionalAtlas.landscape
     && ProcessInfo.processInfo.environment["MR_REGION_CULLING"] == "planes"
+  private static let clipRigDraws = !RegionalAtlas.landscape
+    && ProcessInfo.processInfo.environment["MR_RIG_CULLING"] != "0"
   private static let traceCity = ProcessInfo.processInfo.environment["MR_VISIBILITY_COUNTS"] == "1"
   private(set) var cityPasses = Array(repeating:CityDrawPlan.Report(),count:CityDrawPlan.Pass.allCases.count)
   private(set) var clipRejected = 0
@@ -2867,7 +2889,9 @@ final class QuarterPlayRenderer {
           if depthOnly, let depthPipelines {
             let rigid = rigidWorld && animatedCount == 0 && item.refinement == .zero
               && Self.isRigidWorldFinish(item.surface.z)
-            let next = rigid ? depthPipelines.rigid : depthPipelines.ordinary
+            let rigDepth = regionalSkin && item.refinement.x == 0
+              ? (pass == .sun ? rigPasses?.shadow : rigPasses?.contact) : nil
+            let next = rigDepth ?? (rigid ? depthPipelines.rigid : depthPipelines.ordinary)
             if next !== currentDepth {
               enc.setRenderPipelineState(next)
               currentDepth = next
@@ -2884,6 +2908,9 @@ final class QuarterPlayRenderer {
               let admitted = rigidWorld && animatedCount == 0 && item.refinement == .zero
                 && Self.isRigidWorldFinish(tag) && uniforms.shopFloors.z == 0
               var next = variant ?? fallback
+              if regionalSkin, item.refinement.x == 0, uniforms.shopFloors.z == 0, let rigPasses {
+                next = tag == 40 ? rigPasses.skin : rigPasses.variants[tag] ?? next
+              }
               if admitted, let rigidColor {
                 if let specialized = rigidColor.primary[tag] ?? rigidColor.extra?[tag] {
                   next = specialized
@@ -2926,6 +2953,16 @@ final class QuarterPlayRenderer {
       func drawRegional(_ sample: (RegionalRigActor,[simd_float4x4]),
                         model: simd_float4x4, tint: V3 = [1,1,1], climate: V4 = .zero,
                         smile: Float = 0) {
+        // Cull only this pass. Keep the pose, grip and flask independent of visibility.
+        if Self.clipRigDraws, uniforms.quality.z <= 0.5,
+           let bounds = RegionalSkeletalMotion.drawBounds(radius:sample.0.bindRadius,
+             palette:sample.1,model:model,wind:[climate.x,climate.y]),
+           bounds.outside(clipMatrix) {
+          if Self.traceCity { clipVertices += sample.0.parts.reduce(0) { n,part in
+            n + part.draws.reduce(0) { $0 + $1.count }
+          } }
+          return
+        }
         // The largest extended palette is 54 * 64 bytes (< inline Metal
         // bound). Each new indexed draw binds the matching part influence
         // buffer. Index offsets remain local to that, never to another rig.

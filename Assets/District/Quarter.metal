@@ -167,6 +167,66 @@ float teaHandWeight(float3 bind, float3 posed) {
     return (1.-smoothstep(.82,.97,bind.y))*smoothstep(1.02,1.16,posed.y);
 }
 
+inline void poseRig(thread Vtx &a,thread float3 &p,thread float3 &n,thread float3 &hairAcross,
+                    uint id,constant Uniforms &u,device const SkeletalInfluence *skin,constant float4x4 *palette) {
+    SkeletalInfluence influence=skin[id];
+    float4x4 matrix=palette[influence.joints.x]*influence.weights.x
+        +palette[influence.joints.y]*influence.weights.y
+        +palette[influence.joints.z]*influence.weights.z
+        +palette[influence.joints.w]*influence.weights.w;
+    if(u.surface.z==38. && u.refinement.y==13. && u.teaStudy.x<=.5) {
+        // Rotate the across-lock direction with the head. Use the flat
+        // patch-light channel only outside the tea-room lighting pass.
+        float3 across=float3(1.,0.,mix(.32,2.2*p.x,smoothstep(1.48,1.62,p.y)));
+        hairAcross=(u.model*(matrix*float4(across,0.))).xyz;
+    }
+    // The two greeting heads store their measured response in bind
+    // space. The face material still receives the undeformed landmarks.
+    if(u.refinement.y==13. && u.surface.z==40. && u.refinement.z==1. && a.tint.w<0. && u.skeletal.w>0.) {
+        p+=a.tint.xyz*saturate(u.skeletal.w);
+    }
+    if(u.surface.z==83. && u.refinement.y==12.) {
+        // Vertex colour stores a prefit blink displacement. Only the
+        // iris chart follows the independent optical axes. Position
+        // and depth stay fixed for a glance.
+        if(a.tint.w<.5) {
+            float4x4 iris=palette[p.x<0. ? 52 : 53];
+            float3 dir=normalize((matrix*float4(a.uv.xyz,0.)).xyz);
+            // The same measured optical axis steers the distant pigment
+            // and this close chart, even when the resting eye tilts up.
+            float3 optic=normalize((iris*float4(a.tint.xyz,0.)).xyz);
+            float3 up=normalize(cross(optic,iris[0].xyz));
+            // Preserve the stationary globe direction before the moving
+            // iris chart replaces it. Negative points toward the nose.
+            a.uv.z=a.uv.x*sign(a.p.x);
+            a.uv.xy=float2(dot(dir,cross(up,optic)),dot(dir,up))*2.21;
+        } else {
+            float blink=u.skeletal.w;
+            p+=a.tint.xyz*blink;
+            if(a.tint.w==1.) p.z+=a.uv.z*4.*blink*(1.-blink);
+        }
+    }
+    if(u.skeletal.x>1.5 && u.surface.z==45. && u.refinement.z==3. && u.castClimate.w>0.) {
+        // Move the shirt before skinning so all depth and colour passes
+        // agree. Pin the tucked waist, collar and sleeves. The outward
+        // offset never pulls the cloth back through the torso.
+        float waist=smoothstep(1.00,1.10,p.y)*(1.-smoothstep(1.24,1.34,p.y));
+        float panel=(1.-smoothstep(.14,.205,abs(p.x)))*(1.-smoothstep(.0,.01,a.uv.w));
+        float wave=48.*p.y+16.*p.x-5.*u.weather.w;
+        float travel=.008*waist*panel*saturate(u.castClimate.w);
+        p+=n*(travel*(.72+.28*sin(wave)));
+        float3 slope=float3(16.,48.,0.)*(travel*.28*cos(wave));
+        n-=slope-n*dot(n,slope);
+    }
+    p=(matrix*float4(p,1.)).xyz;
+    float3 skinnedNormal=(matrix*float4(n,0.)).xyz;
+    // Linear blends can cancel an interpolated direction at a joint.
+    // Retain a finite geometric normal rather than shading NaNs.
+    if(dot(skinnedNormal,skinnedNormal)>1.e-10) n=normalize(skinnedNormal);
+}
+
+inline VertexOut finishVertex(Vtx a,float3 p,float3 n,float3 hairAcross,int finish,float teaHand,constant Uniforms &u);
+
 VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device const PackedPose *poses,
                  constant FootFit &fit,device const uchar *legWeights,constant PlayerJointUniform &joints,
                  device const float4 *greeting,device const float4 *phoneSkin,
@@ -252,60 +312,7 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
             }
         }
     } else if(u.skeletal.x>0.5) {
-        SkeletalInfluence influence=skin[id];
-        float4x4 matrix=palette[influence.joints.x]*influence.weights.x
-            +palette[influence.joints.y]*influence.weights.y
-            +palette[influence.joints.z]*influence.weights.z
-            +palette[influence.joints.w]*influence.weights.w;
-        if(u.surface.z==38. && u.refinement.y==13. && u.teaStudy.x<=.5) {
-            // Rotate the across-lock direction with the head. Use the flat
-            // patch-light channel only outside the tea-room lighting pass.
-            float3 across=float3(1.,0.,mix(.32,2.2*p.x,smoothstep(1.48,1.62,p.y)));
-            hairAcross=(u.model*(matrix*float4(across,0.))).xyz;
-        }
-        // The two greeting heads store their measured response in bind
-        // space. The face material still receives the undeformed landmarks.
-        if(u.refinement.y==13. && u.surface.z==40. && u.refinement.z==1. && a.tint.w<0. && u.skeletal.w>0.) {
-            p+=a.tint.xyz*saturate(u.skeletal.w);
-        }
-        if(u.surface.z==83. && u.refinement.y==12.) {
-            // Vertex colour stores a prefit blink displacement. Only the
-            // iris chart follows the independent optical axes. Position
-            // and depth stay fixed for a glance.
-            if(a.tint.w<.5) {
-                float4x4 iris=palette[p.x<0. ? 52 : 53];
-                float3 dir=normalize((matrix*float4(a.uv.xyz,0.)).xyz);
-                // The same measured optical axis steers the distant pigment
-                // and this close chart, even when the resting eye tilts up.
-                float3 optic=normalize((iris*float4(a.tint.xyz,0.)).xyz);
-                float3 up=normalize(cross(optic,iris[0].xyz));
-                // Preserve the stationary globe direction before the moving
-                // iris chart replaces it. Negative points toward the nose.
-                a.uv.z=a.uv.x*sign(a.p.x);
-                a.uv.xy=float2(dot(dir,cross(up,optic)),dot(dir,up))*2.21;
-            } else {
-                float blink=u.skeletal.w;
-                p+=a.tint.xyz*blink;
-                if(a.tint.w==1.) p.z+=a.uv.z*4.*blink*(1.-blink);
-            }
-        }
-        if(u.skeletal.x>1.5 && u.surface.z==45. && u.refinement.z==3. && u.castClimate.w>0.) {
-            // Move the shirt before skinning so all depth and colour passes
-            // agree. Pin the tucked waist, collar and sleeves. The outward
-            // offset never pulls the cloth back through the torso.
-            float waist=smoothstep(1.00,1.10,p.y)*(1.-smoothstep(1.24,1.34,p.y));
-            float panel=(1.-smoothstep(.14,.205,abs(p.x)))*(1.-smoothstep(.0,.01,a.uv.w));
-            float wave=48.*p.y+16.*p.x-5.*u.weather.w;
-            float travel=.008*waist*panel*saturate(u.castClimate.w);
-            p+=n*(travel*(.72+.28*sin(wave)));
-            float3 slope=float3(16.,48.,0.)*(travel*.28*cos(wave));
-            n-=slope-n*dot(n,slope);
-        }
-        p=(matrix*float4(p,1.)).xyz;
-        float3 skinnedNormal=(matrix*float4(n,0.)).xyz;
-        // Linear blends can cancel an interpolated direction at a joint.
-        // Retain a finite geometric normal rather than shading NaNs.
-        if(dot(skinnedNormal,skinnedNormal)>1.e-10) n=normalize(skinnedNormal);
+        poseRig(a,p,n,hairAcross,id,u,skin,palette);
     } else if(u.interaction.w>0) {
         int count=int(u.phase.z);
         float3x2 pose=poseSample(poses,id,count,0,u.phase.x);
@@ -779,6 +786,10 @@ VertexOut originalVertex(uint id,device const Vtx *v,constant Uniforms &u,device
         float2 d=p.xy-float2(19.71,1.16);
         p.xy=float2(19.71,1.16)+float2(d.x*cos(angle)-d.y*sin(angle),d.x*sin(angle)+d.y*cos(angle));
     }
+    return finishVertex(a,p,n,hairAcross,finish,teaHand,u);
+}
+
+inline VertexOut finishVertex(Vtx a,float3 p,float3 n,float3 hairAcross,int finish,float teaHand,constant Uniforms &u) {
     VertexOut o;
     o.backsplash=hairAcross;
     if(finish==91 || finish==95) p=districtLeafPosition(p,finish==95 ? 1.-a.uv.y : a.uv.y,u);
@@ -1033,6 +1044,31 @@ vertex VertexOut quarterRigidVertex(uint id [[vertex_id]],device const Vtx *v [[
     o.backsplash=0.;
     quarterPatchLight(o,u);
     return o;
+}
+inline VertexOut fittedVertex(uint id,device const Vtx *v,constant Uniforms &u,
+                              device const SkeletalInfluence *skin,constant float4x4 *palette) {
+    Vtx a=v[id];
+    float3 p=a.p.xyz,n=a.n.xyz,hairAcross=0.;
+    poseRig(a,p,n,hairAcross,id,u,skin,palette);
+    return finishVertex(a,p,n,hairAcross,int(u.surface.z),0.,u);
+}
+vertex VertexOut quarterRigVertex(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
+    constant Uniforms &u [[buffer(1)]],device const SkeletalInfluence *skin [[buffer(8)]],
+    constant float4x4 *palette [[buffer(9)]]) {
+    VertexOut o=fittedVertex(id,v,u,skin,palette);
+    quarterPatchLight(o,u); return o;
+}
+vertex float4 quarterRigShadow(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
+    constant Uniforms &u [[buffer(1)]],device const SkeletalInfluence *skin [[buffer(8)]],
+    constant float4x4 *palette [[buffer(9)]]) {
+    VertexOut o=fittedVertex(id,v,u,skin,palette);
+    return o.light;
+}
+vertex float4 quarterRigContact(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
+    constant Uniforms &u [[buffer(1)]],device const SkeletalInfluence *skin [[buffer(8)]],
+    constant float4x4 *palette [[buffer(9)]]) {
+    VertexOut o=fittedVertex(id,v,u,skin,palette);
+    return o.position;
 }
 vertex VertexOut quarterVertex(uint id [[vertex_id]],device const Vtx *v [[buffer(0)]],
                                constant Uniforms &u [[buffer(1)]],device const PackedPose *poses [[buffer(2)]],
@@ -2933,8 +2969,10 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                 float3 b=cross(n,t);
                 float3 bitangent=(dy*ux.x-dx*uy.x)*sign(det);
                 if(dot(b,bitangent)<0.) b=-b;
-                float3 detail=(regionalCloth ? castNormal.sample(materialSampler,mapUV).xyz
-                                             : castNormal.sample(tile,i.uv).xyz)*2.-1.;
+                // A UV seam can reject only part of a fragment quad. Use the
+                // gradients evaluated before the tangent validity branches.
+                float3 detail=(regionalCloth ? castNormal.sample(materialSampler,mapUV,gradient2d(ux,uy)).xyz
+                                             : castNormal.sample(tile,i.uv,gradient2d(ux,uy)).xyz)*2.-1.;
                 if((u.refinement.y==9. || u.refinement.y==10.)) {
                     float2 texel=float2(1./1024.,0);
                     float2 slope=float2(castRoughness.sample(tile,i.uv+texel).r-castRoughness.sample(tile,i.uv-texel).r,
