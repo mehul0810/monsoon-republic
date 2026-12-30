@@ -2106,6 +2106,7 @@ inline float citySkyVisibility(texture2d<float> field,float3 p,float3 n) {
 
 constant bool surfaceCutouts [[function_constant(0)]];
 constant bool maskedHorizon [[function_constant(6)]];
+constant bool outsideTeaRoom [[function_constant(7)]];
 constant bool surfaceStudy [[function_constant(3)]];
 constant bool fiberLighting [[function_constant(2)]];
 constant bool marketLighting [[function_constant(1)]];
@@ -2188,7 +2189,8 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
                  && arcadePaint.get_width()==1024 && arcadeChips.get_width()==512;
     bool hasRoofs=roofField.get_width()==1500 && roofField.get_height()==1000;
 #endif
-    float teaWeight = teaRoomWeight(i.world,u.teaMinimum,u.teaMaximum);
+    const bool outdoor=is_function_constant_defined(outsideTeaRoom) ? outsideTeaRoom : false;
+    float teaWeight = outdoor ? 0. : teaRoomWeight(i.world,u.teaMinimum,u.teaMaximum);
     float studyRoom = !plain && u.teaStudy.x > .5 ? teaWeight : 0.;
     float3 sun=u.sunlight.xyz, h=normalize(sun+v);
     float3 base=i.color.xyz;

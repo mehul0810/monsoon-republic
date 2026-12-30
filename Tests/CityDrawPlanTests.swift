@@ -5,6 +5,25 @@ import simd
 @testable import MonsoonApplication
 
 final class CityDrawPlanTests: XCTestCase {
+  func testOutdoorSurfacesRequireTheWholeRoomOutsideEachView() {
+    func outside(_ view:simd_float4x4, _ x:Float, _ opening:Float = 0) -> Bool {
+      QuarterPlayRenderer.excludesTeaRoom(StaticClipPlanes(worldToClip:view),
+        minimum:[x,0,0,opening],maximum:[x+4,3,2,1])
+    }
+    let camera = matrix_identity_float4x4
+    XCTAssertFalse(outside(camera,0))
+    XCTAssertFalse(outside(camera,1.04))
+    XCTAssertFalse(outside(camera,2,1.2))
+    XCTAssertTrue(outside(camera,2))
+    var mirror = camera
+    mirror.columns.3.x = -3
+    XCTAssertFalse(outside(mirror,2))
+    mirror.columns.0.y = .nan
+    XCTAssertFalse(outside(mirror,12))
+    XCTAssertFalse(outside(camera,.nan))
+    XCTAssertFalse(outside(camera,12,-1))
+  }
+
   func testParkedBoundsIncludeEveryShippedWheelAndKeepInvalidTransformsVisible() throws {
     for vehicle in ParkedVehicle.allCases {
       let catalog = try vehicle.load()

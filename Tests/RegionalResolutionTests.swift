@@ -7,6 +7,13 @@ import XCTest
 @testable import MonsoonApplication
 
 final class RegionalResolutionTests: XCTestCase {
+  func testPassTimingUsesTheEncodedDetailAndReflection() {
+    XCTAssertEqual(QuarterMotionQA.measuredPasses(detail:.full,reflected:true),[0,1,2,3,4,5])
+    XCTAssertEqual(QuarterMotionQA.measuredPasses(detail:.full,reflected:false),[0,1,2,4,5])
+    XCTAssertEqual(QuarterMotionQA.measuredPasses(detail:.constrained,reflected:true),[0,3,4,5])
+    XCTAssertEqual(QuarterMotionQA.measuredPasses(detail:.constrained,reflected:false),[0,4,5])
+  }
+
   func testMirrorScissorKeepsPaddedEdgesAndUsesDownwardViewportY() throws {
     let vp = matrix_identity_float4x4
     let crop = QuarterPlayRenderer.mirrorVisibility(vp,scissor:.init(x:20,y:10,width:40,height:20),

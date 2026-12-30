@@ -8,6 +8,14 @@ import simd
 
 enum QuarterMotionQA {
   enum Failure: Error { case route, image, gpu }
+
+  static func measuredPasses(detail: AdaptiveDetail.Tier, reflected: Bool) -> [Int] {
+    var indices = [0]
+    if detail != .constrained { indices.append(contentsOf:[1,2]) }
+    if reflected { indices.append(3) }
+    indices.append(contentsOf:[4,5])
+    return indices
+  }
   enum Route { case through, captureStudies, doorwayGreeting, lastLaunch }
 
   /// Explicit survey only. Sample every stored texel through a reader tied
@@ -813,7 +821,13 @@ enum QuarterMotionQA {
           !adaptiveSeams || (!seamProfile && environment["MR_METAL4_SCENE"] != "1"),
           !(adaptiveSeams || seamProfile) || environment["MR_MARKET_CONTROLS"] == "1"
     else { throw Failure.route }
-    let profiler = profileRenderPasses || seamProfile
+    // Diagnostic only. These counters serialize stages and disallow bloom.
+    // Never use this run for ordinary route pacing or image acceptance.
+    let launchProfile = regionalSurvey && environment["MONSOON_LAUNCH_QA"] == "1"
+      && environment["MR_LAUNCH_PASS_TIMING"] == "1"
+    guard !launchProfile || (!seamProfile && environment["MR_METAL4_SCENE"] != "1") else { throw Failure.route }
+    if launchProfile { print("Diagnostic launch stage counters · bloom disabled") }
+    let profiler = profileRenderPasses || seamProfile || launchProfile
       ? try SerialRenderPassProfiler(device: renderer.device, maximumPasses: passNames.count)
       : nil
     var vertexTimings = [[Double]](repeating: [], count: passNames.count)
@@ -838,6 +852,7 @@ enum QuarterMotionQA {
       else { throw Failure.route }
     }
     var coastBytes = 0, coastSectors = 0
+    var lastLaunchCompletion: TimeInterval?
     var launchStart: TimeInterval?
     var launchCompletion: (elapsed:Double,encode:Double,avoided:Int)?
     var disabledMirror: [UInt32]?
@@ -876,7 +891,8 @@ enum QuarterMotionQA {
         guard !requireNative || selected == nil else { throw Failure.gpu }
         let seam = name?.hasPrefix("region-seam-") == true
         let frameProfiler = seamProfile && !seam ? nil : profiler
-        let reflected = try renderer.encode(state, into: target, command: cmd, profiler: frameProfiler, upscale: selected, reconstruction: reconstruction, detail: adaptive?.tier ?? .full,
+        let frameDetail = adaptive?.tier ?? .full
+        let reflected = try renderer.encode(state, into: target, command: cmd, profiler: frameProfiler, upscale: selected, reconstruction: reconstruction, detail: frameDetail,
                                             roadReflectionMode: name == "region-no-mirror" ? .disabled : (name == "quay-mirror" ? .fullFrame : .bounded),
                                             fitTerrainFeet: fittedFeet, observation: observation, accumulateTea: accumulate,
                                             allowRegionalBloom:adaptive?.allowsBloom ?? false)
@@ -939,9 +955,20 @@ enum QuarterMotionQA {
         }
         if let frameProfiler {
           let measured = try frameProfiler.readCompletedCommand()
-          let indices = reflected ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 4, 5]
+          if launchProfile {
+            // Keep GPU idle gaps separate from command execution. The gap
+            // includes checkpoint export, simulation and host scheduling.
+            let gap = lastLaunchCompletion.map { (cmd.gpuStartTime - $0)*1000 } ?? 0
+            lastLaunchCompletion = cmd.gpuEndTime
+            print("Launch diagnostic",timings.count,"gapMS",gap,"encodeMS",encodeMilliseconds)
+          }
+          let indices = measuredPasses(detail:frameDetail,reflected:reflected)
           guard measured.count == indices.count else { throw Failure.gpu }
           for (index, stage) in zip(indices, measured) {
+            if launchProfile {
+              print("Launch stage",timings.count,index,"vertexMS",stage.vertexMilliseconds ?? -1,
+                    "fragmentMS",stage.fragmentMilliseconds ?? -1)
+            }
             if seam, let name {
               print("Seam stage", name, index, "vertexMS", stage.vertexMilliseconds ?? -1,
                     "fragmentMS", stage.fragmentMilliseconds ?? -1)

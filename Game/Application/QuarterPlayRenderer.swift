@@ -352,6 +352,19 @@ final class QuarterPlayRenderer {
     let extra: MaterialPipelineVariants<any MTLRenderPipelineState>?
   }
   private let rigidColorPasses: RigidColorPipelines?
+  private let outdoorSurfaces: MaterialPipelineVariants<any MTLRenderPipelineState>?
+  private let outdoorPortrait: (any MTLRenderPipelineState)?
+
+  // Match teaRoomWeight's doorway and soffit, plus a conservative margin
+  // for interpolation near the edge of the view. Missing data fails open.
+  static func excludesTeaRoom(_ planes: StaticClipPlanes?, minimum: V4, maximum: V4) -> Bool {
+    guard let planes, maximum.w > 0, minimum.w >= 0,
+          let room = StaticClipBounds(minimum: V3(minimum.x,minimum.y,minimum.z),
+                                      maximum: V3(maximum.x,maximum.y,maximum.z)),
+          let padded = StaticClipBounds(minimum: room.minimum - V3(minimum.w+0.1,0.1,0.1),
+                                        maximum: room.maximum + V3(repeating:0.1)) else { return false }
+    return planes.excludes(padded)
+  }
   private static let districtKeys: [Int32] = [
     QuarterStreetscape.Finish.distantLand, .regionalGround, .asphalt, .limeRender,
     .plaster, .cement, .painted, .shopFloor,
@@ -828,7 +841,7 @@ final class QuarterPlayRenderer {
     guard let skyKernel = library.makeFunction(name:"quarterReflectedSky") else { throw QuarterDrawError.resource }
     reflectedSky = try HDRLightingLookupPass(queue:queue,kernel:skyKernel,width:512,height:128,
                                              maximumTextureBytes:512 * 1024)
-    func pipeline(_ vertex: String, _ fragment: String?, blend: Bool = false, solid: Bool = false, shops: Bool = false, finish: Int32? = nil) throws
+    func pipeline(_ vertex: String, _ fragment: String?, blend: Bool = false, solid: Bool = false, shops: Bool = false, finish: Int32? = nil, outdoor: Bool = false) throws
       -> any MTLRenderPipelineState
     {
       let d = MTLRenderPipelineDescriptor()
@@ -854,6 +867,10 @@ final class QuarterPlayRenderer {
             && !RegionalAtlas.landscape && !TeaStudy.enabled && !DistrictStudy.enabled
             && !LivingStudy.enabled && ProcessInfo.processInfo.environment["MR_ORDINARY_SHADER"] != "0"
           values.setConstantValue(&plain, type: .bool, index: 5)
+          if outdoor && plain {
+            var skipRoom = true
+            values.setConstantValue(&skipRoom, type: .bool, index: 7)
+          }
           // The standard horizon is masked a whole triangle at a time in
           // both vertex paths. Preserve the generic fragment guard elsewhere.
           if plain && Self.continuousTerrain && finish == Int32(QuarterStreetscape.Finish.distantLand.rawValue) {
@@ -977,6 +994,23 @@ final class QuarterPlayRenderer {
       rigidColorPasses = RigidColorPipelines(ordinary:ordinary,water:water,primary:primary,extra:extra)
       print("Rigid world HDR variants ready", Self.districtKeys.count - primary.unavailable.count + (extra.map { extraKeys.count - $0.unavailable.count } ?? 0))
     } else { rigidColorPasses = nil }
+    // The small fitted face uses the same skin equations as the general
+    // shader. Specialize only its fixed finish, outside the indoor lights.
+    if rigPasses != nil, Self.continuousTerrain, Self.cityVisibility(layout),
+       ProcessInfo.processInfo.environment["MR_OUTDOOR_PORTRAIT"] != "0" {
+      outdoorPortrait = try? pipeline("quarterRigVertex","quarterSurface",finish:40,outdoor:true)
+      if Self.traceCity { print("Outdoor portrait ready", outdoorPortrait != nil) }
+    } else { outdoorPortrait = nil }
+    if let rigid = rigidColorPasses, Self.continuousTerrain, Self.cityVisibility(layout),
+       ProcessInfo.processInfo.environment["MR_OUTDOOR_SURFACES"] == "1" {
+      var finishes: [QuarterStreetscape.Finish] = [.regionalGround,.asphalt,.cement,.distantLand]
+      if rigid.extra?[Float(QuarterStreetscape.Finish.quaySlab.rawValue)] != nil { finishes.append(.quaySlab) }
+      if rigid.water != nil { finishes.append(.harbourWater) }
+      outdoorSurfaces = try MaterialPipelineVariants(keys: finishes.map { Int32($0.rawValue) }) { key in
+        try pipeline("quarterRigidVertex","quarterSurface",finish:key,outdoor:true)
+      }
+      if Self.traceCity { print("Outdoor surfaces ready", finishes.count - (outdoorSurfaces?.unavailable.count ?? finishes.count)) }
+    } else { outdoorSurfaces = nil }
     showers = try pipeline("quarterRain", "rainDrop", blend: true)
     solidShading = TeaStudy.enabled ? try? pipeline("quarterVertex", "quarterSurface", solid: true) : nil
     shading = try pipeline("quarterVertex", "quarterSurface")
@@ -2877,6 +2911,11 @@ final class QuarterPlayRenderer {
       var currentSurface = localShading
       var currentDepth = depthPipelines?.ordinary
       let rigidColor = rigidColorPasses
+      // The reflection has its own projection and scissor. Never borrow
+      // the main camera's visibility decision for another pass.
+      let outside = !depthOnly && (outdoorPortrait != nil || outdoorSurfaces != nil)
+        && Self.excludesTeaRoom(clipPlanes,minimum:uniforms.teaMinimum,maximum:uniforms.teaMaximum)
+      let exterior = outside ? outdoorSurfaces : nil
       let activeVariants = uniforms.shopFloors.z > 0
         ? (marketHistory ? marketVariants : nil) : districtVariants
       let extraVariants = uniforms.shopFloors.z > 0 ? nil : districtExtraVariants
@@ -3008,13 +3047,18 @@ final class QuarterPlayRenderer {
                 && Self.isRigidWorldFinish(tag) && uniforms.shopFloors.z == 0
               var next = variant ?? fallback
               if regionalSkin, item.refinement.x == 0, uniforms.shopFloors.z == 0, let rigPasses {
-                // Keep fitted head skin and moving gaze on the original path.
-                if tag == 40 {
+                // The optical shell and the alternate hero keep their usual paths.
+                if outside, tag == 40, item.refinement.y == 13, item.refinement.z == 1,
+                   let outdoorPortrait {
+                  next = outdoorPortrait
+                } else if tag == 40 {
                   next = item.refinement.z == 0 ? rigPasses.variants[tag] ?? rigPasses.skin : rigPasses.skin
                 } else { next = rigPasses.variants[tag] ?? next }
               }
               if admitted, let rigidColor {
-                if tag == Float(QuarterStreetscape.Finish.harbourWater.rawValue), let water = rigidColor.water {
+                if let outdoor = exterior?[tag] {
+                  next = outdoor
+                } else if tag == Float(QuarterStreetscape.Finish.harbourWater.rawValue), let water = rigidColor.water {
                   next = water
                 } else if let specialized = rigidColor.primary[tag] ?? rigidColor.extra?[tag] {
                   next = specialized
