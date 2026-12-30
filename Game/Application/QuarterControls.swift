@@ -324,7 +324,7 @@ struct QuarterSession {
   var greetingEyes = GreetingEyes()
   var replyEyes = GreetingEyes()
   private(set) var replyingResident: Int?
-  private var greetingLook: (eyes: V3, until: Float)?
+  private var greetingLook: (eyes: V3, until: Float, household: String?)?
   private var gestureStarted: Float?
   private var idrisGestureDuration: Float = 0
   private(set) var kavyaGreetingWeight: Float = 0
@@ -621,12 +621,13 @@ struct QuarterSession {
     encounters[adult.rawValue].cooldown = hold + 5
     message(reply, spoken: true)
   }
-  private mutating func lookAtSpeaker(_ position: SIMD2<Float>, eyeHeight: Float, duration: Float, resident: Int? = nil) {
+  private mutating func lookAtSpeaker(_ position: SIMD2<Float>, eyeHeight: Float, duration: Float, resident: Int? = nil,
+                                      household: String? = nil) {
     guard !suppressPendingGlance else { return }
     let eyes = V3(position.x, Self.floor(at: position) + eyeHeight, position.y)
     if resident != replyingResident { replyEyes = GreetingEyes() }
     replyingResident = resident
-    greetingLook = (eyes, time + min(1.15, duration))
+    greetingLook = (eyes, time + min(1.15, duration), household)
   }
 
   private mutating func startGreetingGesture(idrisDuration: Float = 0) {
@@ -687,13 +688,26 @@ struct QuarterSession {
   }
 
   private mutating func speakerAngles() -> SIMD2<Float>? {
-    guard let glance = greetingLook else { return nil }
+    guard var glance = greetingLook else { return nil }
+    var reach: Float = 2
+    if let id = glance.household {
+      guard let actor = householdLife.local.first(where: { $0.routine.person.id == id }) else {
+        greetingLook = nil
+        return nil
+      }
+      let position = actor.pose.point
+      // An accepted counter conversation can span the entire counter.
+      if actor.pose.activity == .atWork { reach = Self.sellerReach }
+      let height = RegionalResident.roster[actor.routine.person.appearance.rawValue].eyeHeight
+      glance.eyes = V3(position.x, Self.floor(at:position) + height, position.y)
+      greetingLook = glance
+    }
     let p = scene.player.position
     let offset = SIMD2(glance.eyes.x, glance.eyes.z) - p
     let distance = simd_length(offset)
     let forward = Pose(position: .zero, heading: facing).forward
     guard time < glance.until, input.axes == .zero, input.turn == 0,
-          !input.serveTea, jumpHeight == 0, (0.25...2.0).contains(distance),
+          !input.serveTea, jumpHeight == 0, (0.25...reach).contains(distance),
           simd_dot(offset, forward) > -0.15 * distance else {
       greetingLook = nil
       return nil
@@ -1748,6 +1762,7 @@ struct QuarterSession {
       }
     }
   }
+  private static let sellerReach: Float = 2.35
   private var householdCandidate: HouseholdLife.Actor? {
     guard !scene.driving, transfer == nil, jumpHeight == 0,
       simd_length_squared(lastWalkVelocity) < 7 else { return nil }
@@ -1773,7 +1788,7 @@ struct QuarterSession {
       } else {
         atAssignedCounter = false
       }
-      let reach: Float = atAssignedCounter ? 2.35 : 1.7
+      let reach: Float = atAssignedCounter ? Self.sellerReach : 1.7
       guard distance < reach,
         seesPlayer(at: actor.pose.point, heading: actor.pose.heading, range: reach) else { return false }
       // A seller can talk across a nearby counter; others need a clear short ray.
@@ -2002,7 +2017,7 @@ struct QuarterSession {
       message("Pass the flask to Idris · Stay close until he takes it")
     case .greetRegional:
       guard let i = regionalLife.eligible else { return }
-      let reply = regionalLife.greet(i, time: time)
+      let reply = regionalLife.greet(i, time: time, rain: weather.seed == nil ? 0 : weather.rain)
       let responseDuration = regionalLife.encounters[i].pause-time
       startGreetingGesture(idrisDuration:i == 0 ? max(0,responseDuration-0.40) : 0)
       if let actor = regionalLife.local.first(where: { $0.index == i }) {
@@ -2012,13 +2027,17 @@ struct QuarterSession {
       message(reply, spoken: true)
     case .greetHousehold(let id, _):
       guard let actor = householdLife.local.first(where: { $0.routine.person.id == id }) else { return }
+      let returning = householdGreetingAfter[id] != nil
       householdGreetingAfter[id] = time + 8
       startGreetingGesture()
       let person = actor.routine.person
       let eyeHeight = person.usesTeaPerformance ? QuarterAdult.dev.eyeHeight
         : RegionalResident.roster[person.appearance.rawValue].eyeHeight
-      lookAtSpeaker(actor.pose.point, eyeHeight: eyeHeight, duration: 2.8)
-      message(actor.greeting, spoken: true)
+      lookAtSpeaker(actor.pose.point, eyeHeight: eyeHeight, duration: 2.8,
+                    household: weather.seed != nil && !person.usesTeaPerformance ? id : nil)
+      let reply = returning && weather.seed != nil
+        ? actor.followUp(daylightSeconds: daylightSeconds, rain: weather.rain) : actor.greeting
+      message(reply, spoken: true)
     case .greet(let adult):
       greet(adult)
       startGreetingGesture()
@@ -2141,7 +2160,9 @@ struct QuarterSession {
       let relationships = bungalowNeighbors.history
       let evening = bungalowEveningProgress
       let next = restartCount + 1
+      let forecast = weather.seed
       self = QuarterSession(layout, phoneAvailable: phoneAvailable, experimentalPhysics: experimentalPhysics)
+      if let forecast { weather = QuarterWeather(seed: forecast) }
       shoulderView = view
       bungalowNeighbors.history = relationships
       bungalowEveningProgress = evening
@@ -2209,6 +2230,7 @@ struct QuarterSession {
       let traffic = avenue.isRegional ? avenue.cars : []
       let walkLayout = layout
       householdLife.update(daylightSeconds: daylightSeconds, observer: observer, devDaylightSeconds: adjusted,
+        liveRain: weather.seed == nil ? nil : weather.rain,
         player: !scene.driving && transfer == nil ? scene.player.position : nil, step: dt, traffic:traffic) { from, to, id in
           // The whole sidestep must fit outdoors and be clear of static and
           // moving blockers. A rejected shoulder preserves the normal wait.
@@ -2297,7 +2319,8 @@ struct QuarterSession {
     if layout.footprint == RegionalAtlas.bounds {
       regionalLife.market.step(dt, scene:scene)
       let line=regionalLife.tick(dt,time:time,observer:scene.controlledPose.position,
-        onFoot:!scene.driving && transfer==nil,blockers:layout.pedestrianObstacles,weather:weather.consequences)
+        onFoot:!scene.driving && transfer==nil,blockers:layout.pedestrianObstacles,
+        weather:weather.consequences,live:weather.seed != nil)
       if let line { message(line,spoken:true) }
       advanceChaiExchange(dt,jumped:jumpPressed)
       updateRegionalMotion(dt)

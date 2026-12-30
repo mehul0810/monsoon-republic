@@ -168,9 +168,24 @@ extension QuarterStreetscape {
 }
 
 extension QuarterStreetscape {
+  // Local metres for the recessed window return. Only the station uses
+  // tagged glass. Other windows keep the existing world-space coordinates.
+  private mutating func stationPane(_ face: Elevation, center: Float, width: Float,
+                                    height: Float, depth: Float, glass: V3, tag: Float) {
+    let x = width / 2
+    let corners: [SIMD2<Float>] = [[-x,0],[x,0],[x,height],[-x,height]]
+    for i in [0,1,2,0,2,3] {
+      let uv = corners[i]
+      let p = face.point(uv.x,center-height/2+uv.y,depth)
+      var vertex = QuarterVertex(p,face.normal,uv,glass)
+      vertex.tint.w = tag
+      batches[.window,default:[]].append(vertex)
+    }
+  }
+
   mutating func stationLight(at origin: V3, glass: V3, frame: V3) {
     let front = Elevation(anchor:origin,normal:[0,0,1])
-    panel(front,0,0,5.26,1.98,0.12,.window,glass)
+    stationPane(front,center:0,width:5.26,height:1.98,depth:0.12,glass:glass,tag:2)
     for k in -2...2 {
       panel(front,Float(k)*1.04,0,0.062,1.91,0.2,.metal,frame)
     }
@@ -349,7 +364,8 @@ extension QuarterStreetscape {
     let paper = V3(0.92,0.84,0.63), teak = V3(0.24,0.086,0.044)
     let entrance = index.isMultiple(of:3)
     panel(f,0,1.4,5.51,2.8,0.118,.firedBrick,[0.52,0.191,0.071])
-    panel(f,0,entrance ? 1.24 : 1.69,3.35,entrance ? 2.48 : 1.36,0.17,.window,blue)
+    stationPane(f,center:entrance ? 1.24 : 1.69,width:3.35,height:entrance ? 2.48 : 1.36,
+                depth:0.17,glass:blue,tag:entrance ? 4 : 3)
     // Teak kick rail, ticket ledge and wall-mounted timetables.
     panel(f,0,entrance ? 0.26 : 0.83,3.32,0.33,0.195,.wood,teak)
     if !entrance {

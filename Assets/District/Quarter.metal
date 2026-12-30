@@ -65,6 +65,37 @@ float noise2(float2 p) {
     float2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
     return mix(mix(hash2(i),hash2(i+float2(1,0)),f.x),mix(hash2(i+float2(0,1)),hash2(i+1),f.x),f.y);
 }
+// Sealed Sangam panes. The back wall and lamps move behind the stationary
+// mullions with the eye ray. Fade the small fittings as they become subpixel.
+inline float3 stationGlazing(float3 reflection, float2 uv, float3 view, float marker,
+                             float dusk, float footprint, float bay) {
+    bool upper=marker<2.5, door=marker>3.5;
+    float height=upper ? 1.98 : (door ? 2.48 : 1.36);
+    float width=upper ? 2.63 : 1.675;
+    float2 ray=view.xy/max(.12,view.z);
+    float2 back=uv-ray*(upper ? 1.10 : .65);
+    float detail=1.-smoothstep(.04,.30,footprint);
+    float side=smoothstep(width-.24,width+.07,abs(back.x));
+    float head=smoothstep(height-.36,height,back.y);
+    float lower=1.-smoothstep(.04,.48,back.y);
+    float noise=fract((bay+7.)*.381966);
+    float lit=smoothstep(.34+.19*noise,.78+.18*noise,dusk);
+    float3 plaster=mix(float3(.085,.097,.091),float3(.58,.335,.138),lit);
+    float3 room=plaster*(.52+.30*head-.29*side-.35*lower)*(.77+.32*noise);
+    float lamp=quayStripCoverage(back.y-.84*height,.047,max(.01,footprint));
+    lamp*=1.-smoothstep(.33,.48,abs(back.x)/width);
+    float post=quayStripCoverage(abs(back.x)-.62*width,.064,max(.01,footprint));
+    room*=1.-.69*post*detail;
+    room+=float3(1.1,.79,.41)*lamp*detail*(.05+.91*lit);
+    if(!upper) {
+        float bar=quayStripCoverage(uv.x,.024,max(.01,footprint));
+        float rail=quayStripCoverage(uv.y-.74*height,.032,max(.01,footprint));
+        room*=1.-.75*max(bar,rail)*detail;
+    }
+    float fresnel=.28+.72*powr(1.-saturate(view.z),4.);
+    return mix(max(room,0.),reflection,fresnel);
+}
+
 // Shared by the near mesh and the horizon. Plot lines and drainage follow
 // world metres, so a sector swap cannot move a furrow or a concrete joint.
 inline void districtSoil(thread float3 &base, thread float &rough, float2 p,
@@ -948,7 +979,7 @@ inline VertexOut finishVertex(Vtx a,float3 p,float3 n,float3 hairAcross,int fini
     if(finish==13 && u.refinement.y>0.) o.color.xyz=a.p.xyz;
     if(finish==45 && u.refinement.z==3.) o.color.w=a.uv.w;
     if(finish==3) o.color.w=1.-a.uv.z;
-    if(finish==2 || finish==7) o.color.w=a.tint.w; // Road crossfall or crate marker.
+    if(finish==2 || finish==4 || finish==7) o.color.w=a.tint.w; // Crossfall, glass or crate.
     if(finish==34) o.color=a.tint; // Room dimensions and the bay's stable style.
     return o;
 }
@@ -1135,7 +1166,7 @@ vertex VertexOut quarterRigidVertex(uint id [[vertex_id]],device const Vtx *v [[
     o.color=float4(a.tint.xyz*u.color.xyz,1.);
     if(u.living.w>0. && (finish==28 || finish==32)) o.color.w=a.tint.w;
     if(finish==3) o.color.w=1.-a.uv.z;
-    if(finish==2 || finish==7) o.color.w=a.tint.w;
+    if(finish==2 || finish==4 || finish==7) o.color.w=a.tint.w;
     if(finish==34) o.color=a.tint;
     o.backsplash=0.;
     quarterPatchLight(o,u);
@@ -4917,7 +4948,10 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             rgb=aegis_land::glazing(rgb,skyReturn,pane,footprint,ndv,u.sunlight.w);
         }
 #endif
-        if(!marketPane && night>0.) {
+        if(i.color.w>1.5 && geometricNormal.z>.99 && !marketPane) {
+            float bay=round((i.world.x-720.)/5.6);
+            rgb=stationGlazing(rgb,i.uv,v,i.color.w,u.sunlight.w,length(abs(pixelX)+abs(pixelY)),bay);
+        } else if(!marketPane && night>0.) {
             // Alternate occupied floors using the actual storey height.
             float floorIndex=floor(i.world.y/2.96);
             float occupied=step(.38,hash2(float2(sign(i.world.x),floorIndex+3.)));

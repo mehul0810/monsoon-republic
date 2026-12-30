@@ -15,6 +15,90 @@ final class LeadFitTests: XCTestCase {
 
   private func standardCast() throws -> RegionalSkinnedCast { try cast(hero:false) }
 
+  func testFreeFingertipsMoveOnTheFittedSkinWithoutMovingTheGrip() throws {
+    let cast = try standardCast()
+    for name in ["kavya","idris"] {
+      let actor = try XCTUnwrap(cast.actors[name])
+      let motion = actor.motion, rig = motion.skeleton
+      let dressed = try XCTUnwrap(CompactGarment.dressed(actor.parts.map { $0.binding },highSockets:name=="idris"))
+      let fitted = try XCTUnwrap(motion.lead?.refit(dressed.bindings))
+      // Use the visible skin dominated by each distal joint. Measure it in
+      // wrist space so swinging the whole arm cannot pass this test.
+      let tips = [27,30,33,36,42,45,48,51]
+      var samples = [Int:[(V4,SkinBinding.Influences)]]()
+      for part in fitted {
+        for sub in part.mesh.submeshes where sub.material.rawValue == 0 {
+          for raw in part.mesh.indices[sub.indexRange] {
+            let i = Int(raw), skin = part.influences[i]
+            for lane in 0..<4 where skin.weights[lane] > 0.5 {
+              let tip = Int(skin.jointIndices[lane])
+              if tips.contains(tip) {
+                samples[tip,default:[]].append((V4(part.mesh.vertices[i].position,1),skin))
+              }
+            }
+          }
+        }
+      }
+      let bindHip = rig.inverseBindMatrices[1].inverse.columns.3
+      let idle = try XCTUnwrap(motion.pose(input:.init()))
+      let wheel = try XCTUnwrap(motion.steeringPose(.init(seat:1)))
+      for weight: Float in [0,1] {
+        var tracks = [Int:[V4]]()
+        var relativeCurls = [Int:[Float]]()
+        for frame in 0...16 {
+          let t = Float(frame)/16
+          let pose = try XCTUnwrap(motion.pose(input:.init(cycle:t,weight:weight,idlePhase:t)))
+          let palette = try XCTUnwrap(rig.skinningMatrices(for:pose))
+          let hip = palette[1] * bindHip
+          for (wrist,first) in [(9,22),(13,37)] {
+            let inverse = palette[wrist].inverse
+            if weight == 0 {
+              XCTAssertEqual(pose.locals[first..<(first+3)],idle.locals[first..<(first+3)])
+              // The index and little finger must not open and close in unison.
+              func bend(_ j: Int) -> Float {
+                let rest = simd_quatf(vector:rig.joints[j].restLocal.rotationXYZW)
+                return (rest.inverse * simd_quatf(vector:pose.locals[j].rotationXYZW)).angle
+              }
+              relativeCurls[wrist,default:[]].append(bend(first+4)/bend(first+13))
+              let held = try XCTUnwrap(motion.closing(pose,wrist:wrist))
+              XCTAssertEqual(held.locals[first..<(first+15)],wheel.locals[first..<(first+15)])
+            }
+            for tip in stride(from:first+5,through:first+14,by:3) {
+              let patch = try XCTUnwrap(samples[tip])
+              var center = V4.zero
+              for (p,skin) in patch {
+                for k in 0..<4 where skin.weights[k] > 0 {
+                  center += (palette[Int(skin.jointIndices[k])] * p) * skin.weights[k]
+                }
+              }
+              center /= Float(patch.count)
+              if abs(center.z-hip.z) < 0.125 {
+                let side: Float = wrist == 9 ? 1 : -1
+                XCTAssertGreaterThan(side*(center.x-hip.x),0.18,name)
+              }
+              tracks[tip,default:[]].append(inverse * center)
+            }
+          }
+        }
+        for ratios in relativeCurls.values {
+          let low = try XCTUnwrap(ratios.min()), high = try XCTUnwrap(ratios.max())
+          XCTAssertGreaterThan(high-low,0.05,name)
+        }
+        var spans = [Float]()
+        for tip in tips {
+          let track = try XCTUnwrap(tracks[tip])
+          let span = try XCTUnwrap((0..<8).map { simd_distance(track[$0],track[$0+8]) }.max())
+          XCTAssertGreaterThan(span,0.0015,"\(name) digit \(tip)")
+          XCTAssertLessThan(span,0.022,"\(name) digit \(tip)")
+          XCTAssertLessThan(simd_distance(track[0],track[16]),0.00001)
+          for (a,b) in zip(track,track.dropFirst()) { XCTAssertLessThan(simd_distance(a,b),0.005) }
+          spans.append(span*1000)
+        }
+        print("Fitted fingertip travel mm",name,"stride weight",weight,spans)
+      }
+    }
+  }
+
   func testStrideGathersDigitsWithoutChangingTheInteractionGrip() throws {
     let cast = try standardCast()
     for name in ["kavya","idris"] {
@@ -237,6 +321,7 @@ final class LeadFitTests: XCTestCase {
         for (a,b) in zip(curls,curls.dropFirst()) {
           XCTAssertGreaterThan(b,a+0.01)
         }
+        XCTAssertGreaterThan(curls[3],0.44)
         XCTAssertLessThan(curls[3],0.55)
       }
     }

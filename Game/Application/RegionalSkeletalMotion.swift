@@ -324,7 +324,7 @@ struct RegionalSkeletalMotion: Sendable {
         landmarks:wrists.map { .init(id:rig.joints[$0].id,jointID:rig.joints[$0].id,
           localPoint:.zero,localAxis:[0,0,1]) }, jointLimits:limits) else { throw invalid }
 
-      func shape(_ bends: [Float], relaxedPalm:Bool = false, gathering:Bool = false) throws -> Skeleton.Pose {
+      func shape(_ bends: [Float], restingFingers: [Float]? = nil, gathering:Bool = false) throws -> Skeleton.Pose {
         var pose = rig.restPose
         for (side,wrist) in wrists.enumerated() {
           var curls = [SkeletalBody.DigitCurl]()
@@ -338,7 +338,8 @@ struct RegionalSkeletalMotion: Sendable {
             let axis = simd_normalize(simd_cross(link,inward))
             // A resting hand closes progressively from index to little finger.
             // Keep the thumb and the interaction/steering grip unchanged.
-            let cascade:Float = relaxedPalm ? 0.88 + Float(digit-1)*0.115 : 1
+            let cascade:Float = restingFingers != nil ? 0.88 + Float(digit-1)*0.115 : 1
+            let flexion = digit == 0 ? bends : (restingFingers ?? bends)
             // A loose running fist cups from the little finger towards the index.
             // Fan around the palm normal, with opposite signs on mirrored hands.
             // Keep grip targets separate so the wheel and flask stay calibrated.
@@ -347,7 +348,7 @@ struct RegionalSkeletalMotion: Sendable {
             let gain:Float = gathering ? cup[digit] : (digit == 0 ? 0.60 : cascade)
             let spread = gathering ? fan[digit] * (side == 0 ? 1 : -1) : 0
             guard let curl = SkeletalBody.DigitCurl(tipJointID:rig.joints[first+2].id,
-              bendAxis:axis,bendsRadians:bends.map { $0 * gain * 1.10 },
+              bendAxis:axis,bendsRadians:flexion.map { $0 * gain * 1.10 },
               spreadAxis:simd_normalize(inward),spreadRadians:spread) else { throw invalid }
             curls.append(curl)
           }
@@ -357,7 +358,7 @@ struct RegionalSkeletalMotion: Sendable {
         }
         return pose
       }
-      relaxed = try shape([0.21,0.33,0.17],relaxedPalm:fittedLead)
+      relaxed = try shape([0.21,0.33,0.17],restingFingers:fittedLead ? [0.31,0.40,0.21] : nil)
       running = try shape([0.53,0.71,0.39])
       stride = fittedLead ? try shape([0.62,0.70,0.42],gathering:true) : running
     }
@@ -388,8 +389,11 @@ struct RegionalSkeletalMotion: Sendable {
     guard let hands else { return pose }
     let locked = max(input.gesture,input.seat,abs(input.jump),input.squat,input.crouch,input.landingHandWeight)
     guard locked < 1 else { return pose }
-    let effort = min(1,max(0,input.weight)) * min(1,max(0,input.gait))
+    let walking = min(1,max(0,input.weight))
+    let effort = walking * min(1,max(0,input.gait))
+    let close = lead == nil ? effort : 0.17*walking + 0.83*effort
     let phase = (input.cycle - floor(input.cycle)) * 2 * Float.pi
+    let idle = (input.idlePhase - floor(input.idlePhase)) * 2 * Float.pi
     var locals = pose.locals
     // The retargeted wrist orientation can lag behind a clearance-corrected
     // elbow. In forearm space, rotate the palm towards the forearm without
@@ -412,14 +416,16 @@ struct RegionalSkeletalMotion: Sendable {
     }
     for digit in 0..<10 {
       let offset = Float(digit / 5) * Float.pi + Float(digit % 5) * 0.5
-      let walking = min(1,max(0,input.weight))
-      let close = lead == nil ? effort : 0.17*walking + 0.83*effort
+      // Use the captured idle clock, independent of which foot stopped.
+      // Stagger the free fingers without changing either thumb or full stride.
+      let settle: Float = lead != nil && digit % 5 != 0 && walking < 1
+        ? 0.075*(1-walking)*sin(idle + Float(digit / 5)*1.73 + Float(digit % 5)*0.57) : 0
       let first = RegionalSkinnedCast.bodyJointCount + digit*3
       for index in first..<(first+3) {
-        // Let the distal joints follow the knuckle. Fade the swing away
-        // at rest so stopping on either foot gives the same relaxed hand.
+        // A single blend stays inside the solved digit limits. The distal
+        // joints trail the knuckle as the hand starts to swing.
         let lag = Float(index-first)*0.18
-        let pulse = 0.10*min(1,max(0,input.weight))*sin(phase + offset - lag)
+        let pulse = settle + 0.10*walking*sin(phase + offset - lag)
         let weight = (1 - max(0,locked)) * (1 + pulse) / 1.10
         let target = simd_slerp(simd_quatf(vector:hands.relaxed.locals[index].rotationXYZW),
           simd_quatf(vector:hands.stride.locals[index].rotationXYZW),close)

@@ -4,6 +4,23 @@ import XCTest
 @testable import MonsoonApplication
 
 final class RegionalArchitectureTests: XCTestCase {
+  func testStationWindowCoordinatesStayLocalToEachGlazedOpening() throws {
+    var kit = QuarterStreetscape()
+    kit.stationLight(at:[5.6,4.48,0],glass:[0.1,0.2,0.3],frame:[0,0,0])
+    kit.stationBay(at:[5.6,0,0],index:1)
+    kit.stationBay(at:.zero,index:0)
+    let windows = try XCTUnwrap(kit.batches[.window])
+    XCTAssertEqual(windows.count,18)
+    for v in windows {
+      XCTAssertTrue([2,3,4].contains(v.tint.w))
+      let height: Float = v.tint.w == 2 ? 1.98 : v.tint.w == 3 ? 1.36 : 2.48
+      XCTAssertEqual(v.n.z,1)
+      XCTAssertEqual(v.p.x - v.uv.x,v.tint.w == 4 ? 0 : 5.6,accuracy:0.0001)
+      XCTAssertEqual(abs(v.uv.x), v.tint.w == 2 ? 2.63 : 1.675)
+      XCTAssertTrue(v.uv.y == 0 || v.uv.y == height)
+    }
+  }
+
   func testStandardStreetsStreamFurnishedTowersAndStationInBudget() throws {
     guard !RegionalAtlas.rebuilt else { return }
     var expected = [RegionalAtlas.Sector:Int]()

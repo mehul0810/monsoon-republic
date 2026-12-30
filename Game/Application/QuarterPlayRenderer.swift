@@ -416,6 +416,12 @@ final class QuarterPlayRenderer {
     let count: Int
   }
   private let regionalPeople: [WalkingMesh]
+  private static let commuterStyles = (0..<CityCircuit.commuterCount).map {
+    CityHouseholds.Style(id: "commuter.\($0)")
+  }
+  private static let marketStyles = RegionalResident.roster.indices.map {
+    CityHouseholds.Style(id: "market.\($0)")
+  }
   /// Each skin stream is local to its validated part's index buffer.
   /// The shared actor palette is sampled once for that actor's world pose,
   /// then reused by every part and render pass.
@@ -2831,7 +2837,7 @@ final class QuarterPlayRenderer {
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
         primeDepth: Bool = false, transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil,
-        scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1], climate: V4 = .zero,
+        scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1], outfit: CityHouseholds.Style? = nil, climate: V4 = .zero,
         shirtClimate: V4? = nil, phone: V4 = .zero, skeletal: Bool = false, regionalSkin: Bool = false, replaceEyes: Bool = false, expression: Float = 0, homeBlend: Float? = nil,
         neighborExpression: (value: Float, eyeHeight: Float)? = nil, garmentDynamics: V4 = .zero, garmentGrip: V4 = .zero,
         face: (blend: Float, strength: Float)? = nil, gait: (blend: Float, weight: Float)? = nil,
@@ -2917,7 +2923,11 @@ final class QuarterPlayRenderer {
           }
           let energized =
             (item.surface.z == 14 && (trafficBrake ?? s.brakeLights)) || (trafficBrake == nil && item.surface.z == 15 && s.scene.speed < -0.03)
-          material.color = V4(item.color * tint, energized ? 1 : 0)
+          // Only the skinned exporter separates cloth from skin and work accessories.
+          let pigment = outfit.flatMap { style in
+            UInt16(exactly: item.refinement.z).flatMap { style.pigment(slot:$0) }
+          }
+          material.color = V4(pigment ?? (item.color * tint), energized ? 1 : 0)
           material.surface = item.surface
           material.refinement = item.refinement
           material.textile = item.textile
@@ -2992,7 +3002,7 @@ final class QuarterPlayRenderer {
         }
       }
       func drawRegional(_ sample: (RegionalRigActor,[simd_float4x4]),
-                        model: simd_float4x4, tint: V3 = [1,1,1], climate: CastClimate = CastClimate(),
+                        model: simd_float4x4, outfit: CityHouseholds.Style? = nil, climate: CastClimate = CastClimate(),
                         smile: Float = 0) {
         // Cull only this pass. Keep the pose, grip and flask independent of visibility.
         if Self.clipRigDraws, uniforms.quality.z <= 0.5,
@@ -3019,7 +3029,7 @@ final class QuarterPlayRenderer {
           enc.setVertexBuffer(part.influences,offset:0,index:8)
           // Zero animatedCount switches off the legacy pose/leg/upper-body
           // sampling; all runtime motion is already in the skin palette.
-          draw(part.draws,model,0,tint:tint,climate:climate.uniforms,shirtClimate:climate.rigUniforms,
+          draw(part.draws,model,0,outfit:outfit,climate:climate.uniforms,shirtClimate:climate.rigUniforms,
                regionalSkin:true,replaceEyes:optics != nil,expression:smile)
         }
         if let optics {
@@ -3118,7 +3128,7 @@ final class QuarterPlayRenderer {
                  let crew = sampleRegional(driver,id:id,.init(),steering:car.steering),
                  let pelvis = driverHips[id] {
                 let seat = model * translate(DriverEntry.seat) * rotate(.pi,[0,1,0]) * translate(-pelvis)
-                drawRegional(crew,model:seat)
+                drawRegional(crew,model:seat,outfit:Self.commuterStyles[i])
               }
             }
             for z: Float in [-1.26,1.26] {
@@ -3425,16 +3435,13 @@ final class QuarterPlayRenderer {
           draw(apron.parts, model, apron.count, scheduledDev: (pose.speed, pose.cycle), actorMotion: presentation)
         } else if regionalPeople.indices.contains(person.appearance.rawValue) {
           let mesh = regionalPeople[person.appearance.rawValue]
-          // Stable, subtle clothing/skin variation using existing draw materials.
-          let variant = person.id.utf8.reduce(UInt32(0)) { ($0 &* 31) &+ UInt32($1) } % 3
-          let tint: V3 = variant == 0 ? [1, 1, 1] : variant == 1 ? [1, 0.98, 0.96] : [0.97, 1, 0.98]
           let name = RegionalResident.roster[person.appearance.rawValue].name.lowercased()
           if let rig = sampleRegional(name,id:"home."+person.id,
               regionalWalkInput(presentation,pace:pose.speed,cycle:pose.cycle,model:model)) {
-            drawRegional(rig,model:model,tint:tint,climate:s.actorClimate("home."+person.id))
+            drawRegional(rig,model:model,outfit:person.style,climate:s.actorClimate("home."+person.id))
           } else {
             enc.setVertexBuffer(mesh.poses, offset: 0, index: 2)
-            draw(mesh.parts, model, mesh.count, walker: (pose.speed, pose.cycle), tint: tint, actorMotion: presentation)
+            draw(mesh.parts, model, mesh.count, walker: (pose.speed, pose.cycle), actorMotion: presentation)
           }
         }
       }
@@ -3504,7 +3511,7 @@ final class QuarterPlayRenderer {
         if let rig = sampleRegional(name,id:"market.\(actor.index)",
             regionalWalkInput(presentation,pace:actor.pose.pace,cycle:actor.pose.cycle,model:model,
                               gait:gait,turn:actor.pose.turn)) {
-          drawRegional(rig,model:model,climate:s.actorClimate("market.\(actor.index)"))
+          drawRegional(rig,model:model,outfit:Self.marketStyles[actor.index],climate:s.actorClimate("market.\(actor.index)"))
         } else {
           enc.setVertexBuffer(mesh.poses,offset:0,index:2)
           draw(mesh.parts,model,mesh.count,walker:(actor.pose.pace,actor.pose.cycle), actorMotion: presentation)

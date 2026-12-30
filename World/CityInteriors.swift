@@ -67,8 +67,12 @@ public enum CityInteriors {
         for side: Float in [-1, 1] {
           let anchor = point(side * 1.05, v)
           household.append(anchor)
-          let via = point(side * 1.05, 3.5)
-          householdPaths.append(v == 3.5 ? [aisle, anchor] : [aisle, via, anchor])
+          // Keep the front pair inside the table lane. A family member
+          // leaving the rear seat needs to pass beside, not through, them.
+          let path = v == 3.5
+            ? [aisle, point(side * 0.30, 3.5), anchor]
+            : [aisle, point(side * 1.90, 2.8), point(side * 1.90, 4.4), anchor]
+          householdPaths.append(path)
         }
       }
     } else if address.kind == .shop || address.kind == .health {

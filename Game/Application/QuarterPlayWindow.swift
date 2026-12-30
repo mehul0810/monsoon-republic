@@ -231,8 +231,11 @@ private final class QuarterPlayHost: NSObject, NSApplicationDelegate, NSWindowDe
     )
     objective = StreetRouteObjective(room: room, marker: layout.goal)
     recordURL = output
-    if view.session.regionalMovement, replay == nil, output == nil, !TeaStudy.capture, !idrisStart {
-      PedestrianSound.prepare()
+    if replay == nil, output == nil, !TeaStudy.capture, !idrisStart {
+      if KavyaBungalow.isLayout(layout) || (view.session.regionalMovement && !view.session.isDenseCoast) {
+        view.session.weather = QuarterWeather(seed: UInt64.random(in: .min ... .max))
+      }
+      if view.session.regionalMovement { PedestrianSound.prepare() }
     }
     super.init()
   }

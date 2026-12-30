@@ -6,6 +6,8 @@ extension QuarterStreetscape {
   /// remains authoritative. Midpoint ownership emits each small strip once.
   mutating func appendFootways(_ sector: RegionalAtlas.Sector) {
     let origin = sector.lower, size = RegionalAtlas.sectorSize
+    let zebra = Self.stationZebra.map { (lower: $0.lower, upper: $0.upper) }
+    let cement = V3(0.38,0.35,0.29)
     for route in RegionalFootways.routes {
       let points = route.points
       func normal(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> SIMD2<Float> {
@@ -54,8 +56,46 @@ extension QuarterStreetscape {
           }
           let lift = max(0, deficit(a,b,c), deficit(a,c,d))
           a.y += lift; b.y += lift; c.y += lift; d.y += lift
-          quad(a, b, c, d, .cement, [0.38, 0.35, 0.29])
+          if let zebra, min(a.x,b.x,c.x,d.x) >= zebra.lower.x, max(a.x,b.x,c.x,d.x) <= zebra.upper.x,
+             min(a.z,b.z,c.z,d.z) < zebra.upper.y, max(a.z,b.z,c.z,d.z) > zebra.lower.y {
+            // A bevelled strip can straddle either end. Clipping its actual
+            // edges avoids both a diagonal through the paint and a missing step.
+            let points = [a,b,c,d]
+            if max(a.z,b.z,c.z,d.z) > zebra.upper.y {
+              stationApproach(points, edge:zebra.upper.y, sign:1, color:cement)
+            }
+            if min(a.z,b.z,c.z,d.z) < zebra.lower.y {
+              stationApproach(points, edge:zebra.lower.y, sign:-1, color:cement)
+            }
+          } else {
+            quad(a,b,c,d,.cement,cement)
+          }
         }
+      }
+    }
+  }
+
+  private mutating func stationApproach(_ points: [V3], edge: Float, sign: Float, color: V3) {
+    var polygon = [V3]()
+    var a = points[3]
+    for b in points {
+      let from = sign*(a.z-edge), to = sign*(b.z-edge)
+      if from*to < 0 {
+        var p = a+(b-a)*(from/(from-to))
+        p.z = edge
+        polygon.append(p)
+      }
+      if to >= 0 { polygon.append(b) }
+      a = b
+    }
+    guard polygon.count >= 3 else { return }
+    for i in 2..<polygon.count {
+      let p = polygon[0], q = polygon[i-1], r = polygon[i]
+      let cross = simd_cross(q-p,r-p)
+      guard cross.y > 0 else { continue }
+      let normal = simd_normalize(cross)
+      for v in [p,q,r] {
+        batches[.cement,default:[]].append(QuarterVertex(v,normal,SIMD2(v.x,v.z)*0.5,color))
       }
     }
   }

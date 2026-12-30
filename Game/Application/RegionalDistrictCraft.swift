@@ -2,6 +2,28 @@ import MonsoonWorld
 import simd
 
 extension QuarterStreetscape {
+  /// The station footway ends at the first and last painted edges. Both
+  /// meshes must agree on that opening, even where the terrain changes pitch.
+  struct StationZebra: Sendable {
+    let station: RegionalAtlas.Site
+    let count = 11
+    let halfLength: Float = 2.3
+    let width: Float = 0.41
+
+    func center(_ i: Int) -> SIMD2<Float> {
+      [station.center.x+9.77+Float(i)*0.122, station.bounds.upper.y+8.31+Float(i)*0.773]
+    }
+
+    var lower: SIMD2<Float> { center(0) - [halfLength,width/2] }
+    var upper: SIMD2<Float> { center(count-1) + [halfLength,width/2] }
+  }
+
+  static let stationZebra: StationZebra? = {
+    guard RegionalAtlas.landscape || !RegionalAtlas.rebuilt,
+          let station = RegionalAtlas.sites.first(where: { $0.kind == .station }) else { return nil }
+    return StationZebra(station:station)
+  }()
+
   /// Aprons belong to the loaded building, including the short strip of yard
   /// beyond its host cell. All raised fittings attach to an existing wall or roof.
   mutating func districtApron(_ site: RegionalAtlas.Site) {
@@ -146,10 +168,11 @@ extension QuarterStreetscape {
         yardStripe(curb-[0.528,0],curb+[0.528,0],0.42,k.isMultiple(of:2) ? brass : black)
       }
     }
-    for i in 0..<11 {
-      let stripe = SIMD2(center+9.77+Float(i)*0.122,front+8.31+Float(i)*0.773)
-      // The approach is paved 28 mm above the walking triangles.
-      yardStripe(stripe-[2.3,0],stripe+[2.3,0],0.41,ivory,lift:0.039)
+    let zebra = StationZebra(station:site)
+    let reach = SIMD2<Float>(zebra.halfLength,0)
+    for i in 0..<zebra.count {
+      let stripe = zebra.center(i)
+      yardStripe(stripe-reach,stripe+reach,zebra.width,ivory,lift:0.039)
     }
     // Ballast shoulders run alongside the existing sleepers. Break up
     // the edge without extending onto the paved crossing or the home path.

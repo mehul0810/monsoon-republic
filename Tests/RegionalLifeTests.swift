@@ -5,6 +5,32 @@ import XCTest
 import simd
 
 final class RegionalLifeTests:XCTestCase {
+  func testLiveRainChangesPersonalPaceWithoutMovingAnUnloadedActorOffSchedule() throws {
+    let roster = RegionalResident.roster
+    XCTAssertEqual(roster[0].age, 25)
+    XCTAssertTrue(roster.allSatisfy { (18...50).contains($0.age) })
+    XCTAssertEqual(Set(roster.map(\.wetReply)).count,roster.count)
+    var weather = QuarterWeather(seed:10)
+    weather.advance(32)
+    let dt: Float = 1/60
+    for i in 1..<roster.count {
+      let actor = roster[i]
+      var near = RegionalLife(), far = RegionalLife()
+      for step in 1...120 {
+        let time = Float(step)*dt
+        _ = near.tick(dt,time:time,observer:actor.start,onFoot:false,blockers:[],weather:weather.consequences,live:true)
+        _ = far.tick(dt,time:time,observer:step == 120 ? actor.start : .zero,onFoot:false,blockers:[],
+                     weather:weather.consequences,live:true)
+      }
+      let local = try XCTUnwrap(near.local.first { $0.index == i })
+      let returned = try XCTUnwrap(far.local.first { $0.index == i })
+      XCTAssertEqual(local.pose.position,returned.pose.position)
+      XCTAssertEqual(local.pose.velocity,returned.pose.velocity)
+      XCTAssertEqual(near.encounters[i].delay,2*(1-actor.wetPace)*weather.rain,accuracy:0.0001)
+      XCTAssertTrue(near.greet(i,time:2,rain:weather.rain).contains(actor.wetReply))
+    }
+  }
+
   func testSevenOriginalRegionalResidentsWalkClearSchedules() throws {
     let layout=try DistrictLayout.loadRegion()
     XCTAssertEqual(Set(RegionalResident.roster.map(\.name)).count,7)

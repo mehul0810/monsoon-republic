@@ -3,18 +3,35 @@ import MonsoonWorld
 import simd
 
 struct RegionalResident {
-  let name, job, goal, reply: String
+  let name: String
+  let age: Int
+  let wetPace: Float
+  let wetReply, job, goal, reply: String
   let start, end: SIMD2<Float>
   let speed, dwell, phase, patience, eyeHeight: Float
   /// Both endpoints lie on the same accessible apron or field margin.
   static let roster: [Self] = [
-    .init(name:RegionalLead.idris.rawValue,job:"Harbour rigger",goal:"Inspect the quay bollards",reply:"The next launch ties up here at slack water.",start:[2144,383],end:[2160,383],speed:1.13,dwell:7,phase:2,patience:1.3,eyeHeight:1.654),
-    .init(name:"Elena",job:"Textile designer",goal:"Sketch the old courtyard frontage",reply:"See how the lintel shades the cloth? That's the colour I'm after.",start:[-2144,-1156],end:[-2128,-1156],speed:0.86,dwell:10,phase:12,patience:3.3,eyeHeight:1.579),
-    .init(name:"Mahesh",job:"Stone craftsperson",goal:"Inspect the Sangam lodge masonry",reply:"You can still see the chisel marks below the coping.",start:[-1351,-1360],end:[-1351,-1348],speed:0.76,dwell:11,phase:1.2,patience:2.8,eyeHeight:1.623),
-    .init(name:"Lin",job:"Rail commuter",goal:"Check the platform entrance",reply:"I'm waiting for the coast train. It'll be along shortly.",start:[697,-1251],end:[717,-1251],speed:1.22,dwell:14,phase:21,patience:1.8,eyeHeight:1.421),
-    .init(name:"Bisi",job:"Terrace grower",goal:"Walk the terrace boundary",reply:"The lower field gets the first water. I check its edge each morning.",start:[898,-1303],end:[916,-1303],speed:0.93,dwell:8,phase:7,patience:3.1,eyeHeight:1.554),
-    .init(name:"Omar",job:"Mountain guide",goal:"Check the pass approach",reply:"The marked road is clear. The high ridge is much steeper.",start:[1839,-2150],end:[1853,-2149],speed:1.04,dwell:9,phase:16,patience:2.4,eyeHeight:1.757),
-    .init(name:"Sofia",job:"Estuary field observer",goal:"Check the western bridge approach",reply:"Watch the waterline beneath the bridge. It changes through the day.",start:[-1988,-677],end:[-2000,-677],speed:0.82,dwell:12,phase:3,patience:3.4,eyeHeight:1.524)
+    .init(name:RegionalLead.idris.rawValue,age:RegionalLead.idris.age,wetPace:1,
+          wetReply:"I watch the slick boards when the rain comes in.",
+          job:"Harbour rigger",goal:"Inspect the quay bollards",reply:"The next launch ties up here at slack water.",start:[2144,383],end:[2160,383],speed:1.13,dwell:7,phase:2,patience:1.3,eyeHeight:1.654),
+    .init(name:"Elena",age:28,wetPace:1.09,
+          wetReply:"I need to get my sketches under cover before the ink runs.",
+          job:"Textile designer",goal:"Sketch the old courtyard frontage",reply:"See how the lintel shades the cloth? That's the colour I'm after.",start:[-2144,-1156],end:[-2128,-1156],speed:0.86,dwell:10,phase:12,patience:3.3,eyeHeight:1.579),
+    .init(name:"Mahesh",age:47,wetPace:0.84,
+          wetReply:"The wet stone shows where the old mortar has split.",
+          job:"Stone craftsperson",goal:"Inspect the Sangam lodge masonry",reply:"You can still see the chisel marks below the coping.",start:[-1351,-1360],end:[-1351,-1348],speed:0.76,dwell:11,phase:1.2,patience:2.8,eyeHeight:1.623),
+    .init(name:"Lin",age:22,wetPace:1.14,
+          wetReply:"If I miss this train I'll be waiting in the rain all evening.",
+          job:"Rail commuter",goal:"Check the platform entrance",reply:"I'm waiting for the coast train. It'll be along shortly.",start:[697,-1251],end:[717,-1251],speed:1.22,dwell:14,phase:21,patience:1.8,eyeHeight:1.421),
+    .init(name:"Bisi",age:34,wetPace:0.89,
+          wetReply:"If that drain clogs again the seedlings will wash away.",
+          job:"Terrace grower",goal:"Walk the terrace boundary",reply:"The lower field gets the first water. I check its edge each morning.",start:[898,-1303],end:[916,-1303],speed:0.93,dwell:8,phase:7,patience:3.1,eyeHeight:1.554),
+    .init(name:"Omar",age:38,wetPace:0.8,
+          wetReply:"Take the lower track. The shale gets loose in this weather.",
+          job:"Mountain guide",goal:"Check the pass approach",reply:"The marked road is clear. The high ridge is much steeper.",start:[1839,-2150],end:[1853,-2149],speed:1.04,dwell:9,phase:16,patience:2.4,eyeHeight:1.757),
+    .init(name:"Sofia",age:44,wetPace:0.91,
+          wetReply:"I mark the waterline after every shower. Look at the far bank.",
+          job:"Estuary field observer",goal:"Check the western bridge approach",reply:"Watch the waterline beneath the bridge. It changes through the day.",start:[-1988,-677],end:[-2000,-677],speed:0.82,dwell:12,phase:3,patience:3.4,eyeHeight:1.524)
   ]
   // In the bundled walk clips, twice the fore-aft sole excursion is
   // approximately 0.98 times eye height across these seven actor meshes.
@@ -114,7 +131,7 @@ struct RegionalLife {
     return true
   }
   mutating func tick(_ dt:Float, time:Float, observer:SIMD2<Float>, onFoot:Bool, blockers:[Bounds],
-                     weather: WeatherConsequenceState = .clear) -> String? {
+                     weather: WeatherConsequenceState = .clear, live: Bool = false) -> String? {
     local.removeAll(keepingCapacity:true)
     eligible=nil
     var closest:Float=1.9, line:String?
@@ -124,6 +141,11 @@ struct RegionalLife {
       if SagarWorkShelter.roof.contains(r.end) {
         encounters[i].shelter(r,time:time,dt:dt,bias:weather.npcShelterBias)
       }
+      // Integrate the route clock even outside the active set. The rigger's
+      // inspection and handoff use the separate sheltered-departure rule above.
+      let rate: Float = live && time >= encounters[i].pause
+        ? 1 + (r.wetPace - 1) * weather.rainIntensity : 1
+      encounters[i].delay += (1 - rate) * dt
       guard simd_distance_squared(observer,r.start)<100*100 else {
         // A greeting can overlap departure even when the player leaves.
         if !alreadyHeld && time < encounters[i].pause { encounters[i].delay += dt }
@@ -132,6 +154,7 @@ struct RegionalLife {
       }
       var e=encounters[i]
       var p=r.scheduled(time-e.delay)
+      p.velocity *= rate
       let v=observer-p.position,d=simd_length(v)
       let seen=onFoot && d<3 && d>0.01 && simd_dot(v,[sin(p.heading),-cos(p.heading)]) >= -0.37*d &&
         FollowCamera.clearDistance(from:p.position,toward:observer,blockers:blockers,padding:0.035)>=d-0.015
@@ -148,7 +171,7 @@ struct RegionalLife {
         if time < e.pause && seen { p.heading=atan2(v.x,-v.y) }
       } else if time<e.pause {
         // The weather clock already accounted for the release tick.
-        if !alreadyHeld { e.delay += dt }
+        if !alreadyHeld { e.delay += dt * rate }
         p=r.scheduled(time-e.delay)
         p.pace=0
         p.velocity = .zero
@@ -191,7 +214,7 @@ struct RegionalLife {
     local[index].pose = p
   }
 
-  mutating func greet(_ i:Int,time:Float)->String {
+  mutating func greet(_ i:Int,time:Float,rain:Float = 0)->String {
     let r=RegionalResident.roster[i]
     let busy=r.patience<2 && r.scheduled(time-encounters[i].delay).pace>0.5
     encounters[i].pause=time+(busy ? 1.2:3.6)
@@ -200,6 +223,7 @@ struct RegionalLife {
     if encounters[i].shelteredRouteTime != nil {
       return r.name + ": I'll finish checking the bollards when this rain lets up."
     }
+    if rain > 0.35 { return r.name + ": " + r.wetReply }
     return r.name+": "+(busy ? "Hello! I have to keep moving." : r.reply)
   }
 }

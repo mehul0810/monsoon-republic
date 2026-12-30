@@ -1409,6 +1409,9 @@ enum QuarterMotionQA {
         if environment["MR_DISTRICT_STUDY"] == "1" && !RegionalAtlas.rebuilt {
           views += views.filter { $0.0 == "towers" || $0.0 == "station" }
             .map { ($0.0+"-evening",$0.1,$0.2) }
+          for name in ["forecast-clear","forecast-rain","forecast-drying"] {
+            views.append((name,[734,station+4,-1229],[720,station+4,-1264]))
+          }
           for name in ["commute","commute-later"] {
             views.append((name,[116.7,1.66,62],[120.1,1.11,76]))
           }
@@ -1450,6 +1453,10 @@ enum QuarterMotionQA {
           if eye.y - QuarterSession.floor(at: probe.scene.player.position, layout: layout) < 2.3 {
             guard simd_length_squared(direction) > 0.001 else { throw Failure.route }
             probe.scene.player.position -= simd_normalize(direction) * 2.5
+          }
+          if name.hasPrefix("forecast-") {
+            probe.weather = QuarterWeather(seed:10)
+            probe.weather.advance(name == "forecast-rain" ? 32 : name == "forecast-drying" ? 61 : 0)
           }
           if name == "commute-later" {
             for _ in 0..<90 { probe.advance(StreetSimulation.fixedStep) }

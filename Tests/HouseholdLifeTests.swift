@@ -5,6 +5,114 @@ import XCTest
 import simd
 
 final class HouseholdLifeTests: XCTestCase {
+  func testDistinctAdultCastKeepsItsClothesAndStrideAcrossStreaming() throws {
+    let families = CityHouseholds.families + CityHouseholds.regionalFamilies
+    let people = families.flatMap(\.members)
+    XCTAssertEqual(people.count, 85)
+    let dressed = people.filter { !$0.usesTeaPerformance }
+    XCTAssertEqual(dressed.count,84)
+    XCTAssertEqual(Set(dressed.map { $0.style.shirt }).count, dressed.count)
+    XCTAssertEqual(Set(people.map { $0.appearance.gender }), [.woman,.man])
+    XCTAssertTrue(people.allSatisfy { (18...50).contains($0.age) && $0.appearance.rawValue > 0 })
+    for family in families {
+      XCTAssertEqual(Set(family.members.map(\.appearance)).count, family.members.count, family.address)
+      for person in family.members {
+        let style = person.style
+        XCTAssertEqual(style, CityHouseholds.Style(id:person.id))
+        for slot: UInt16 in [0,1,2,5,6,7,8] { XCTAssertNil(style.pigment(slot:slot)) }
+        XCTAssertEqual(style.pigment(slot:3),style.shirt)
+        XCTAssertEqual(style.pigment(slot:4),style.trousers)
+        XCTAssertEqual(style.pigment(slot:9),style.trim)
+        XCTAssertNotEqual(style.thought(hour:10,rain:0),style.thought(hour:10,rain:1))
+        XCTAssertNotEqual(style.thought(hour:10,rain:0),style.thought(hour:22,rain:0))
+      }
+    }
+    for item in HouseholdLife.residents where !item.routine.person.usesTeaPerformance {
+      let r = item.routine, index = r.person.appearance.rawValue
+      XCTAssertEqual(r.walkCycleDistance,RegionalResident.roster[index].walkCycleDistance)
+      XCTAssertEqual(r.walkingSpeed,r.person.style.pace)
+    }
+    let home = try XCTUnwrap(HouseholdLife.residents.first { $0.routine.person.id == "rhea" })
+    var life = HouseholdLife()
+    func visit(_ rain: Float) throws -> HouseholdLife.Actor {
+      life.update(daylightSeconds:420, observer:home.routine.home,liveRain:rain)
+      return try XCTUnwrap(life.local.first { $0.routine.person.id == "rhea" })
+    }
+    let dry = try visit(0)
+    life.update(daylightSeconds:420,observer:[-1100,1000],liveRain:1)
+    let wet = try visit(1)
+    XCTAssertEqual(dry.pose.point, wet.pose.point)
+    XCTAssertNotEqual(dry.pose.heading, wet.pose.heading)
+    XCTAssertEqual(dry.routine.person.style, wet.routine.person.style)
+    XCTAssertNotEqual(dry.followUp(daylightSeconds:420,rain:0),wet.followUp(daylightSeconds:420,rain:1))
+  }
+
+  func testHomeRoundsStayInTheirOwnRoomAndReturnContinuously() throws {
+    let residents = HouseholdLife.residents.filter { $0.towardsAisle != nil }
+    XCTAssertGreaterThan(residents.count,50)
+    for resident in residents {
+      let r = resident.routine
+      let room = try XCTUnwrap(InhabitedRooms.at(r.home))
+      let anchors = HouseholdLife.residents.filter {
+        $0.routine.family.address == r.family.address && $0.routine.person.id != r.person.id
+      }
+      for start in [r.person.style.earlyHour,r.person.style.eveningHour] {
+        let origin = (start * 30 - 270 + 720).truncatingRemainder(dividingBy:720)
+        var last = r.home, peak: Float = 0
+        var facing: Float?
+        for i in 0...280 {
+          let clock = (origin + Float(i)/20).truncatingRemainder(dividingBy:720)
+          let pose = resident.homePose(clock:clock,rain:0.75)
+          XCTAssertTrue(room.bounds.contains(pose.point,margin:-0.27),r.person.id)
+          XCTAssertFalse(room.furniture.contains { $0.contains(pose.point,margin:0.27) },r.person.id)
+          XCTAssertTrue(anchors.allSatisfy { simd_distance($0.routine.home,pose.point) > 0.65 },r.person.id)
+          XCTAssertLessThan(simd_distance(last,pose.point),0.052,r.person.id)
+          if let facing {
+            let angle = pose.heading - facing
+            XCTAssertLessThan(abs(atan2(sin(angle),cos(angle))),0.245,r.person.id)
+          }
+          facing = pose.heading
+          peak = max(peak,simd_distance(r.home,pose.point))
+          last = pose.point
+        }
+        XCTAssertGreaterThan(peak,0.5)
+        XCTAssertEqual(last,r.home)
+      }
+    }
+  }
+
+  func testRearErrandClearsTheFamilyAndHomeStepsYieldToThePlayer() throws {
+    let residents = HouseholdLife.residents
+    let tanya = try XCTUnwrap(residents.first { $0.routine.person.id == "tanya" }).routine
+    let mira = try XCTUnwrap(residents.first { $0.routine.person.id == "mira" })
+    var life = HouseholdLife()
+    for edge in [tanya.opens - tanya.duration, tanya.closes + tanya.duration] {
+      for i in -120...120 {
+        let clock = (edge - 270 + 720 + Float(i)/20).truncatingRemainder(dividingBy:720)
+        life.update(daylightSeconds:clock,observer:mira.routine.home,liveRain:0.65)
+        let relatives = life.local.filter { $0.routine.family.address == tanya.family.address }
+        let first = try XCTUnwrap(relatives.first { $0.routine.person.id == "tanya" })
+        let second = try XCTUnwrap(relatives.first { $0.routine.person.id == "mira" })
+        XCTAssertGreaterThan(simd_distance(first.pose.point,second.pose.point),0.65)
+      }
+    }
+    let home = mira.routine.home
+    let direction = simd_normalize(try XCTUnwrap(mira.towardsAisle) - home)
+    let start = mira.routine.person.style.earlyHour*30 - 270 + 720
+    var previous = home, peak: Float = 0
+    for i in 0...300 {
+      let player = i < 150 ? home + direction*0.67 : nil
+      life.update(daylightSeconds:(start+Float(i)/60).truncatingRemainder(dividingBy:720),
+                  observer:home,liveRain:0,player:player,step:1/60)
+      let item = try XCTUnwrap(life.local.first { $0.routine.person.id == "mira" })
+      if let player { XCTAssertGreaterThanOrEqual(simd_distance(item.pose.point,player),0.619) }
+      XCTAssertLessThan(simd_distance(item.pose.point,previous),0.02)
+      previous = item.pose.point
+      peak = max(peak,simd_distance(home,previous))
+    }
+    XCTAssertGreaterThan(peak,0.5)
+  }
+
   func testEveryHomeHasOneFamilyAndEveryShopHasAResidentSeller() throws {
     let residents = HouseholdLife.residents
     let families = CityHouseholds.families + CityHouseholds.regionalFamilies
@@ -112,6 +220,44 @@ final class HouseholdLifeTests: XCTestCase {
     var frames = [String]()
     try HouseholdErrandSurvey.run(DistrictLayout.loadRegion()) { _,frame in frames.append(frame) }
     XCTAssertEqual(frames,["ashwin-at-market","ashwin-back-home"])
+  }
+
+  func testLiveCounterGreetingMaintainsEyeContactAcrossTheShopCounter() throws {
+    let shop = try XCTUnwrap(CityInteriors.rooms.first { $0.id == "city.north-iron-market" })
+    let customer = try XCTUnwrap(shop.shopper), seller = try XCTUnwrap(shop.seller)
+    XCTAssertGreaterThan(simd_distance(customer,seller),2)
+    var session = QuarterSession(try DistrictLayout.loadRegion())
+    session.weather = QuarterWeather(seed:10)
+    session.scene.player.position = customer
+    let direction = seller - customer
+    session.yaw = atan2(direction.x,-direction.y)
+    session.facing = session.yaw
+    session.advance(StreetSimulation.fixedStep)
+    guard case .greetHousehold("aarti", _) = session.interaction else {
+      return XCTFail("Aarti must be available at the assigned counter")
+    }
+    session.input.key(14,pressed:true)
+    session.advance(StreetSimulation.fixedStep)
+    session.input.key(14,pressed:false)
+    for _ in 0..<4 { session.advance(StreetSimulation.fixedStep) }
+    XCTAssertNotNil(session.greetingEyes.fixation)
+    session.scene.player.position = customer - simd_normalize(direction)*0.6
+    for _ in 0..<12 { session.advance(StreetSimulation.fixedStep) }
+    XCTAssertNil(session.greetingEyes.fixation)
+  }
+
+  func testShiftsChangeAtTheClockBoundaryRegardlessOfPathLength() {
+    for resident in HouseholdLife.residents {
+      let r = resident.routine
+      guard r.duration > 0 else { continue }
+      let start = (r.opens - 270 + 720).truncatingRemainder(dividingBy:720)
+      let finish = (r.closes - 270 + 720).truncatingRemainder(dividingBy:720)
+      let atDestination: HouseholdRoutine.Activity = r.errand == nil ? .atWork : .atErrand
+      XCTAssertEqual(r.pose(daylightSeconds:start).activity,atDestination,r.person.id)
+      XCTAssertEqual(r.pose(daylightSeconds:finish-0.01).activity,atDestination,r.person.id)
+      XCTAssertEqual(r.pose(daylightSeconds:finish).activity,.goingHome,r.person.id)
+      XCTAssertEqual(r.pose(daylightSeconds:finish+0.01).activity,.goingHome,r.person.id)
+    }
   }
 
   func testWorkersWalkContinuouslyThroughTheWorldAndReturnToTheirOwnHome() throws {

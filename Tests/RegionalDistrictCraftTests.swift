@@ -56,6 +56,51 @@ final class RegionalDistrictCraftTests: XCTestCase {
     }
   }
 
+  func testStationPavingMeetsBothEndsWithoutCuttingThroughPaint() throws {
+    let station = try XCTUnwrap(RegionalAtlas.sites.first { $0.kind == .station })
+    var apron = QuarterStreetscape(), path = QuarterStreetscape()
+    apron.districtApron(station)
+    let cell = (station.center-RegionalAtlas.bounds.lower)/RegionalAtlas.sectorSize
+    path.appendFootways(RegionalAtlas.Sector(Int(cell.x),Int(cell.y)))
+    let cement = try XCTUnwrap(path.batches[.cement])
+    // Check the projected triangles, including narrow edge overlaps which
+    // can be invisible at their centroids. The station lies in one sector.
+    let triangles = stride(from:0,to:cement.count,by:3).map { i in
+      (i..<(i+3)).map { SIMD2(cement[$0].p.x,cement[$0].p.z) }
+    }
+    func paved(_ p: SIMD2<Float>) -> Bool {
+      triangles.contains { t in
+        (0..<3).allSatisfy { i in
+          let edge = t[(i+1)%3]-t[i], d = p-t[i]
+          return edge.x*d.y-edge.y*d.x <= 0
+        }
+      }
+    }
+    XCTAssertTrue(paved([728.75,-1248.42]))
+    XCTAssertTrue(paved([730.4,-1240.23]))
+    guard RegionalAtlas.landscape || !RegionalAtlas.rebuilt else {
+      XCTAssertTrue(paved([730,-1241]))
+      return
+    }
+    let paint = try XCTUnwrap(apron.batches[.marking])
+    var count = 0
+    for i in stride(from:0,to:paint.count,by:3) {
+      let p = paint[i].p
+      guard (727...734).contains(p.x), (-1249 ... -1240).contains(p.z) else { continue }
+      count += 1
+      let q = paint[i+1].p, r = paint[i+2].p
+      let lo = SIMD2(min(p.x,q.x,r.x),min(p.z,q.z,r.z))
+      let hi = SIMD2(max(p.x,q.x,r.x),max(p.z,q.z,r.z))
+      // Each pair of paint triangles fills the same axis-aligned rectangle.
+      // Even the envelope of a paving triangle must clear it in X or Z.
+      XCTAssertFalse(triangles.contains { t in
+        max(t[0].x,t[1].x,t[2].x) > lo.x && min(t[0].x,t[1].x,t[2].x) < hi.x &&
+          max(t[0].y,t[1].y,t[2].y) > lo.y && min(t[0].y,t[1].y,t[2].y) < hi.y
+      }, "Footway intrudes into station paint \(lo) … \(hi)")
+    }
+    XCTAssertEqual(count,11*5*2)
+  }
+
   func testFreightRibsMeetThePitchedRoofAndStayOutsideLoadingLanes() throws {
     try XCTSkipUnless(RegionalAtlas.landscape)
     let site = try XCTUnwrap(RegionalAtlas.sites.first { $0.kind == .warehouse && $0.center.x == 1881 })

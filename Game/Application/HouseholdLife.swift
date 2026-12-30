@@ -8,6 +8,20 @@ struct HouseholdLife {
     let pose: HouseholdRoutine.Pose
     let homeName: String
     let destinationName: String?
+    func followUp(daylightSeconds: Float, rain: Float) -> String {
+      let person = routine.person
+      let hour = (daylightSeconds / 30 + 9).truncatingRemainder(dividingBy: 24)
+      let line: String
+      switch pose.activity {
+      case .atHome: line = person.style.thought(hour: hour, rain: rain)
+      case .atWork: line = rain > 0.35 ? "Come in out of the rain. Mind the wet floor."
+        : "If it's quieter later, I'll have time to show you around."
+      case .goingHome: line = "I'm nearly done for today. Everyone's waiting at \(homeName)."
+      default: return greeting
+      }
+      return person.name + ": " + line
+    }
+
     var greeting: String {
       let who = routine.person.name
       switch pose.activity {
@@ -26,6 +40,40 @@ struct HouseholdLife {
     let coverage: Bounds
     let homeName: String
     let destinationName: String?
+    var towardsAisle: SIMD2<Float>?
+
+    // Residents without a commute have two short visits towards the door.
+    // Stay on the first segment of their own surveyed indoor path. Reconstruct
+    // the turn, walk and return from the same clock used for player yielding.
+    func homePose(clock: Float, rain: Float) -> HouseholdRoutine.Pose {
+      let style = routine.person.style
+      let hour = (clock / 30 + 9).truncatingRemainder(dividingBy: 24)
+      let rest = routine.homeHeading + style.homeTurn(hour:hour,rain:rain)
+      let base = HouseholdRoutine.Pose(point:routine.home,heading:rest,speed:0,cycle:0,activity:.atHome)
+      guard let towardsAisle else { return base }
+      let start = hour < 14 ? style.earlyHour : style.eveningHour
+      let t = (hour - start) * 30
+      let back = 5 + Float(style.interest)
+      guard t >= 0, t < back + 3 else { return base }
+      let segment = towardsAisle - routine.home
+      let length = simd_length(segment)
+      guard length > 0.1 else { return base }
+      let travel = min(0.64, 0.70 * length)
+      let direction = segment / length
+      let heading = atan2(direction.x, -direction.y)
+      func turn(_ from: Float, _ to: Float, _ phase: Float) -> Float {
+        from + atan2(sin(to-from),cos(to-from)) * simd_smoothstep(0,1,phase)
+      }
+      let outward = simd_smoothstep(1,2,t)
+      let inward = simd_smoothstep(back+1,back+2,t)
+      let step = t < back ? t-1 : t-back-1
+      let speed = max(0, 6 * step * (1-step)) * travel / routine.walkingSpeed
+      var facing = turn(rest, heading, t)
+      if t >= back { facing = turn(heading, heading + .pi, t-back) }
+      if t >= back+2 { facing = turn(heading + .pi, rest, t-back-2) }
+      return .init(point:routine.home + direction * (travel * (outward-inward)),heading:facing,
+                   speed:speed,cycle:(outward+inward)*travel/routine.walkCycleDistance,activity:.atHome)
+    }
   }
   private(set) var local: [Actor] = []
   private(set) var devAtWork = true
@@ -80,7 +128,7 @@ struct HouseholdLife {
         // Longer walking routes need more of the compressed day for travel.
         // Leave at least an hour of the local clock at home between shifts.
         let length = zip(path,path.dropFirst()).reduce(Float(0)) { $0 + simd_distance($1.0,$1.1) }
-        let speed = HouseholdRoutine.walkingSpeed(age:person.age)
+        let speed = person.walkingSpeed
         let shopOpening: Float = person.id == "tara" ? 14*30 : (person.usesTeaPerformance ? 7.5 : 8.5)*30
         let opening = errand?.arrival ?? shopOpening
         let shift = min(errand?.stay ?? 8*30, max(0,720 - 30 - 2*length/speed))
@@ -89,7 +137,8 @@ struct HouseholdLife {
           opens:opening,closes:opening+shift,errand:errand)
         let low = path.reduce(home,simd_min), high = path.reduce(home,simd_max)
         residents.append(Resident(routine:routine,coverage:Bounds(low,high),
-          homeName:homeAddress.name,destinationName:destination?.name))
+          homeName:homeAddress.name,destinationName:destination?.name,
+          towardsAisle:path.isEmpty ? room.householdPaths[slot].dropLast().last : nil))
       }
     }
     return residents
@@ -109,7 +158,8 @@ struct HouseholdLife {
         guard let destination = person.workplace ?? errand?.destination else {
           let routine = HouseholdRoutine(person:person,family:family,home:point,
             homeHeading:homeHeading,workHeading:0,route:[],opens:0,closes:0)
-          return Resident(routine:routine,coverage:room.interior.bounds,homeName:homeName,destinationName:nil)
+          return Resident(routine:routine,coverage:room.interior.bounds,homeName:homeName,destinationName:nil,
+                          towardsAisle:room.householdPaths[slot].dropLast().last)
         }
         guard let shop = RegionalShops.shops.first(where: { $0.id == destination }),
               let lane = RegionalFootways.route(from:room.outside,to:shop.outside) else {
@@ -134,7 +184,7 @@ struct HouseholdLife {
   static let residents = cityResidents + regionalResidents
 
   mutating func update(daylightSeconds: Float, observer: SIMD2<Float>, devDaylightSeconds: Float? = nil,
-                       player: SIMD2<Float>? = nil, step: Float = 0,
+                       liveRain: Float? = nil, player: SIMD2<Float>? = nil, step: Float = 0,
                        traffic: [AvenueLife.Car] = [],
                        clearPassing: ((SIMD2<Float>, SIMD2<Float>, String) -> Bool)? = nil) {
     let previous = Dictionary(uniqueKeysWithValues: local.map { ($0.routine.person.id, $0.pose) })
@@ -150,6 +200,9 @@ struct HouseholdLife {
       let delay = commuteDelay[id] ?? 0
       let clock = (base - delay + 720).truncatingRemainder(dividingBy: 720)
       var pose = routine.pose(daylightSeconds:clock)
+      if let liveRain, pose.activity == .atHome, !routine.person.usesTeaPerformance {
+        pose = resident.homePose(clock:clock,rain:liveRain)
+      }
       if previous[id] == nil { passing.removeValue(forKey:id) }
       if let old = previous[id], step > 0, step.isFinite, step <= 0.1,
          id.hasPrefix("regional."), let clearPassing {
