@@ -347,6 +347,7 @@ final class QuarterPlayRenderer {
   private let districtExtraVariants: MaterialPipelineVariants<any MTLRenderPipelineState>?
   private struct RigidColorPipelines {
     let ordinary: any MTLRenderPipelineState
+    let water: (any MTLRenderPipelineState)?
     let primary: MaterialPipelineVariants<any MTLRenderPipelineState>
     let extra: MaterialPipelineVariants<any MTLRenderPipelineState>?
   }
@@ -919,9 +920,11 @@ final class QuarterPlayRenderer {
        let skin = try? pipeline("quarterRigVertex", "quarterSurface"),
        let shadow = try? pipeline("quarterRigShadow", nil),
        let contact = try? pipeline("quarterRigContact", nil) {
-      let variants = try MaterialPipelineVariants(keys:[0,38,45,83]) { key in
+      let body = Self.continuousTerrain && ProcessInfo.processInfo.environment["MR_BODY_VARIANT"] != "0"
+      let variants = try MaterialPipelineVariants(keys:body ? [0,38,40,45,83] : [0,38,45,83]) { key in
         try pipeline("quarterRigVertex","quarterSurface",finish:key)
       }
+      if Self.traceCity { print("Body skin variant ready", variants[40] != nil) }
       rigPasses = (skin,shadow,contact,variants)
     } else { rigPasses = nil }
     if districtVariants != nil, ProcessInfo.processInfo.environment["MR_RIGID_COLOR"] != "0",
@@ -942,7 +945,13 @@ final class QuarterPlayRenderer {
         ? try MaterialPipelineVariants<any MTLRenderPipelineState>(keys: extraKeys) { key in
           try pipeline("quarterRigidVertex", "quarterSurface", finish: key)
         } : nil
-      rigidColorPasses = RigidColorPipelines(ordinary:ordinary,primary:primary,extra:extra)
+      // The harbour surface uses the full water shader, including reflections.
+      // Compile once at load and fall back to the ordinary draw on failure.
+      let water = Self.continuousTerrain && ProcessInfo.processInfo.environment["MR_WATER_VARIANT"] != "0"
+        ? try? pipeline("quarterRigidVertex","quarterSurface",finish:Int32(QuarterStreetscape.Finish.harbourWater.rawValue))
+        : nil
+      if Self.traceCity { print("Harbour water variant ready", water != nil) }
+      rigidColorPasses = RigidColorPipelines(ordinary:ordinary,water:water,primary:primary,extra:extra)
       print("Rigid world HDR variants ready", Self.districtKeys.count - primary.unavailable.count + (extra.map { extraKeys.count - $0.unavailable.count } ?? 0))
     } else { rigidColorPasses = nil }
     showers = try pipeline("quarterRain", "rainDrop", blend: true)
@@ -2973,10 +2982,15 @@ final class QuarterPlayRenderer {
                 && Self.isRigidWorldFinish(tag) && uniforms.shopFloors.z == 0
               var next = variant ?? fallback
               if regionalSkin, item.refinement.x == 0, uniforms.shopFloors.z == 0, let rigPasses {
-                next = tag == 40 ? rigPasses.skin : rigPasses.variants[tag] ?? next
+                // Keep fitted head skin and moving gaze on the original path.
+                if tag == 40 {
+                  next = item.refinement.z == 0 ? rigPasses.variants[tag] ?? rigPasses.skin : rigPasses.skin
+                } else { next = rigPasses.variants[tag] ?? next }
               }
               if admitted, let rigidColor {
-                if let specialized = rigidColor.primary[tag] ?? rigidColor.extra?[tag] {
+                if tag == Float(QuarterStreetscape.Finish.harbourWater.rawValue), let water = rigidColor.water {
+                  next = water
+                } else if let specialized = rigidColor.primary[tag] ?? rigidColor.extra?[tag] {
                   next = specialized
                 } else if variant == nil && !(solid && opaqueShading != nil) {
                   next = rigidColor.ordinary

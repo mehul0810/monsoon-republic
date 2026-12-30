@@ -2557,6 +2557,9 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float damp=resolved*saturate(u.weather.z)*edge*smoothstep(.22,.66,salt+.18*spall);
             base*=1.-.18*damp;
             rough=mix(rough,.23+.08*sand,damp);
+            // A pale tide mark borders drying joints, disappearing when wet.
+            float mineral=edge*(1.-edge)*resolved*spall*(1.-saturate(u.weather.z));
+            base+=float3(.052,.049,.041)*mineral;
             float stripe=abs(abs(q.y)-1.75);
             float ink=quayStripCoverage(stripe,.052,max(.018,footprint.y));
             float endFade=1.-smoothstep(11.,11.1+aa,abs(q.x-8.));
@@ -3071,6 +3074,9 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float tuck=2.*phase-3.*panel.x;
             float fineFold=tension*(1.-smoothstep(.45,2.2,fwidth(tuck)));
             float pinch=fineFold*smoothstep(.08,.94,sin(phase));
+            // Catch light on the raised side of a stitched fold. Reuse its
+            // filtered phase so a distant shirt keeps its original dye.
+            base*=1.+.067*pinch*max(0.,cos(tuck));
             foldSlope=tension*float2(.065*cos(panel.x)*ridge,.18*ridge)
                      +pinch*float2(-.047,.092)*cos(tuck);
             base*=1.-.092*pinch*(.5+.5*sin(tuck));
@@ -3202,6 +3208,14 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float cheekRoll=exp2(-.64*(shadeLine-1.55)*(shadeLine-1.55))*foldWeight;
             base*=1.-.28*crease+.10*roll-.27*dimple-.16*chin-.12*hollow+.047*cheekRoll;
             // Irradiance and oil vary across the T-zone and cheeks.
+            // Broad cheekbone and tear trough follow the orbital rim in
+            // bind space. Fade them before the lower lid becomes subpixel.
+            float trough=socket.y+1.16-.22*socket.x*socket.x;
+            float malarWeight=visibleSkin*exp2(-1.6*(socket.x-.28)*(socket.x-.28));
+            float valley=malarWeight*exp2(-10.*trough*trough);
+            float pad=malarWeight*exp2(-2.8*(trough+.56)*(trough+.56));
+            base*=1.-valley*float3(.079,.094,.085)+pad*float3(.059,.034,.024);
+            rough+=.024*valley-.018*pad;
             float oil=max(bridge,eyeBand*.35);
             rough=clamp(rough+nearFace*(.038*flush-.07*oil)+.052*crease,.34,.82);
             float rootDensity=1.-saturate(i.color.w);
@@ -4859,7 +4873,9 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
             float lock=(noise2(bundle)-.5)*2.*lockFade;
             float cluster=group*lockFade;
             float fringe=rim*rim*clamp(.27+.095*strandTint*resolved+.18*lock+.06*cluster,.035,.62);
+            // Vary clump tint away from the scalp using the filtered lock mask.
             float3 root=mix(base,scalp,fringe);
+            root*=1.+float3(.090,.041,.012)*lock*(1.-rim);
             float skyFiber=flow*(1.-.56*rim)*(.55+.45*n.y)*(1.-u.sunlight.w);
             float graze=1.-saturate(ndv);
             rgb=root*amb*(1.30+.11*strandTint*resolved+.21*lock+.10*cluster)

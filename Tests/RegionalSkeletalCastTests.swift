@@ -196,6 +196,15 @@ final class RegionalSkeletalCastTests: XCTestCase {
       let idle=try XCTUnwrap(motion.pose(input:.init()))
       let stopped=try XCTUnwrap(motion.pose(input:.init(cycle:0.53,weight:0,gait:1)))
       XCTAssertEqual(idle.locals.dropFirst(22),stopped.locals.dropFirst(22))
+      let settle = try XCTUnwrap(motion.pose(input:.init(idlePhase:0.38)))
+      let loop = try XCTUnwrap(motion.pose(input:.init(idlePhase:1)))
+      XCTAssertEqual(idle.locals.dropFirst(22),loop.locals.dropFirst(22))
+      for thumb in [22,37] {
+        XCTAssertEqual(idle.locals[thumb..<(thumb+3)],settle.locals[thumb..<(thumb+3)])
+        for tip in stride(from:thumb+5,through:thumb+14,by:3) {
+          XCTAssertNotEqual(idle.locals[tip].rotationXYZW,settle.locals[tip].rotationXYZW)
+        }
+      }
       let step=try XCTUnwrap(motion.pose(input:.init(cycle:0.25,weight:1)))
       let opposite=try XCTUnwrap(motion.pose(input:.init(cycle:0.75,weight:1)))
       XCTAssertNotEqual(step.locals[23].rotationXYZW,opposite.locals[23].rotationXYZW)

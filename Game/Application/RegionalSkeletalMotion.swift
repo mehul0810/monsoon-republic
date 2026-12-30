@@ -109,6 +109,7 @@ struct RegionalSkeletalMotion: Sendable {
   let clips: [String: SkeletalClip]
   let distances: [String: Float]
   let lead: RegionalLead?
+  private let standardHands: Bool
   private let hands: HandShapes?
   /// Two sole sample points for each side, measured from the actual boot mesh
   /// in bind space. Do not assume every character's ankle clearance is equal.
@@ -120,7 +121,9 @@ struct RegionalSkeletalMotion: Sendable {
 
   init(rig: Skeleton, parts: [SkinnedMeshPack.Asset], library: Library) throws {
     self.skeleton = rig
-    lead = parts.count == 5 ? RegionalLead(rig:rig) : nil
+    let standard = parts.count == 5
+    standardHands = standard
+    lead = standard ? RegionalLead(rig:rig) : nil
     guard RegionalSkinnedCast.validHierarchy(rig) else {
       throw RegionalSkinnedCast.Failure.invalidMotion
     }
@@ -418,7 +421,7 @@ struct RegionalSkeletalMotion: Sendable {
       let offset = Float(digit / 5) * Float.pi + Float(digit % 5) * 0.5
       // Use the captured idle clock, independent of which foot stopped.
       // Stagger the free fingers without changing either thumb or full stride.
-      let free = lead != nil && digit % 5 != 0 && walking < 1
+      let free = standardHands && digit % 5 != 0 && walking < 1
       let restPhase = idle + Float(digit / 5)*1.73 + Float(digit % 5)*0.57
       let first = RegionalSkinnedCast.bodyJointCount + digit*3
       for index in first..<(first+3) {
@@ -427,7 +430,7 @@ struct RegionalSkeletalMotion: Sendable {
         let lag = Float(index-first)*0.18
         // Let the fingertips settle after the knuckles. The smaller
         // harmonic releases each digit at a different point in the cycle.
-        let settle: Float = free ? (1-walking) * (0.070*sin(restPhase-lag)
+        let settle: Float = free ? (1-walking) * (lead == nil ? 0.72 : 1) * (0.070*sin(restPhase-lag)
           + 0.018*sin(2*restPhase+offset-2*lag)) : 0
         let pulse = settle + 0.10*walking*sin(phase + offset - lag)
         let weight = (1 - max(0,locked)) * (1 + pulse) / 1.10

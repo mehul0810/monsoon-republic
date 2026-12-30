@@ -223,6 +223,9 @@ final class LeadFitTests: XCTestCase {
   func testAlternateHeroKeepsItsOwnRigAndOutfit() throws {
     let hero = try XCTUnwrap(try cast(hero:true).actors["kavya"])
     XCTAssertNil(hero.motion.lead)
+    let rest = try XCTUnwrap(hero.motion.pose(input:.init()))
+    let later = try XCTUnwrap(hero.motion.pose(input:.init(idlePhase:0.38)))
+    XCTAssertEqual(rest.locals.dropFirst(22),later.locals.dropFirst(22))
     XCTAssertNil(RegionalLead.kavya.refit(hero.parts.map { $0.binding }))
   }
 
