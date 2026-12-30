@@ -50,6 +50,44 @@ final class RegionalPostProcessingTests: XCTestCase {
     XCTAssertFalse(RegionalPostProcessing.eligible(width:1,height:0,detail:.full))
   }
 
+  func testSpatialHDReservesBloomStartupWithoutChangingNativeOrThirtyFPS() {
+    var hd = RegionalBloomBudget(), native = hd, large = hd
+    for _ in 0..<90 {
+      hd.update(gpuMS:10,targetFPS:60,detail:.full,nominal:true,spatial:true)
+      native.update(gpuMS:10,targetFPS:60,detail:.full,nominal:true)
+      large.update(gpuMS:16,targetFPS:30,detail:.full,nominal:true,spatial:true)
+    }
+    XCTAssertFalse(hd.enabled)
+    XCTAssertTrue(native.enabled && large.enabled)
+    for _ in 0..<23 { hd.update(gpuMS:5,targetFPS:60,detail:.full,nominal:true,spatial:true) }
+    XCTAssertFalse(hd.enabled)
+    hd.update(gpuMS:5,targetFPS:60,detail:.full,nominal:true,spatial:true)
+    XCTAssertTrue(hd.enabled)
+    hd.update(gpuMS:12,targetFPS:60,detail:.full,nominal:true,spatial:true)
+    XCTAssertTrue(hd.enabled)
+    hd.update(gpuMS:15,targetFPS:60,detail:.full,nominal:true,spatial:true)
+    XCTAssertFalse(hd.enabled)
+  }
+
+  func testOddDrawableUsesEngineHalfSizes() throws {
+    let device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+    let queue = try XCTUnwrap(device.makeCommandQueue())
+    let post = try RegionalPostProcessing(device:device)
+    let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat:ToneMapPass.sceneFormat,
+      width:17,height:15,mipmapped:false)
+    d.storageMode = .shared
+    d.usage = .shaderRead
+    let source = try XCTUnwrap(device.makeTexture(descriptor:d))
+    [UInt16](repeating:0,count:17*15*4).withUnsafeBytes {
+      source.replace(region:MTLRegionMake2D(0,0,17,15),mipmapLevel:0,withBytes:$0.baseAddress!,bytesPerRow:17*8)
+    }
+    let command = try XCTUnwrap(queue.makeCommandBuffer())
+    XCTAssertFalse(post.apply(source,detail:.full,command:command) === source)
+    command.commit()
+    command.waitUntilCompleted()
+    XCTAssertEqual(command.status,.completed)
+  }
+
   func testActualEngineBloomSpreadsHighlightsAndQualityFallbackPreservesHDR() throws {
     let device=try XCTUnwrap(MTLCreateSystemDefaultDevice())
     let queue=try XCTUnwrap(device.makeCommandQueue())

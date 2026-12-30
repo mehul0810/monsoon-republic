@@ -58,7 +58,8 @@ final class RegionalResolution {
     if !stableGeneration { bloomBudget=RegionalBloomBudget() }
     let info=ProcessInfo.processInfo
     bloomBudget.update(gpuMS:stableGeneration ? session?.lastGPUTimeMS : nil,targetFPS:targetFPS,
-      detail:decision.detail,nominal:info.thermalState == .nominal && !info.isLowPowerModeEnabled)
+      detail:decision.detail,nominal:info.thermalState == .nominal && !info.isLowPowerModeEnabled,
+      spatial:decision.route == .spatial)
     if before?.generation != decision.generation {
       print("Regional adaptive rendering · \(decision.route.rawValue) · \(decision.internalSize.x)x\(decision.internalSize.y) to \(decision.output.x)x\(decision.output.y) · detail \(decision.detail)")
     }

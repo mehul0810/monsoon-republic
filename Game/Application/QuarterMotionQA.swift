@@ -842,7 +842,10 @@ enum QuarterMotionQA {
     var launchCompletion: (elapsed:Double,encode:Double,avoided:Int)?
     var disabledMirror: [UInt32]?
     // Keep PNG compression out of motion windows. Read back the same frame
-    // immediately, then encode at most six 4K images after the serial replay.
+    // immediately, then encode after replay. The optional 1080p control
+    // also holds the two checkpoints directly preceding drive and stern.
+    // Eight HD frames use less memory than the regular six 4K frames.
+    var launchImageLimit = 6
     var pendingLaunchImages: [(pixels: [UInt32], width: Int, height: Int, name: String)] = []
     var deferredNames = Set<String>()
     func render(_ state: QuarterSession, _ name: String?, fittedFeet: Bool = true, verifyWalk: Bool = false,
@@ -974,7 +977,7 @@ enum QuarterMotionQA {
             disabledMirror = nil
           }
           if deferredNames.contains(name) {
-            guard pendingLaunchImages.count < 6, p.count <= 3840 * 2160 else { throw Failure.image }
+            guard pendingLaunchImages.count < launchImageLimit, p.count <= (launchImageLimit == 8 ? 1920 * 1080 : 3840 * 2160) else { throw Failure.image }
             pendingLaunchImages.append((p, width, height, name))
           } else {
             try export.write(p, width: width, height: height, name: name + ".png")
@@ -1229,6 +1232,11 @@ enum QuarterMotionQA {
       if target != nil && environment["MR_DEFER_MOTION_PNG"] == "1" {
         deferredNames = Set(shared.keys.map { "launch-" + $0 })
         deferredNames.insert("launch-idris")
+        if environment["MR_DEFER_TRANSITION_PNG"] == "1", let target,
+           target.width <= 1920, target.height <= 1080 {
+          launchImageLimit = 8
+          deferredNames.formUnion(["launch-east-road","launch-handed-over"])
+        }
       }
       var motionCounts = [String:Int]()
       // Serial QA only. Stop before readback and PNG export. This interval

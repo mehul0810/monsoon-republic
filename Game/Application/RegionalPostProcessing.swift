@@ -33,7 +33,7 @@ final class RegionalPostProcessing {
 
   private func makeTargets(width:Int,height:Int) -> Targets? {
     if let targets,targets.output.width == width,targets.output.height == height { return targets }
-    let hw = (width+1)/2, hh = (height+1)/2
+    let hw = max(1,width/2), hh = max(1,height/2)
     let bytes = UInt64((width*height + hw*hh*2)*8)
     let budget = UInt64(device.recommendedMaxWorkingSetSize)
     let allocated = UInt64(device.currentAllocatedSize)
@@ -97,17 +97,21 @@ struct RegionalBloomBudget {
   private(set) var enabled=false
 
   mutating func update(gpuMS:Double?,targetFPS:Int,detail:AdaptiveDetail.Tier,
-                       nominal:Bool) {
+                       nominal:Bool,spatial:Bool = false) {
     guard detail == .full,nominal,let ms=gpuMS,ms.isFinite,ms>0,targetFPS>0 else {
       enabled=false;goodFrames=0
       return
     }
     let budget=1000/Double(targetFPS)
+    // A reconstructed HD scene can take 2.4x its steady GPU time on the
+    // first bloom frame. Reserve that transient plus completion headroom
+    // before starting. Keep the existing release threshold once active.
+    let admission = spatial && targetFPS == 60 ? 0.35 : 0.65
     if ms>budget*0.88 {
       enabled=false;goodFrames=0;cooldown=90
     } else if cooldown>0 {
       cooldown-=1;goodFrames=0;enabled=false
-    } else if ms<=budget*0.65 {
+    } else if ms<=budget*admission {
       goodFrames=min(24,goodFrames+1)
       if goodFrames==24 {enabled=true}
     } else {goodFrames=0}
