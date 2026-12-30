@@ -738,9 +738,32 @@ final class QuarterPlayRenderer {
   private var regionalDraws: [PlayDraw] = []
   private struct LaunchDraws {
     let hull: [PlayDraw]
-    let lines: [(HarbourRun.Line, [PlayDraw])]
+    let hullBounds: StaticClipBounds?
+    let lines: [(HarbourRun.Line, [PlayDraw], StaticClipBounds?)]
     let link: [PlayDraw]
   }
+  private static let clipLaunch = continuousTerrain && ProcessInfo.processInfo.environment["MR_LAUNCH_CULLING"] != "0"
+
+  // Only these finishes follow the model matrix without vertex animation.
+  // Hull vertices are local, attached lines are already in world space.
+  static func launchBounds(_ kit: QuarterStreetscape) -> StaticClipBounds? {
+    var lo = V3(repeating: .infinity), hi = -lo
+    for (finish, vertices) in kit.batches {
+      switch finish {
+      case .painted, .metal, .wood, .window, .cabinGlass: break
+      default: return nil
+      }
+      for vertex in vertices {
+        let p = V3(vertex.p.x,vertex.p.y,vertex.p.z)
+        guard p.x.isFinite, p.y.isFinite, p.z.isFinite else { return nil }
+        lo = simd_min(lo,p)
+        hi = simd_max(hi,p)
+      }
+    }
+    // Cover float cancellation between the CPU and GPU at harbour coordinates.
+    return StaticClipBounds(minimum:lo-0.02,maximum:hi+0.02)
+  }
+
   private var launchDraws: LaunchDraws?
   private var chaiFlask: [PlayDraw] = []
   private var boxes = [StaticDrawCullingPass.Box]()
@@ -2118,11 +2141,11 @@ final class QuarterPlayRenderer {
     let lines = try HarbourRun.Line.allCases.map { line in
       var kit = QuarterStreetscape()
       kit.mooring(line)
-      return (line, try upload(kit))
+      return (line, try upload(kit), Self.launchBounds(kit))
     }
     var link = QuarterStreetscape()
     link.ropeLink()
-    launchDraws = try LaunchDraws(hull: upload(hull), lines: lines, link: upload(link))
+    launchDraws = try LaunchDraws(hull: upload(hull), hullBounds: Self.launchBounds(hull), lines: lines, link: upload(link))
   }
 
   private func prepareRegion(near p: SIMD2<Float>) throws {
@@ -3177,11 +3200,21 @@ final class QuarterPlayRenderer {
       draw(regionalDraws, identity, 0, rigidWorld: true)
       if let boat = launchDraws {
         let model = Mooring.hullTransform(s.harbourRun,weatherSeconds:s.weather.seconds,rain:rain)
-        draw(boat.hull, model, 0)
-        for (end, line) in boat.lines where s.harbourRun.attached(end) {
-          draw(line, identity, 0, rigidWorld: true)
+        // Use this pass's projection, including the sun and cropped reflection.
+        // A mooring line can still be visible when its hull is out of frame.
+        func hidden(_ bounds: StaticClipBounds?, _ matrix: simd_float4x4, _ items: [PlayDraw]) -> Bool {
+          guard Self.clipLaunch, let bounds, bounds.outside(matrix) else { return false }
+          if Self.traceCity { clipVertices += items.reduce(0) { $0+$1.count } }
+          return true
         }
-        for transform in mooringLinks { draw(boat.link,transform,0) }
+        if !hidden(boat.hullBounds,staticMatrix * model,boat.hull) {
+          draw(boat.hull, model, 0, rigidWorld: Self.clipLaunch && boat.hullBounds != nil)
+        }
+        for (end, line, bounds) in boat.lines where s.harbourRun.attached(end) {
+          if !hidden(bounds,staticMatrix,line) { draw(line, identity, 0, rigidWorld: true) }
+        }
+        // Moving links have independent transforms from the actor's grip.
+        for transform in mooringLinks { draw(boat.link,transform,0,rigidWorld:Self.clipLaunch) }
       }
       for vehicle in parkedVehicles where activeSectors.payload(vehicle.sector) != nil {
         if Self.clipParked, let bounds = vehicle.bounds, let clipPlanes, clipPlanes.excludes(bounds) {

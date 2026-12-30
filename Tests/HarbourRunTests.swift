@@ -111,12 +111,64 @@ final class HarbourRunTests: XCTestCase {
     XCTAssertGreaterThan(job.launch.center.y,900)
   }
 
+  func testLaunchBoundsRespectEachProjectionAndSeparateTheHullFromItsLines() throws {
+    var hull = QuarterStreetscape()
+    hull.passengerLaunch()
+    let hullBox = try XCTUnwrap(QuarterPlayRenderer.launchBounds(hull))
+    let model = Mooring.hullTransform(HarbourRun(),weatherSeconds:3.5,rain:1)
+    var view = matrix_identity_float4x4
+    view.columns.3 = [-model.columns.3.x,-model.columns.3.y,-model.columns.3.z,1]
+    XCTAssertFalse(hullBox.outside(view * model))
+    // Camera looks away from the berth. The overhead sun still sees it,
+    // while the reflection scissor only samples the left edge of the view.
+    let centered = view
+    view.columns.3.z += 20
+    let camera = simd_float4x4(columns:([1,0,0,0],[0,1,0,0],[0,0,-1,-1],[0,0,-0.045,0]))
+    XCTAssertTrue(hullBox.outside(camera * view * model))
+    var sun = simd_float4x4(simd_quatf(angle:0.92,axis:[1,0,0]))
+    sun.columns.3.z = -46
+    let light = simd_float4x4(diagonal:[1/26,1/26,-1/92,1]) * sun * centered
+    XCTAssertFalse(hullBox.outside(light * model))
+    let crop = QuarterPlayRenderer.mirrorVisibility(light,scissor:.init(x:0,y:0,width:4,height:100),
+                                                    width:100,height:100)
+    XCTAssertTrue(hullBox.outside(crop * model))
+    view.columns.0.x = .nan
+    XCTAssertFalse(hullBox.outside(view * model))
+    for end in HarbourRun.Line.allCases {
+      var line = QuarterStreetscape()
+      line.mooring(end)
+      let box = try XCTUnwrap(QuarterPlayRenderer.launchBounds(line))
+      for v in line.batches.values.joined() {
+        let p = V3(v.p.x,v.p.y,v.p.z)
+        XCTAssertGreaterThan((p-box.minimum).min(),0)
+        XCTAssertGreaterThan((box.maximum-p).min(),0)
+      }
+      let post = Mooring.post(end)
+      var close = matrix_identity_float4x4
+      close.columns.3 = V4(-post,1)
+      XCTAssertFalse(box.outside(close))
+      var distant = model
+      distant.columns.3.x += 100
+      XCTAssertTrue(hullBox.outside(close * distant))
+    }
+    var unexpected = hull
+    unexpected.batches[.districtLeaf] = hull.batches[.painted]
+    XCTAssertNil(QuarterPlayRenderer.launchBounds(unexpected))
+    XCTAssertNil(QuarterPlayRenderer.launchBounds(QuarterStreetscape()))
+    hull.batches[.painted]?[0].p.x = .nan
+    XCTAssertNil(QuarterPlayRenderer.launchBounds(hull))
+  }
+
   func testLaunchFittingsAreFiniteAndBounded() throws {
     var kit = QuarterStreetscape()
     kit.passengerLaunch()
     let vertices = kit.batches.values.flatMap { $0 }
     XCTAssertLessThan(vertices.count * MemoryLayout<QuarterVertex>.stride,2 << 20)
+    let box = try XCTUnwrap(QuarterPlayRenderer.launchBounds(kit))
     for v in vertices {
+      let p = V3(v.p.x,v.p.y,v.p.z)
+      XCTAssertGreaterThan((p-box.minimum).min(),0)
+      XCTAssertGreaterThan((box.maximum-p).min(),0)
       XCTAssertTrue((-11.7...11.7).contains(v.p.x))
       XCTAssertTrue((-1.1...7.1).contains(v.p.y))
       XCTAssertLessThan(abs(v.p.z),3.2)
