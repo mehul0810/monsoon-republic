@@ -675,7 +675,30 @@ final class QuarterPlayRenderer {
   private var bungalowTreeInstances: [(model: simd_float4x4, center: V3, radius: Float)] = []
   private var district: [PlayDraw] = [], avatar: [PlayDraw] = [], body: [PlayDraw] = [], steeringWheel: [PlayDraw] = [],
     door: [PlayDraw] = [], wheels: [PlayDraw] = []
+  // Parked vehicles are fixed in world space. Test the complete render
+  // geometry once per pass, including the mirrored wheels. Collision boxes
+  // deliberately omit trim and cannot serve as visibility bounds.
+  static func parkedBounds(body:SceneMesh,model:simd_float4x4,wheel:SceneMesh,
+                           wheels:[simd_float4x4]) -> StaticClipBounds? {
+    var lo = V3(repeating:.infinity), hi = -lo
+    func include(_ mesh:SceneMesh, _ transform:simd_float4x4) -> Bool {
+      for vertex in mesh.vertices {
+        let p = transform * V4(vertex.position,1)
+        guard p.x.isFinite,p.y.isFinite,p.z.isFinite,p.w == 1 else { return false }
+        let point = V3(p.x,p.y,p.z)
+        lo = simd_min(lo,point)
+        hi = simd_max(hi,point)
+      }
+      return true
+    }
+    guard include(body,model) else { return nil }
+    for transform in wheels where !include(wheel,transform) { return nil }
+    // Pad for fused GPU arithmetic near the edge of a world-space draw.
+    return StaticClipBounds(minimum:lo-0.02,maximum:hi+0.02)
+  }
+
   private struct ParkedVehicleDraws {
+    let bounds: StaticClipBounds?
     let body, wheel: [PlayDraw]
     let transform: simd_float4x4
     let wheelTransforms: [simd_float4x4]
@@ -1778,11 +1801,13 @@ final class QuarterPlayRenderer {
         let point = catalog.parkedXZ
         let model = translate([point.x, RegionalAtlas.surface(point), point.y]) * rotate(catalog.yaw, [0,1,0])
         let cell = (point - RegionalAtlas.bounds.lower) / RegionalAtlas.sectorSize
+        let wheelModels = catalog.wheels.map { center in
+          model * translate(center) * rotate(center.x < 0 ? .pi : 0, [0, 1, 0])
+        }
         return try ParkedVehicleDraws(
+          bounds:Self.parkedBounds(body:meshes.body,model:model,wheel:meshes.wheel,wheels:wheelModels),
           body: draws(meshes.body), wheel: draws(meshes.wheel), transform: model,
-          wheelTransforms: catalog.wheels.map { center in
-            model * translate(center) * rotate(center.x < 0 ? .pi : 0, [0, 1, 0])
-          },
+          wheelTransforms: wheelModels,
           sector: RegionalAtlas.Sector(Int(floor(cell.x)), Int(floor(cell.y))))
       }
     }
@@ -1927,6 +1952,7 @@ final class QuarterPlayRenderer {
   }
   private static let planeRegion = RegionalAtlas.landscape
     && ProcessInfo.processInfo.environment["MR_REGION_CULLING"] == "planes"
+  private static let clipParked = continuousTerrain && ProcessInfo.processInfo.environment["MR_PARKED_CULLING"] != "0"
   private static let clipRigDraws = !RegionalAtlas.landscape
     && ProcessInfo.processInfo.environment["MR_RIG_CULLING"] != "0"
   private static let traceCity = ProcessInfo.processInfo.environment["MR_VISIBILITY_COUNTS"] == "1"
@@ -3114,6 +3140,13 @@ final class QuarterPlayRenderer {
         for transform in mooringLinks { draw(boat.link,transform,0) }
       }
       for vehicle in parkedVehicles where activeSectors.payload(vehicle.sector) != nil {
+        if Self.clipParked, let bounds = vehicle.bounds, let clipPlanes, clipPlanes.excludes(bounds) {
+          if Self.traceCity {
+            clipVertices += vehicle.body.reduce(0) { $0+$1.count }
+              + vehicle.wheelTransforms.count * vehicle.wheel.reduce(0) { $0+$1.count }
+          }
+          continue
+        }
         draw(vehicle.body, vehicle.transform, 0)
         for transform in vehicle.wheelTransforms { draw(vehicle.wheel, transform, 0) }
       }
