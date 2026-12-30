@@ -830,6 +830,12 @@ final class QuarterPlayRenderer {
             && !RegionalAtlas.landscape && !TeaStudy.enabled && !DistrictStudy.enabled
             && !LivingStudy.enabled && ProcessInfo.processInfo.environment["MR_ORDINARY_SHADER"] != "0"
           values.setConstantValue(&plain, type: .bool, index: 5)
+          // The standard horizon is masked a whole triangle at a time in
+          // both vertex paths. Preserve the generic fragment guard elsewhere.
+          if plain && Self.continuousTerrain && finish == Int32(QuarterStreetscape.Finish.distantLand.rawValue) {
+            var masked = true
+            values.setConstantValue(&masked,type:.bool,index:6)
+          }
           d.fragmentFunction = try library.makeFunction(name: fragment, constantValues: values)
         } else {
           d.fragmentFunction = library.makeFunction(name: fragment)
@@ -925,7 +931,13 @@ final class QuarterPlayRenderer {
       let primary = try MaterialPipelineVariants(keys: Self.districtKeys) { key in
         try pipeline("quarterRigidVertex", "quarterSurface", finish: key)
       }
-      let extraKeys = Self.districtExtraKeys.filter { Self.isRigidWorldFinish(Float($0)) }
+      // Layered cast (94) never uses the rigid pass. Spend its free slot
+      // on the slab covering the harbour handoff, keeping the same shader
+      // equations and the ordinary pipeline if specialization fails.
+      var extraKeys = Self.districtExtraKeys.filter { Self.isRigidWorldFinish(Float($0)) }
+      if Self.continuousTerrain && ProcessInfo.processInfo.environment["MR_QUAY_VARIANT"] != "0" {
+        extraKeys.append(Int32(QuarterStreetscape.Finish.quaySlab.rawValue))
+      }
       let extra = districtExtraVariants != nil
         ? try MaterialPipelineVariants<any MTLRenderPipelineState>(keys: extraKeys) { key in
           try pipeline("quarterRigidVertex", "quarterSurface", finish: key)
@@ -2837,7 +2849,7 @@ final class QuarterPlayRenderer {
       func draw(
         _ items: [PlayDraw], _ model: simd_float4x4, _ animatedCount: Int,
         primeDepth: Bool = false, transparent: Bool = false, residentPose: Bool = false, walker: (pace:Float,cycle:Float)? = nil,
-        scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1], outfit: CityHouseholds.Style? = nil, climate: V4 = .zero,
+        scheduledDev: (pace:Float,cycle:Float)? = nil, tint: V3 = [1, 1, 1], outfit: CityHouseholds.Style? = nil, cheek: SIMD2<Float> = .zero, climate: V4 = .zero,
         shirtClimate: V4? = nil, phone: V4 = .zero, skeletal: Bool = false, regionalSkin: Bool = false, replaceEyes: Bool = false, expression: Float = 0, homeBlend: Float? = nil,
         neighborExpression: (value: Float, eyeHeight: Float)? = nil, garmentDynamics: V4 = .zero, garmentGrip: V4 = .zero,
         face: (blend: Float, strength: Float)? = nil, gait: (blend: Float, weight: Float)? = nil,
@@ -2882,6 +2894,7 @@ final class QuarterPlayRenderer {
         material.photoCastPosture = photoCastPosture
         material.faceOverlay = gait.map { [2,$0.blend,$0.weight,0] }
           ?? face.map { [1,$0.blend,$0.strength,0] } ?? .zero
+        if regionalSkin { material.faceOverlay = [0,0,cheek.x,cheek.y] }
         material.castClimate = climate
         material.phonePose = phone
         if let expression = neighborExpression { material.phonePose.z = expression.eyeHeight }
@@ -3002,7 +3015,7 @@ final class QuarterPlayRenderer {
         }
       }
       func drawRegional(_ sample: (RegionalRigActor,[simd_float4x4]),
-                        model: simd_float4x4, outfit: CityHouseholds.Style? = nil, climate: CastClimate = CastClimate(),
+                        model: simd_float4x4, outfit: CityHouseholds.Style? = nil, cheek: SIMD2<Float> = .zero, climate: CastClimate = CastClimate(),
                         smile: Float = 0) {
         // Cull only this pass. Keep the pose, grip and flask independent of visibility.
         if Self.clipRigDraws, uniforms.quality.z <= 0.5,
@@ -3029,7 +3042,7 @@ final class QuarterPlayRenderer {
           enc.setVertexBuffer(part.influences,offset:0,index:8)
           // Zero animatedCount switches off the legacy pose/leg/upper-body
           // sampling; all runtime motion is already in the skin palette.
-          draw(part.draws,model,0,outfit:outfit,climate:climate.uniforms,shirtClimate:climate.rigUniforms,
+          draw(part.draws,model,0,outfit:outfit,cheek:cheek,climate:climate.uniforms,shirtClimate:climate.rigUniforms,
                regionalSkin:true,replaceEyes:optics != nil,expression:smile)
         }
         if let optics {
@@ -3438,7 +3451,7 @@ final class QuarterPlayRenderer {
           let name = RegionalResident.roster[person.appearance.rawValue].name.lowercased()
           if let rig = sampleRegional(name,id:"home."+person.id,
               regionalWalkInput(presentation,pace:pose.speed,cycle:pose.cycle,model:model)) {
-            drawRegional(rig,model:model,outfit:person.style,climate:s.actorClimate("home."+person.id))
+            drawRegional(rig,model:model,outfit:person.style,cheek:person.style.cheek,climate:s.actorClimate("home."+person.id))
           } else {
             enc.setVertexBuffer(mesh.poses, offset: 0, index: 2)
             draw(mesh.parts, model, mesh.count, walker: (pose.speed, pose.cycle), actorMotion: presentation)

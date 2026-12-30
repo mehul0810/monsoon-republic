@@ -15,6 +15,56 @@ final class LeadFitTests: XCTestCase {
 
   private func standardCast() throws -> RegionalSkinnedCast { try cast(hero:false) }
 
+  func testHouseholdCheekEnvelopeOnBothFittedHeads() throws {
+    let cast = try standardCast()
+    for name in ["elena","mahesh","lin","bisi","omar","sofia"] {
+      let actor = try XCTUnwrap(cast.actors[name])
+      let high = actor.skin == "idris-photo"
+      let bindings = actor.parts.map { $0.binding }
+      let profiles = CompactPortrait.profiles(bindings,highSockets:high)
+      let groom = CompactGroom(bindings)
+      var moved = Set<V3>()
+      for part in bindings {
+        let mesh = part.mesh
+        for sub in mesh.submeshes where sub.material.rawValue == 1 {
+          let positions = mesh.indices[sub.indexRange].map { index -> V3 in
+            let v = mesh.vertices[Int(index)]
+            let skin = profiles[v.position]?.apply(to:v) ?? (high ? v : CompactPortrait.contour(v))
+            return skin.position
+          }
+          for x: Float in [-0.0024,0.0024] {
+            for z: Float in [-0.0018,0.0018] {
+              func shaped(_ p: V3) -> V3 {
+                let side: Float = p.x < 0 ? -1 : 1
+                let center = V3(side*0.048,high ? 1.599 : 1.488,high ? 0.148 : 0.139)
+                let mask = max(0,1-simd_length_squared((p-center)/V3(0.016,0.043,0.040)))
+                return p + V3(side*x,0,z)*(mask*mask)
+              }
+              for i in stride(from:0,to:positions.count,by:3) {
+                let a = positions[i], b = positions[i+1], c = positions[i+2]
+                let d = shaped(a), e = shaped(b), f = shaped(c)
+                guard a != d || b != e || c != f else { continue }
+                let normal = simd_cross(b-a,c-a)
+                if simd_length_squared(normal) > 1e-18 {
+                  XCTAssertGreaterThan(simd_dot(normal,simd_cross(e-d,f-d)),0,name)
+                }
+                for j in i..<(i+3) where simd_distance(positions[j],shaped(positions[j])) > 0.001 {
+                  let p = positions[j]
+                  moved.insert(p)
+                  XCTAssertGreaterThan(abs(p.x),0.032)
+                  XCTAssertLessThan(p.y,high ? 1.643 : 1.532)
+                  let raw = mesh.indices[sub.indexRange.lowerBound+j]
+                  XCTAssertNil(groom?.undercoat[mesh.vertices[Int(raw)].position])
+                }
+              }
+            }
+          }
+        }
+      }
+      XCTAssertGreaterThan(moved.count,8,name)
+    }
+  }
+
   func testFreeFingertipsMoveOnTheFittedSkinWithoutMovingTheGrip() throws {
     let cast = try standardCast()
     for name in ["kavya","idris"] {

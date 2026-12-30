@@ -28,10 +28,14 @@ enum CityHouseholds {
   struct Style: Equatable {
     let shirt, trousers, trim: SIMD3<Float>
     let pace, earlyHour, eveningHour: Float
+    // Signed lateral and anterior offsets in metres for the fitted cheeks.
+    let cheek: SIMD2<Float>
     let interest: Int
 
     init(id: String) {
       let key = id.utf8.reduce(UInt64(14695981039346656037)) { ($0 ^ UInt64($1)) &* 1099511628211 }
+      let shape = ProgressiveScatter2D(seed: key ^ 0x472d).point(at: 0)
+      cheek = SIMD2((shape.x-0.5)*0.0048,(shape.y-0.5)*0.0036)
       let dye = ProgressiveScatter2D(seed: key).point(at: 0)
       let weave = ProgressiveScatter2D(seed: key ^ 0x96ca).point(at: 0)
       let timing = ProgressiveScatter2D(seed: key ^ 0xa835).point(at: 0)

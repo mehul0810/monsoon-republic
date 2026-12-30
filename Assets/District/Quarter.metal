@@ -18,6 +18,14 @@ inline float4 districtProject(float4x4 vp,float4 point,int finish=-1) {
 
 struct Vtx { float4 p,n,uv,tint; };
 struct Uniforms { float4x4 vp, light, model, inverseVP; float4 eye, color, surface, motion, phase, interaction, posture, weather, sunlight, carLamps, clipPlane, roadReflection, ambientContact, bedrock, teaMinimum, teaMaximum, roomLight, roomBounds, homeWindow, homeOpening, castClimate, shopBounds, shopDoor, shopCanopy, shopHeight, phonePose, skeletal, bungalowLighting, garmentDynamics, faceOverlay, garmentGrip, neighborMotion, neighborPosture, photoCastPosture, lowlandAir, teaStudy, teaPeople; float4x4 teaTracksA, teaTracksB; float4 teaTrackBounds, refinement, regionalWindow, terrainWindow, districtStudy, shopFloors, timber, timberLayer, timberDetail, stone, stoneLayer, stoneDetail, living, trafficA, trafficB, quality; float4x4 shoes, walkers; float4 marketCar, marketAxle; float4 textile; float4x4 playerSoles; float4 launch, wheelPlane; float4x4 commuterFrames, vehicleClip, washNear, washFar; };
+// Cull all three vertices of a resident horizon triangle together before
+// rasterization. Use the same committed half-open window as the fragment guard.
+inline float4 horizonClip(float4 projected, int finish, float2 sector, constant Uniforms &u) {
+    if(finish==28 && u.terrainWindow.z>u.terrainWindow.x &&
+       all(sector>=u.terrainWindow.xy) && all(sector<u.terrainWindow.zw))
+        return float4(0.,0.,-1.,1.);
+    return projected;
+}
 inline float4 objectClip(float3 local,float3 world,constant Uniforms &u) {
     if(u.quality.z>.5) return u.vehicleClip*float4(local,1.);
     return districtProject(u.vp,float4(world,1.),int(u.surface.z));
@@ -286,6 +294,23 @@ inline void poseRig(thread Vtx &a,thread float3 &p,thread float3 &n,thread float
         float3 across=float3(1.,0.,mix(.32,2.2*p.x,smoothstep(1.48,1.62,p.y)));
         hairAcross=(u.model*(matrix*float4(across,0.))).xyz;
     }
+    // Household residents share fitted rigs. Shape only the lateral cheek
+    // below the lids, outside the lips and forward of the ear in bind space.
+    // Leave the original pigment coordinates and the optical rig unchanged.
+    if(u.skeletal.x>1.5 && u.surface.z==40. && u.refinement.y==13. &&
+       u.refinement.z==1. && any(u.faceOverlay.zw!=float2(0.))) {
+        bool high=u.refinement.w==2.;
+        float side=p.x<0. ? -1. : 1.;
+        float3 center=float3(side*.048,high ? 1.599 : 1.488,high ? .148 : .139);
+        float3 scale=1./float3(.016,.043,.040);
+        float3 q=(p-center)*scale;
+        float mask=max(0.,1.-dot(q,q));
+        float3 shift=float3(side*u.faceOverlay.z,0.,u.faceOverlay.w);
+        float3 gradient=-4.*mask*q*scale;
+        p+=shift*mask*mask;
+        // Inverse transpose of I + shift * gradient^T.
+        n-=gradient*(dot(shift,n)/(1.+dot(gradient,shift)));
+    }
     // The two greeting heads store their measured response in bind
     // space. The face material still receives the undeformed landmarks.
     if(u.refinement.y==13. && u.surface.z==40. && u.refinement.z==1. && a.tint.w<0. && u.skeletal.w>0.) {
@@ -326,10 +351,16 @@ inline void poseRig(thread Vtx &a,thread float3 &p,thread float3 &n,thread float
         float lift=.22+.78*smoothstep(-.18,.24,pressure);
         float across=dot(air,u.model[0].xz);
         float frequency=16.-12.*across;
-        float wave=48.*p.y+frequency*p.x-5.*u.weather.w;
+        // Integer cycles meet at the 180 second weather clock wrap.
+        float clothPhase=u.weather.w*(2.*M_PI_F/180.);
+        float wave=48.*p.y+frequency*p.x-143.*clothPhase;
         float travel=.008*waist*panel*lift*saturate(u.castClimate.w);
-        p+=n*(travel*(.72+.28*sin(wave)));
-        float3 slope=float3(frequency,48.,0.)*(travel*.28*cos(wave));
+        // A diagonal secondary fold trails the panel. Keep both waves
+        // within the original outward displacement and pinning envelope.
+        float ripple=31.*p.y-24.*p.x-89.*clothPhase;
+        p+=n*(travel*(.72+.20*sin(wave)+.08*sin(ripple)));
+        float3 slope=travel*(float3(frequency,48.,0.)*(.20*cos(wave))
+                            +float3(-24.,31.,0.)*(.08*cos(ripple)));
         n-=slope-n*dot(n,slope);
     }
     p=(matrix*float4(p,1.)).xyz;
@@ -946,7 +977,7 @@ inline VertexOut finishVertex(Vtx a,float3 p,float3 n,float3 hairAcross,int fini
         float scale=mobility*(mix(.052,.041,wet)+mix(.018,.007,wet)*sin(phase));
         o.world.xz+=u.castClimate.xy*scale;
     }
-    o.position=objectClip(p,o.world,u);
+    o.position=horizonClip(objectClip(p,o.world,u),finish,a.uv.zw,u);
     o.clip=dot(u.clipPlane,float4(o.world,1));
     o.light=u.light*float4(o.world,1);
     if(finish==94 && dot(n,n)<1e-8) n=float3(0,1,0);
@@ -1158,7 +1189,7 @@ vertex VertexOut quarterRigidVertex(uint id [[vertex_id]],device const Vtx *v [[
     float3 p=(finish==91 || finish==95) ? districtLeafPosition(a.p.xyz,finish==95 ? 1.-a.uv.y : a.uv.y,u) : a.p.xyz;
     o.world=(u.model*float4(p,1)).xyz;
     float4 point=float4(o.world,1);
-    o.position=districtProject(u.vp,point,finish);
+    o.position=horizonClip(districtProject(u.vp,point,finish),finish,a.uv.zw,u);
     o.clip=dot(u.clipPlane,point);
     o.light=u.light*point;
     o.normal=normalize((u.model*float4(a.n.xyz,0)).xyz);
@@ -2070,6 +2101,7 @@ inline float citySkyVisibility(texture2d<float> field,float3 p,float3 n) {
 #endif
 
 constant bool surfaceCutouts [[function_constant(0)]];
+constant bool maskedHorizon [[function_constant(6)]];
 constant bool surfaceStudy [[function_constant(3)]];
 constant bool fiberLighting [[function_constant(2)]];
 constant bool marketLighting [[function_constant(1)]];
@@ -2259,7 +2291,10 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
         kind=5;
     }
 #endif
-    if(surfaceCutouts && kind==28
+    // No fragment discard on already clipped standard terrain. This allows
+    // hidden surface removal without changing the soil or water shading.
+    const bool clipped=is_function_constant_defined(maskedHorizon) ? maskedHorizon : false;
+    if(surfaceCutouts && !clipped && kind==28
 #if MR_LANDSCAPE
         && i.uv.x<1.5
 #endif

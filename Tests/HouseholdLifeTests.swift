@@ -12,6 +12,10 @@ final class HouseholdLifeTests: XCTestCase {
     let dressed = people.filter { !$0.usesTeaPerformance }
     XCTAssertEqual(dressed.count,84)
     XCTAssertEqual(Set(dressed.map { $0.style.shirt }).count, dressed.count)
+    XCTAssertEqual(Set(dressed.map { $0.style.cheek }).count,dressed.count)
+    for person in dressed {
+      XCTAssertLessThanOrEqual(simd_length(person.style.cheek),0.003)
+    }
     XCTAssertEqual(Set(people.map { $0.appearance.gender }), [.woman,.man])
     XCTAssertTrue(people.allSatisfy { (18...50).contains($0.age) && $0.appearance.rawValue > 0 })
     for family in families {

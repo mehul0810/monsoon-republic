@@ -135,6 +135,17 @@ final class RegionalTerrainTests: XCTestCase {
       area += Double(b.z*c.x-b.x*c.z)/2
     }
     XCTAssertEqual(area,24_000_000,accuracy:0.001)
+    var cells = Set<SIMD2<Float>>()
+    for i in stride(from:0,to:vertices.count,by:3) {
+      let tag = SIMD2(vertices[i].uv.z,vertices[i].uv.w)
+      cells.insert(tag)
+      for v in vertices[i..<(i+3)] {
+        XCTAssertEqual(SIMD2(v.uv.z,v.uv.w),tag)
+        XCTAssertLessThanOrEqual(abs(v.p.x-tag.x),100)
+        XCTAssertLessThanOrEqual(abs(v.p.z-tag.y),100)
+      }
+    }
+    XCTAssertEqual(cells.count,600)
     for v in vertices {
       let p = SIMD2(v.p.x,v.p.z)
       if v.uv.x < 0 {

@@ -12,6 +12,7 @@ extension QuarterStreetscape {
     land.reserveCapacity(380_000)
     for z in stride(from:0,to:400,by:4) {
       for x in stride(from:0,to:600,by:4) {
+        let first = land.count
         let center = grid[x+2,z+2]
         var wet = center.p.y < RegionalAtlas.waterLevel([center.p.x,center.p.z])
         func edge(_ a: Int,_ b: Int,_ dx: Int,_ dz: Int,_ rim: Bool) {
@@ -45,6 +46,16 @@ extension QuarterStreetscape {
             land += [a,middle,opposite,a,opposite,d,middle,b,c,middle,c,opposite]
           } else {
             land += [a,b,c,a,c,d]
+          }
+        }
+        if terrainOnly {
+          // The 40 m fans exactly tile each 200 m sector. Share a single
+          // interior witness across every corner of both land and water,
+          // including vertices lying exactly on the neighbouring sector.
+          let cell = grid[x/20*20+10,z/20*20+10].p
+          for index in first..<land.count {
+            land[index].uv.z = cell.x
+            land[index].uv.w = cell.z
           }
         }
       }

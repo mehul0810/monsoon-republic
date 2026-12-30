@@ -418,13 +418,17 @@ struct RegionalSkeletalMotion: Sendable {
       let offset = Float(digit / 5) * Float.pi + Float(digit % 5) * 0.5
       // Use the captured idle clock, independent of which foot stopped.
       // Stagger the free fingers without changing either thumb or full stride.
-      let settle: Float = lead != nil && digit % 5 != 0 && walking < 1
-        ? 0.075*(1-walking)*sin(idle + Float(digit / 5)*1.73 + Float(digit % 5)*0.57) : 0
+      let free = lead != nil && digit % 5 != 0 && walking < 1
+      let restPhase = idle + Float(digit / 5)*1.73 + Float(digit % 5)*0.57
       let first = RegionalSkinnedCast.bodyJointCount + digit*3
       for index in first..<(first+3) {
         // A single blend stays inside the solved digit limits. The distal
         // joints trail the knuckle as the hand starts to swing.
         let lag = Float(index-first)*0.18
+        // Let the fingertips settle after the knuckles. The smaller
+        // harmonic releases each digit at a different point in the cycle.
+        let settle: Float = free ? (1-walking) * (0.070*sin(restPhase-lag)
+          + 0.018*sin(2*restPhase+offset-2*lag)) : 0
         let pulse = settle + 0.10*walking*sin(phase + offset - lag)
         let weight = (1 - max(0,locked)) * (1 + pulse) / 1.10
         let target = simd_slerp(simd_quatf(vector:hands.relaxed.locals[index].rotationXYZW),
