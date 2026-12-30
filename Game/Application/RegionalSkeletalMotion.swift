@@ -401,7 +401,10 @@ struct RegionalSkeletalMotion: Sendable {
     // The retargeted wrist orientation can lag behind a clearance-corrected
     // elbow. In forearm space, rotate the palm towards the forearm without
     // twisting it around its long axis. Preserve small bends and action poses.
-    for (tip,middle) in [(9,28),(13,43)] where effort>0 {
+    // Walking also steers the elbow around the torso. Ease large wrist
+    // bends into that correction while retaining the captured wrist swing.
+    let alignmentDrive = standardHands ? effort + 0.48*(walking-effort) : effort
+    for (tip,middle) in [(9,28),(13,43)] where alignmentDrive>0 {
       let wrist = locals[tip]
       let rotation = simd_quatf(vector:wrist.rotationXYZW)
       let forward = wrist.translation
@@ -409,7 +412,7 @@ struct RegionalSkeletalMotion: Sendable {
       guard simd_length_squared(forward)>1e-8, simd_length_squared(palm)>1e-8 else { continue }
       let a = simd_normalize(palm), b = simd_normalize(forward)
       let alignment = simd_dot(a,b)
-      let weight = 0.65*effort*(1-max(0,locked))*(1-simd_smoothstep(Float(0.90),0.98,alignment))
+      let weight = 0.65*alignmentDrive*(1-max(0,locked))*(1-simd_smoothstep(Float(0.90),0.98,alignment))
       guard weight>0, alignment > -0.99 else { continue }
       let target = simd_quatf(from:a,to:b)*rotation
       if let adjusted = Skeleton.Transform(translation:forward,

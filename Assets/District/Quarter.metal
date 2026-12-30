@@ -52,7 +52,11 @@ inline float3 districtLeafPosition(float3 p,float mobility,constant Uniforms &u)
         float cycle=u.weather.w*(6.2831853/180.);
         float gust=sin(dot(p.xz,float2(.084,.056))-cycle*11.);
         float phase=cycle*49.+dot(p.xz,float2(.49,.3))+.7*gust;
-        float2 wind=aegis::wind_offset(float2(.039,.019)*(1.+u.weather.y+.37*gust),saturate(mobility),phase);
+        // Follow CastClimate's weather bearing. Keep the local gust
+        // travelling across crowns and the original displacement budget.
+        float bearing=.48+.84*sin(cycle);
+        float2 breeze=.04338*float2(cos(bearing),sin(bearing));
+        float2 wind=aegis::wind_offset(breeze*(1.+u.weather.y+.37*gust),saturate(mobility),phase);
         p+=aegis::wet_branch(wind,saturate(mobility),u.weather.z,.024);
     }
     return p;
@@ -4288,6 +4292,13 @@ fragment half4 quarterSurface(VertexOut i [[stage_in]],constant Uniforms &u [[bu
     if(optical && i.color.w>3.5) {
         float tip=smoothstep(.08,.92,i.color.z);
         n=normalize(mix(n,v,.54*tip));
+    }
+    // The fitted body retains rain after shelter. Upward surfaces
+    // catch more water. Keep the pore relief and hairline mask intact.
+    if(fittedSkin && u.refinement.y!=7.) {
+        float film=saturate(u.castClimate.z)*(.54+.46*saturate(geometricNormal.y));
+        rough=mix(rough,max(.28,rough*.72),film);
+        base*=1.-.045*film;
     }
     float3 r=reflect(-v,n);
     float3 env=float3(.115,.13,.111);

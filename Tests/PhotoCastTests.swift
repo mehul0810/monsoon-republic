@@ -156,6 +156,26 @@ final class PhotoCastTests: XCTestCase {
     XCTAssertEqual(cloth.uniforms.w,0)
   }
 
+  func testWindReversalTracksElapsedTimeAcrossUpdateRates() {
+    func sample(_ ticks: Int) -> CastClimate {
+      var actor = CastClimate()
+      let weather = QuarterWeather()
+      for velocity: SIMD2<Float> in [[5,0],[-5,0]] {
+        for _ in 0..<ticks {
+          actor.advance(weather:weather,covered:false,dt:0.2 / Float(ticks),velocity:velocity)
+        }
+      }
+      return actor
+    }
+    let reference = sample(24)
+    for ticks in [1,6,12] {
+      let result = sample(ticks)
+      XCTAssertLessThan(simd_distance(result.wind,reference.wind),0.00001)
+      XCTAssertLessThan(result.wind.x,0.5)
+      XCTAssertLessThan(simd_distance(result.rigUniforms,reference.rigUniforms),0.003)
+    }
+  }
+
   func testApparentWindTrailsTheMovingActorAndSettlesAtRest() {
     let weather = QuarterWeather()
     var moving = CastClimate()

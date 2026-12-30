@@ -69,9 +69,9 @@ struct CastClimate {
   init() {}
 
   // Combine two observed states for a matched material or groom comparison.
-  init(windFrom air: Self, moistureFrom fabric: Self) {
+  init(windFrom air: Self, moistureFrom fabric: Self, clothFrom panel: Self? = nil) {
     wind = air.wind
-    cloth = air.cloth
+    cloth = (panel ?? air).cloth
     retained = fabric.retained
   }
 
@@ -90,11 +90,19 @@ struct CastClimate {
     // that direction consistent while strafing or changing camera heading.
     let airflow = SIMD2<Float>(cos(bearing), sin(bearing)) * force - velocity * 0.12
     let desired = airflow / max(1, simd_length(airflow))
-    wind += (desired - wind) * min(1, dt * 6)
-    // Track signed fabric displacement. A gust from the opposite side
-    // must unload the panel before it can billow in the new direction.
-    let target = SIMD3<Float>(wind,0)*(1-0.62*moisture)
-    cloth.advance(toward:target,angularFrequency:14-5*moisture,seconds:min(dt,4))
+    // Sample airflow halfway through each cloth step. A delayed frame
+    // must still unload the panel before it billows in the opposite direction.
+    // Ordinary 60 Hz updates take one step. Bound catch-up for long absences.
+    let duration = min(dt,4)
+    let steps = max(1,Int(ceil(min(duration*60,16))))
+    let step = duration / Float(steps)
+    let half = -expm1(-3 * step)
+    for _ in 0..<steps {
+      wind += (desired - wind) * half
+      let target = SIMD3<Float>(wind,0)*(1-0.62*moisture)
+      cloth.advance(toward:target,angularFrequency:14-5*moisture,seconds:step)
+      wind += (desired - wind) * half
+    }
   }
 
   var uniforms: SIMD4<Float> { [wind.x,wind.y,moisture,0] }

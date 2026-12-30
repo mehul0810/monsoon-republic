@@ -324,6 +324,9 @@ final class RegionalSkeletalCastTests: XCTestCase {
         XCTAssertLessThan(peak,0.04,name)
         XCTAssertTrue((5...145).contains(bend/120),name)
         XCTAssertLessThan(maxWrist,22,name)
+        // Check the walk-to-run blend separately. The pure run already
+        // aligned the palm before the walking correction was introduced.
+        if name == "idris" && gait == 0.5 { XCTAssertLessThan(maxWrist,16,name) }
         if gait == 0 { XCTAssertLessThan(bend/120,50,name) }
         if gait >= 1 { XCTAssertGreaterThan(bend/120,65,name) }
         print("Gait audit",name,gait,"flexion",bend/120,"correlation",correlation,"peak",peak,"wrist",wristSum/120,maxWrist)
@@ -791,8 +794,8 @@ final class RegionalSkeletalCastTests: XCTestCase {
     for _ in 0..<45 { player.advance(1/60) }
     try render(player,player.scene.player.position,player.facing,"03-player-run")
     if player.photoCastEnabled {
-      // The same dry wind is fully established after 1/6 s, while the
-      // shirt takes longer to respond. Hold camera, pose and hair fixed.
+      // Isolate the shirt's response. The groom also lags behind the
+      // wind, so retain its early displacement in both images.
       var cloth = player
       let air = QuarterWeather()
       cloth.kavyaClimate = CastClimate()
@@ -800,6 +803,9 @@ final class RegionalSkeletalCastTests: XCTestCase {
       let start = cloth.kavyaClimate
       let early = try render(cloth,cloth.scene.player.position,cloth.facing,"shirt-start",distance:1.3)
       cloth.kavyaClimate.advance(weather:air,covered:false,dt:1,velocity:[6,0])
+      let settled = cloth.kavyaClimate
+      cloth.kavyaClimate = CastClimate(windFrom:start,moistureFrom:start,clothFrom:settled)
+      XCTAssertEqual(settled.rigUniforms,cloth.kavyaClimate.rigUniforms)
       XCTAssertEqual(start.uniforms,cloth.kavyaClimate.uniforms)
       XCTAssertGreaterThan(cloth.kavyaClimate.rigUniforms.w,start.rigUniforms.w)
       let late = try render(cloth,cloth.scene.player.position,cloth.facing,"shirt-settled",distance:1.3)
